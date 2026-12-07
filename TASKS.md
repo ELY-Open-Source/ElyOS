@@ -212,6 +212,7 @@
   - 完成标准：入口级用例：退出码 0 的替身 VM 先正常退出，重建进程在 SIGKILL 后仍存活（门控）→ 控制进程非零退出、stderr 有 FAIL 行、锁仍持有；放开门控后锁空闲。属性式用例：监督方消息（exited、stuck、rebuilt、错误）以任意顺序到达时，只要其中有失败，结论就是失败。T7 原有用例与 selftest 不减；verify 退出 0；flake check 通过。
   - 依赖：T6d
   - 文件：tools/preview.mjs, tools/lib/preview-run.mjs, tools/lib/vm-supervisor.mjs, tools/lib/*.test.mjs, README.md
+  - 第 1 轮 FAIL（d465ef6）：原阻断（VM 先退出、重建组超时）已修复并核对；1 阻断（监督方自身的重建启动或 I/O 错误只发 rebuilt.error，结论仍忽略它）、1 待修（放锁后最后一次日志写失败的原因没有上报）。已发回。
 
 ### 阶段 C 桌面组件
 
