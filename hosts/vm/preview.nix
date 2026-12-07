@@ -1,0 +1,37 @@
+# Preview-only differences from the delivery VM: the host's shell/ is mounted and copied to the config root, and the host reaches the guest through the QEMU guest agent.
+# tools/preview.mjs sets ELY_PREVIEW_SHELL to the shell/ to share and TMPDIR to the directory for the agent's socket; GUEST_SHARED and GUEST_COPY in tools/lib/preview.mjs name the paths below.
+{ lib, pkgs, ... }:
+let
+  shared = "/mnt/ely-shell";
+  local = "/run/ely-preview/shell";
+in
+{
+  # cache=never: a copy made right after a host edit reads the new content, not cached attributes.
+  virtualisation.sharedDirectories.ely-shell = {
+    source = ''"$ELY_PREVIEW_SHELL"'';
+    target = shared;
+    cache = "never";
+  };
+
+  virtualisation.qemu.options = [
+    "-chardev socket,id=qga0,path=$TMPDIR/qga.sock,server=on,wait=off"
+    "-device virtio-serial-pci"
+    "-device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0"
+  ];
+
+  # Guest inotify misses host writes to the share, so Quickshell loads a guest copy that the host's tool updates through the agent after each edit.
+  environment.etc."ely/shell".source = lib.mkForce local;
+  environment.systemPackages = [ pkgs.rsync ];
+  systemd.services.ely-preview-shell-copy = {
+    description = "Copy the host's shell/ into the guest before the session starts";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "greetd.service" ];
+    unitConfig.RequiresMountsFor = shared;
+    path = [ pkgs.rsync ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = "rsync --recursive --times --delete --mkpath ${shared}/ ${local}/";
+  };
+}

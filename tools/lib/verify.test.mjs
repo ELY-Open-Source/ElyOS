@@ -33,3 +33,13 @@ test("with KVM present and configured the VM check runs", () => {
 test("every nix call that reads the flake refuses lock changes; --no-write-lock-file is absent because it re-allows in-memory updates", () => {
   assert.deepEqual(V.lockedFlakeArgs(["build", ".#x"]), ["build", ".#x", "--no-update-lock-file"]);
 });
+
+test("the preview self-test runs on x86_64-linux with KVM and is skipped with a reason elsewhere", () => {
+  assert.deepEqual(V.planPreviewRun({ system: "x86_64-linux", features: ["kvm", "nixos-test"] }), {});
+  assert.deepEqual(V.planPreviewRun({ system: "x86_64-linux", features: ["nixos-test"] }), {
+    skip: "the preview VM needs KVM, which this machine lacks",
+  });
+  assert.deepEqual(V.planPreviewRun({ system: "aarch64-darwin", features: [] }), {
+    skip: "the preview VM is x86_64-linux, this machine is aarch64-darwin",
+  });
+});
