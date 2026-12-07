@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { Writable } from "node:stream";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { pollUntil } from "./poll.mjs";
@@ -166,14 +167,18 @@ test("stop() ends the VM's processes, with SIGKILL for those that ignore SIGTERM
 
 test("a VM command that cannot start fails once, with the reason, and leaves the lock free", linuxOnly, async () => {
   const { dir, lock } = setUp("missing");
-  const outputFile = path.join(dir, "missing.out");
-  const output = openSync(outputFile, "w");
-  const run = supervised({ lock, busy: "busy", output });
-  closeSync(output);
+  let text = "";
+  const sink = new Writable({
+    write(chunk, _encoding, done) {
+      text += chunk;
+      done();
+    },
+  });
+  const run = supervised({ lock, busy: "busy", output: { stdout: sink, stderr: sink } });
   await run.locked();
   await assert.rejects(run.start({ argv: ["/nonexistent/run-vm"], cwd: dir, env: {} }), /exited with 1 before starting \/nonexistent\/run-vm/);
   await assert.rejects(run.exited(), /exited with 1/);
-  assert.equal(readFileSync(outputFile, "utf8"), "[vm-supervisor] cannot start /nonexistent/run-vm: spawn /nonexistent/run-vm ENOENT\n");
+  assert.equal(text, "[vm-supervisor] cannot start /nonexistent/run-vm: spawn /nonexistent/run-vm ENOENT\n");
   const next = supervised({ lock, busy: "busy" });
   await next.locked();
   next.stop();
@@ -222,4 +227,67 @@ await runSupervisor(JSON.parse(process.argv[2]), { kill });
     },
     { timeoutMs: 20000, intervalMs: 100, what: "the lock to be free once the group is gone" },
   );
+});
+
+/** Writes a supervisor entry that runs runSupervisor with `deps` (JavaScript source of its second argument) and returns its path. */
+function supervisorEntry(dir, name, deps) {
+  const entry = path.join(dir, `${name}.mjs`);
+  const lib = pathToFileURL(path.join(repo, "tools", "lib", "vm-supervisor.mjs")).href;
+  writeFileSync(entry, `import { existsSync } from "node:fs";\nimport { runSupervisor } from ${JSON.stringify(lib)};\nawait runSupervisor(JSON.parse(process.argv[2]), ${deps});\n`);
+  return entry;
+}
+
+test("when processes outlive SIGKILL, the tool's output ends as soon as it exits, while the lock stays held", linuxOnly, async () => {
+  const { dir, lock } = setUp("eof");
+  const stuckFile = path.join(dir, "stuck");
+  const entry = supervisorEntry(dir, "stuck-supervisor", `{ kill: (pid, signal) => (signal === 0 && existsSync(${JSON.stringify(stuckFile)}) ? true : process.kill(pid, signal)) }`);
+  const lib = (name) => JSON.stringify(pathToFileURL(path.join(repo, "tools", "lib", name)).href);
+  // Stands in for tools/preview.mjs: its stdout and stderr are what a pipeline or a caller like verify reads.
+  writeFileSync(
+    path.join(dir, "controller.mjs"),
+    `import { existsSync, writeFileSync } from "node:fs";
+import { pollUntil } from ${lib("poll.mjs")};
+import { supervise } from ${lib("vm-supervisor.mjs")};
+const run = supervise({ lock: ${JSON.stringify(lock)}, busy: "busy", termTimeoutMs: 200, killTimeoutMs: 200, entry: ${JSON.stringify(entry)} });
+await run.locked();
+await run.start({ argv: [process.execPath, "fake-run.mjs", "0", "0"], cwd: ${JSON.stringify(dir)}, env: {} });
+await pollUntil(() => existsSync(${JSON.stringify(path.join(dir, "helper.ready"))}), { timeoutMs: 10000, intervalMs: 20, what: "the helper" });
+writeFileSync(${JSON.stringify(stuckFile)}, "");
+run.stop();
+await run.exited().catch((error) => console.log(error.message));
+process.exit(1);
+`,
+  );
+  const controller = spawn(process.execPath, [path.join(dir, "controller.mjs")], { stdio: ["ignore", "pipe", "pipe"] });
+  let output = "";
+  for (const stream of [controller.stdout, controller.stderr]) stream.on("data", (chunk) => (output += chunk));
+  let ended = false;
+  Promise.all([
+    new Promise((resolve) => controller.stdout.once("end", resolve)),
+    new Promise((resolve) => controller.stderr.once("end", resolve)),
+    new Promise((resolve) => controller.once("exit", resolve)),
+  ]).then(() => (ended = true));
+  await pollUntil(() => ended, { timeoutMs: 10000, intervalMs: 20, what: `the controller's stdout and stderr to end; output so far: ${output}` });
+  assert.equal(controller.exitCode, 1);
+  assert.match(output, /holds .*eof\.lock until they are gone/);
+  assert.equal(existsSync(stuckFile), true);
+  await assert.rejects(supervised({ lock, busy: "busy" }).locked(), { message: "busy" });
+
+  rmSync(stuckFile);
+  await pollUntil(
+    async () => {
+      await supervised({ lock, busy: "busy" }).locked();
+      return true;
+    },
+    { timeoutMs: 20000, intervalMs: 100, what: "the lock to be free once the group is gone" },
+  );
+});
+
+test("a failure to close the log reaches the tool with its reason", linuxOnly, async () => {
+  const { dir, lock } = setUp("close");
+  const entry = supervisorEntry(dir, "close-fails", `{ closeLog: () => { throw Object.assign(new Error("injected EIO"), { code: "EIO" }); } }`);
+  const run = supervised({ lock, busy: "busy", entry });
+  await run.locked();
+  await run.start({ argv: [process.execPath, "-e", ""], cwd: dir, env: {}, output: path.join(dir, "close.log") });
+  await assert.rejects(run.exited(), /the VM exited with 0, but its supervisor failed: closing the log: injected EIO/);
 });
