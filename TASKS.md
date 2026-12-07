@@ -68,6 +68,7 @@
   - 完成标准：`node --test tools/lib/` 退出 0，用例含：任意中断点后重跑都能完成（导入后未写配置、配置已写未 rebuild、rebuild 失败后重跑）；备份写到一半中断后重跑能继续且 `.wslconfig` 完好；写 `.wslconfig` 全程 C 盘用户目录无新增文件；任何输入下不调用 shutdown；零发行版主机能走到导入；并发第二个被拒。`node tools/setup-env.mjs` 连跑两次都退出 0；`node tools/check-env.mjs` 退出 0，四项位置全部以 `E:\` 开头；`node tools/nix.mjs build nixpkgs#nixosTests.simple-vm --rebuild -L` 以开发用户通过且日志含 KVM。
   - 依赖：无
   - 文件：tools/setup-env.mjs, tools/check-env.mjs, tools/nix.mjs, tools/lib/*
+  - 第 1 轮 FAIL（356a377）：1 阻断（`.wslconfig` 读了两次，可能把期间别处的改动写回旧值）、1 待修（临时目录在 E 盘时把目标交换盘误判成默认交换盘）。已发回。
 - [ ] T1 flake 骨架与最小 verify
   - 内容：让 `tools/nix.mjs` 在 Windows git 建的 worktree 里也能把当前目录当本地 flake 用（T0 登记的问题），并发两个 worktree 互不影响；`flake.nix` 锁官方当前稳定版 nixpkgs；按 D3 收集 `checks/<环节>/*.nix`；首个检查 `lint-format`（nix 格式）；`tools/verify.mjs` 按 D3 顺序跑各环节；MIT `LICENSE`；把 verify 命令填进 AGENTS.md「门禁」。
   - 完成标准：`node tools/verify.mjs` 退出 0，输出按序列出各环节及其检查或 `SKIP(不适用)`；故意弄乱一个 nix 文件格式时它退出非 0（输出附回报，违规不入库）；回报附官方稳定频道页面的版本号和 `ely-nix flake metadata` 里锁定的分支与 revision，两者一致。
