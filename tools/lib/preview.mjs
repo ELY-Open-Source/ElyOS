@@ -8,9 +8,6 @@ export const NODE_ATTR = ".#nixosConfigurations.preview.pkgs.nodejs";
 /** The nine IPC targets of docs/design.md section 2.1. */
 export const TARGETS = ["ai-panel", "background", "bar", "control-center", "launcher", "lock", "notifications", "osd", "session"];
 
-/** The longest path a unix socket may have on Linux (sun_path is 108 bytes, one for the terminating NUL). */
-const SOCKET_PATH_MAX = 107;
-
 const USAGE = "usage: node tools/preview.mjs [--selftest]";
 
 /**
@@ -30,7 +27,8 @@ export function parseArgs(argv) {
 
 /**
  * Where one VM keeps its files: <worktree>/.vm/<mode>/, with mode "preview" or "selftest" so a self-test can run
- * while the preview of the same worktree is open. Paths are POSIX paths on the machine that runs QEMU.
+ * while the preview of the same worktree is open; <worktree>/.vm/<mode>.lock lets one run of a mode at a time
+ * clear and use that directory. Paths are POSIX paths on the machine that runs QEMU.
  */
 export function vmLayout(worktree, mode) {
   const dir = path.posix.join(worktree, ".vm", mode);
@@ -42,18 +40,21 @@ export function vmLayout(worktree, mode) {
     agentSocket: path.posix.join(tmp, "qga.sock"),
     log: path.posix.join(dir, "qemu.log"),
     shellCopy: path.posix.join(dir, "shell"),
+    lock: path.posix.join(worktree, ".vm", `${mode}.lock`),
   };
-  if (Buffer.byteLength(layout.agentSocket) > SOCKET_PATH_MAX) {
-    throw new Error(`the guest agent socket path ${layout.agentSocket} is longer than ${SOCKET_PATH_MAX} bytes, the limit for unix sockets`);
-  }
   return layout;
 }
 
-/** Environment for the NixOS VM run script (nixos/modules/virtualisation/qemu-vm.nix and hosts/vm/preview.nix). */
+/**
+ * Environment for the NixOS VM run script (nixos/modules/virtualisation/qemu-vm.nix and hosts/vm/preview.nix), which
+ * runs with layout.tmp as its working directory. The script passes socket paths under $TMPDIR and under mktemp -d
+ * (also $TMPDIR) to QEMU unquoted, and a unix socket path is limited to 107 bytes, so TMPDIR is "." rather than
+ * layout.tmp, which may hold spaces or be long.
+ */
 export function vmEnv(layout, shellDir, headless) {
   return {
     NIX_DISK_IMAGE: layout.disk,
-    TMPDIR: layout.tmp,
+    TMPDIR: ".",
     USE_TMPDIR: "1",
     ELY_PREVIEW_SHELL: shellDir,
     QEMU_OPTS: headless ? "-display none" : "",
@@ -90,8 +91,8 @@ export function guestSyncCommand(dirs) {
     .map((dir) => {
       const from = `${path.posix.join(GUEST_SHARED, dir)}/`;
       const to = `${path.posix.join(GUEST_COPY, dir)}/`;
-      // --inplace: Quickshell can miss a reload when a watched file is replaced by a rename, as rsync does by default.
-      return `rsync --recursive --times --delete --mkpath --inplace ${shellQuote(from)} ${shellQuote(to)}`;
+      // --checksum: a same-length edit in the same second keeps size and mtime; --inplace: Quickshell can miss a reload of a renamed-over file.
+      return `rsync --recursive --times --checksum --delete --mkpath --inplace ${shellQuote(from)} ${shellQuote(to)}`;
     })
     .join(" && ");
 }

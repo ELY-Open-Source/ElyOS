@@ -70,3 +70,31 @@ test("an aborted signal fails at once with its reason, before or between checks"
   );
   assert.equal(clock.now(), 0);
 });
+
+test("a value learned after the deadline is a timeout, not a success", async () => {
+  let now = 0;
+  await assert.rejects(
+    pollUntil(
+      async () => {
+        now = 101;
+        return "new value";
+      },
+      { timeoutMs: 100, intervalMs: 10, what: "the new value", now: () => now, delay: async () => {} },
+    ),
+    { message: 'timed out after 100 ms waiting for the new value; last result: "new value", learned at 101 ms' },
+  );
+});
+
+test("a value learned after an abort is not returned", async () => {
+  const controller = new AbortController();
+  await assert.rejects(
+    pollUntil(
+      () => {
+        controller.abort(new Error("interrupted"));
+        return "late";
+      },
+      { timeoutMs: 100, intervalMs: 10, what: "x", signal: controller.signal, ...fakeClock() },
+    ),
+    { message: "interrupted" },
+  );
+});

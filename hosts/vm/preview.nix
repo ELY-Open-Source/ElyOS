@@ -14,7 +14,8 @@ in
   };
 
   virtualisation.qemu.options = [
-    "-chardev socket,id=qga0,path=$TMPDIR/qga.sock,server=on,wait=off"
+    # Quoted: the run script expands this unquoted, and $TMPDIR may hold spaces.
+    "-chardev socket,id=qga0,path=\"$TMPDIR\"/qga.sock,server=on,wait=off"
     "-device virtio-serial-pci"
     "-device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0"
   ];
