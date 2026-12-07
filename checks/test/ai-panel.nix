@@ -1,4 +1,5 @@
-# Boots ely.desktop with a local and a cloud provider served by loopback stubs and checks the ai-panel: streaming, destination labels, the keyring key, errors and retry, "local only", `ask`, and that the key leaks nowhere.
+# Boots ely.desktop with two local providers and a cloud one served by loopback stubs and checks the ai-panel: streaming, destination labels, the keyring key,
+# errors and retry, "local only" on every path, `ask`, scrolling, no exclusive zone, and that neither the key nor the conversation reaches a log.
 {
   pkgs,
   lib,
@@ -10,13 +11,16 @@ let
     user = "alice";
   };
   ports = {
-    ollama = 8401;
+    local = 8401;
     remote = 8402;
   };
   key = "ely-test-key-5c1e9a7d";
   keyFile = pkgs.writeText "ai-panel-test-key" key;
-  # An OpenAI-compatible chat completions stub. POST /control/mode sets how the next request is answered: full, hold (first chunk, then wait for
-  # /control/release or the client hanging up), hold-drop (as hold, then reset the connection), drop (first chunk, then reset), 401.
+  # An OpenAI-compatible chat completions stub. POST /control/mode sets how the next request is answered:
+  # full; hold (first chunk, then wait for /control/release or the client hanging up); hold-drop (as hold, then reset the connection);
+  # drop (first chunk, then reset); linger (everything and [DONE], then keep the connection open until the client hangs up);
+  # multiline (the first event's JSON over one data line per JSON line); long-hold (sixty paragraphs, then as hold, then sixty more);
+  # 401, leak-error and leak-bad (an HTTP 401 body, an error event, a data line that is not JSON, each echoing the Authorization header and the last user message).
   stub = pkgs.writers.writePython3 "ai-stub" { flakeIgnore = [ "E501" ]; } ''
     import json
     import os
@@ -29,6 +33,8 @@ let
 
     FIRST = "第一段"
     REST = ["第二段", "。"]
+    LONG = [f"第{i}行\n\n" for i in range(1, 61)]
+    LONG_REST = [f"后{i}行\n\n" for i in range(1, 61)]
 
 
     class State:
@@ -37,6 +43,7 @@ let
             self.mode = "full"
             self.requests = 0
             self.authorization = []
+            self.curlrc = []
             self.messages = []
             self.disconnects = 0
             self.release_read, self.release_write = os.pipe()
@@ -59,7 +66,7 @@ let
                 self.reply(404, "{}")
                 return
             with STATE.lock:
-                body = json.dumps({"requests": STATE.requests, "authorization": STATE.authorization, "messages": STATE.messages, "disconnects": STATE.disconnects})
+                body = json.dumps({"requests": STATE.requests, "authorization": STATE.authorization, "curlrc": STATE.curlrc, "messages": STATE.messages, "disconnects": STATE.disconnects})
             self.reply(200, body)
 
         def do_POST(self):
@@ -77,49 +84,77 @@ let
                 self.reply(404, "{}")
 
         def chat(self, request):
+            authorization = self.headers.get("Authorization")
             with STATE.lock:
                 STATE.requests += 1
-                STATE.authorization.append(self.headers.get("Authorization"))
+                STATE.authorization.append(authorization)
+                STATE.curlrc.append(self.headers.get("X-Ely-Curlrc"))
                 STATE.messages.append(request["messages"])
                 mode, STATE.mode = STATE.mode, "full"
             print(f"chat completion #{STATE.requests}: mode {mode}, model {request['model']}, stream {request['stream']}", flush=True)
+            echo = f"{authorization} {request['messages'][-1]['content']}"
             if mode == "401":
-                self.reply(401, json.dumps({"error": {"message": "invalid key"}}))
+                self.reply(401, json.dumps({"error": {"message": echo}}))
                 return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            self.event(FIRST)
+            if mode == "leak-error":
+                self.send(f"data: {json.dumps({'error': {'message': echo}})}\n\n")
+                self.wait_for_hangup()
+                return
+            if mode == "leak-bad":
+                self.send(f"data: {echo}\n\n")
+                self.wait_for_hangup()
+                return
+            if mode == "multiline":
+                lines = json.dumps(self.chunk(FIRST), ensure_ascii=False, indent=1).split("\n")
+                self.send("".join(f"data: {line}\n" for line in lines) + "\n")
+            elif mode == "long-hold":
+                self.event("".join(LONG))
+            else:
+                self.event(FIRST)
             if mode == "drop":
                 self.reset()
                 return
-            if mode in ("hold", "hold-drop"):
+            if mode in ("hold", "hold-drop", "long-hold"):
                 if not self.wait_for_release():
-                    with STATE.lock:
-                        STATE.disconnects += 1
-                    print("client hung up while held", flush=True)
                     return
                 if mode == "hold-drop":
                     self.reset()
                     return
-            for part in REST:
+            for part in LONG_REST if mode == "long-hold" else REST:
                 self.event(part)
-            self.wfile.write(b"data: [DONE]\n\n")
-            self.wfile.flush()
+            self.send("data: [DONE]\n\n")
+            if mode == "linger":
+                self.wait_for_hangup()
+
+        def chunk(self, text):
+            return {"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}]}
 
         def event(self, text):
-            chunk = {"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}]}
-            self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
+            self.send(f"data: {json.dumps(self.chunk(text), ensure_ascii=False)}\n\n")
+
+        def send(self, text):
+            self.wfile.write(text.encode())
             self.wfile.flush()
 
-        def wait_for_release(self):
+        # Waits for /control/release (True) or for the client to hang up (False, counted as a disconnect).
+        def wait_for_release(self, release=True):
+            sources = [self.connection] + ([STATE.release_read] if release else [])
             while True:
-                ready, _, _ = select.select([self.connection, STATE.release_read], [], [])
+                ready, _, _ = select.select(sources, [], [])
                 if STATE.release_read in ready:
                     os.read(STATE.release_read, 1)
                     return True
                 if self.connection.recv(1, socket.MSG_PEEK) == b"":
+                    with STATE.lock:
+                        STATE.disconnects += 1
+                    print("client hung up", flush=True)
                     return False
+
+        def wait_for_hangup(self):
+            self.wait_for_release(release=False)
 
         def reset(self):
             # Closing with a zero linger time sends RST: the stream breaks off mid-reply.
@@ -129,6 +164,11 @@ let
 
     ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
   '';
+  # A user curlrc that would change every request it reaches: an extra header, and a trace of the whole exchange including the Authorization header.
+  curlrc = pkgs.writeText "curlrc" ''
+    header = "X-Ely-Curlrc: loaded"
+    trace-ascii = "/tmp/ely-curl-trace"
+  '';
 in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
@@ -137,10 +177,17 @@ if pkgs.stdenv.hostPlatform.isLinux then
       imports = [ desktop.node ];
       ely.desktop.ai = {
         enable = true;
+        # llama comes first in name order, ollama is the default: "local only" must select the first local provider, not the default.
+        defaultProvider = "ollama";
         providers = {
+          llama = {
+            kind = "local";
+            endpoint = "http://127.0.0.1:${toString ports.local}/v1";
+            model = "llama3";
+          };
           ollama = {
             kind = "local";
-            endpoint = "http://127.0.0.1:${toString ports.ollama}/v1";
+            endpoint = "http://127.0.0.1:${toString ports.local}/v1";
             model = "qwen2.5";
           };
           remote = {
@@ -149,6 +196,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
             model = "cloud-large";
           };
         };
+      };
+      specialisation = {
+        keyringHangs.configuration.ely.desktop.ai.secretTool =
+          "${pkgs.writeShellScript "secret-tool-hangs" "exec sleep 600"}";
+        keyringMissing.configuration.ely.desktop.ai.secretTool = "/nonexistent/secret-tool";
       };
       systemd.services = lib.mapAttrs' (
         name: port:
@@ -168,9 +220,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
       CURL = "${lib.getExe pkgs.curl}"
       KEY = "${key}"
       KEY_FILE = "${keyFile}"
-      PORTS = {"ollama": ${toString ports.ollama}, "remote": ${toString ports.remote}}
+      CURLRC = "${curlrc}"
+      PORTS = {"local": ${toString ports.local}, "remote": ${toString ports.remote}}
       FIRST = "第一段"
       FULL = "第一段第二段。"
+      LONG = "".join(f"第{i}行\n\n" for i in range(1, 61))
+      LONG_FULL = LONG + "".join(f"后{i}行\n\n" for i in range(1, 61))
+      # Appears in every question whose handling could leak it into a log.
+      SECRET_TOPIC = "zebra-7781"
       LOCAL = STRINGS["common.ai.mode.local"]
       CLOUD = STRINGS["common.ai.mode.cloud"]
 
@@ -198,16 +255,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def state():
           return json.loads(one_line(machine.succeed(ipc_command("state"))))
 
+      def shell_log():
+          return machine.succeed(user_shell(f"{QS} log 2>&1"))
+
       # On a timeout the shell's log and the stubs' journals show what happened in between.
-      def wait_state(predicate):
+      def wait_state(predicate, timeout=60):
           try:
-              output = wait_for_output(machine, ipc_command("state"), lambda output: predicate(json.loads(one_line(output))))
+              output = wait_for_output(machine, ipc_command("state"), lambda output: predicate(json.loads(one_line(output))), timeout)
           except AssertionError:
               machine.log(machine.execute(user_shell(f"{QS} log 2>&1"))[1])
-              machine.log(machine.execute("journalctl --no-pager -o cat -u ai-stub-ollama -u ai-stub-remote")[1])
+              machine.log(machine.execute("journalctl --no-pager -o cat -u ai-stub-local -u ai-stub-remote")[1])
               raise
           found = json.loads(one_line(output))
-          machine.log(f"ai-panel state: {json.dumps(found, ensure_ascii=False)}")
+          machine.log(f"ai-panel state: {json.dumps({**found, 'trace': found['trace'][-6:]}, ensure_ascii=False)[:3000]}")
           return found
 
       def last(found):
@@ -226,59 +286,112 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def wait_stub(name, predicate):
           return json.loads(wait_for_output(machine, f"{CURL} -sSf http://127.0.0.1:{PORTS[name]}/control/state", lambda output: predicate(json.loads(output))))
 
+      def hypr(command):
+          return machine.succeed(user_shell(f"hyprctl -i 0 {command}"))
+
       def panel_origin():
-          layers = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))
+          layers = json.loads(hypr("-j layers"))
           found = [(layer["x"], layer["y"]) for monitor in layers.values() for level in monitor["levels"].values() for layer in level if layer["namespace"] == "ely-ai-panel"]
           assert len(found) == 1, layers
           return found[0]
 
-      # A real click: Hyprland warps the pointer onto the control's centre, then QEMU presses and releases the left button.
-      def click(name):
+      def centre(name):
           wait_state(lambda found: found["settled"])
           x, y, width, height = (float(value) for value in one_line(machine.succeed(ipc_command("rect", name))).split())
           left, top = panel_origin()
-          target = f"hl.dsp.cursor.move({{ x = {round(left + x + width / 2)}, y = {round(top + y + height / 2)} }})"
-          reply = machine.succeed(user_shell(f"hyprctl -i 0 dispatch {shlex.quote(target)}")).strip()
+          return round(left + x + width / 2), round(top + y + height / 2)
+
+      def pointer_to(x, y):
+          target = f"hl.dsp.cursor.move({{ x = {x}, y = {y} }})"
+          reply = hypr(f"dispatch {shlex.quote(target)}").strip()
           assert reply == "ok", f"{target}: {reply}"
+
+      # A real click: Hyprland warps the pointer onto the control's centre, then QEMU presses and releases the left button.
+      def click(name):
+          pointer_to(*centre(name))
           machine.send_monitor_command("mouse_button 1")
           machine.send_monitor_command("mouse_button 0")
 
-      def layers():
-          return machine.succeed(user_shell("hyprctl -i 0 layers"))
+      def type_line(text):
+          click("input")
+          wait_state(lambda found: found["inputFocused"])
+          machine.send_chars(text + "\n")
+
+      def reserved():
+          return [monitor["reserved"] for monitor in json.loads(hypr("-j monitors"))]
 
       def cmdline(pid):
           return machine.succeed(f"cat /proc/{pid}/cmdline").replace("\0", " ")
+
+      def restart_shell(specialisation):
+          machine.succeed(f"{BASE}/specialisation/{specialisation}/bin/switch-to-configuration test")
+          machine.succeed(user_shell("pkill -f '^[^ ]*/bin/quickshell( |$)'"))
+          machine.wait_until_fails(QUICKSHELL, timeout=60)
+          reply = hypr(f"dispatch {shlex.quote('hl.dsp.exec_cmd(\"/run/current-system/sw/bin/ely-shell\")')}").strip()
+          assert reply == "ok", reply
+          wait_state(lambda found: found["selected"] == "ollama")
 
       start_all()
       for name in PORTS:
           machine.wait_for_unit(f"ai-stub-{name}.service")
           machine.wait_until_succeeds(f"{CURL} -sSf http://127.0.0.1:{PORTS[name]}/control/state", timeout=60)
       wait_for_shell(machine)
+      BASE = machine.succeed("readlink -f /run/current-system").strip()
+      machine.succeed(f"install -o alice -m 600 {CURLRC} /home/alice/.curlrc")
 
-      with subtest("Opening through IPC maps the ely-ai-panel layer and sets PanelState.aiPanelOpen"):
-          assert "namespace: ely-ai-panel" not in layers()
+      with subtest("Opening through IPC maps the ely-ai-panel layer, sets PanelState.aiPanelOpen and reserves no screen space"):
+          assert "namespace: ely-ai-panel" not in hypr("layers")
+          before = reserved()
           found = state()
           assert found["aiPanelOpen"] is False and found["selected"] == "ollama" and found["mode"] == "local", found
           ipc_void("open")
           machine.wait_until_succeeds(user_shell("hyprctl -i 0 layers") + " | grep -q 'namespace: ely-ai-panel'", timeout=60)
           wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
+          assert reserved() == before, (before, reserved())
 
-      with subtest("A local reply streams: the first chunk shows with the local label while the stub holds, then the whole text"):
-          answer_next("ollama", "hold")
-          click("input")
-          wait_state(lambda found: found["inputFocused"])
-          machine.send_chars("hello\n")
+      with subtest("A local reply streams: the first chunk shows with the local label while the stub holds, then the whole text; the user's curlrc is not read"):
+          answer_next("local", "hold")
+          type_line("hello")
           found = wait_state(lambda found: len(found["messages"]) == 2 and last(found)["body"] == FIRST)
           assert found["messages"][0]["author"] == "user" and found["messages"][0]["body"] == "hello", found
           reply = last(found)
           assert reply["phase"] == "streaming" and reply["mode"] == "local" and reply["via"] == via(LOCAL, "qwen2.5"), reply
           assert found["busy"] is True, found
-          stub("ollama", "POST", "/control/release")
+          stub("local", "POST", "/control/release")
           found = wait_state(lambda found: last(found)["phase"] == "done")
           assert last(found)["body"] == FULL and last(found)["via"] == via(LOCAL, "qwen2.5") and found["busy"] is False, found
-          seen = stub_state("ollama")
-          assert seen["requests"] == 1 and seen["authorization"] == [None], seen
+          seen = stub_state("local")
+          assert seen["requests"] == 1 and seen["authorization"] == [None] and seen["curlrc"] == [None], seen
           assert seen["messages"][-1] == [{"role": "user", "content": "hello"}], seen
+          machine.fail("test -e /tmp/ely-curl-trace")
+
+      with subtest("The reply ends at [DONE] even when the server keeps the connection open"):
+          answer_next("local", "linger")
+          ipc_void("ask", "linger")
+          found = wait_state(lambda found: last(found)["phase"] == "done" and not found["busy"])
+          assert last(found)["body"] == FULL, last(found)
+          wait_stub("local", lambda seen: seen["disconnects"] == 1)
+
+      with subtest("An event whose JSON spans several data lines is one chunk"):
+          answer_next("local", "multiline")
+          ipc_void("ask", "multiline")
+          found = wait_state(lambda found: last(found)["phase"] in ("done", "error"))
+          assert last(found)["phase"] == "done" and last(found)["body"] == FULL, last(found)
+
+      with subtest("Scrolling up while a reply streams stops following; later chunks do not pull the view down"):
+          answer_next("local", "long-hold")
+          ipc_void("ask", "long")
+          wait_state(lambda found: last(found)["body"] == LONG and found["atEnd"] and found["follow"])
+          pointer_to(*centre("messages"))
+          # One wheel notch up (QEMU's mouse_move dz > 0); the rest of the reply is released right after it.
+          machine.send_monitor_command("mouse_move 0 0 1")
+          stub("local", "POST", "/control/release")
+          found = wait_state(lambda found: last(found)["phase"] == "done")
+          assert last(found)["body"] == LONG_FULL, last(found)
+          found = wait_state(lambda found: not found["follow"])
+          assert found["atEnd"] is False, found
+          click("toBottom")
+          wait_state(lambda found: found["atEnd"] and found["follow"])
 
       with subtest("Choosing the cloud provider in the drop-down switches the mode"):
           click("provider")
@@ -304,23 +417,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
           reply = last(found)
           assert reply["body"] == FULL and reply["mode"] == "cloud" and reply["via"] == via(CLOUD, "cloud-large"), reply
           seen = stub_state("remote")
-          assert seen["requests"] == 1 and seen["authorization"] == [f"Bearer {KEY}"], seen
-          # The no_key error block is not conversation: the model sees the earlier exchange and the new question only.
-          assert seen["messages"][-1] == [
-              {"role": "user", "content": "hello"},
-              {"role": "assistant", "content": FULL},
-              {"role": "user", "content": "no key"},
-              {"role": "user", "content": "cloud question"},
-          ], seen
+          assert seen["requests"] == 1 and seen["authorization"] == [f"Bearer {KEY}"] and seen["curlrc"] == [None], seen
+          # The no_key error block is not conversation: the model sees the earlier exchanges and the new question only.
+          assert seen["messages"][-1][-2:] == [{"role": "user", "content": "no key"}, {"role": "user", "content": "cloud question"}], seen
+          machine.fail("test -e /tmp/ely-curl-trace")
 
-      with subtest("A 401 from the cloud provider reads as ai.error.auth"):
-          answer_next("remote", "401")
-          ipc_void("ask", "rejected")
-          found = wait_state(lambda found: last(found)["phase"] == "error")
-          assert last(found)["error"] == fill("ai.error.auth", provider="remote"), last(found)
-          assert stub_state("remote")["requests"] == 2
+      with subtest("Errors that echo the key and the question reach the panel as error blocks, and neither reaches the shell's log"):
+          for mode, error in [("401", fill("ai.error.auth", provider="remote")), ("leak-error", STRINGS["ai.error.interrupted"]), ("leak-bad", STRINGS["ai.error.interrupted"])]:
+              answer_next("remote", mode)
+              ipc_void("ask", f"{mode} {SECRET_TOPIC}")
+              found = wait_state(lambda found: last(found)["phase"] == "error")
+              assert last(found)["error"] == error, (mode, last(found))
+          log = shell_log()
+          assert "ai-panel: " in log, log
+          assert KEY not in log, "the key is in the shell's log"
+          assert SECRET_TOPIC not in log and FIRST not in log, "conversation text is in the shell's log"
 
-      with subtest("Turning on local only during a cloud stream aborts it, keeps its text and cloud label with ai.stopped, then selects local"):
+      with subtest("Turning on local only during a cloud stream: the cloud request is closed before the selection moves to the first local provider"):
           answer_next("remote", "hold")
           ipc_void("ask", "long cloud answer")
           found = wait_state(lambda found: last(found)["body"] == FIRST)
@@ -331,51 +444,66 @@ if pkgs.stdenv.hostPlatform.isLinux then
               machine.log(f"curl {pid}: {line}")
               assert KEY not in line, line
           click("localOnly")
+          found = state()
+          assert found["localOnly"] is True and not (found["busy"] and found["mode"] == "local"), found
           seen = wait_stub("remote", lambda seen: seen["disconnects"] == held["disconnects"] + 1)
           assert seen["requests"] == held["requests"], seen
-          found = wait_state(lambda found: found["localOnly"] and not found["busy"])
+          found = wait_state(lambda found: not found["busy"] and found["mode"] == "local")
           reply = last(found)
           assert reply["phase"] == "stopped" and reply["body"] == FIRST and reply["stopped"] == STRINGS["ai.stopped"], reply
           assert reply["mode"] == "cloud" and reply["via"] == via(CLOUD, "cloud-large"), reply
-          assert found["selected"] == "ollama" and found["mode"] == "local" and found["modeText"] == LOCAL, found
+          assert found["selected"] == "llama" and found["modeText"] == LOCAL, found
+          trace = found["trace"]
+          assert "released:cloud" in trace and "select:llama" in trace and trace.index("released:cloud") < trace.index("select:llama"), trace
 
-      with subtest("With local only on nothing goes to the cloud: its menu entry does nothing and every path asks the local provider"):
-          before = stub_state("remote")["requests"]
+      with subtest("With local only on nothing goes to the cloud: retry, typing, ask and a suggestion all ask the local provider; the cloud entry does nothing"):
+          cloud_requests = stub_state("remote")["requests"]
+          local_requests = stub_state("local")["requests"]
+          click("retry")
+          found = wait_state(lambda found: last(found)["phase"] == "done")
+          assert last(found)["mode"] == "local" and last(found)["via"] == via(LOCAL, "llama3"), last(found)
+          assert stub_state("local")["messages"][-1][-1] == {"role": "user", "content": "long cloud answer"}
+          type_line("typed")
+          found = wait_state(lambda found: last(found)["phase"] == "done" and found["messages"][-2]["body"] == "typed")
+          assert last(found)["mode"] == "local", last(found)
+          ipc_void("ask", "stay local")
+          found = wait_state(lambda found: last(found)["phase"] == "done" and found["messages"][-2]["body"] == "stay local")
+          assert last(found)["mode"] == "local", last(found)
+          machine.send_key("ctrl-l")
+          wait_state(lambda found: found["messages"] == [])
+          click("ai.suggestion.1")
+          found = wait_state(lambda found: len(found["messages"]) == 2 and last(found)["phase"] == "done")
+          assert found["messages"][0]["body"] == STRINGS["ai.suggestion.1"] and last(found)["mode"] == "local", found
           click("provider")
           wait_state(lambda found: found["menuOpen"])
           click("provider:remote")
-          found = state()
-          assert found["selected"] == "ollama", found
+          assert state()["selected"] == "llama"
           machine.send_key("esc")
           wait_state(lambda found: not found["menuOpen"])
-          local_before = stub_state("ollama")["requests"]
-          ipc_void("ask", "stay local")
-          found = wait_state(lambda found: last(found)["phase"] == "done")
-          assert last(found)["mode"] == "local" and last(found)["via"] == via(LOCAL, "qwen2.5"), last(found)
-          assert stub_state("ollama")["requests"] == local_before + 1
-          assert stub_state("remote")["requests"] == before
+          assert stub_state("local")["requests"] == local_requests + 4
+          assert stub_state("remote")["requests"] == cloud_requests
 
       with subtest("A stream that breaks off reads as ai.error.interrupted; clicking retry asks again and succeeds"):
-          answer_next("ollama", "drop")
+          answer_next("local", "drop")
           ipc_void("ask", "fragile")
           found = wait_state(lambda found: last(found)["phase"] == "error")
           reply = last(found)
-          assert reply["error"] == STRINGS["ai.error.interrupted"] and reply["body"] == FIRST and reply["via"] == via(LOCAL, "qwen2.5"), reply
+          assert reply["error"] == STRINGS["ai.error.interrupted"] and reply["body"] == FIRST and reply["via"] == via(LOCAL, "llama3"), reply
           count = len(found["messages"])
-          requests = stub_state("ollama")["requests"]
+          requests = stub_state("local")["requests"]
           click("errorRetry")
           found = wait_state(lambda found: last(found)["phase"] == "done")
           assert len(found["messages"]) == count and last(found)["body"] == FULL, found
-          seen = stub_state("ollama")
+          seen = stub_state("local")
           assert seen["requests"] == requests + 1 and seen["messages"][-1][-1] == {"role": "user", "content": "fragile"}, seen
 
       with subtest("An error while the panel is closed sets AiState.unseenError until the panel opens"):
-          answer_next("ollama", "hold-drop")
+          answer_next("local", "hold-drop")
           ipc_void("ask", "while away")
           wait_state(lambda found: last(found)["body"] == FIRST)
           ipc_void("close")
           wait_state(lambda found: not found["aiPanelOpen"])
-          stub("ollama", "POST", "/control/release")
+          stub("local", "POST", "/control/release")
           found = wait_state(lambda found: last(found)["phase"] == "error")
           assert found["unseenError"] is True and last(found)["error"] == STRINGS["ai.error.interrupted"], found
           ipc_void("open")
@@ -386,14 +514,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ipc_void("close")
           wait_state(lambda found: not found["aiPanelOpen"] and not found["settled"])
           machine.wait_until_fails(user_shell("hyprctl -i 0 layers") + " | grep -q 'namespace: ely-ai-panel'", timeout=60)
-          requests = stub_state("ollama")["requests"]
+          requests = stub_state("local")["requests"]
           ipc_void("ask", "from the launcher")
           found = wait_state(lambda found: found["aiPanelOpen"] and last(found)["phase"] == "done")
           assert found["messages"][-2] == {"author": "user", "body": "from the launcher", "phase": "done", "mode": "", "via": "", "stopped": "", "error": ""}, found
-          seen = stub_state("ollama")
+          seen = stub_state("local")
           assert seen["requests"] == requests + 1 and seen["messages"][-1][-1] == {"role": "user", "content": "from the launcher"}, seen
 
       with subtest("Screenshot: one question and answer with its destination label"):
+          click("localOnly")
+          wait_state(lambda found: not found["localOnly"])
           click("input")
           wait_state(lambda found: found["inputFocused"])
           machine.send_key("ctrl-l")
@@ -403,17 +533,45 @@ if pkgs.stdenv.hostPlatform.isLinux then
           output = machine.succeed(user_shell(f"{QS} ipc call background toggle 2>&1"))
           assert output == "", repr(output)
           left, top = panel_origin()
-          reply = machine.succeed(user_shell("hyprctl -i 0 dispatch " + shlex.quote(f"hl.dsp.cursor.move({{ x = {left // 2}, y = {top + 300} }})"))).strip()
-          assert reply == "ok", reply
+          pointer_to(left // 2, top + 300)
           machine.screenshot("ai-panel")
 
-      with subtest("The key appears neither in the journal nor on the shell's command line"):
+      with subtest("A keyring that never answers ends the wait with ai.error.timeout and secret-tool is stopped"):
+          restart_shell("keyringHangs")
+          ipc_void("open")
+          click("provider")
+          wait_state(lambda found: found["menuOpen"])
+          click("provider:remote")
+          wait_state(lambda found: found["selected"] == "remote")
+          requests = stub_state("remote")["requests"]
+          ipc_void("ask", "hanging keyring")
+          wait_state(lambda found: last(found)["phase"] == "waiting")
+          machine.succeed("pgrep -u alice -x sleep")
+          found = wait_state(lambda found: last(found)["phase"] == "error", timeout=120)
+          assert last(found)["error"] == STRINGS["ai.error.timeout"] and found["busy"] is False, found
+          machine.wait_until_fails("pgrep -u alice -x sleep", timeout=60)
+          assert stub_state("remote")["requests"] == requests
+
+      with subtest("A secret-tool that cannot start ends the wait with ai.error.no_key"):
+          restart_shell("keyringMissing")
+          ipc_void("open")
+          click("provider")
+          wait_state(lambda found: found["menuOpen"])
+          click("provider:remote")
+          wait_state(lambda found: found["selected"] == "remote")
+          ipc_void("ask", "missing keyring")
+          found = wait_state(lambda found: last(found)["phase"] == "error")
+          assert last(found)["error"] == fill("ai.error.no_key", provider="remote") and found["busy"] is False, found
+
+      with subtest("Neither the key nor the conversation is in the journal or on the shell's command line"):
           journal = machine.succeed("journalctl --no-pager -o cat")
           assert KEY not in journal, "the key is in the journal"
+          assert SECRET_TOPIC not in journal and FIRST not in journal, "conversation text is in the journal"
           for pid in machine.succeed(QUICKSHELL).split():
               line = cmdline(pid)
               machine.log(f"quickshell {pid}: {line}")
               assert KEY not in line, line
+          machine.fail("test -e /tmp/ely-curl-trace")
     '';
   }
 else

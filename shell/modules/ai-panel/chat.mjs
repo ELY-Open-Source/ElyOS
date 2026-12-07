@@ -1,4 +1,4 @@
-// Pure helpers of the ai-panel: the curl request on stdin, the server-sent event lines, and how a finished transfer ends.
+// Pure helpers of the ai-panel: the curl request on stdin, the server-sent event stream, and how a finished transfer ends.
 
 /** Marks the line curl's write-out puts on stderr with the HTTP status of the transfer. */
 export const STATUS_MARKER = "ely-http-status ";
@@ -14,7 +14,7 @@ function quote(value) {
   return `"${escaped}"`;
 }
 
-/** The curl config (read with `curl --config -`) for one streamed chat completion; key is "" for a local provider, so it never reaches the command line. */
+/** The curl config (read with `curl --disable --config -`) for one streamed chat completion; key is "" for a local provider, so it never reaches the command line. */
 export function curlConfig(provider, key, messages) {
   const body = JSON.stringify({ model: provider.model, stream: true, messages });
   const lines = [
@@ -31,27 +31,36 @@ export function curlConfig(provider, key, messages) {
   return `${lines.join("\n")}\n`;
 }
 
-/**
- * One line of an event stream: { done } for [DONE], { content, finished } for a chunk, { error } for an error event, null for any other line.
- * Surrounding whitespace is ignored: Quickshell 0.3.2's SplitParser passes the second newline of an event's blank line on as the start of the next line.
- * A data line that is not JSON throws.
- */
-export function parseEventLine(line) {
-  const text = line.trim();
-  if (!text.startsWith("data:")) return null;
-  const payload = text.slice(5).trim();
-  if (payload === "[DONE]") return { done: true };
-  const event = JSON.parse(payload);
-  if (event.error) return { error: event.error.message ?? JSON.stringify(event.error) };
+/** One event's data: { done } for [DONE], { error } for an error event, { malformed } for data that is not JSON, else { content, finished }. */
+function decode(data) {
+  if (data === "[DONE]") return { done: true };
+  let event;
+  try {
+    event = JSON.parse(data);
+  } catch (_error) {
+    return { malformed: true };
+  }
+  if (event.error) return { error: true };
   const choice = event.choices?.[0];
   return { content: choice?.delta?.content ?? "", finished: (choice?.finish_reason ?? null) !== null };
 }
 
-/** How a finished transfer ends: { done: true } or { error: <strings key>, args }. status is 0 when curl reported none. */
-export function outcome(exitCode, status, finished, detail, provider) {
-  if (status >= 200 && status < 300) {
-    return exitCode === 0 && finished ? { done: true } : { error: "ai.error.interrupted", args: {} };
-  }
+/**
+ * One server-sent event, as SplitParser hands it over with splitMarker "\n\n": its data lines joined with "\n", decoded; null when it has no data line.
+ * Fields other than data (event, id, comments) are ignored.
+ */
+export function parseEvent(block) {
+  const data = block
+    .split("\n")
+    .map((field) => field.replace(/\r$/, ""))
+    .filter((field) => field.startsWith("data:"))
+    .map((field) => field.slice(5).replace(/^ /, ""));
+  return data.length === 0 ? null : decode(data.join("\n"));
+}
+
+/** How a transfer that exited before the stream's end marker ends: { error: <strings key>, args }. status is 0 when curl reported none. */
+export function outcome(status, detail, provider) {
+  if (status >= 200 && status < 300) return { error: "ai.error.interrupted", args: {} };
   if (status === 401 || status === 403) return { error: "ai.error.auth", args: { provider } };
   if (status > 0) return { error: "ai.error.http", args: { status: String(status) } };
   return { error: "ai.error.network", args: { detail } };

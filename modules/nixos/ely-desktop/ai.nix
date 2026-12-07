@@ -22,7 +22,7 @@ let
     # docs/design.md section 11: a reply with no first chunk within 60 seconds ends as ai.error.timeout.
     firstChunkTimeoutMs = 60000;
     curl = lib.getExe pkgs.curl;
-    secretTool = lib.getExe' pkgs.libsecret "secret-tool";
+    inherit (cfg) secretTool;
   };
 in
 {
@@ -68,6 +68,13 @@ in
       type = lib.types.bool;
       default = false;
       description = "Whether the panel's \"local only\" switch starts on; while it is on nothing is sent to a cloud provider.";
+    };
+    secretTool = lib.mkOption {
+      type = lib.types.str;
+      default = lib.getExe' pkgs.libsecret "secret-tool";
+      defaultText = lib.literalExpression "lib.getExe' pkgs.libsecret \"secret-tool\"";
+      internal = true;
+      description = "The secret-tool the shell runs to read cloud keys; tests replace it to simulate a keyring that hangs or cannot start.";
     };
   };
 

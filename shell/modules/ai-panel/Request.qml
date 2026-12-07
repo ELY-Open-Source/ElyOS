@@ -1,4 +1,5 @@
 // One streamed chat completion: reads a cloud provider's key from the Secret Service keyring, then runs curl with the whole request on its stdin.
+// Logs name the provider, the error category, exit codes and the HTTP status only: never the key, the conversation or what the server sent.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -10,34 +11,50 @@ Scope {
     required property var provider
     required property var messages
     required property var config
+    // The assistant row this request fills.
+    required property int row
 
+    // No more chunk or completed signals once true.
     property bool closed: false
+    property bool aborted: false
     property int status: 0
-    property bool finished: false
-    property bool received: false
     property string detail: ""
+    property bool lookupExited: false
     property bool transferExited: false
+    property bool releaseSent: false
 
     signal chunk(string text)
     signal completed(var result)
+    // After abort(): neither secret-tool nor curl runs any more, so nothing more is sent or received.
+    signal released
 
     function begin(): void {
-        console.info(`ai-panel: request to provider "${provider.name}" (${provider.kind}, model ${provider.model})`);
+        console.info(`ai-panel: request to provider "${provider.name}" (${provider.kind})`);
+        firstChunk.start();
         if (provider.kind === "cloud")
             lookup.running = true;
         else
             transfer.send("");
     }
 
-    // Stops the request for good: no more bytes go out or come in, and no further signals.
     function abort(): void {
-        if (closed)
+        if (aborted)
             return;
+        aborted = true;
         closed = true;
         firstChunk.stop();
         lookup.running = false;
         transfer.running = false;
         console.info(`ai-panel: request to provider "${provider.name}" aborted`);
+        checkReleased();
+    }
+
+    function checkReleased(): void {
+        if (aborted && !releaseSent && !lookup.running && !transfer.running) {
+            releaseSent = true;
+            console.info(`ai-panel: request to provider "${provider.name}" released`);
+            released();
+        }
     }
 
     function end(result: var): void {
@@ -45,46 +62,37 @@ Scope {
             return;
         closed = true;
         firstChunk.stop();
+        lookup.running = false;
+        transfer.running = false;
         if (result.error)
-            console.warn(`ai-panel: request to provider "${provider.name}" failed: ${result.error} ${JSON.stringify(result.args)}`);
+            console.warn(`ai-panel: request to provider "${provider.name}" failed: ${result.error}`);
         else
             console.info(`ai-panel: request to provider "${provider.name}" done`);
-        request.completed(result);
+        completed(result);
     }
 
-    function onEventLine(line: string): void {
+    function onEvent(block: string): void {
         if (closed)
             return;
-        let event;
-        try {
-            event = Chat.parseEventLine(line);
-        } catch (error) {
-            console.error(`ai-panel: provider "${provider.name}" sent an event that is not JSON (${error}): ${line}`);
-            transfer.running = false;
-            end({
-                error: "ai.error.interrupted",
-                args: {}
-            });
-            return;
-        }
+        const event = Chat.parseEvent(block);
         if (event === null)
             return;
-        if (event.error !== undefined) {
-            console.error(`ai-panel: provider "${provider.name}" sent an error event: ${event.error}`);
-            transfer.running = false;
+        if (event.malformed || event.error) {
+            console.warn(`ai-panel: provider "${provider.name}" sent ${event.malformed ? "data that is not JSON" : "an error event"}`);
             end({
                 error: "ai.error.interrupted",
                 args: {}
             });
             return;
         }
-        if (event.done || event.finished)
-            finished = true;
         if (event.content !== undefined && event.content !== "") {
-            received = true;
             firstChunk.stop();
-            request.chunk(event.content);
+            chunk(event.content);
         }
+        if (event.done || event.finished)
+            end({
+                done: true
+            });
     }
 
     Process {
@@ -94,16 +102,14 @@ Scope {
         stdout: StdioCollector {
             id: secret
         }
-        stderr: StdioCollector {
-            id: lookupErrors
-        }
 
         onExited: (exitCode, exitStatus) => {
+            request.lookupExited = true;
             if (request.closed)
                 return;
             const key = secret.text.replace(/\n$/, "");
-            if (key === "") {
-                console.warn(`ai-panel: no key for provider "${request.provider.name}" in the keyring (secret-tool exit ${exitCode}, status ${exitStatus}): ${lookupErrors.text.trim()}`);
+            if (exitCode !== 0 || exitStatus !== 0 || key === "") {
+                console.warn(`ai-panel: no key for provider "${request.provider.name}" from the keyring (secret-tool exit ${exitCode}, status ${exitStatus})`);
                 request.end({
                     error: "ai.error.no_key",
                     args: {
@@ -114,6 +120,19 @@ Scope {
             }
             transfer.send(key);
         }
+        // Quickshell reports a command that fails to start only by running turning false, without exited.
+        onRunningChanged: {
+            if (!running && !request.lookupExited && !request.closed) {
+                console.error(`ai-panel: secret-tool ${request.config.secretTool} failed to start`);
+                request.end({
+                    error: "ai.error.no_key",
+                    args: {
+                        provider: request.provider.name
+                    }
+                });
+            }
+            request.checkReleased();
+        }
     }
 
     Process {
@@ -123,13 +142,14 @@ Scope {
             running = true;
             write(Chat.curlConfig(request.provider, key, request.messages));
             stdinEnabled = false;
-            firstChunk.start();
         }
 
-        command: [request.config.curl, "--config", "-"]
+        // --disable must come first: curl then skips ~/.curlrc and every other default config, so only this request's config applies.
+        command: [request.config.curl, "--disable", "--config", "-"]
         stdinEnabled: true
         stdout: SplitParser {
-            onRead: line => request.onEventLine(line)
+            splitMarker: "\n\n"
+            onRead: block => request.onEvent(block)
         }
         stderr: SplitParser {
             onRead: line => {
@@ -143,12 +163,10 @@ Scope {
 
         onExited: (exitCode, exitStatus) => {
             request.transferExited = true;
-            if (request.closed)
-                return;
-            console.info(`ai-panel: curl for provider "${request.provider.name}" exited ${exitCode} (${exitStatus}), HTTP ${request.status}`);
-            request.end(Chat.outcome(exitCode, request.status, request.finished, request.detail, request.provider.name));
+            console.info(`ai-panel: curl for provider "${request.provider.name}" exited ${exitCode} (status ${exitStatus}), HTTP ${request.status}`);
+            if (!request.closed)
+                request.end(Chat.outcome(request.status, request.detail, request.provider.name));
         }
-        // Quickshell reports a command that fails to start only by running turning false, without exited.
         onRunningChanged: {
             if (!running && !request.transferExited && !request.closed) {
                 console.error(`ai-panel: curl ${request.config.curl} failed to start`);
@@ -159,6 +177,7 @@ Scope {
                     }
                 });
             }
+            request.checkReleased();
         }
     }
 
@@ -166,12 +185,9 @@ Scope {
         id: firstChunk
 
         interval: request.config.firstChunkTimeoutMs
-        onTriggered: {
-            transfer.running = false;
-            request.end({
-                error: "ai.error.timeout",
-                args: {}
-            });
-        }
+        onTriggered: request.end({
+            error: "ai.error.timeout",
+            args: {}
+        })
     }
 }

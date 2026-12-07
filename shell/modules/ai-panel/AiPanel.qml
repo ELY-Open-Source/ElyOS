@@ -83,14 +83,14 @@ Scope {
         // Opens the panel and sends text at once; a reply in progress is stopped first, and with no usable provider the text waits in the input.
         function ask(text: string): void {
             PanelState.aiPanelOpen = true;
-            if (conversation.busy) {
+            if (conversation.busy)
                 console.info("ai-panel: ask stops the reply in progress");
-                conversation.stop();
-            }
-            if (!conversation.send(text)) {
-                console.warn(`ai-panel: ask could not send (${conversation.unavailable === "" ? "empty text" : conversation.unavailable}); the text stays in the input`);
-                composer.input.text = text;
-            }
+            conversation.stop(() => {
+                if (!conversation.send(text)) {
+                    console.warn(`ai-panel: ask could not send (${conversation.unavailable === "" ? "empty text" : conversation.unavailable}); the text stays in the input`);
+                    composer.input.text = text;
+                }
+            });
         }
 
         // Test reader: the panel state and the conversation as shown, as JSON.
@@ -120,6 +120,9 @@ Scope {
                 unavailable: conversation.unavailable === "" ? "" : Strings.text(conversation.unavailable),
                 menuOpen: root.menuOpen,
                 inputFocused: composer.input.activeFocus,
+                follow: list.follow,
+                atEnd: list.atYEnd,
+                trace: conversation.trace,
                 input: composer.input.text,
                 messages
             });
@@ -150,6 +153,9 @@ Scope {
         WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
         implicitWidth: Theme.size.aiPanel.width + Theme.space.sm + shadowRoom
         color: "transparent"
+        // No exclusive zone (docs/design.md section 1.7): the drawer floats over windows instead of narrowing the desktop; Normal still keeps it below the bar.
+        exclusionMode: ExclusionMode.Normal
+        exclusiveZone: 0
         mask: Region {
             item: panel
         }
@@ -165,27 +171,6 @@ Scope {
                 duration: root.open ? Theme.motion.duration.slow : Theme.motion.duration.base
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: [...(root.open ? Theme.motion.curve.decelerate : Theme.motion.curve.accelerate), 1, 1]
-            }
-        }
-
-        Rectangle {
-            id: background
-
-            anchors.fill: panel
-            radius: Theme.radius.xl
-            color: Qt.alpha(Theme.color.surface, Theme.opacity.layer.panel)
-            border.width: Theme.border.width.hairline
-            border.color: Theme.color.border
-            layer.enabled: true
-            layer.effect: MultiEffect {
-                readonly property var shadow: Theme.shadow.floating[Theme.shadow.floating.length - 1]
-
-                shadowEnabled: true
-                blurMax: shadow.blur
-                shadowBlur: 1
-                shadowColor: Qt.alpha(Theme.color.shadow, shadow.opacity)
-                shadowHorizontalOffset: shadow.x
-                shadowVerticalOffset: shadow.y
             }
         }
 
@@ -205,6 +190,30 @@ Scope {
                     event.accepted = true;
                     conversation.newChat();
                 }
+            }
+
+            // Every layer of shadow.floating, beneath the panel's background; both move and fade with the panel.
+            Repeater {
+                model: Theme.shadow.floating
+
+                RectangularShadow {
+                    required property var modelData
+
+                    anchors.fill: parent
+                    radius: Theme.radius.xl
+                    offset.x: modelData.x
+                    offset.y: modelData.y
+                    blur: modelData.blur
+                    color: Qt.alpha(Theme.color.shadow, modelData.opacity)
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.radius.xl
+                color: Qt.alpha(Theme.color.surface, Theme.opacity.layer.panel)
+                border.width: Theme.border.width.hairline
+                border.color: Theme.color.border
             }
 
             Header {
@@ -227,6 +236,7 @@ Scope {
 
                 ListView {
                     id: list
+                    objectName: "messages"
 
                     property bool follow: true
 
@@ -240,6 +250,8 @@ Scope {
                         positionViewAtEnd()
                     onCountChanged: if (follow)
                         positionViewAtEnd()
+                    // Following stops as soon as the user starts scrolling, so later chunks cannot pull the view back down mid-scroll.
+                    onMovementStarted: follow = false
                     onMovementEnded: follow = atYEnd
 
                     delegate: Message {
@@ -248,6 +260,13 @@ Scope {
                     }
 
                     add: Transition {
+                        NumberAnimation {
+                            property: "y"
+                            from: ViewTransition.destination.y + Theme.motion.distance.nudge
+                            duration: Theme.motion.duration.base
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
+                        }
                         NumberAnimation {
                             property: "opacity"
                             from: 0
@@ -314,6 +333,7 @@ Scope {
 
                                 required property string modelData
 
+                                objectName: modelData
                                 width: suggestionText.implicitWidth + 2 * Theme.space.md
                                 height: Theme.size.control.height
                                 radius: Theme.radius.full

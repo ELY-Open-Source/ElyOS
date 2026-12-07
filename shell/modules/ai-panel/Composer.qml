@@ -108,6 +108,6 @@ Item {
         restColor: Theme.color.accent
         hoverColor: Theme.color.accentHover
         iconColor: Theme.color.onAccent
-        onClicked: composer.chat.busy ? composer.chat.stop() : composer.submit()
+        onClicked: composer.chat.busy ? composer.chat.stop(null) : composer.submit()
     }
 }

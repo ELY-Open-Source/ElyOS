@@ -35,7 +35,12 @@ Item {
         }
     }
 
+    // docs/design.md section 11: on a mode change the dot pops on motion.curve.emphasized while its colour crosses over.
+    onDotColorChanged: pop.restart()
+
     Rectangle {
+        id: dot
+
         x: 76.28 * mark.unit - width / 2
         y: 19.72 * mark.unit - height / 2
         width: 12 * mark.unit
@@ -47,6 +52,17 @@ Item {
             ColorAnimation {
                 duration: Theme.motion.duration.base
             }
+        }
+
+        NumberAnimation on scale {
+            id: pop
+
+            running: false
+            from: Theme.motion.scale.enter
+            to: 1
+            duration: Theme.motion.duration.base
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [...Theme.motion.curve.emphasized, 1, 1]
         }
     }
 }

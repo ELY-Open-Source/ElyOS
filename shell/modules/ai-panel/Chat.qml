@@ -19,9 +19,13 @@ Scope {
     property Request current: null
     readonly property bool busy: current !== null
     readonly property alias messages: conversation
+    // Test reader: provider changes and stopped requests releasing their processes, in order.
+    property var trace: []
 
     // A reply ended with an error.
     signal failed
+
+    onSelectedNameChanged: trace.push(`select:${selectedName}`)
 
     function initialSelection(onlyLocal: bool): string {
         const usable = providers.filter(provider => !onlyLocal || provider.kind === "local");
@@ -87,7 +91,8 @@ Scope {
         const request = requestComponent.createObject(chat, {
             provider,
             messages: history,
-            config
+            config,
+            row: index
         });
         request.chunk.connect(text => {
             if (current !== request)
@@ -113,15 +118,30 @@ Scope {
         request.begin();
     }
 
-    // Stops the reply in progress; it keeps what arrived and ends with ai.stopped.
-    function stop(): void {
-        if (current === null)
-            return;
+    // Stops the reply in progress, then calls after (or nothing when null). The reply stays busy until secret-tool and curl have exited;
+    // then it keeps what arrived and ends with ai.stopped.
+    function stop(after: var): void {
         const request = current;
-        current = null;
-        request.abort();
-        conversation.setProperty(conversation.count - 1, "phase", "stopped");
-        request.destroy();
+        if (request === null) {
+            if (after !== null)
+                after();
+            return;
+        }
+        if (!request.aborted) {
+            request.released.connect(() => {
+                trace.push(`released:${request.provider.kind}`);
+                conversation.setProperty(request.row, "phase", "stopped");
+                current = null;
+                request.destroy();
+            });
+            request.abort();
+        }
+        if (after !== null) {
+            if (current === null)
+                after();
+            else
+                request.released.connect(after);
+        }
     }
 
     // Drops the last reply or error block and asks again with the same user message.
@@ -133,8 +153,7 @@ Scope {
     }
 
     function newChat(): void {
-        stop();
-        conversation.clear();
+        stop(() => conversation.clear());
     }
 
     function select(name: string): void {
@@ -144,15 +163,23 @@ Scope {
         selectedName = name;
     }
 
-    // Section 11's order: first end a cloud reply in progress, then move the selection to the first local provider.
+    // Section 11's order: "local only" takes effect at once, so no new request can go to the cloud; a cloud reply in progress is stopped,
+    // and only once its curl has exited does the selection move to the first local provider.
     function setLocalOnly(on: bool): void {
-        if (on && current !== null && current.provider.kind !== "local")
-            stop();
         localOnly = on;
-        if (on && mode !== "local")
-            selectedName = initialSelection(true);
-        else if (!on && selectedName === "")
-            selectedName = initialSelection(false);
+        if (!on) {
+            if (selectedName === "")
+                selectedName = initialSelection(false);
+            return;
+        }
+        const toLocal = () => {
+            if (localOnly && mode !== "local")
+                selectedName = providers.find(provider => provider.kind === "local")?.name ?? "";
+        };
+        if (current !== null && current.provider.kind !== "local")
+            stop(toLocal);
+        else
+            toLocal();
     }
 
     function lastUserText(): string {
