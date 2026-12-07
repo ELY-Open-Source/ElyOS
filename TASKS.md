@@ -207,7 +207,7 @@
   - 完成标准：`test-control-center` 增加断言：起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
   - 依赖：T11
   - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
-- [>] T13 AI 面板（dev-5）
+- [!] T13 AI 面板（dev-5，3 轮未过，最后提交存为 failed/T13 = f38d282；由 T13b 接替）
   - 内容：侧边对话面板，流式显示；按 D5 实现 `modules/nixos/ely-desktop/ai.nix` 的选项、密钥环取密钥、本地/云端标识、“只用本地”开关；请求失败显示错误文案。
   - 完成标准：`test-ai-panel` 通过（VM 内起两个桩：local 和要求 Bearer 的 cloud），断言：发消息后桩只送出首段时，经 IPC 已读到首段；送完后全文等于桩输出；选 cloud 时桩收到的 Authorization 等于存进密钥环的值，界面标识读到“云端”对应 key 的文案；打开“只用本地”后 cloud 桩收不到请求；桩中途断开时界面读到错误文案；`journalctl` 里搜不到密钥。导出 `docs/screenshots/ai-panel.png`；verify 退出 0。
   - 依赖：T5
@@ -215,6 +215,13 @@
   - 第 1 轮 FAIL（4f01d24）：5 阻断（curl 会读用户 curlrc；上游错误原样进日志可带出密钥或对话；云端连接未确认关闭就切到只用本地；密钥环查找无超时；抽屉占独占区）、7 待修（[DONE] 后依赖 curl 退出；多行 SSE data；流式时把上滚的用户拉回底部；切本地时选了默认而非第一个本地；Markdown 代码块样式；阴影与进场动效；只用本地的验收只驱动了 ask）。已发回。
   - 第 2 轮 FAIL（9dfd2bb）：上轮各条多已落实；新 4 阻断（CRLF 的 SSE 不能实时分帧；结束标记可绕过 HTTP 错误分类；进程未退出就丢掉请求追踪；待发的 ask 先于本地切换执行）、3 待修（残缺的 [DONE] 当成功；非法事件形状抛异常；自动跟随缺能区分新旧的用例）。lead 读 diff 后定改法发回：分帧做成纯状态机并加单测；先得 HTTP 状态再收正文；收尾只留一条路，进程确认退出后才发唯一的结束信号；结束后先切模式再处理待发输入。
   - 登记：Markdown 代码块的底色、圆角、内边距 Qt 6.12 原生渲染做不到（qtextmarkdownimporter 只设等宽字体），不自写解析器，设计稿此处未实现。
+  - 第 3 轮 FAIL（f38d282）：上轮 4 阻断已落实；新 2 阻断（收尾时先排队 ask 再点新对话，留下无消息行的在途请求；SSE 正文开头的 BOM 使首段丢失）、2 待修（StdioCollector 无上限累积原始输出；自动跟随缺可区分新旧的用例）、1 登记（Markdown 代码块）。
+  - 重拆理由：三轮的阻断各不相同，都出在请求生命周期与流解析的边界情况；功能主体和 20 余项 VM 断言已成立。剩余问题范围明确，拆成 T13b 在 f38d282 之上收尾。
+- [>] T13b AI 面板收尾（dev-5，接替 T13，基于 failed/T13）
+  - 内容：排队操作改为显式的有序队列，“新对话”丢弃此前排队的发送并保证清空后没有在途请求；进入 SSE 正文时移除一个开头 BOM；原始接收缓冲有上限，只保留未完成的行和事件；自动跟随补一条能区分新旧实现的用例（做不成确定的就在回报里写明并保留登记）。
+  - 完成标准：curlGated 夹具下“ask 后新对话”“新对话后 ask”两种顺序的断言通过（无孤立请求、对话行与在途请求一致）；带 BOM 的整段与分段 node 用例和 VM 用例通过；持续保活注释的桩下读到的缓冲长度有界；test-ai-panel 原有断言不减且通过；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, tools/lib/ai-chat.test.mjs, docs/screenshots/ai-panel.png
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
@@ -255,7 +262,7 @@
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
-  - 依赖：T8, T9, T10, T12, T13, T15
+  - 依赖：T8, T9, T10, T12, T13b, T15
   - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [ ] T22 Shell 受监督运行
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）；锁定期间崩溃后重启的 shell 接回锁屏。来源：T14 回报，shell 崩溃后停在 Hyprland 的 lockdead 画面，需从别处重启。
@@ -265,5 +272,5 @@
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7, T8, T9, T10, T12, T13, T15, T16, T17, T18, T19, T21, T22
+  - 依赖：T3, T7, T8, T9, T10, T12, T13b, T15, T16, T17, T18, T19, T21, T22
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
