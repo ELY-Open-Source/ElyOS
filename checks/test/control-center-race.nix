@@ -126,6 +126,25 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: found["brightness"]["available"] and found["brightness"]["percent"] == 30)
           assert rescans() == listed, (rescans(), listed)
 
+      with subtest("A waiting write equal to the running one still runs, so a backlight replaced without any event the shell sees gets it at its own maximum"):
+          set_backlight("ely-test", 100, 50)
+          wait_state(lambda found: found["brightness"]["available"] and found["brightness"]["percent"] == 50)
+          calls = len(busctl_calls())
+          tab_to("brightness")
+          machine.send_key("right")
+          wait_busctl_calls(calls + 1)
+          # The row still shows 50%, so Right asks for 55% again.
+          machine.send_key("right")
+          wait_state(lambda found: found["brightnessWrites"] == {"running": 55, "waiting": 55})
+          listed = rescans()
+          machine.succeed("echo 10 > /sys/class/backlight/ely-test/max_brightness && echo 3 > /sys/class/backlight/ely-test/brightness")
+          release_busctl()
+          wait_busctl_calls(calls + 2)
+          release_busctl()
+          wait_writes_idle()
+          assert busctl_calls()[calls:] == [["ely-test", "55"], ["ely-test", "6"]], busctl_calls()
+          assert rescans() == listed, (rescans(), listed)
+
       with subtest("A backlight gone without any event the shell sees fails the write with the reason logged, and the row turns unavailable"):
           calls = len(busctl_calls())
           listed = rescans()

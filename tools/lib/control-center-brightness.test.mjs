@@ -18,9 +18,9 @@ test("writes asked for while one runs wait; only the latest is kept and starts w
   assert.deepEqual(settle(queue, true), { queue: { running: 70, waiting: null }, start: 70 });
 });
 
-test("a waiting write equal to the one that ran is not sent again", () => {
-  const { queue } = request(request(idle, 40).queue, 40);
-  assert.deepEqual(settle(queue, true), { queue: idle, start: null });
+test("a waiting write equal to the one that ran still runs: the backlight may have changed under it", () => {
+  const { queue } = request(request(idle, 55).queue, 55);
+  assert.deepEqual(settle(queue, true), { queue: { running: 55, waiting: null }, start: 55 });
 });
 
 test("a call that could not start ends the queue: the waiting write is dropped", () => {
@@ -48,26 +48,34 @@ test("over any sequence of writes and call ends, one call runs at a time, each i
     // The latest percent asked for, until a call that could not start drops it.
     let owed = null;
     let lastSent = null;
+    // Writes asked for while a call ran and not yet followed by a call; a call that could not start drops them.
+    let askedSinceStart = 0;
     const asked = new Set();
     const check = (started) => {
       if (started === null) return;
       assert.ok(asked.has(started), JSON.stringify({ run, started }));
       assert.equal(queue.running, started);
       lastSent = started;
+      askedSinceStart = 0;
     };
     for (let stepIndex = 0; stepIndex < 60; stepIndex++) {
       const action = random(3);
       if (action === 0) {
-        owed = random(101);
+        // Few distinct percents, so a waiting write often equals the running one.
+        owed = random(4) * 5;
         asked.add(owed);
         const result = request(queue, owed);
         queue = result.queue;
+        if (result.start === null) askedSinceStart++;
         check(result.start);
       } else if (queue.running !== null) {
         const started = action === 1;
         const settled = settle(queue, started);
         queue = settled.queue;
-        if (!started) owed = null;
+        if (!started) {
+          owed = null;
+          askedSinceStart = 0;
+        }
         check(settled.start);
         // A call started from the queue is the latest write asked for.
         if (settled.start !== null) assert.equal(settled.start, owed, JSON.stringify({ run, owed, started: settled.start }));
@@ -80,5 +88,7 @@ test("over any sequence of writes and call ends, one call runs at a time, each i
       check(settled.start);
     }
     if (owed !== null) assert.equal(lastSent, owed, JSON.stringify({ run, owed, lastSent }));
+    // Every write asked for after the last call started runs after it, equal percent or not.
+    assert.equal(askedSinceStart, 0, JSON.stringify({ run, askedSinceStart }));
   }
 });

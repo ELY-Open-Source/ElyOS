@@ -11,10 +11,10 @@ export function request(queue, percent) {
 }
 
 // The running call ended; started is false when its command could not start, which ends the queue there.
-// A waiting percent equal to the one that just ran is not sent again.
+// A waiting percent runs even when it equals the one that just ran: the backlight it lands on may have changed since.
 export function settle(queue, started) {
     if (queue.running === null)
         throw new Error("brightness: settling with nothing running");
-    const start = started && queue.waiting !== null && queue.waiting !== queue.running ? queue.waiting : null;
+    const start = started && queue.waiting !== null ? queue.waiting : null;
     return { queue: start === null ? idle : { running: start, waiting: null }, start };
 }
