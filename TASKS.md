@@ -189,6 +189,7 @@
   - 文件：shell/modules/launcher/*, checks/test/launcher.nix, docs/screenshots/launcher.png
   - 第 1 轮 FAIL（e9213fd）：4 阻断（Terminal=true 的应用不开终端；systemd-run 二次展开实参；AI 文本可被 qs 当成选项；用户输入按富文本解释）、5 待修（排序不是 zh_CN；短屏结果落到屏外；旧启动回调影响新一次打开；首次移入不选中；两处像素未用令牌）。已发回。lead 允许：改 ely-shell 启动环境固定排序区域；tokens.json 加两个尺寸。
   - 自进化：“外部文本按 AutoText 解释”在 T8、T9 各出现一次，机器查不了，已加进 REVIEW.md「项目专属」第 1 条；独占区与命令行传参加为第 2 条。
+  - 第 2 轮 FAIL（d447526）：上轮 9 条已落实；新 1 阻断（Terminal=true 的应用启动失败时仍按成功关闭）、1 待修（会话有 LC_ALL 时排序不保证 zh_CN）。lead 定改法发回：终端路径先在同一环境里预检程序与终端可解析；包装脚本处理 LC_ALL。另：lead 让 T9 在 services.nix 开启 xdg.terminal-exec、默认终端 foot 并装进系统（交付系统原本没有终端）。
 - [>] T10 通知（dev-4）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
