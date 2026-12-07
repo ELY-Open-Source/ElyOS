@@ -49,10 +49,11 @@ export function assertSwapInUse(file, state) {
 export async function setupEnv(d) {
   const { file, backup, fs } = d.wslConfig;
   if (recoverWslConfig({ file, backup, fs })) d.log(`restored ${file} from ${backup} left by an interrupted run`);
-  const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const existed = fs.existsSync(file);
+  const before = existed ? fs.readFileSync(file, "utf8") : "";
   const after = setIniValue(before, "wsl2", "swapFile", encodeWslPath(d.swapFile));
   if (after !== before) {
-    writeWslConfig({ file, backup, text: after, fs });
+    writeWslConfig({ file, backup, existed, before, text: after, fs });
     d.log(`${file}: set [wsl2] swapFile=${d.swapFile}`);
   }
 

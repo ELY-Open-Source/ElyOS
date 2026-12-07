@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { withLock } from "./env.mjs";
 import { cacheDir } from "./paths.mjs";
 import * as S from "./setup.mjs";
+import * as W from "./wsl.mjs";
 import { lxssDistros } from "./wsl.mjs";
 
 const DISTRO_DIR = "E:\\ELYOS\\.env\\wsl";
@@ -211,6 +212,47 @@ test("a .wslconfig write that reads back differently is rolled back and reported
     await assert.rejects(S.setupEnv(fakeHost({ registered: true }).deps(dirs, shortFs)), /reads back differently/);
     assert.equal(realFs.readFileSync(file, "utf8"), ORIGINAL_WSLCONFIG);
     assert.deepEqual(realFs.readdirSync(dirs.env), []);
+  });
+});
+
+test("the backup and the new .wslconfig come from the same read, even if the file changes meanwhile", async () => {
+  await withDirs(async (dirs) => {
+    const file = path.join(dirs.home, ".wslconfig");
+    const backupTmp = path.join(dirs.env, "wslconfig.bak.tmp");
+    realFs.writeFileSync(file, ORIGINAL_WSLCONFIG);
+    let backedUp;
+    let reads = 0;
+    const racingFs = {
+      ...realFs,
+      readFileSync: (p, ...rest) => {
+        const text = realFs.readFileSync(p, ...rest);
+        if (p === file && reads++ === 0) realFs.writeFileSync(file, "[wsl2]\nmemory=16GB\n");
+        return text;
+      },
+      writeFileSync: (p, d) => {
+        if (p === backupTmp) backedUp = JSON.parse(d).content;
+        return realFs.writeFileSync(p, d);
+      },
+    };
+    await S.setupEnv(fakeHost({ registered: true }).deps(dirs, racingFs));
+    assert.equal(backedUp, ORIGINAL_WSLCONFIG);
+    assert.equal(realFs.readFileSync(file, "utf8"), EXPECTED_WSLCONFIG);
+  });
+});
+
+test("the configured swap file is not counted as a busy default swap file when %TEMP% contains it", async () => {
+  await withDirs(async (dirs) => {
+    const configured = path.join(dirs.env, "swap.vhdx");
+    const stray = path.join(dirs.home, "swap.vhdx");
+    realFs.writeFileSync(configured, "");
+    realFs.writeFileSync(stray, "");
+    const savedTemp = [process.env.TEMP, process.env.TMP];
+    process.env.TEMP = process.env.TMP = path.dirname(dirs.env);
+    try {
+      assert.deepEqual(W.defaultSwapFiles(configured), [stray]);
+    } finally {
+      [process.env.TEMP, process.env.TMP] = savedTemp;
+    }
   });
 });
 

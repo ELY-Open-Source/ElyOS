@@ -50,11 +50,14 @@ export function configuredSwapFile() {
   return value === undefined ? undefined : path.resolve(decodeWslPath(value));
 }
 
-/** WSL's default swap files: %TEMP%\swap.vhdx and %TEMP%\<subdir>\swap.vhdx. */
-function defaultSwapFiles() {
+/** WSL's default swap files: %TEMP%\swap.vhdx and %TEMP%\<subdir>\swap.vhdx, other than the configured one. */
+export function defaultSwapFiles(configured) {
   const tmp = os.tmpdir();
   const dirs = readdirSync(tmp, { withFileTypes: true }).filter((e) => e.isDirectory());
-  return [path.join(tmp, "swap.vhdx"), ...dirs.map((e) => path.join(tmp, e.name, "swap.vhdx"))].filter((f) => existsSync(f));
+  const same = (f) => path.resolve(f).toLowerCase() === path.resolve(configured).toLowerCase();
+  return [path.join(tmp, "swap.vhdx"), ...dirs.map((e) => path.join(tmp, e.name, "swap.vhdx"))].filter(
+    (f) => existsSync(f) && !same(f),
+  );
 }
 
 /** Inputs for swapProblem. exec runs a command in the distro, which also starts the WSL VM. */
@@ -64,6 +67,6 @@ export function swapState(file, exec) {
     activeSwaps: swaps.length - 1,
     fileExists: existsSync(file),
     fileBusy: isFileBusy(file),
-    defaultBusy: defaultSwapFiles().filter((f) => isFileBusy(f)),
+    defaultBusy: defaultSwapFiles(file).filter((f) => isFileBusy(f)),
   };
 }

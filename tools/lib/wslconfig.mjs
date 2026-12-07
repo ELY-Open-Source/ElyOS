@@ -56,13 +56,13 @@ export function recoverWslConfig({ file, backup, fs = nodeFs }) {
 }
 
 /**
- * Writes text to file in place. The old state is saved to backup (outside the file's directory) first,
- * via a temp file renamed on the same drive so backup is never partial; if the write throws or reads
- * back differently, the old state is restored and the error rethrown.
+ * Writes text to file in place. The old state (existed, before: the same read text was computed from)
+ * is saved to backup (outside the file's directory) first, via a temp file renamed on the same drive so
+ * backup is never partial; if the write throws or reads back differently, the old state is restored and
+ * the error rethrown.
  */
-export function writeWslConfig({ file, backup, text, fs = nodeFs }) {
-  const existed = fs.existsSync(file);
-  fs.writeFileSync(`${backup}.tmp`, JSON.stringify({ existed, content: existed ? fs.readFileSync(file, "utf8") : "" }));
+export function writeWslConfig({ file, backup, existed, before, text, fs = nodeFs }) {
+  fs.writeFileSync(`${backup}.tmp`, JSON.stringify({ existed, content: before }));
   fs.renameSync(`${backup}.tmp`, backup);
   try {
     fs.writeFileSync(file, text);
