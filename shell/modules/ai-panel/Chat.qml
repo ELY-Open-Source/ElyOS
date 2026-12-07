@@ -131,9 +131,14 @@ Scope {
         current = null;
         request.destroy();
         applyLocalOnly();
-        const waiting = queue;
-        queue = [];
-        for (const item of waiting) {
+        runQueue();
+    }
+
+    // Runs the queue in order until an item starts a request; the items after it wait for that request to finish.
+    function runQueue(): void {
+        while (current === null && queue.length > 0) {
+            const item = queue[0];
+            queue = queue.slice(1);
             if (item.kind === "clear")
                 conversation.clear();
             else if (!send(item.text))
@@ -147,14 +152,14 @@ Scope {
             current.stop();
     }
 
-    // Sends text once nothing is in progress (a reply in progress is stopped, an earlier queued send dropped); refused() runs when send() refuses it.
+    // Sends text once nothing is in progress and everything queued before it has gone out (a reply in progress is stopped); refused() runs when send() refuses it.
     function ask(text: string, refused: var): void {
         if (current === null) {
             if (!send(text))
                 refused();
             return;
         }
-        queue = queue.filter(item => item.kind !== "send").concat([
+        queue = queue.concat([
             {
                 kind: "send",
                 text,

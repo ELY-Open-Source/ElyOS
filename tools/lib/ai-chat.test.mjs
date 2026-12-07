@@ -11,7 +11,7 @@ const ok = (eol) => `HTTP/1.1 200 OK${eol}Content-Type: text/event-stream${eol}$
 function read(received, cuts = []) {
   const stream = newStream(LIMIT, LIMIT);
   const found = [];
-  for (const end of [...cuts, received.length]) found.push(...readStream(stream, received.slice(0, end)));
+  for (const end of [...cuts, received.length]) found.push(...readStream(stream, received.slice(0, end), Buffer.byteLength(received.slice(0, end))));
   return found;
 }
 
@@ -29,7 +29,8 @@ test("two events read the same with CRLF, LF and CR line ends, whole or cut anyw
 test("an event is read as soon as its blank line arrives, while the stream stays open", () => {
   for (const eol of ["\r\n", "\n"]) {
     const stream = newStream(LIMIT, LIMIT);
-    assert.deepEqual(readStream(stream, `${ok(eol)}data: ${chunk("第一段")}${eol}${eol}`), [{ status: 200 }, { content: "第一段", finished: false }]);
+    const received = `${ok(eol)}data: ${chunk("第一段")}${eol}${eol}`;
+    assert.deepEqual(readStream(stream, received, Buffer.byteLength(received)), [{ status: 200 }, { content: "第一段", finished: false }]);
   }
 });
 
@@ -79,10 +80,10 @@ test("comments and other fields are ignored", () => {
   assert.deepEqual(read(`${ok("\n")}: keep-alive\n\nevent: message\nid: 1\nretry: 10\ndata: ${chunk("x")}\n\n`), [{ status: 200 }, { content: "x", finished: false }]);
 });
 
-// Feeds each snapshot in turn: everything received so far, as Quickshell's StdioCollector hands it over.
+// Feeds each snapshot in turn: everything received so far, as Quickshell's StdioCollector hands it over, as text and its count of bytes (given, or the text's in UTF-8).
 function readSnapshots(snapshots, receiveLimit = LIMIT, eventLimit = LIMIT) {
   const stream = newStream(receiveLimit, eventLimit);
-  return snapshots.flatMap((received) => readStream(stream, received));
+  return snapshots.flatMap((snapshot) => (typeof snapshot === "string" ? readStream(stream, snapshot, Buffer.byteLength(snapshot)) : readStream(stream, snapshot.text, snapshot.bytes)));
 }
 
 const BOM = String.fromCharCode(0xfeff);
@@ -105,14 +106,15 @@ test("a multi-byte character cut between reads is read once whole", () => {
   const full = `${ok("\n")}data: ${chunk("第一段")}\n\n`;
   const cut = full.indexOf("一");
   // Until the rest of its bytes arrive, Qt decodes the cut character as U+FFFD, at the end of an unfinished line.
-  const snapshots = [`${full.slice(0, cut)}�`, `${full.slice(0, cut)}��`, full];
+  const before = Buffer.byteLength(full.slice(0, cut));
+  const snapshots = [{ text: `${full.slice(0, cut)}�`, bytes: before + 1 }, { text: `${full.slice(0, cut)}��`, bytes: before + 2 }, full];
   assert.deepEqual(readSnapshots(snapshots), [{ status: 200 }, { content: "第一段", finished: false }]);
 });
 
 test("an event past the event limit overflows, whether in complete data lines or one unfinished line", () => {
   const big = "x".repeat(100);
   assert.deepEqual(readSnapshots([`${ok("\n")}data: ${big}\ndata: ${big}\n`], LIMIT, 150), [{ status: 200 }, { overflow: true }]);
-  assert.deepEqual(readSnapshots([`${ok("\n")}data: ${big}${big}`], LIMIT, 150), [{ overflow: true }]);
+  assert.deepEqual(readSnapshots([`${ok("\n")}data: ${big}${big}`], LIMIT, 150), [{ status: 200 }, { overflow: true }]);
   assert.deepEqual(readSnapshots([`${ok("\n")}data: ${big}\n\ndata: ${big}\n\n`], LIMIT, 150).length, 1 + 2);
 });
 
@@ -121,4 +123,30 @@ test("comments count against the receive limit only", () => {
   const received = `${ok("\n")}${pings}data: ${chunk("x")}\n\n`;
   assert.deepEqual(readSnapshots([received], received.length, 128), [{ status: 200 }, { content: "x", finished: false }]);
   assert.deepEqual(readSnapshots([received], received.length - 1, 128), [{ overflow: true }]);
+});
+
+test("an event that has ended does not count toward the next one, however the reads are cut", () => {
+  const a = `data: ${chunk("a".repeat(69))}\n`;
+  const b = `data: ${chunk("b".repeat(69))}\n`;
+  const received = `${ok("\n")}${a}\n${b}\n`;
+  const head = ok("\n").length;
+  const expected = [{ status: 200 }, { content: "a".repeat(69), finished: false }, { content: "b".repeat(69), finished: false }];
+  const stream = newStream(LIMIT, 220);
+  const found = [];
+  for (const end of [head + a.length, head + a.length + 1 + 100, received.length]) found.push(...readStream(stream, received.slice(0, end), Buffer.byteLength(received.slice(0, end))));
+  assert.deepEqual(found, expected);
+  const one = newStream(LIMIT, 220);
+  assert.deepEqual(every(received).flatMap((end) => readStream(one, received.slice(0, end), Buffer.byteLength(received.slice(0, end)))), expected);
+});
+
+test("both limits count bytes in UTF-8, not characters", () => {
+  const received = `${ok("\n")}${": 保活\n".repeat(1000)}data: ${chunk("x")}\n\n`;
+  const bytes = Buffer.byteLength(received);
+  assert.ok(received.length < bytes - 1, "the text is shorter than the byte limit");
+  assert.deepEqual(readSnapshots([received], bytes, 128), [{ status: 200 }, { content: "x", finished: false }]);
+  assert.deepEqual(readSnapshots([received], bytes - 1, 128), [{ overflow: true }]);
+  const wide = `data: ${chunk("段".repeat(60))}\n\n`;
+  assert.deepEqual(readSnapshots([`${ok("\n")}${wide}`], LIMIT, 200), [{ status: 200 }, { overflow: true }]);
+  assert.deepEqual(readSnapshots([`${ok("\n")}${wide.slice(0, -2)}`], LIMIT, 200), [{ status: 200 }, { overflow: true }]);
+  assert.deepEqual(readSnapshots([`${ok("\n")}${wide}`], LIMIT, 300).length, 2);
 });

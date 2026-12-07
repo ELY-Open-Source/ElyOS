@@ -23,7 +23,8 @@ let
   # 401, leak-error and leak-bad (an HTTP 401 body, an error event, a data line that is not JSON, each echoing the Authorization header and the last user message);
   # crlf-hold (as hold, every line ending in CRLF); auth-sse (HTTP 401 with an event-stream body: an error event, then [DONE]); http-done (HTTP 500 whose body is [DONE]);
   # cut-done (first chunk, then "data: [DONE]" with no line end, then reset); null (an event whose data is null, then wait for the client to hang up);
-  # bom-hold (as hold, the body starting with a byte order mark); pings (fifty thousand ": ping" comment lines, then as linger).
+  # bom-hold (as hold, the body starting with a byte order mark); pings (fifty thousand ": ping" comment lines, then as linger);
+  # wide-pings (as pings, with 560000 ": 保活" lines: 5040000 bytes, 2800000 characters).
   stub = pkgs.writers.writePython3 "ai-stub" { flakeIgnore = [ "E501" ]; } ''
     import json
     import os
@@ -123,6 +124,8 @@ let
                 return
             if mode == "pings":
                 self.send(": ping\n" * 50000)
+            if mode == "wide-pings":
+                self.send(": 保活\n" * 560000)
             if mode == "bom-hold":
                 self.send("\ufeff")
             if mode == "multiline":
@@ -146,7 +149,7 @@ let
             for part in LONG_REST if mode == "long-hold" else REST:
                 self.event(part)
             self.send(f"data: [DONE]{self.eol}{self.eol}")
-            if mode in ("linger", "pings"):
+            if mode in ("linger", "pings", "wide-pings"):
                 self.wait_for_hangup()
 
         def chunk(self, text):
@@ -431,6 +434,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_state(lambda found: last(found)["phase"] in ("done", "error"))
           assert last(found)["phase"] == "done" and last(found)["body"] == FULL, last(found)
 
+      with subtest("Keep-alive comments of more than 4 MiB in UTF-8, though fewer than 4 Mi characters, end in ai.error.interrupted"):
+          answer_next("local", "wide-pings")
+          ipc_void("ask", "wide pings")
+          found = wait_state(lambda found: not found["busy"] and last(found)["phase"] in ("done", "error"))
+          assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"] and last(found)["body"] == "", last(found)
+
       with subtest("A stream cut inside its [DONE] event, and an event whose data is null, end in ai.error.interrupted"):
           for mode, body in [("cut-done", FIRST), ("null", "")]:
               answer_next("local", mode)
@@ -676,6 +685,29 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert found["messages"] == [], found
           seen = stub_state("local")
           assert seen["requests"] == requests and all(message["content"] != "queued ask" for messages in seen["messages"] for message in messages), seen
+
+      with subtest("Two asks while a reply streams: once it finishes, both go out in order, each after the reply before it"):
+          answer_next("local", "hold")
+          ipc_void("ask", "in progress")
+          wait_state(lambda found: last(found)["body"] == FIRST)
+          requests = stub_state("local")["requests"]
+          answer_next("local", "linger")
+          ipc_void("ask", "first")
+          ipc_void("ask", "second")
+          wait_state(lambda found: found["queued"] == ["send", "send"])
+          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          open_gate()
+          # Each reply lingers after [DONE] and goes through the same gated curl, so it ends only once the gate opens.
+          wait_state(lambda found: found["messages"][-2]["body"] == "first" and last(found)["body"] == FULL and found["queued"] == ["send"])
+          answer_next("local", "linger")
+          open_gate()
+          wait_state(lambda found: found["messages"][-2]["body"] == "second" and last(found)["body"] == FULL and found["queued"] == [])
+          open_gate()
+          found = wait_state(lambda found: not found["busy"])
+          assert [(message["body"], message["phase"]) for message in found["messages"][-6:]] == [("in progress", "done"), (FIRST, "stopped"), ("first", "done"), (FULL, "done"), ("second", "done"), (FULL, "done")], found
+          assert found["input"] == "", found
+          seen = stub_state("local")
+          assert seen["requests"] == requests + 2 and [messages[-1]["content"] for messages in seen["messages"][-2:]] == ["first", "second"], seen
 
       with subtest("A new chat, then ask, while a reply streams: once it finishes the conversation holds that question and its answer only"):
           answer_next("local", "hold")

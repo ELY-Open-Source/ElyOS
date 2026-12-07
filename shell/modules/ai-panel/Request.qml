@@ -67,10 +67,10 @@ Scope {
         finished(result);
     }
 
-    function onReceived(received: string): void {
+    function onReceived(received: string, bytes: int): void {
         if (result !== null)
             return;
-        for (const event of Chat.readStream(stream, received)) {
+        for (const event of Chat.readStream(stream, received, bytes)) {
             if (result !== null)
                 return;
             if (event.status !== undefined) {
@@ -153,7 +153,7 @@ Scope {
             id: received
 
             waitForEnd: false
-            onDataChanged: request.onReceived(received.text)
+            onDataChanged: request.onReceived(received.text, received.data.byteLength)
         }
         stderr: SplitParser {
             onRead: line => {

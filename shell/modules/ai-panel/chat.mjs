@@ -54,26 +54,47 @@ function decode(data) {
   return { content, finished: reason !== null };
 }
 
-/** A reader of one transfer's stdout, for readStream: it keeps no text but the data lines of the event not yet dispatched. Limits are in characters. */
+/** A reader of one transfer's stdout, for readStream: it keeps no text but the data lines of the event not yet dispatched. Limits are in bytes. */
 export function newStream(receiveLimit, eventLimit) {
   return { receiveLimit, eventLimit, consumed: 0, skipLF: false, phase: "head", status: 0, bom: false, data: [], size: 0 };
 }
 
+/** The length of text in UTF-8; a character Qt could not decode yet (U+FFFD) counts its 3 bytes. */
+function utf8Length(text) {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code < 0xdc00 && i + 1 < text.length) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
 /**
- * Reads what curl has written so far (all of it, each time; only complete lines are read, so a character split between reads is never decoded) and returns what it completes, in order:
+ * Reads what curl has written so far (all of it, each time, as text and its count of bytes; only complete lines are read, so a character split between reads is never decoded)
+ * and returns what it completes, in order:
  * { status } once the final response's headers have ended (after any 1xx blocks), then, when that status is 2xx, one decoded event per server-sent event.
  * Lines end in CR, LF or CRLF; an event is dispatched only at the blank line that ends it, so an event cut off by the end of the stream is never read.
  * The body of a response that is not 2xx is not read. One byte order mark at the start of the body is dropped. Fields other than data (event, id, retry, comments) are ignored.
- * { overflow } ends the list when everything received passes receiveLimit, or one event's data and unfinished line pass eventLimit.
+ * { overflow } ends the list when the bytes received pass receiveLimit, or the event in progress (its data lines, then its unfinished line, in UTF-8) passes eventLimit.
  */
-export function readStream(stream, received) {
-  if (received.length > stream.receiveLimit) return [{ overflow: true }];
+export function readStream(stream, received, bytes) {
+  if (bytes > stream.receiveLimit) return [{ overflow: true }];
   const end = Math.max(received.lastIndexOf("\n"), received.lastIndexOf("\r")) + 1;
   const found = [];
-  if (stream.size + received.length - Math.max(end, stream.consumed) > stream.eventLimit) return [{ overflow: true }];
-  if (end <= stream.consumed) return found;
-  let text = received.slice(stream.consumed, end);
-  stream.consumed = end;
+  if (end > stream.consumed && !readLines(stream, received.slice(stream.consumed, end), found)) return found;
+  stream.consumed = Math.max(end, stream.consumed);
+  if (stream.phase === "body" && stream.size + utf8Length(received.slice(stream.consumed)) > stream.eventLimit) found.push({ overflow: true });
+  return found;
+}
+
+/** Reads complete lines into found; false once the event in progress has passed the event limit. */
+function readLines(stream, complete, found) {
+  let text = complete;
   if (stream.skipLF && text.startsWith("\n")) text = text.slice(1);
   stream.skipLF = text.endsWith("\r");
   const lines = text.split(/\r\n|\r|\n/);
@@ -101,17 +122,17 @@ export function readStream(stream, received) {
         const name = colon === -1 ? line : line.slice(0, colon);
         if (name === "data") {
           const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
-          stream.size += value.length + 1;
+          stream.size += utf8Length(value) + 1;
           if (stream.size > stream.eventLimit) {
             found.push({ overflow: true });
-            return found;
+            return false;
           }
           stream.data.push(value);
         }
       }
     }
   }
-  return found;
+  return true;
 }
 
 /** How a transfer ends that has no stream result: { error: <strings key>, args }. status is 0 when no response arrived. */
