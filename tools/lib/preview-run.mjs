@@ -32,7 +32,7 @@ import {
   vmLayout,
 } from "./preview.mjs";
 import { GuestAgent } from "./qga.mjs";
-import { supervise } from "./vm-supervisor.mjs";
+import { conclusion, supervise } from "./vm-supervisor.mjs";
 
 const USER = "ely";
 /** How long one QML reload may take before the self-test fails: a first reload passed 60 s with five VMs on a host at load 15. */
@@ -63,29 +63,33 @@ const STEPS = { rmSync, mkdirSync, runScript };
 
 /**
  * Runs body(run) while a VM supervisor holds layout.lock. However body ends, by returning, by throwing or after an
- * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after writing the failure
- * and where the VM's output is, once: only after that, so that no output that is slow to take it can delay freeing the lock.
- * timeouts replaces how long the supervisor waits on a process group after SIGTERM and after SIGKILL.
+ * interrupt, the supervisor is then stopped and waited for, until it has exited or reported processes it cannot end.
+ * The run fails when body threw, or when conclusion() finds a failure in all the supervisor reported, also one it reported
+ * after the VM exited: then this writes every reason and where the VM's output is, once, and returns 1; else body's
+ * exit code. Only then, so that no output that is slow to take it can delay freeing the lock. timeouts replaces how
+ * long the supervisor waits on a process group after SIGTERM and after SIGKILL.
  */
 async function withVm(layout, mode, body, timeouts = {}) {
   log(`output of the VM and its supervisor: ${layout.log}`);
   let run;
-  let failure = null;
+  let code = 1;
+  const reasons = [];
   try {
     run = supervise({ lock: layout.lock, busy: `another ${mode} of this worktree is running: ${layout.lock} is locked`, log: layout.log, ...timeouts });
     await run.locked();
     log(`locked ${layout.lock}`);
-    return await body(run);
+    code = await body(run);
   } catch (error) {
-    failure = error;
-    return 1;
-  } finally {
-    if (run) {
-      run.stop();
-      await run.finished();
-    }
-    if (failure) await logFailure(`${mode}: FAIL: ${failure.message}; see ${layout.log}`);
+    reasons.push(error.message);
   }
+  if (run) {
+    run.stop();
+    // A failure body already gave, as one exited() threw, is not repeated.
+    for (const reason of conclusion(await run.finished())) if (!reasons.some((given) => given.includes(reason))) reasons.push(reason);
+  }
+  if (reasons.length === 0) return code;
+  await logFailure(`${mode}: FAIL: ${reasons.join("; ")}; see ${layout.log}`);
+  return 1;
 }
 
 /**

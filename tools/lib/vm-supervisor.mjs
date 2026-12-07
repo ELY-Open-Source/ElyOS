@@ -14,9 +14,9 @@ export const GROUP_TERM_TIMEOUT_MS = 30000;
 /** How long the VM's processes get to disappear after SIGKILL before the supervisor reports them; it keeps the lock until they are gone. */
 export const GROUP_KILL_TIMEOUT_MS = 10000;
 /**
- * The longest status line, newline included. Of a run's lines at most six are unread at a time: locked, started, exited,
- * a stuck for the VM and one for a rebuild, and one rebuilt, as the tool asks for the next rebuild only once it has read
- * the last one's. So together they stay far below the smallest send buffer Linux gives a socket, and writing them never waits on the tool.
+ * The longest status line, newline included. Of a run's lines at most seven are unread at a time: locked, started, exited,
+ * a stuck for the VM and one for a rebuild, one rebuilt, as the tool asks for the next rebuild only once it has read
+ * the last one's, and released. So together they stay far below the smallest send buffer Linux gives a socket, and writing them never waits on the tool.
  */
 export const STATUS_LINE_MAX_BYTES = 256;
 /** Whether process group pgid has a process left; kill is process.kill or a stand-in. */
@@ -82,10 +82,32 @@ export function statusLine(message) {
   throw new Error(`the ${message.event} status does not fit in ${STATUS_LINE_MAX_BYTES} bytes`);
 }
 
+/**
+ * The failures in messages, what supervise() reports from finished(): its status lines in any order, then how it ended.
+ * Empty when none is: then the supervisor ended every process group it ran and released its lock. A rebuild's own
+ * failure, shown when it ends, and the VM's exit code are not the supervisor's, nor is ending with LOCK_BUSY before
+ * holding the lock, which locked() reports. Each reason is the text exited() and rebuild() fail with.
+ */
+export function conclusion(messages) {
+  const reasons = [];
+  for (const message of messages) {
+    if (message.event === "stuck") reasons.push(`${message.error}; the VM supervisor holds its lock until they are gone`);
+    else if (message.event === "exited" && message.errors.length) reasons.push(`the VM exited with ${message.code}, but its supervisor failed: ${message.errors.join("; ")}`);
+    else if (message.event === "released" && message.errors.length) reasons.push(`after the VM exited, its supervisor failed: ${message.errors.join("; ")}`);
+    else if (message.event === "spawn-error") reasons.push(message.error);
+  }
+  const locked = messages.some((message) => message.event === "locked");
+  for (const message of messages) {
+    // Its errors make it exit with 1: they are the reason, given above.
+    if (message.event === "ended" && message.how !== 0 && (locked || message.how !== LOCK_BUSY) && reasons.length === 0) reasons.push(`the VM supervisor exited with ${message.how}`);
+  }
+  return reasons;
+}
+
 /** Parses one status line the supervisor writes to its fd 3. */
 export function parseStatus(line) {
   const message = JSON.parse(line);
-  if (!["locked", "started", "stuck", "exited", "rebuilt"].includes(message.event)) throw new Error(`unknown supervisor status ${line}`);
+  if (!["locked", "started", "stuck", "exited", "rebuilt", "released"].includes(message.event)) throw new Error(`unknown supervisor status ${line}`);
   return message;
 }
 
@@ -132,11 +154,14 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
   };
   // Who waits for a rebuild's end, in the order the rebuilds were asked for.
   const rebuilt = [];
+  // Every status line read, then how the supervisor ended, for conclusion().
+  const received = [];
   const statusDone = new Promise((resolve) => {
     if (!status) return resolve();
     const lines = readline.createInterface({ input: status });
     lines.on("line", (line) => {
       const report = parseStatus(line);
+      received.push(report);
       if (report.event === "rebuilt") return rebuilt.shift()?.resolve(report);
       message(report.event);
       messages[report.event].resolve(report);
@@ -145,10 +170,15 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
   });
   // Settles when the supervisor exits, or when it reports processes it cannot end: then it keeps the lock until they are gone, and this process need not wait for it.
   const outcome = new Promise((resolve) => {
-    child.once("error", (error) => resolve({ error }));
+    child.once("error", (error) => {
+      received.push({ event: "spawn-error", error: error.message });
+      resolve({ error });
+    });
     child.once("exit", async (code, signal) => {
       await statusDone;
-      resolve({ code, how: code ?? `signal ${signal}` });
+      const how = code ?? `signal ${signal}`;
+      received.push({ event: "ended", how });
+      resolve({ code, how });
     });
     message("stuck").then((stuck) => {
       child.unref();
@@ -157,7 +187,7 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
     });
   });
   const failure = (end, what) => end.error ?? new Error(`the VM supervisor exited with ${end.how} ${what}`);
-  const stuck = (end) => new Error(`${end.stuck.error}; the VM supervisor (pid ${child.pid}) holds ${lock} until they are gone`);
+  const stuck = (end) => new Error(conclusion([{ event: "stuck", error: end.stuck.error }])[0]);
   child.stdin?.on("error", (error) => {
     if (error.code !== "EPIPE") throw error;
   });
@@ -186,7 +216,7 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
       const end = await Promise.race([message("exited").then((report) => ({ report })), outcome]);
       if (end.stuck) throw stuck(end);
       const { report } = end;
-      if (report?.errors.length) throw new Error(`the VM exited with ${report.code}, but its supervisor failed: ${report.errors.join("; ")}`);
+      if (report?.errors.length) throw new Error(conclusion([report])[0]);
       if (report) return report.code;
       throw failure(end, "before reporting the exit of its command");
     },
@@ -209,9 +239,13 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
     cancelRebuild() {
       if (child.stdin && !child.stdin.writableEnded) child.stdin.write(`${JSON.stringify({ cancel: true })}\n`);
     },
-    /** Resolves once the supervisor has exited, or reported processes it cannot end. */
+    /**
+     * Resolves once the supervisor has exited, or reported processes it cannot end, with every status it reported and then
+     * how it ended ({event: "ended", how} or {event: "spawn-error", error}), for conclusion(). Never rejects.
+     */
     async finished() {
       await outcome;
+      return [...received];
     },
     stop,
   };
@@ -320,6 +354,7 @@ export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { ki
   status({ event: "exited", code, errors });
   await rebuildsEnded;
   if (errors.length > reported) log(`failed after the VM exited: ${errors.slice(reported).join("; ")}`);
+  status({ event: "released", errors: errors.slice(reported) });
   log(`process group ${vm.pid} is gone${ended ? ` after ${ended}` : ""}, and no rebuild runs; releasing ${lock}`);
   process.exit(errors.length ? 1 : 0);
 }

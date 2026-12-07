@@ -25,7 +25,7 @@ node tools/preview.mjs
 
 退出：关闭 QEMU 窗口，或在终端按 Ctrl+C。虚拟机的进程随之结束。按 Ctrl+C 后命令立即不再接收改动；监管进程给虚拟机的进程组和正在进行的重建的进程组都先发 SIGTERM，30 秒后仍有进程就发 SIGKILL，两组都清空后才释放锁；虚拟机自己退出时也一样。命令本身被强行结束（如 SIGKILL）时，监管进程照样结束这两组，清空后才释放锁。
 
-若虚拟机的进程在 SIGKILL 之后仍未退出，命令会报错退出，但锁会一直保留到这些进程退出为止；在此期间再启动同一模式，会报 `another <模式> of this worktree is running`。查看残留进程：在 WSL 里运行 `ps -o pid,stat,etime,args -g <进程组>`，进程组号见启动时输出的 `VM process group:` 一行。
+若虚拟机或重建的进程在 SIGKILL 之后仍未退出（虚拟机已正常退出之后也一样），命令在 stderr 写 `[preview] <模式>: FAIL: <原因>; see <日志>` 并以非 0 退出，但锁会一直保留到这些进程退出为止；监管进程报告的其他失败也使命令以非 0 退出。在此期间再启动同一模式，会报 `another <模式> of this worktree is running`。查看残留进程：在 WSL 里运行 `ps -o pid,stat,etime,args -g <进程组>`，进程组号见启动时输出的 `VM process group:` 一行。
 
 自检：`node tools/preview.mjs --selftest` 在 `shell/` 的副本上无窗口启动虚拟机，检查桌面，测两次 QML 重载的耗时；再启动一个配置根不同的 Quickshell 代替锁屏，在 `.vm/selftest/flake/`（worktree 的快照，worktree 里的文件不改）里改 `design/tokens.json` 的 `radius.xl`，测从重建到切换完成的耗时，确认切换核对的三件事都已达成、圆角和 shell 读到的 token 是新值、代替锁屏的进程仍在；然后写入语法错误，确认错误打印出来、虚拟机保持原配置；最后关机。`node tools/verify.mjs` 的 run 阶段会运行它。
 

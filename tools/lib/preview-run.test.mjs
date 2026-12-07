@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { pollUntil } from "./poll.mjs";
-import { vmLayout } from "./preview.mjs";
+import { replaceOnce, vmLayout } from "./preview.mjs";
 import * as R from "./preview-run.mjs";
 
 const { buildSystem, copySnapshot, GuestSync, preview, SystemSwitch, selftest } = R;
@@ -376,6 +376,52 @@ test("killing the tool outright while it rebuilds leaves the lock held until the
   await pollUntil(async () => (await lockState(lock)) === "free", { timeoutMs: 60000, intervalMs: 200, what: `${lock} to be free` });
   assert.equal(groupAlive(pgid), false);
   assert.throws(() => process.kill(helper, 0), { code: "ESRCH" });
+});
+
+test("when the VM has exited with 0 and the rebuild's processes outlive SIGKILL, the tool exits non-zero with a FAIL line, and the lock stays held until they are gone", { ...linuxOnly, timeout: 150000 }, async () => {
+  const worktree = path.posix.join(work, "late-stuck");
+  fakeWorktree(worktree);
+  cpSync(path.join(repo, "tools"), path.join(worktree, "tools"), { recursive: true });
+  const gate = path.join(work, "late-stuck.gate");
+  const pids = path.join(work, "late-stuck-nix.pid");
+  writeFileSync(gate, "");
+  // The copy's supervisor finds the rebuild's process group alive while the gate exists, as for processes SIGKILL cannot end.
+  const supervisor = path.join(worktree, "tools", "lib", "vm-supervisor.mjs");
+  const entry = "if (process.argv[1] === SUPERVISOR) await runSupervisor(JSON.parse(process.argv[2]));";
+  const gated = `const fs = await import("node:fs");
+const stuck = (pid) => fs.existsSync(${JSON.stringify(gate)}) && fs.existsSync(${JSON.stringify(pids)}) && -pid === Number(fs.readFileSync(${JSON.stringify(pids)}, "utf8"));
+if (process.argv[1] === SUPERVISOR) await runSupervisor(JSON.parse(process.argv[2]), { kill: (pid, signal) => (signal === 0 && stuck(pid) ? true : process.kill(pid, signal)) });`;
+  writeFileSync(supervisor, replaceOnce(readFileSync(supervisor, "utf8"), entry, gated, supervisor));
+  const fifo = path.join(work, "late-stuck.vm-exit");
+  assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+  // Exits with 0 once the test writes to the fifo.
+  const vm = fakeVm(worktree, `read line < ${JSON.stringify(fifo)}\nexit 0`);
+  const bin = path.join(work, "late-stuck-bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(path.join(bin, "nix"), `#!/bin/sh\necho $$ > ${JSON.stringify(pids)}\nexec sleep 1000\n`, { mode: 0o755 });
+  const tool = spawn(process.execPath, [path.join(worktree, "tools", "preview.mjs"), "--vm", vm, "--changes-on-stdin"], {
+    cwd: worktree,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  });
+  let stdout = "";
+  let stderr = "";
+  tool.stdout.on("data", (chunk) => (stdout += chunk));
+  tool.stderr.on("data", (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve) => tool.once("exit", (code, signal) => resolve(code ?? signal)));
+  await pollUntil(() => stdout.includes("[preview] changes under "), { timeoutMs: 20000, intervalMs: 20, what: "the preview to take changes" });
+  tool.stdin.write("config modules/sub/file.nix\n");
+  await pollUntil(() => existsSync(pids) && readFileSync(pids, "utf8").endsWith("\n"), { timeoutMs: 20000, intervalMs: 20, what: "the rebuild to start" });
+
+  writeFileSync(fifo, "exit\n");
+  const code = await exited;
+  const lock = vmLayout(worktree, "preview").lock;
+  const ended = { code, lock: await lockState(lock) };
+  assert.deepEqual(ended, { code: 1, lock: "busy" }, `${stdout}\n${stderr}`);
+  assert.match(stderr, new RegExp(`^\\[preview\\] preview: FAIL: .*after SIGKILL.*; see ${vmLayout(worktree, "preview").log}\\n$`));
+
+  rmSync(gate);
+  await lockFree(lock);
 });
 
 test("a failure before the VM starts frees the lock before its report is written, also while stderr takes nothing", { ...linuxOnly, timeout: 60000 }, async (t) => {
