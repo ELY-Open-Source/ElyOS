@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import * as P from "./preview.mjs";
@@ -72,13 +73,18 @@ test("the directory to copy is the changed directory itself, else the nearest ex
 });
 
 test("the guest copy command compares content, writes files in place, once per directory, and copies everything when asked to", () => {
-  const flags = "--recursive --times --checksum --delete --mkpath --inplace";
+  const rsync = "flock /run/ely-preview.lock rsync --recursive --times --checksum --delete --mkpath --inplace";
   assert.equal(
     P.guestSyncCommand(["modules/background", "modules/background", "state"]),
-    `rsync ${flags} '/mnt/ely-shell/modules/background/' '/run/ely-preview/shell/modules/background/'` +
-      ` && rsync ${flags} '/mnt/ely-shell/state/' '/run/ely-preview/shell/state/'`,
+    `${rsync} '/mnt/ely-shell/modules/background/' '/run/ely-preview/shell/modules/background/'` +
+      ` && ${rsync} '/mnt/ely-shell/state/' '/run/ely-preview/shell/state/'`,
   );
-  assert.equal(P.guestSyncCommand(["state", "."]), `rsync ${flags} '/mnt/ely-shell/' '/run/ely-preview/shell/'`);
+  assert.equal(P.guestSyncCommand(["state", "."]), `${rsync} '/mnt/ely-shell/' '/run/ely-preview/shell/'`);
+});
+
+test("the guest copy command and the VM's boot-time copy take the same lock, so they never write the guest copy at once", () => {
+  const nix = readFileSync(new URL("../../hosts/vm/preview.nix", import.meta.url), "utf8");
+  assert.ok(nix.includes(`flock ${P.GUEST_COPY_LOCK} rsync `), `hosts/vm/preview.nix copies without flock ${P.GUEST_COPY_LOCK}`);
 });
 
 test("guest commands run under bash with the system PATH; user commands drop to the user without a PAM session", () => {
