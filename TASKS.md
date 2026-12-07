@@ -246,6 +246,8 @@
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
   - 依赖：T5, T10b
   - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
+  - lead 决定：有线网络在控制中心里不做（dev 回报设计稿 §10 无此元素、无文案 key；顶栏已有有线状态）。
+  - 第 1 轮 FAIL（02d4164）：15 个子测试通过；2 阻断（busctl 无法启动时亮度写入不收尾；拖动中换背光设备把旧值写到新设备）、3 待修（设备消失后已有焦点的控件仍接受键盘；外部音量超过 100% 时滑块伸出轨道；抽屉退场时全屏层仍截获点击）、1 登记（与 AI 面板互斥的反向断言等 T13b 合入后补）。已发回。
 - [ ] T12 控制中心：媒体、日历、通知历史
   - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
   - 完成标准：`test-control-center` 增加断言：起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
