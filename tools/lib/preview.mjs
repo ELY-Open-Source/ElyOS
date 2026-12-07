@@ -164,7 +164,8 @@ export class Rebuilds {
  * Where one VM keeps its files: <worktree>/.vm/<mode>/, with mode "preview" or "selftest" so a self-test can run
  * while the preview of the same worktree is open; <worktree>/.vm/<mode>.lock lets one run of a mode at a time
  * clear and use that directory; <worktree>/.vm/<mode>.log, which outlives that directory, holds the output of the VM
- * and its supervisor. Paths are POSIX paths on the machine that runs QEMU.
+ * and its supervisor; rebuild.stdout and rebuild.stderr in that directory hold the output of the last rebuild. Paths
+ * are POSIX paths on the machine that runs QEMU.
  */
 export function vmLayout(worktree, mode) {
   const dir = path.posix.join(worktree, ".vm", mode);
@@ -177,6 +178,8 @@ export function vmLayout(worktree, mode) {
     log: path.posix.join(worktree, ".vm", `${mode}.log`),
     shellCopy: path.posix.join(dir, "shell"),
     flakeCopy: path.posix.join(dir, "flake"),
+    rebuildStdout: path.posix.join(dir, "rebuild.stdout"),
+    rebuildStderr: path.posix.join(dir, "rebuild.stderr"),
     lock: path.posix.join(worktree, ".vm", `${mode}.lock`),
   };
   return layout;

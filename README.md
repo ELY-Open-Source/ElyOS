@@ -13,16 +13,17 @@ node tools/preview.mjs
 - 本 worktree 的 `shell/` 挂载进虚拟机，作为 Quickshell 的配置根。`Ely.Generated` 仍来自系统。
 - 保存 `shell/` 下的 QML 后，改动自动生效，通常约几秒。每次启动后的第一次更慢：Quickshell 首次重载要为重载提示查找图标，虚拟机经共享目录读取 `/nix/store`，每次查找都较慢。
 - 保存 worktree 里 `shell/` 以外的文件后（`.git/`、`.cindy-worktrees/`、`.env/`、`.vm/`、`.cache/` 除外），命令把整个 worktree 除这些目录外复制到 `.vm/preview/flake/`，未提交、未跟踪的文件也在内，从这份快照重建系统，再把同一台虚拟机切换过去。Nix 只读它被指到的文件，但事先不知道是哪些（例如某个模块读仓库根的另一个目录），所以任何文件的改动都会重建；与系统无关的改动建出同一个系统，切换时什么也不做。构建期间又有改动时，这次构建作废，接着再建一次。
-- 切换核对三件事，只做还没达成的：`/run/current-system` 是新系统（未达成就用 `switch-to-configuration test` 激活）；Hyprland 已加载新系统的 `/etc/ely/hyprland.lua`（未达成就重载）；本 Hyprland 实例只有一个主 shell（配置根 `/etc/ely/shell`），且由新系统的 `ely-shell` 启动（未达成就结束旧的主 shell，再启动新的；shell 从启动它的 `ely-shell` 读取 `Ely.Generated` 的 token）。配置根不同的其他 Quickshell 进程（如锁屏）不受影响。某一步失败时打印错误；下次改动或再次建出同一系统时，从未达成的那一步继续。
-- 重建失败时，终端（stderr）打印 nix 输出的最后至多 60 行、16 KiB，虚拟机保持原来的配置。
+- 切换核对三件事，只做还没达成的：新系统已激活，即本次预览里最后一次以 0 退出的 `switch-to-configuration test` 是它的，且 `/run/current-system` 是它（启动时的系统算已激活；激活有步骤失败时，`/run/current-system` 已更新但退出码非 0，不算达成；未达成就再激活一次）；Hyprland 已加载新系统的 `/etc/ely/hyprland.lua`（未达成就重载）；本 Hyprland 实例只有一个主 shell（配置根 `/etc/ely/shell`），且由新系统的 `ely-shell` 启动（未达成就结束旧的主 shell，再启动新的；shell 从启动它的 `ely-shell` 读取 `Ely.Generated` 的 token）。配置根不同的其他 Quickshell 进程（如锁屏）不受影响。某一步失败时打印错误；下次改动或再次建出同一系统时，从未达成的那一步继续。
+- 重建由持锁的监管进程在自己的进程组里运行，nix 的输出写到 `.vm/preview/rebuild.stdout` 和 `rebuild.stderr`。重建失败时，终端（stderr）打印 nix 输出的最后至多 60 行、16 KiB，虚拟机保持原来的配置。
 - 以下改动在切换后不生效，要关掉预览再启动：
   - `virtualisation.*`（内存、CPU、QEMU 参数、共享目录、磁盘）：它们属于启动虚拟机的脚本，不属于运行中的系统。
   - 内核、initrd、内核参数和 `boot.*`：只在启动时加载。
   - greetd 和会话本身（会话命令、Hyprland 程序包）：NixOS 切换时不重启 greetd，以免结束正在使用的会话。Hyprland 的配置文件和 shell 会随切换更新。
+  - 在 Linux 上直接运行时，worktree 里第二层及更深的目录被整体替换（移走或删除后再建同名目录，如 `modules/sub/`）后，其中的改动可能不再触发重建：目录在 Node 的递归 `fs.watch` 处理事件之前就被替换时，它仍监视旧目录。顶层目录（如 `modules/`）不受影响；Windows 上的预览由 Windows 侧监视并经 stdin 转发改动，也不受影响。
 - `switch-to-configuration test` 不改变启动项；再次启动预览时，命令按 worktree 当时的内容重新构建虚拟机。
 - 测试账号：用户名 `ely`，密码 `ely`。只用于本地虚拟机。
 
-退出：关闭 QEMU 窗口，或在终端按 Ctrl+C。虚拟机的进程随之结束。按 Ctrl+C 后命令立即不再接收改动；正在进行的重建在自己的进程组里，先收到 SIGTERM，30 秒后仍有进程就收到 SIGKILL，组清空后才停虚拟机。锁要等重建的进程组和虚拟机的进程都退出后才释放；虚拟机自己退出时也一样。
+退出：关闭 QEMU 窗口，或在终端按 Ctrl+C。虚拟机的进程随之结束。按 Ctrl+C 后命令立即不再接收改动；监管进程给虚拟机的进程组和正在进行的重建的进程组都先发 SIGTERM，30 秒后仍有进程就发 SIGKILL，两组都清空后才释放锁；虚拟机自己退出时也一样。命令本身被强行结束（如 SIGKILL）时，监管进程照样结束这两组，清空后才释放锁。
 
 若虚拟机的进程在 SIGKILL 之后仍未退出，命令会报错退出，但锁会一直保留到这些进程退出为止；在此期间再启动同一模式，会报 `another <模式> of this worktree is running`。查看残留进程：在 WSL 里运行 `ps -o pid,stat,etime,args -g <进程组>`，进程组号见启动时输出的 `VM process group:` 一行。
 
@@ -32,6 +33,6 @@ node tools/preview.mjs
 
 - 预览：`<worktree>/.vm/preview/`，其中 `disk.qcow2` 是磁盘，`tmp/` 放套接字和临时文件。磁盘在两次预览之间保留。
 - 自检：`<worktree>/.vm/selftest/`，每次自检重新创建。
-- 输出：虚拟机和监管进程的 stdout/stderr 在日志文件 `<worktree>/.vm/<模式>.log` 里，不进终端；启动时打印其路径。下一次同模式运行取得锁后会清空它。失败时，命令在 stderr 写失败原因和这个路径。
+- 输出：虚拟机和监管进程的 stdout/stderr 在日志文件 `<worktree>/.vm/<模式>.log` 里，不进终端；最近一次重建的输出在 `<worktree>/.vm/<模式>/rebuild.stdout` 和 `rebuild.stderr` 里；启动时打印其路径。下一次同模式运行取得锁后会清空它。失败时，命令在 stderr 写失败原因和这个路径。
 - 这些文件都在 worktree 所在的盘上（例如 E:）；在 Windows 上由 WSL 经 `/mnt/e/...` 访问。
 - 不占用 TCP 端口。宿主只通过 `.vm/<模式>/tmp/qga.sock` 与虚拟机通信。多个 worktree 可以同时运行预览和自检。

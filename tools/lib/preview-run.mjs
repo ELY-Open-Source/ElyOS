@@ -1,6 +1,5 @@
 // The Linux side of tools/preview.mjs: starts the preview VM from its run script, keeps the guest's copy of shell/ in step, and the self-test.
-import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, rmSync, statSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import readline from "node:readline";
@@ -33,7 +32,7 @@ import {
   vmLayout,
 } from "./preview.mjs";
 import { GuestAgent } from "./qga.mjs";
-import { GROUP_KILL_TIMEOUT_MS, GROUP_TERM_TIMEOUT_MS, stopGroup, supervise } from "./vm-supervisor.mjs";
+import { supervise } from "./vm-supervisor.mjs";
 
 const USER = "ely";
 /** How long one QML reload may take before the self-test fails: a first reload passed 60 s with five VMs on a host at load 15. */
@@ -66,13 +65,14 @@ const STEPS = { rmSync, mkdirSync, runScript };
  * Runs body(run) while a VM supervisor holds layout.lock. However body ends, by returning, by throwing or after an
  * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after writing the failure
  * and where the VM's output is, once: only after that, so that no output that is slow to take it can delay freeing the lock.
+ * timeouts replaces how long the supervisor waits on a process group after SIGTERM and after SIGKILL.
  */
-async function withVm(layout, mode, body) {
+async function withVm(layout, mode, body, timeouts = {}) {
   log(`output of the VM and its supervisor: ${layout.log}`);
   let run;
   let failure = null;
   try {
-    run = supervise({ lock: layout.lock, busy: `another ${mode} of this worktree is running: ${layout.lock} is locked`, log: layout.log });
+    run = supervise({ lock: layout.lock, busy: `another ${mode} of this worktree is running: ${layout.lock} is locked`, log: layout.log, ...timeouts });
     await run.locked();
     log(`locked ${layout.lock}`);
     return await body(run);
@@ -118,27 +118,33 @@ async function connectAgent(layout, signal) {
 
 /**
  * Watches the worktree as changesOf sorts its changes: its top level, and each top-level directory that changesOf keeps,
- * those made later too; .git/ and KEPT_OUT, with the VM's own files and the snapshot, are never watched. A watcher's
- * error goes to on.error. Returns the function that closes every watcher.
+ * those made later too, and one replaced, as by moving it away and making it anew; .git/ and KEPT_OUT, with the VM's
+ * own files and the snapshot, are never watched. A watcher's error goes to on.error. Returns the function that closes every watcher.
  */
-function watchWorktree(worktree, on) {
+export function watchWorktree(worktree, on) {
+  // By name: the watcher and the identity (dev:ino) of the directory it watches.
   const watchers = new Map();
   const close = () => {
-    for (const watcher of watchers.values()) watcher.close();
+    for (const { watcher } of watchers.values()) watcher.close();
   };
   const report = (rel) => {
     for (const change of changesOf(rel)) on[change.kind](change.rel);
   };
-  const add = (name, recursive, onEvent) => {
+  const add = (name, recursive, onEvent, id = null) => {
     const watcher = watch(path.posix.join(worktree, name), { recursive }, onEvent);
     watcher.on("error", on.error);
-    watchers.set(name, watcher);
+    watchers.set(name, { watcher, id });
   };
   const topLevel = (name) => {
-    if (name === "." || watchers.has(name) || changesOf(name).length === 0) return;
+    if (name === "." || changesOf(name).length === 0) return;
     try {
-      if (!statSync(path.posix.join(worktree, name), { throwIfNoEntry: false })?.isDirectory()) return;
-      add(name, true, (_event, file) => report(path.posix.join(name, changedPath(file, ""))));
+      const stats = statSync(path.posix.join(worktree, name), { throwIfNoEntry: false });
+      const id = stats?.isDirectory() ? `${stats.dev}:${stats.ino}` : null;
+      const old = watchers.get(name);
+      if ((old?.id ?? null) === id) return;
+      old?.watcher.close();
+      watchers.delete(name);
+      if (id !== null) add(name, true, (_event, file) => report(path.posix.join(name, changedPath(file, ""))), id);
     } catch (error) {
       // Removed again before it could be watched.
       if (error.code !== "ENOENT") on.error(error);
@@ -193,16 +199,28 @@ const BUILD_TAIL_LINES = 60;
 /** The most a successful build may print on stdout: its one store path. */
 const BUILD_STDOUT_MAX_BYTES = 4096;
 
+/** The first maxBytes bytes of file, or its last ones when fromEnd. */
+function readBytes(file, maxBytes, fromEnd) {
+  const fd = openSync(file, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const buffer = Buffer.alloc(Math.min(size, maxBytes));
+    const read = readSync(fd, buffer, 0, buffer.length, fromEnd ? size - buffer.length : 0);
+    return buffer.subarray(0, read);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * Builds the system of the flake in directory flake after prepare() has filled it, with command (nix, or a stand-in in
- * tests), in a process group of its own. Its stdout and stderr are pipes into this process, never the terminal: stdout
- * holds the store path, and of stderr only an OutputTail is kept. The result comes once none of the group's processes
- * is left: what nix leaves behind gets SIGTERM, and SIGKILL after termTimeoutMs, as the VM supervisor ends the VM's.
- * cancel() ends the whole group so and resolves with the result. A signal that cannot be sent, and processes left
- * after SIGKILL, go to onError; then the result waits on until they are gone. Should this process be killed outright,
- * the kernel kills nix, whose builds run in the nix daemon.
+ * tests), which the VM supervisor of run starts in a process group of its own, under its lock. Its stdout and stderr go
+ * to the files output.stdout and output.stderr, never the terminal: stdout holds the store path, and of stderr only an
+ * OutputTail is read. The result comes once none of the group's processes is left: the supervisor ends what nix leaves
+ * behind as it ends the VM's processes. cancel() has it end the whole group so and resolves with the result. Should this
+ * process end in any way, the supervisor ends the group, and keeps the lock until it is gone.
  */
-export function buildSystem({ flake, prepare, command = ["nix"], termTimeoutMs = GROUP_TERM_TIMEOUT_MS, killTimeoutMs = GROUP_KILL_TIMEOUT_MS, onError }) {
+export function buildSystem({ run, flake, output, prepare, command = ["nix"] }) {
   try {
     prepare();
   } catch (error) {
@@ -210,42 +228,25 @@ export function buildSystem({ flake, prepare, command = ["nix"], termTimeoutMs =
     return { result, cancel: () => result };
   }
   const name = command.join(" ");
-  const child = spawn("setpriv", ["--pdeathsig", "KILL", "--", ...command, "build", "--no-link", "--print-out-paths", "--no-update-lock-file", `path:${flake}#${TOPLEVEL_ATTR}`], {
-    detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const tail = new OutputTail(BUILD_TAIL_BYTES, BUILD_TAIL_LINES);
-  let stdout = "";
-  child.stdout?.on("data", (chunk) => {
-    if (stdout.length <= BUILD_STDOUT_MAX_BYTES) stdout += chunk;
-  });
-  child.stderr?.on("data", (chunk) => tail.push(chunk));
-  let stopping = null;
-  const stop = () => {
-    stopping ??= stopGroup(child.pid, {
-      termTimeoutMs,
-      killTimeoutMs,
-      log,
-      onError,
-      onStuck: (error) => onError(new Error(`${error.message}; the ${name} build keeps the preview's lock until they are gone`)),
-    });
-    return stopping;
-  };
-  const closed = new Promise((resolve) => child.once("close", resolve));
-  const result = new Promise((resolve) => {
-    child.once("error", (error) => resolve({ ok: false, lines: [`${name}: ${error.message}`] }));
-    child.once("exit", async (code, signal) => {
-      await stop();
-      await closed;
-      const built = oneLine(stdout);
-      if (code === 0 && built !== null && built.startsWith("/nix/store/")) resolve({ ok: true, path: built });
-      else resolve({ ok: false, lines: [...tail.lines(), `${name} build exited with ${code ?? `signal ${signal}`}${code === 0 ? ` and printed ${JSON.stringify(stdout.slice(0, 200))}` : ""}`] });
-    });
+  const argv = [...command, "build", "--no-link", "--print-out-paths", "--no-update-lock-file", `path:${flake}#${TOPLEVEL_ATTR}`];
+  const result = run.rebuild({ argv, ...output }).then(({ code, error }) => {
+    if (error !== undefined) return { ok: false, lines: [`${name}: ${error}`] };
+    let stdout;
+    const tail = new OutputTail(BUILD_TAIL_BYTES, BUILD_TAIL_LINES);
+    try {
+      stdout = readBytes(output.stdout, BUILD_STDOUT_MAX_BYTES, false).toString("utf8");
+      tail.push(readBytes(output.stderr, BUILD_TAIL_BYTES + 1, true));
+    } catch (failure) {
+      return { ok: false, lines: [`reading the output of ${name} build, which exited with ${code}: ${failure.message}`] };
+    }
+    const built = oneLine(stdout);
+    if (code === 0 && built !== null && built.startsWith("/nix/store/")) return { ok: true, path: built };
+    return { ok: false, lines: [...tail.lines(), `${name} build exited with ${code}${code === 0 ? ` and printed ${JSON.stringify(stdout.slice(0, 200))}` : ""}`] };
   });
   return {
     result,
     cancel: () => {
-      if (child.pid !== undefined) stop();
+      run.cancelRebuild();
       return result;
     },
   };
@@ -309,15 +310,21 @@ function guestDesktop(agent, signal) {
  * `switch-to-configuration test` activates it), Hyprland instance 0 has loaded its config, and exactly one main shell of
  * that instance runs from its ely-shell. Only that instance's main shells are ended: other Quickshell processes, as a
  * lock screen with its own config root, keep running. A failed step throws; asking again resumes at the first step not
- * done. Returns the steps done.
+ * done. The system step is done only when activation.last, the last system whose switch-to-configuration exited with 0
+ * (at first the one the guest booted), is toplevel and /run/current-system is too: an activation with a failed step
+ * updates /run/current-system and exits with another code. Returns the steps done.
  */
-async function reachSystem(agent, toplevel, signal) {
+async function reachSystem(agent, toplevel, signal, activation) {
   const desktop = guestDesktop(agent, signal);
   const done = [];
-  if ((await desktop.system()) !== toplevel) {
+  const current = await desktop.system();
+  if (activation.last === undefined) activation.last = current;
+  if (activation.last !== toplevel || current !== toplevel) {
+    activation.last = null;
     await desktop.output(guestRoot(`${shellQuote(`${toplevel}/bin/switch-to-configuration`)} test 2>&1`), `${toplevel}/bin/switch-to-configuration test`, SWITCH_TIMEOUT_MS);
     const now = await desktop.system();
     if (now !== toplevel) throw new Error(`/run/current-system is ${now} after switch-to-configuration test of ${toplevel}`);
+    activation.last = toplevel;
     done.push("activated the system");
   }
   const config = await desktop.hyprlandConfig();
@@ -380,6 +387,8 @@ export class SystemSwitch {
   #running = false;
   #dead = false;
   #idle = Promise.resolve();
+  // For reachSystem: the last system activated without a failure; undefined until the first switch reads the booted one.
+  #activation = { last: undefined };
 
   constructor(signal, onError, onFatal) {
     this.#signal = signal;
@@ -414,7 +423,7 @@ export class SystemSwitch {
       this.#pending = null;
       const started = performance.now();
       try {
-        const done = await reachSystem(this.#agent, toplevel, this.#signal);
+        const done = await reachSystem(this.#agent, toplevel, this.#signal, this.#activation);
         log(
           done.length
             ? `switched the VM to ${toplevel} in ${Math.round(performance.now() - started)} ms: ${done.join(", ")}`
@@ -504,7 +513,8 @@ function describe(layout) {
 
 /**
  * Runs the preview with a window until the window is closed, the user presses Ctrl+C or stdin ends; returns the exit
- * code. steps replaces the file system steps before the VM starts, and steps.rebuild the command and timeouts of a rebuild.
+ * code. steps replaces the file system steps before the VM starts, steps.rebuild the command of a rebuild, and
+ * steps.timeouts the supervisor's for ending process groups.
  */
 export function preview(vm, worktree, changesOnStdin, steps = {}) {
   const layout = vmLayout(worktree, "preview");
@@ -529,18 +539,19 @@ export function preview(vm, worktree, changesOnStdin, steps = {}) {
     const rebuilds = new Rebuilds(
       () => {
         log(`rebuilding the system from a snapshot of ${worktree} in ${layout.flakeCopy}`);
-        return buildSystem({ flake: layout.flakeCopy, prepare: () => copySnapshot(worktree, layout.flakeCopy), onError: (error) => logFailure(error.message), ...io.rebuild });
+        return buildSystem({ run, flake: layout.flakeCopy, output: { stdout: layout.rebuildStdout, stderr: layout.rebuildStderr }, prepare: () => copySnapshot(worktree, layout.flakeCopy), ...io.rebuild });
       },
       (result) => (result.ok ? systems.built(result.path) : reportRebuildFailure(result.lines)),
     );
     let unwatch = () => {};
     // A VM that exits with a failure without being stopped fails the preview.
     let stopped = false;
-    // Takes no more changes at once; the VM is stopped once a running rebuild's process group is gone, and the lock released after both.
+    // Takes no more changes at once; the supervisor ends the VM's and a running rebuild's process groups, and releases the lock once both are gone.
     const stop = () => {
       stopped = true;
       unwatch();
-      rebuilds.close().then(() => run.stop());
+      rebuilds.close();
+      run.stop();
     };
     // A failure while the VM runs stops it; the first one fails the preview once the VM is gone.
     let failed = null;
@@ -557,7 +568,7 @@ export function preview(vm, worktree, changesOnStdin, steps = {}) {
         (error) => vmGone.abort(error),
       );
       await startVm(run, vm, layout, hostShell, false, io);
-      // Only now: a rebuild runs while the VM supervisor holds the lock, which it keeps after the VM until run.stop().
+      // Only now: the supervisor runs rebuilds once the VM has started.
       if (!stopped) {
         unwatch = watchChanges(changesOnStdin, { shellDir: hostShell, worktree }, {
           shell: (rel) => sync.changed(rel),
@@ -589,13 +600,14 @@ export function preview(vm, worktree, changesOnStdin, steps = {}) {
       agent?.close();
       for (const signal of SIGNALS) process.off(signal, stop);
     }
-  });
+  }, steps.timeouts);
 }
 
 /**
  * Boots a fresh VM on a copy of shell/, checks the desktop, times two QML hot reloads, times a switch to a system rebuilt
  * from a snapshot of the worktree with another token, checks that a rebuild with a syntax error changes nothing, and shuts down; returns the exit
- * code. steps replaces the file system steps before the VM starts, and steps.rebuild the command and timeouts of a rebuild.
+ * code. steps replaces the file system steps before the VM starts, steps.rebuild the command of a rebuild, and
+ * steps.timeouts the supervisor's for ending process groups.
  */
 export function selftest(vm, worktree, changesOnStdin, steps = {}) {
   const layout = vmLayout(worktree, "selftest");
@@ -628,7 +640,7 @@ export function selftest(vm, worktree, changesOnStdin, steps = {}) {
       );
       let rebuilt;
       rebuilds = new Rebuilds(
-        () => buildSystem({ flake: layout.flakeCopy, prepare: () => {}, onError: (error) => failure.abort(error), ...io.rebuild }),
+        () => buildSystem({ run, flake: layout.flakeCopy, output: { stdout: layout.rebuildStdout, stderr: layout.rebuildStderr }, prepare: () => {}, ...io.rebuild }),
         (result) => rebuilt.resolve(result),
       );
       // Settles with promise, or fails once the self-test has failed or been interrupted.
@@ -796,5 +808,5 @@ export function selftest(vm, worktree, changesOnStdin, steps = {}) {
       agent?.close();
       for (const name of SIGNALS) process.off(name, interrupt);
     }
-  });
+  }, steps.timeouts);
 }

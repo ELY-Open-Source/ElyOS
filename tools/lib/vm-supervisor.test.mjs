@@ -328,7 +328,7 @@ test("the VM's output and the supervisor's own go to the log, all of it, in the 
   await run.finished();
   const text = readFileSync(`${lock}.log`, "utf8");
   assert.equal(text.slice(0, 1 << 20), "x".repeat(1 << 20));
-  assert.match(text.slice(1 << 20), /^done\n\[vm-supervisor\] stopping process group \d+: the VM exited with 0\n\[vm-supervisor\] process group \d+ is gone; releasing .*logged\.lock\n$/);
+  assert.match(text.slice(1 << 20), /^done\n\[vm-supervisor\] stopping process group \d+: the VM exited with 0\n\[vm-supervisor\] process group \d+ is gone, and no rebuild runs; releasing .*logged\.lock\n$/);
 });
 
 test("the log is emptied by the run that takes the lock, and left alone by one that finds it taken", linuxOnly, async () => {
@@ -430,7 +430,7 @@ test("a failure to close the log once the supervisor runs fails locked() with it
   await lockFree(lock);
 });
 
-test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its error texts, and the four lines a run writes stay far below a socket's smallest send buffer", () => {
+test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its error texts, and the six lines unread at most stay far below a socket's smallest send buffer", () => {
   // Deterministic pseudo-random texts: empty to long, with control characters, which JSON writes as six bytes, and non-ASCII.
   let seed = 7;
   const random = () => {
@@ -446,6 +446,8 @@ test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its e
       { event: "started", pid: 4194304 },
       { event: "stuck", error: stuckError },
       { event: "exited", code: i % 2 ? "signal SIGKILL" : 255, errors },
+      { event: "rebuilt", code: i % 2 ? "signal SIGKILL" : 1 },
+      { event: "rebuilt", code: null, error: stuckError },
     ];
     for (const message of messages) {
       const line = statusLine(message);
@@ -456,7 +458,7 @@ test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its e
       // A line that fits is the message itself; else each error text is the start of its own, cut with "…", and dropped errors are counted.
       const cutFrom = (got, text) => got === text || (got.endsWith("…") && text.startsWith(got.slice(0, -1)));
       if (Buffer.byteLength(JSON.stringify(message)) < STATUS_LINE_MAX_BYTES) assert.deepEqual(parsed, message);
-      else if (message.event === "stuck") assert.ok(cutFrom(parsed.error, stuckError), parsed.error);
+      else if (message.error !== undefined) assert.ok(cutFrom(parsed.error, stuckError), parsed.error);
       else {
         const kept = parsed.errors.length > errors.length || /^\d+ more$/.test(parsed.errors.at(-1)) ? parsed.errors.slice(0, -1) : parsed.errors;
         assert.ok(kept.length > 0 && kept.every((got, j) => cutFrom(got, errors[j])), JSON.stringify(parsed.errors));
@@ -464,8 +466,8 @@ test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its e
       }
     }
   }
-  // Linux never lets a socket's send buffer go below SOCK_MIN_SNDBUF, 4608 bytes on 64-bit: locked, started, stuck and exited take at most a quarter of it.
-  assert.ok(4 * STATUS_LINE_MAX_BYTES <= 4608 / 4);
+  // Linux never lets a socket's send buffer go below SOCK_MIN_SNDBUF, 4608 bytes on 64-bit: locked, started, exited, two stuck and one rebuilt take at most a third of it.
+  assert.ok(6 * STATUS_LINE_MAX_BYTES <= 4608 / 3);
 });
 
 test("a supervisor that cannot be spawned for want of file descriptors fails locked() and finished() with that reason, and leaves nothing unhandled", linuxOnly, () => {

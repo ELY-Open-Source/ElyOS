@@ -28,6 +28,8 @@ test("each mode of each worktree keeps its files under its own .vm/<mode>/", () 
     log: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest.log",
     shellCopy: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/shell",
     flakeCopy: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/flake",
+    rebuildStdout: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/rebuild.stdout",
+    rebuildStderr: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/rebuild.stderr",
     lock: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest.lock",
   });
   for (const key of Object.keys(a)) {

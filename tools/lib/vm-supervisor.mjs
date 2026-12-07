@@ -14,8 +14,9 @@ export const GROUP_TERM_TIMEOUT_MS = 30000;
 /** How long the VM's processes get to disappear after SIGKILL before the supervisor reports them; it keeps the lock until they are gone. */
 export const GROUP_KILL_TIMEOUT_MS = 10000;
 /**
- * The longest status line, newline included. A run writes at most four (locked, started, stuck, exited), so together
- * they stay far below the smallest send buffer Linux gives a socket, and writing them never waits on the tool.
+ * The longest status line, newline included. Of a run's lines at most six are unread at a time: locked, started, exited,
+ * a stuck for the VM and one for a rebuild, and one rebuilt, as the tool asks for the next rebuild only once it has read
+ * the last one's. So together they stay far below the smallest send buffer Linux gives a socket, and writing them never waits on the tool.
  */
 export const STATUS_LINE_MAX_BYTES = 256;
 /** Whether process group pgid has a process left; kill is process.kill or a stand-in. */
@@ -84,7 +85,7 @@ export function statusLine(message) {
 /** Parses one status line the supervisor writes to its fd 3. */
 export function parseStatus(line) {
   const message = JSON.parse(line);
-  if (!["locked", "started", "stuck", "exited"].includes(message.event)) throw new Error(`unknown supervisor status ${line}`);
+  if (!["locked", "started", "stuck", "exited", "rebuilt"].includes(message.event)) throw new Error(`unknown supervisor status ${line}`);
   return message;
 }
 
@@ -92,7 +93,8 @@ export function parseStatus(line) {
  * Starts a supervisor that takes an exclusive flock on `lock` (`busy` is the error when another holds it) and then
  * runs one command on start(). It lives in its own session, so killing this process does not kill it; stop(), or this
  * process ending in any way, closes its stdin, on which it ends the command's process group. Once the command has started,
- * the lock is released only when its group is gone and stdin has ended: one that exits by itself leaves it held until stop(). Its stdout and stderr, and
+ * the lock is released only when its group is gone and stdin has ended: one that exits by itself leaves it held until stop().
+ * Rebuilds it runs on rebuild() are under the lock as well: each in a process group of its own, which it ends with the VM's. Its stdout and stderr, and
  * the command's, go to the file `log`, which it empties once it holds the lock: no output of this process's can hold it
  * up. entry is the supervisor's script, which tests replace; close stands in for closing this process's copy of the log in tests.
  */
@@ -128,11 +130,14 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
     messages[event] ??= Promise.withResolvers();
     return messages[event].promise;
   };
+  // Who waits for a rebuild's end, in the order the rebuilds were asked for.
+  const rebuilt = [];
   const statusDone = new Promise((resolve) => {
     if (!status) return resolve();
     const lines = readline.createInterface({ input: status });
     lines.on("line", (line) => {
       const report = parseStatus(line);
+      if (report.event === "rebuilt") return rebuilt.shift()?.resolve(report);
       message(report.event);
       messages[report.event].resolve(report);
     });
@@ -152,6 +157,7 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
     });
   });
   const failure = (end, what) => end.error ?? new Error(`the VM supervisor exited with ${end.how} ${what}`);
+  const stuck = (end) => new Error(`${end.stuck.error}; the VM supervisor (pid ${child.pid}) holds ${lock} until they are gone`);
   child.stdin?.on("error", (error) => {
     if (error.code !== "EPIPE") throw error;
   });
@@ -178,11 +184,30 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
      */
     async exited() {
       const end = await Promise.race([message("exited").then((report) => ({ report })), outcome]);
-      if (end.stuck) throw new Error(`${end.stuck.error}; the VM supervisor (pid ${child.pid}) holds ${lock} until they are gone`);
+      if (end.stuck) throw stuck(end);
       const { report } = end;
       if (report?.errors.length) throw new Error(`the VM exited with ${report.code}, but its supervisor failed: ${report.errors.join("; ")}`);
       if (report) return report.code;
       throw failure(end, "before reporting the exit of its command");
+    },
+    /**
+     * Has the supervisor run argv after the VM has started, one at a time, in a process group of its own with stdout and
+     * stderr written to the files of those names; what argv leaves in its group is ended after it exits. Resolves with
+     * {code}, its exit code or "signal NAME", once none of its processes is left, or with {error} when it could not run or
+     * the supervisor ended or failed first. Never rejects.
+     */
+    async rebuild({ argv, stdout, stderr }) {
+      if (!child.stdin || child.stdin.writableEnded) return { error: "the VM supervisor is stopped" };
+      const waiter = Promise.withResolvers();
+      rebuilt.push(waiter);
+      child.stdin.write(`${JSON.stringify({ rebuild: { argv, stdout, stderr } })}\n`);
+      const end = await Promise.race([waiter.promise, outcome.then((value) => ({ end: value }))]);
+      if (!end.end) return end.error === undefined ? { code: end.code } : { error: end.error };
+      return { error: (end.end.stuck ? stuck(end.end) : failure(end.end, `before ${argv[0]} ended`)).message };
+    },
+    /** Has the supervisor end the running rebuild's process group, as it does the VM's; rebuild() then resolves. */
+    cancelRebuild() {
+      if (child.stdin && !child.stdin.writableEnded) child.stdin.write(`${JSON.stringify({ cancel: true })}\n`);
     },
     /** Resolves once the supervisor has exited, or reported processes it cannot end. */
     async finished() {
@@ -236,13 +261,32 @@ export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { ki
     requestStop("an error on stdin");
   });
   const lines = readline.createInterface({ input: process.stdin });
+  // The first line asks to start the VM; later ones to start or cancel a rebuild, held until the VM has started.
+  const held = [];
+  let later = (line) => held.push(line);
   const request = new Promise((resolve) => {
-    lines.once("line", (line) => resolve(attempt("reading the start request", () => JSON.parse(line)) ?? null));
+    lines.once("line", (line) => {
+      lines.on("line", (next) => later(next));
+      resolve(attempt("reading the start request", () => JSON.parse(line)) ?? null);
+    });
     lines.once("close", () => resolve(null));
   });
   lines.on("close", () => requestStop("the end of stdin"));
   const start = await Promise.race([request, stopRequested.then(() => null)]);
   if (start === null) return finish(null);
+  const endGroup = (pgid) =>
+    stopGroup(pgid, {
+      termTimeoutMs,
+      killTimeoutMs,
+      kill,
+      log,
+      onError: (error) => errors.push(error.message),
+      onStuck: (error) => {
+        errors.push(error.message);
+        log(`${error.message}; holding ${lock} until they are gone`);
+        status({ event: "stuck", error: error.message });
+      },
+    });
 
   let devNull;
   const vm = attempt(`starting ${start.argv[0]}`, () => {
@@ -261,28 +305,89 @@ export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { ki
 
   // From here on every step either cannot fail or is attempted, so the group is always ended.
   status({ event: "started", pid: vm.pid });
+  const rebuilds = runRebuilds(endGroup, status, log, (message) => errors.push(message));
+  later = (line) => rebuilds.request(attempt("reading a rebuild request", () => JSON.parse(line)));
+  for (const line of held.splice(0)) later(line);
   const vmExited = new Promise((resolve) => vm.once("exit", (code, signal) => resolve(code ?? `signal ${signal}`)));
   const reason = await Promise.race([vmExited.then((code) => `the VM exited with ${code}`), stopRequested]);
   log(`stopping process group ${vm.pid}: ${reason}`);
-  const ended = await stopGroup(vm.pid, {
-    termTimeoutMs,
-    killTimeoutMs,
-    kill,
-    log,
-    onError: (error) => errors.push(error.message),
-    onStuck: (error) => {
-      errors.push(error.message);
-      log(`${error.message}; holding ${lock} until they are gone`);
-      status({ event: "stuck", error: error.message });
-    },
-  });
+  // A rebuild runs on after the VM has exited by itself, until the tool stops, or dies.
+  const rebuildsEnded = stopRequested.then(() => rebuilds.stop());
+  const ended = await endGroup(vm.pid);
   const code = await vmExited;
-  if (errors.length) log(`failed: ${errors.join("; ")}`);
+  const reported = errors.length;
+  if (reported) log(`failed: ${errors.join("; ")}`);
   status({ event: "exited", code, errors });
-  // What the tool still runs for this VM, as a rebuild, stays under the lock until the tool lets go of it, or dies.
-  await stopRequested;
-  log(`process group ${vm.pid} is gone${ended ? ` after ${ended}` : ""}; releasing ${lock}`);
+  await rebuildsEnded;
+  if (errors.length > reported) log(`failed after the VM exited: ${errors.slice(reported).join("; ")}`);
+  log(`process group ${vm.pid} is gone${ended ? ` after ${ended}` : ""}, and no rebuild runs; releasing ${lock}`);
   process.exit(errors.length ? 1 : 0);
+}
+
+/**
+ * Runs the rebuilds asked for by request({rebuild: {argv, stdout, stderr}}) one at a time, each in a process group of its
+ * own that endGroup ends once its leader exits, and reports each end as a rebuilt status; request({cancel: true}) ends the
+ * running one's group at once. stop() refuses further rebuilds, ends the running one so, and resolves once it is gone.
+ * What goes wrong apart from a rebuild's own failure goes to fail, as the tool asked for what it may not.
+ */
+function runRebuilds(endGroup, status, log, fail) {
+  let running = null;
+  let stopping = false;
+  const report = (code, error) => status(error === undefined ? { event: "rebuilt", code } : { event: "rebuilt", code: null, error });
+  const cancel = () => {
+    if (running === null) return Promise.resolve();
+    running.ending ??= endGroup(running.pid);
+    return running.done;
+  };
+  const start = ({ argv, stdout, stderr }) => {
+    if (stopping) return report(null, "the VM supervisor is stopping");
+    if (running !== null) return fail(`refused a rebuild of ${argv[0]}: rebuild ${running.pid} still runs`);
+    const fds = [];
+    let child;
+    try {
+      // /dev/null over fd 3, the status socket, which the rebuild would otherwise inherit.
+      for (const [file, flags] of [
+        [stdout, "w"],
+        [stderr, "w"],
+        ["/dev/null", "r"],
+      ])
+        fds.push(openSync(file, flags));
+      child = spawn(argv[0], argv.slice(1), { detached: true, stdio: ["ignore", ...fds] });
+    } catch (error) {
+      return report(null, `starting ${argv[0]}: ${error.message}`);
+    } finally {
+      for (const fd of fds) {
+        try {
+          closeSync(fd);
+        } catch (error) {
+          fail(`closing a file of the rebuild of ${argv[0]}: ${error.message}`);
+        }
+      }
+    }
+    if (child.pid === undefined) return child.once("error", (error) => report(null, `starting ${argv[0]}: ${error.message}`));
+    const rebuild = { pid: child.pid, ending: null };
+    running = rebuild;
+    log(`rebuild process group ${child.pid}: ${argv.join(" ")}`);
+    rebuild.done = new Promise((resolve) => child.once("exit", (code, signal) => resolve(code ?? `signal ${signal}`))).then(async (code) => {
+      // What it left in its group is ended before its end counts.
+      rebuild.ending ??= endGroup(rebuild.pid);
+      await rebuild.ending;
+      running = null;
+      log(`rebuild process group ${rebuild.pid} is gone; it exited with ${code}`);
+      report(code);
+    });
+  };
+  return {
+    request(message) {
+      if (message?.rebuild) start(message.rebuild);
+      else if (message?.cancel) cancel();
+      else if (message !== undefined) fail(`unknown request ${JSON.stringify(message).slice(0, 200)}`);
+    },
+    stop() {
+      stopping = true;
+      return cancel();
+    },
+  };
 }
 
 if (process.argv[1] === SUPERVISOR) await runSupervisor(JSON.parse(process.argv[2]));

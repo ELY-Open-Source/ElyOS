@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { pollUntil } from "./poll.mjs";
 import { vmLayout } from "./preview.mjs";
 import * as R from "./preview-run.mjs";
@@ -215,6 +215,91 @@ test("a preview that cannot watch a directory of the worktree fails and leaves n
   await lockFree(vmLayout(worktree, "preview").lock);
 });
 
+/**
+ * Watches a worktree of modules/sub/file.nix in dir/worktree with watchWorktree, waits until a file saved in replaced is
+ * reported, moves replaced away, makes it anew, removes the old one, and saves replaced/after.nix; prints {seen} with
+ * what was reported, or {failed} when a change it waits for is not reported within 10 s.
+ */
+const WATCH_SCENARIO = `import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const [lib, dir, replacedRel] = process.argv.slice(2);
+const { watchWorktree } = await import(lib);
+const { pollUntil } = await import(new URL("./poll.mjs", lib));
+const worktree = path.join(dir, "worktree");
+mkdirSync(path.join(worktree, "modules", "sub"), { recursive: true });
+writeFileSync(path.join(worktree, "modules", "sub", "file.nix"), "{ }\\n");
+const seen = [];
+const close = watchWorktree(worktree, { shell: () => {}, config: (rel) => seen.push(rel), error: (error) => seen.push("error: " + error.message) });
+const reported = (what, done) => pollUntil(done, { timeoutMs: 10000, intervalMs: 20, what });
+const replaced = path.join(worktree, replacedRel);
+try {
+  // fs.watch watches a tree's subdirectories only some time after it returns.
+  writeFileSync(path.join(replaced, "before.nix"), "{ }\\n");
+  await reported("a change of " + replacedRel + "/before.nix", () => seen.includes(replacedRel + "/before.nix"));
+  renameSync(replaced, replaced + "-old");
+  mkdirSync(replaced);
+  rmSync(replaced + "-old", { recursive: true });
+  // Moved away, then made: watched again once that is reported.
+  await reported("two changes of " + replacedRel, () => seen.filter((rel) => rel === replacedRel).length >= 2);
+  writeFileSync(path.join(replaced, "after.nix"), "{ }\\n");
+  await reported("a change of " + replacedRel + "/after.nix", () => seen.includes(replacedRel + "/after.nix"));
+  console.log(JSON.stringify({ seen }));
+} catch (error) {
+  console.log(JSON.stringify({ failed: error.message + "; reported: " + seen.join(", ") }));
+} finally {
+  close();
+}
+`;
+/** 9p, which carries Windows drives into WSL: inotify reports no change on it. */
+const V9FS_MAGIC = 0x01021997;
+
+/**
+ * Runs WATCH_SCENARIO for replaced in a process of its own and returns what it printed. Where work is on 9p, it runs in a
+ * user and mount namespace of its own, with a tmpfs, in memory only, over its directory; unshare(1) failing fails it.
+ */
+async function watchScenario(replaced) {
+  const dir = path.join(work, `watch-${replaced.replace("/", "-")}`);
+  mkdirSync(dir, { recursive: true });
+  const script = path.join(work, "watch-scenario.mjs");
+  writeFileSync(script, WATCH_SCENARIO);
+  const argv = [process.execPath, script, pathToFileURL(path.join(repo, "tools", "lib", "preview-run.mjs")).href, dir, replaced];
+  const onNinePee = statfsSync(work).type === V9FS_MAGIC;
+  const [command, ...args] = onNinePee ? ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c", 'mount -t tmpfs ely-watch "$1" && shift && exec "$@"', "sh", dir, ...argv] : argv;
+  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => (stdout += chunk));
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const code = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (status, signal) => resolve(status ?? signal));
+  });
+  assert.equal(code, 0, `${onNinePee ? "unshare with a tmpfs over " : ""}${dir}: the watch scenario exited with ${code}: ${stderr}`);
+  return JSON.parse(stdout);
+}
+
+test("after modules/ of the worktree is moved away and made anew, saving a new file in it is reported", { ...linuxOnly, timeout: 60000 }, async () => {
+  const { seen, failed } = await watchScenario("modules");
+  assert.equal(failed, undefined);
+  assert.deepEqual(
+    seen.filter((rel) => rel.startsWith("error")),
+    [],
+  );
+});
+
+test(
+  "after modules/sub/ is moved away and made anew, saving a new file in it is reported",
+  { ...linuxOnly, timeout: 60000, todo: "Node's recursive fs.watch on Linux keeps the watcher of a subdirectory replaced before it handled the events, which watches the old one" },
+  async () => {
+    const { seen, failed } = await watchScenario("modules/sub");
+    assert.equal(failed, undefined);
+    assert.deepEqual(
+      seen.filter((rel) => rel.startsWith("error")),
+      [],
+    );
+  },
+);
+
 test("stopping a preview while it rebuilds stops taking changes at once, ends the rebuild's whole process group, SIGKILL for what ignores SIGTERM, and keeps the lock until that group is gone", { ...linuxOnly, timeout: 60000 }, async (t) => {
   const worktree = path.posix.join(work, "stop-rebuild");
   fakeWorktree(worktree);
@@ -241,7 +326,7 @@ test("stopping a preview while it rebuilds stops taking changes at once, ends th
   Object.defineProperty(process, "stdin", { value: stdin, configurable: true });
   t.after(() => Object.defineProperty(process, "stdin", realStdin));
   const lock = vmLayout(worktree, "preview").lock;
-  const ended = preview(vm, worktree, true, { rebuild: { command: [nix], termTimeoutMs: 2000, killTimeoutMs: 10000 } });
+  const ended = preview(vm, worktree, true, { rebuild: { command: [nix] }, timeouts: { termTimeoutMs: 2000, killTimeoutMs: 10000 } });
   await watching.promise;
   stdin.write("config modules/sub/file.nix\n");
   await pollUntil(() => existsSync(pids) && readFileSync(pids, "utf8").endsWith("\n"), { timeoutMs: 20000, intervalMs: 20, what: "the rebuild to start" });
@@ -257,6 +342,40 @@ test("stopping a preview while it rebuilds stops taking changes at once, ends th
   assert.equal(groupAlive(pgid), false);
   assert.equal(readFileSync(runs, "utf8"), "run\n");
   await lockFree(lock);
+});
+
+test("killing the tool outright while it rebuilds leaves the lock held until the rebuild's whole process group is gone, SIGKILL for what ignores SIGTERM", { ...linuxOnly, timeout: 120000 }, async () => {
+  // The real entry in a worktree of its own, with nix on PATH a stand-in.
+  const worktree = path.posix.join(work, "killed-rebuild");
+  fakeWorktree(worktree);
+  cpSync(path.join(repo, "tools"), path.join(worktree, "tools"), { recursive: true });
+  const vm = fakeVm(worktree, "exec sleep 1000");
+  const pids = path.join(work, "killed-rebuild-nix.pids");
+  const bin = path.join(work, "killed-rebuild-bin");
+  mkdirSync(bin, { recursive: true });
+  // Ignores SIGTERM, as does the helper it starts in its process group.
+  writeFileSync(path.join(bin, "nix"), `#!/bin/sh\ntrap '' TERM; sleep 1000 & echo $$ $! > ${JSON.stringify(pids)}; wait\n`, { mode: 0o755 });
+  const tool = spawn(process.execPath, [path.join(worktree, "tools", "preview.mjs"), "--vm", vm, "--changes-on-stdin"], {
+    cwd: worktree,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  });
+  let output = "";
+  for (const stream of [tool.stdout, tool.stderr]) stream.on("data", (chunk) => (output += chunk));
+  const exited = new Promise((resolve) => tool.once("exit", resolve));
+  await pollUntil(() => output.includes("[preview] changes under "), { timeoutMs: 20000, intervalMs: 20, what: "the preview to take changes" });
+  tool.stdin.write("config modules/sub/file.nix\n");
+  await pollUntil(() => existsSync(pids) && readFileSync(pids, "utf8").endsWith("\n"), { timeoutMs: 20000, intervalMs: 20, what: "the rebuild to start" });
+  const [pgid, helper] = readFileSync(pids, "utf8").trim().split(" ").map(Number);
+
+  tool.kill("SIGKILL");
+  await exited;
+  const lock = vmLayout(worktree, "preview").lock;
+  const during = { group: groupAlive(pgid), lock: await lockState(lock) };
+  assert.deepEqual(during, { group: true, lock: "busy" }, output);
+  await pollUntil(async () => (await lockState(lock)) === "free", { timeoutMs: 60000, intervalMs: 200, what: `${lock} to be free` });
+  assert.equal(groupAlive(pgid), false);
+  assert.throws(() => process.kill(helper, 0), { code: "ESRCH" });
 });
 
 test("a failure before the VM starts frees the lock before its report is written, also while stderr takes nothing", { ...linuxOnly, timeout: 60000 }, async (t) => {
@@ -334,10 +453,23 @@ function fakeNix(name, body) {
   return file;
 }
 
-test("a rebuild reports the store path the build printed, and asks for the preview's system of the flake copy", linuxOnly, async () => {
+/** A supervisor with a lock of its own and a stand-in VM running, which runs rebuilds into output; stopped after the test. */
+async function rebuilder(t, name, timeouts = {}) {
+  const lock = path.join(work, `${name}.lock`);
+  const run = supervise({ lock, busy: "busy", log: `${lock}.log`, ...timeouts });
+  t.after(async () => {
+    run.stop();
+    await run.finished();
+  });
+  await run.locked();
+  await run.start({ argv: ["sleep", "1000"], cwd: work, env: {} });
+  return { run, output: { stdout: path.join(work, `${name}.stdout`), stderr: path.join(work, `${name}.stderr`) } };
+}
+
+test("a rebuild reports the store path the build printed, and asks for the preview's system of the flake copy", linuxOnly, async (t) => {
   const args = path.join(work, "nix-args");
   const command = fakeNix("ok", `${String.raw`printf '%s\n' "$@"`} > ${JSON.stringify(args)}; echo "building..." >&2; echo /nix/store/abc-nixos-system`);
-  const { result } = buildSystem({ flake: "/w/.vm/preview/flake", prepare: () => {}, command: [command] });
+  const { result } = buildSystem({ ...(await rebuilder(t, "ok")), flake: "/w/.vm/preview/flake", prepare: () => {}, command: [command] });
   assert.deepEqual(await result, { ok: true, path: "/nix/store/abc-nixos-system" });
   assert.deepEqual(readFileSync(args, "utf8").split("\n").filter(Boolean), [
     "build",
@@ -348,10 +480,10 @@ test("a rebuild reports the store path the build printed, and asks for the previ
   ]);
 });
 
-test("a failed rebuild keeps only a bounded tail of nix's output, however much it printed, and says how nix ended", linuxOnly, async () => {
+test("a failed rebuild keeps only a bounded tail of nix's output, however much it printed, and says how nix ended", linuxOnly, async (t) => {
   // 1 MiB of numbered lines on stderr, then the error, as a long build log ends.
   const command = fakeNix("fails", `i=0; while [ $i -lt 20000 ]; do echo "line $i of a long build log ................................"; i=$((i + 1)); done >&2; echo "error: syntax error, unexpected ','" >&2; exit 1`);
-  const { result } = buildSystem({ flake: "/w/flake", prepare: () => {}, command: [command] });
+  const { result } = buildSystem({ ...(await rebuilder(t, "fails")), flake: "/w/flake", prepare: () => {}, command: [command] });
   const failed = await result;
   assert.equal(failed.ok, false);
   assert.equal(failed.lines.at(-1), `${command} build exited with 1`);
@@ -361,13 +493,15 @@ test("a failed rebuild keeps only a bounded tail of nix's output, however much i
   assert.match(failed.lines[0], /^line \d+ of a long build log/);
 });
 
-test("a rebuild that exits 0 without printing one store path is a failure; so is one whose preparation fails, which then runs nothing", linuxOnly, async () => {
+test("a rebuild that exits 0 without printing one store path is a failure; so is one whose preparation fails, which then runs nothing", linuxOnly, async (t) => {
   const quiet = fakeNix("quiet", "echo not a path");
-  const odd = await buildSystem({ flake: "/w/flake", prepare: () => {}, command: [quiet] }).result;
+  const rebuilds = await rebuilder(t, "quiet");
+  const odd = await buildSystem({ ...rebuilds, flake: "/w/flake", prepare: () => {}, command: [quiet] }).result;
   assert.deepEqual(odd, { ok: false, lines: [`${quiet} build exited with 0 and printed ${JSON.stringify("not a path\n")}`] });
   const ran = path.join(work, "ran");
   const never = fakeNix("never", `touch ${JSON.stringify(ran)}`);
   const unprepared = await buildSystem({
+    ...rebuilds,
     flake: "/w/flake",
     prepare: () => {
       throw new Error("injected ENOSPC");
@@ -378,24 +512,22 @@ test("a rebuild that exits 0 without printing one store path is a failure; so is
   assert.equal(existsSync(ran), false);
 });
 
-test("cancelling a rebuild ends its whole process group, with SIGKILL for what ignores SIGTERM, before cancel() and its result resolve", linuxOnly, async () => {
+test("cancelling a rebuild ends its whole process group, with SIGKILL for what ignores SIGTERM, before cancel() and its result resolve", linuxOnly, async (t) => {
   const pidFile = path.join(work, "stubborn-nix.pid");
   // Ignores SIGTERM, as does the helper it starts in its process group.
   const command = fakeNix("stubborn-cancel", `trap '' TERM; sleep 1000 & echo $$ $! > ${JSON.stringify(pidFile)}; wait`);
-  const errors = [];
-  const build = buildSystem({ flake: "/w/flake", prepare: () => {}, command: [command], termTimeoutMs: 300, killTimeoutMs: 10000, onError: (error) => errors.push(error.message) });
+  const build = buildSystem({ ...(await rebuilder(t, "cancel", { termTimeoutMs: 300, killTimeoutMs: 10000 })), flake: "/w/flake", prepare: () => {}, command: [command] });
   await pollUntil(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"), { timeoutMs: 10000, intervalMs: 20, what: "the fake nix to start" });
   const [pgid, helper] = readFileSync(pidFile, "utf8").trim().split(" ").map(Number);
   assert.deepEqual(await build.cancel(), { ok: false, lines: [`${command} build exited with signal SIGKILL`] });
   assert.equal(groupAlive(pgid), false);
   assert.throws(() => process.kill(helper, 0), { code: "ESRCH" });
-  assert.deepEqual(errors, []);
 });
 
-test("a rebuild's result waits until no process of its group is left, also those its nix left behind", linuxOnly, async () => {
+test("a rebuild's result waits until no process of its group is left, also those its nix left behind", linuxOnly, async (t) => {
   const pidFile = path.join(work, "leaving-nix.pid");
   const command = fakeNix("leaves-helper", `sleep 1000 </dev/null >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}; echo /nix/store/abc-nixos-system`);
-  const result = await buildSystem({ flake: "/w/flake", prepare: () => {}, command: [command], termTimeoutMs: 2000, killTimeoutMs: 10000, onError: (error) => assert.fail(error) }).result;
+  const result = await buildSystem({ ...(await rebuilder(t, "leaves", { termTimeoutMs: 2000, killTimeoutMs: 10000 })), flake: "/w/flake", prepare: () => {}, command: [command] }).result;
   assert.deepEqual(result, { ok: true, path: "/nix/store/abc-nixos-system" });
   assert.throws(() => process.kill(Number(readFileSync(pidFile, "utf8")), 0), { code: "ESRCH" });
 });
@@ -444,6 +576,11 @@ function fakeGuest(current, failOnce = []) {
     const switching = /'(\/nix\/store\/[^']+)\/bin\/switch-to-configuration' test/.exec(command);
     if (switching) {
       if (fails("switch")) return { code: 4, stdout: "activation script failed\n", stderr: "" };
+      // As NixOS's activation does when a step fails: /run/current-system is updated, and the exit code is not 0.
+      if (fails("activation")) {
+        guest.current = switching[1];
+        return { code: 4, stdout: "warning: the following units failed: ely-example.service\n", stderr: "" };
+      }
       guest.current = switching[1];
       return ok();
     }
@@ -541,6 +678,33 @@ test("a switch that failed part way, after activating the system, finishes the r
     false,
   );
   assert.equal(done.length, 4, done.join("\n"));
+});
+
+test("an activation that updated /run/current-system but failed is not taken as done: the same system built again is activated again", async (t) => {
+  const logged = [];
+  t.mock.method(console, "log", (line) => logged.push(line));
+  const errors = [];
+  const systems = new SystemSwitch(new AbortController().signal, (error) => errors.push(error.message), (error) => errors.push(`fatal: ${error.message}`));
+  const guest = fakeGuest("/nix/store/old-system", ["activation"]);
+  systems.attach(guest);
+  systems.built("/nix/store/new-system");
+  await systems.idle();
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^switching the VM to \/nix\/store\/new-system failed: .*switch-to-configuration test exited with 4 in the guest: warning: the following units failed/);
+  assert.equal(guest.current, "/nix/store/new-system");
+
+  guest.ran.length = 0;
+  logged.length = 0;
+  systems.built("/nix/store/new-system");
+  await systems.idle();
+  t.mock.restoreAll();
+  assert.deepEqual(errors.slice(1), []);
+  assert.equal(changes(guest).filter((command) => command.includes("'/nix/store/new-system/bin/switch-to-configuration' test")).length, 1, guest.ran.join("\n"));
+  assert.equal(reached(guest, "/nix/store/new-system"), true, JSON.stringify(guest, null, 1));
+  assert.deepEqual(
+    logged.filter((line) => line.includes("already runs")),
+    [],
+  );
 });
 
 test("a failed switch is reported and the next system is still switched to; one that broke the agent is fatal and ends switching", async () => {
