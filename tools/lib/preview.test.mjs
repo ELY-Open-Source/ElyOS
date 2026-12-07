@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -123,4 +124,29 @@ test("replaceOnce insists on exactly one occurrence", () => {
   assert.equal(P.replaceOnce("a: false", "false", "true", "f"), "a: true");
   assert.throws(() => P.replaceOnce("false false", "false", "true", "f"), /found 2/);
   assert.throws(() => P.replaceOnce("x", "false", "true", "f"), /found 0/);
+});
+
+test("exitAfterOutput exits with the code only once a slowly read stdout and stderr have taken everything", async () => {
+  const lib = new URL("./preview.mjs", import.meta.url).href;
+  const code = `import { exitAfterOutput } from ${JSON.stringify(lib)};
+process.stdout.write(Buffer.alloc(1 << 20, 120));
+process.stderr.write(Buffer.alloc(1 << 20, 121));
+await exitAfterOutput(3);`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+  // A slow reader: one chunk each 20 ms, so the pipes stay full.
+  const read = (stream) =>
+    new Promise((resolve) => {
+      const chunks = [];
+      stream.on("data", (chunk) => {
+        chunks.push(chunk);
+        stream.pause();
+        setTimeout(() => stream.resume(), 20);
+      });
+      stream.once("end", () => resolve(Buffer.concat(chunks)));
+    });
+  const [status, out, err] = await Promise.all([new Promise((resolve) => child.once("exit", (exit, signal) => resolve(exit ?? signal))), read(child.stdout), read(child.stderr)]);
+  assert.equal(out.length, 1 << 20);
+  assert.equal(out.every((byte) => byte === 120), true);
+  assert.equal(err.length, 1 << 20, err.subarray(0, 200).toString());
+  assert.equal(status, 3);
 });

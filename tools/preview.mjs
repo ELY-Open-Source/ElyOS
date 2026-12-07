@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, watch } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { changedPath, NODE_ATTR, parseArgs, VM_ATTR } from "./lib/preview.mjs";
+import { changedPath, exitAfterOutput, NODE_ATTR, parseArgs, VM_ATTR } from "./lib/preview.mjs";
 
 const worktree = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const options = parseArgs(process.argv.slice(2));
@@ -50,12 +50,12 @@ async function runInWsl() {
 }
 
 if (process.platform === "win32") {
-  process.exit(await runInWsl());
+  await exitAfterOutput(await runInWsl());
 } else if (process.platform === "linux") {
   const { preview, selftest } = await import("./lib/preview-run.mjs");
   const vm = options.vm ?? (await build(VM_ATTR));
-  process.exit(await (options.selftest ? selftest : preview)(vm, worktree, options.changesOnStdin));
+  await exitAfterOutput(await (options.selftest ? selftest : preview)(vm, worktree, options.changesOnStdin));
 } else {
   console.error(`preview: the VM is x86_64-linux and needs KVM; ${process.platform} cannot run it`);
-  process.exit(1);
+  await exitAfterOutput(1);
 }
