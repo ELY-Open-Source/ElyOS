@@ -13,6 +13,8 @@ Scope {
     required property int timeoutSeconds
     // Ends what an abandoned attempt left running in the lock's cgroup (modules/nixos/ely-desktop/lock.nix).
     required property string reapCommand
+    // Starts reapCommand only if it is executable, else exits 126 with the reason on stderr (modules/nixos/ely-desktop/lock.nix).
+    required property string reapLauncher
     // reapCommand's exit code for "signalled what was left, not yet confirmed gone"; a run that failed or is not confirmed is retried after reapRetryFirstMs, doubled each time up to reapRetryMaxMs.
     required property int reapPendingCode
     required property int reapRetryFirstMs
@@ -49,6 +51,8 @@ Scope {
         diagnostic = "";
         failure = "";
         answered = false;
+        reapRuns = 0;
+        reapFailures = 0;
         pending = password;
         if (!pam.start()) {
             pending = null;
@@ -74,8 +78,6 @@ Scope {
         };
         if (pam.active)
             pam.abort();
-        reapRuns = 0;
-        reapFailures = 0;
         reapDelay = reapRetryFirstMs;
         reapProblem = "";
         startReap();
@@ -174,7 +176,7 @@ Scope {
 
         property bool began: false
 
-        command: [auth.reapCommand, String(Quickshell.processId)]
+        command: [auth.reapLauncher, auth.reapCommand, String(Quickshell.processId)]
         stdout: StdioCollector {
             onStreamFinished: {
                 if (text.trim() !== "")
@@ -187,12 +189,16 @@ Scope {
         onStarted: began = true
         onRunningChanged: {
             if (!running && !began)
-                auth.retryReap(`cannot start ${auth.reapCommand}`);
+                auth.retryReap(`cannot start ${auth.reapLauncher}`);
         }
         onExited: code => {
             const errors = reapErrors.text.trim().split("\n").join("; ");
             if (code === auth.reapPendingCode && errors === "") {
                 auth.retryReap("");
+                return;
+            }
+            if (code === 126) {
+                auth.retryReap(errors);
                 return;
             }
             if (code !== 0) {
