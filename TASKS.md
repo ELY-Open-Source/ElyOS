@@ -188,6 +188,7 @@
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
+  - 第 1 轮 FAIL（c764c30）：4 阻断（清除全部会清掉动画期间新到的通知；拖动关闭的位移取自移动中的 MouseArea；app_icon 可让 Shell 请求远程 URL；resident 通知的动作后本地记录与服务端不一致）、5 待修（动作文案更新未订阅；unreadCount 不合 2.1 定义；错误条与历史组件未在运行时验收；缺关闭 tooltip 和键盘操作；Shell 被杀后残留 dbus-monitor）。已发回。
 - [ ] T11 控制中心：开关与滑块
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
