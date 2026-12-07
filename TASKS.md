@@ -152,7 +152,7 @@
   - 第 2 轮 FAIL（1156a91）：实现部分通过；3 待修，都是 test-theme 的断言不严（IPC 失败被当成空结果；音量连发断言依赖中间读数；圆角只匹配数字前缀）。lead 根因：断言写成 shell 一行，命令失败与输出不符混在一个退出码里。改法已发回：等待与比较分开，比较放进测试脚本的 Python，做成公共辅助，theme.nix 里同类断言全部替换。
   - 登记：Quickshell 0.3.2 的 `qs ipc` 出错时也退出 0，错误只在 stderr。测试一律经 checks/test/lib/desktop.nix 的 ipc 辅助调用；后续复用时应区分 stdout 和 stderr。
   - lead 看过 docs/screenshots/theme.png：深色底，左上青绿光团，右侧雪青光团，右下细环，与设计稿第 6 节相符；指针仍是 Hyprland 默认（T18 处理）。
-- [>] T5b（dev-3）修 test-session 的不稳定：等登录提示时按行尾匹配 tty，内核消息插进来就匹配不上
+- [x] T5b（dev-3，a199baf，第 1 轮 PASS，已合并；完成标准 3 的 `--rebuild` 是 lead 写错：产物含截图每次不同，必报不确定；改以“删产物后重建 5 次均退出 0”验收，reviewer 接受）修 test-session 的不稳定：等登录提示时按行尾匹配 tty，内核消息插进来就匹配不上
   - 内容：T5 第 2 轮 dev 报告 test-session 在 verify 里失败过一次：nouser 节点等 `login: ` 出现在 tty1 行尾时，提示符后紧跟了一条内核消息。让登录提示的等待不受内核消息打到控制台的影响（从根因解决，例如不让内核消息写到该 tty，或换一种不依赖屏幕末尾的就绪信号），不加 sleep，不加重试，不放宽断言。
   - 完成标准：给出修复前能复现失败的办法（例如测试里主动往控制台打一条内核消息）和输出；修复后同一办法下 test-session 通过；连续构建 test-session 5 次（`--rebuild`）全部通过；verify 退出 0。
   - 依赖：T5（改同一批测试辅助文件）
@@ -175,7 +175,10 @@
   - 完成标准：`test-bar` 通过，断言：`ely-bar` 层存在；切工作区后经 IPC 读到的当前工作区变化；开一个窗口后读到的标题等于该窗口标题；时钟文本等于虚拟机当前时间的格式化结果；改音量、断开网络后状态区读数随之变化；无电池时电量项不显示。导出 `docs/screenshots/bar.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/bar/*, checks/test/bar.nix, docs/screenshots/bar.png
-- [ ] T9 启动器
+  - 记录：dev-2 回报 BLOCKED（test-theme 断言“只有 ely-background 一层”与顶栏冲突）。lead 决定：批准 dev-2 把期望改为 {ely-background, ely-bar}；由 T8 在模块里新增 services.nix 开启 NetworkManager 和 UPower（default.nix 加一行 import）。
+  - 第 1 轮 FAIL（0a2eb6b）：2 阻断（长标题盖到居中时钟；标题和 tooltip 按 AutoText 解释应用文本）、6 待修（零位移滚轮事件被当作向下；test-theme 的壁纸比较混入顶栏；活动胶囊缺宽度过渡；时钟按钮缺打开态底色；Logo 最小描边写死 2 px；bar 与 theme 重复 IPC 辅助）。已发回，允许把共用 IPC 辅助移进 desktop.nix。
+  - 登记：三个入口经 `/proc/self/exe ipc call` 调其他模块，待 ai-panel、control-center、session 落地后改为同进程接口；会话按钮的 active 底色待 T15 后补；Logo 的点在 18 px 下约 2.25 px 看不清；PopupAnchor 在 qmltypes 里是 opaque 类型，qmllint 报 missing-property，tooltip 改画在顶栏自己的层里。
+- [>] T9 启动器（dev-3）
   - 内容：快捷键唤起；搜索已安装应用并启动；输入以设计稿约定的前缀开头时，把文本交给 ai-panel 的 IPC。
   - 完成标准：`test-launcher` 通过，断言：真实按键唤起后 `ely-launcher` 层出现；键入应用名回车后该应用进程出现、启动器关闭；无匹配时显示空状态文案；Esc 关闭。导出 `docs/screenshots/launcher.png`；verify 退出 0。
   - 依赖：T5
@@ -185,6 +188,7 @@
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
+  - 第 1 轮 FAIL（c764c30）：4 阻断（清除全部会清掉动画期间新到的通知；拖动关闭的位移取自移动中的 MouseArea；app_icon 可让 Shell 请求远程 URL；resident 通知的动作后本地记录与服务端不一致）、5 待修（动作文案更新未订阅；unreadCount 不合 2.1 定义；错误条与历史组件未在运行时验收；缺关闭 tooltip 和键盘操作；Shell 被杀后残留 dbus-monitor）。已发回。
 - [ ] T11 控制中心：开关与滑块
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
@@ -200,6 +204,7 @@
   - 完成标准：`test-ai-panel` 通过（VM 内起两个桩：local 和要求 Bearer 的 cloud），断言：发消息后桩只送出首段时，经 IPC 已读到首段；送完后全文等于桩输出；选 cloud 时桩收到的 Authorization 等于存进密钥环的值，界面标识读到“云端”对应 key 的文案；打开“只用本地”后 cloud 桩收不到请求；桩中途断开时界面读到错误文案；`journalctl` 里搜不到密钥。导出 `docs/screenshots/ai-panel.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
+  - 第 1 轮 FAIL（4f01d24）：5 阻断（curl 会读用户 curlrc；上游错误原样进日志可带出密钥或对话；云端连接未确认关闭就切到只用本地；密钥环查找无超时；抽屉占独占区）、7 待修（[DONE] 后依赖 curl 退出；多行 SSE data；流式时把上滚的用户拉回底部；切本地时选了默认而非第一个本地；Markdown 代码块样式；阴影与进场动效；只用本地的验收只驱动了 ask）。已发回。
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
