@@ -98,7 +98,7 @@
   - 完成标准：`ely-nix eval --impure --expr 'builtins.fromJSON (builtins.readFile ./design/tokens.json)'` 成功；`docs/design.md` 对上述 11 个界面各有一节，每节含布局、状态、动效、操作、借鉴与原创说明五项；素材清单里每项的许可证可与 MIT 项目一同分发；verify 退出 0。
   - 依赖：T1
   - 文件：docs/design.md, design/tokens.json
-- [>] W1 文案（writer，按 d7579e2 的 key 清单先行）
+- [x] W1 文案（writer，按 d7579e2 的 key 清单；133 个 key 齐，JSON 可解析，key 集合与清单一致；定稿存 `E:\ELYOS\.cache\w1-zh_CN.json`，随 T5 下发。T4 审查若改了 key 清单再补写）
   - 内容：按 `docs/design.md` 的 key 清单写简体中文文案，含错误和空状态。writer 只读，交回 key 到文案的 JSON 文本，由 lead 随 T5 下发。
   - 完成标准：交回的 JSON 能被 `node -e "JSON.parse(...)"` 解析，key 集合等于设计稿清单。
   - 依赖：T4
