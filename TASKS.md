@@ -247,6 +247,7 @@
   - 完成标准：curlGated 夹具下“ask 后新对话”“新对话后 ask”两种顺序的断言通过（无孤立请求、对话行与在途请求一致）；带 BOM 的整段与分段 node 用例和 VM 用例通过；持续保活注释的桩下读到的缓冲长度有界；test-ai-panel 原有断言不减且通过；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, tools/lib/ai-chat.test.mjs, docs/screenshots/ai-panel.png
+  - 第 1 轮 FAIL（2ff7aed）：上轮 2 阻断已落实；新 3 阻断（连续两次 ask 丢掉第一条；合规的两条事件因读取分段被判超限；4 MiB 上限按 UTF-16 码元而非原始字节计）、2 登记（自动跟随缺可区分新旧的确定性用例，VM 输入驱动命不中拖动窗口；Markdown 代码块）。已发回。
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
