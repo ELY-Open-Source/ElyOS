@@ -1,0 +1,6 @@
+.cindy-worktrees/
+result
+result-*
+*.qcow2
+.vm/
+.cache/
