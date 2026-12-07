@@ -173,6 +173,7 @@
   - 完成标准：三条各有先失败后通过的用例（启动前失败不挂住且锁被释放；日志写失败时组仍被清空并报错；SIGKILL 后仍存活的组期间同模式启动被拒，组清空后可启动）；原有单测与 selftest 不减且通过；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：tools/preview.mjs, tools/lib/*, tools/verify.mjs, hosts/vm/*, flake.nix, README.md
+  - 第 1 轮 FAIL（c728cc7）：三条主体已核对；新 1 阻断（清理超时后监督方和 VM 仍持有调用方的输出描述符，管道式调用一直等不到 EOF）、1 待修（关闭日志失败时主进程收不到具体原因）。已发回。
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
