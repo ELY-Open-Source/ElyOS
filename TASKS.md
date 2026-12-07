@@ -361,6 +361,8 @@
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
   - 依赖：T5
   - 文件：greeter/*, modules/nixos/ely-desktop/greeter.nix, checks/test/greeter.nix, 需要显式自动登录的既有 checks/test/*.nix, docs/screenshots/greeter.png
+  - 第 1 轮 FAIL（efaafcc）：冷启动、正确密码进桌面、自动登录旁路已有 VM 证据；2 阻断（自动重建认证后正确密码进不了桌面——Quickshell 0.3.2 把取消旧会话的 Success 当成认证成功；断线判据来自另一条连接，认证连接单独断开时无法可靠退出或恢复）、4 待修（淡回未完成就可再次提交；启动成功前就写上次登录用户；交接首帧就画了电源按钮；删掉了 agreety 认证失败后恢复的 VM 回归）。已发回；lead 补充：两条阻断出在 Quickshell 的 Greetd 对象本身，需要自己实现 greetd 协议或给 quickshell 打补丁时先报方案。
+  - 登记：tools/lib/preview-run.test.mjs:101 的 WSL 用例对并行 VM 负载敏感（等替身 VM 开始写入 20 s 超时，重跑通过）。
 - [ ] T17 开机动画
   - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
   - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从加电到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同、没有一帧是纯黑。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
