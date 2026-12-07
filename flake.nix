@@ -34,5 +34,13 @@
         }
       );
       formatter = lib.genAttrs systems (system: nixpkgs.legacyPackages.${system}.nixfmt);
+      nixosModules.default = ./modules/nixos/ely-desktop;
+      nixosConfigurations = rec {
+        vm = lib.nixosSystem {
+          specialArgs = { inherit self; };
+          modules = [ ./hosts/vm ];
+        };
+        preview = vm;
+      };
     };
 }
