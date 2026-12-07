@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import readline from "node:readline";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { vmLayout } from "./preview.mjs";
 import { GuestSync, preview, selftest } from "./preview-run.mjs";
-import { supervise } from "./vm-supervisor.mjs";
+import { groupAlive, supervise } from "./vm-supervisor.mjs";
 
 /** An agent whose exec fails as a client does once a reply went missing. */
 function brokenAgent() {
@@ -58,6 +60,11 @@ for (const [mode, run] of [
       writeFileSync(path.join(worktree, "shell", "shell.qml"), "");
       const logged = [];
       t.mock.method(console, "log", (line) => logged.push(line));
+      t.mock.method(process.stderr, "write", (chunk, ...rest) => {
+        logged.push(String(chunk));
+        rest.find((arg) => typeof arg === "function")?.();
+        return true;
+      });
       assert.equal(await run(path.posix.join(work, "no-vm"), worktree, false, io), 1);
       t.mock.restoreAll();
       const failed = logged.filter((line) => /FAIL|cannot start/.test(line));
@@ -69,3 +76,37 @@ for (const [mode, run] of [
     });
   }
 }
+
+test("when the tool's stdout breaks while the VM runs on, stderr says why, the VM's processes are ended and the lock is free", { ...linuxOnly, timeout: 60000 }, async () => {
+  // A copy of tools/ in its own worktree, so that its preview lock and VM files are not this worktree's.
+  const worktree = path.join(work, "stdout-breaks");
+  cpSync(path.join(repo, "tools"), path.join(worktree, "tools"), { recursive: true });
+  mkdirSync(path.join(worktree, "shell"), { recursive: true });
+  writeFileSync(path.join(worktree, "shell", "shell.qml"), "");
+  const vm = path.join(worktree, "fake-vm");
+  const pidFile = path.join(worktree, "vm.pid");
+  mkdirSync(path.join(vm, "bin"), { recursive: true });
+  // Stands in for the run script: prints on and on until it is ended.
+  writeFileSync(
+    path.join(vm, "bin", "run-fake-vm"),
+    `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => console.log("vm output"), 20);\n`,
+    { mode: 0o755 },
+  );
+  const tool = spawn(process.execPath, [path.join(worktree, "tools", "preview.mjs"), "--vm", vm, "--changes-on-stdin"], { cwd: worktree, stdio: ["pipe", "pipe", "pipe"] });
+  let stderr = "";
+  tool.stderr.on("data", (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve) => tool.once("exit", (code, signal) => resolve(code ?? signal)));
+  // Broken once the VM runs: after its first line of output.
+  await new Promise((resolve) => readline.createInterface({ input: tool.stdout }).on("line", (line) => line === "vm output" && resolve()));
+  tool.stdout.destroy();
+  const code = await exited;
+  assert.equal(code, 1, stderr);
+  assert.match(stderr, /^\[preview\] preview: FAIL: forwarding the VM supervisor's stdout: .*EPIPE.*; the VM exited with signal SIGTERM$/m);
+  assert.match(stderr, /^preview: writing to stdout failed: .*EPIPE/m);
+  assert.doesNotMatch(stderr, /^\s+at /m, "no uncaught error's stack");
+  assert.equal(groupAlive(Number(readFileSync(pidFile, "utf8"))), false);
+  const next = supervise({ lock: vmLayout(worktree, "preview").lock, busy: "busy" });
+  await next.locked();
+  next.stop();
+  tool.stdin.end();
+});

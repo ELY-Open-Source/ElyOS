@@ -149,9 +149,31 @@ export function replaceOnce(text, from, to, file) {
   return text.replace(from, to);
 }
 
-/** Exits with code once stdout and stderr have taken everything written to them: process.exit alone drops what a slowly read pipe has not taken yet. */
+const outputs = { stdout: process.stdout, stderr: process.stderr };
+const outputErrors = new Map();
+
+/** Keeps the first error of this process's stdout and of its stderr for exitAfterOutput to report: one that breaks must neither end the process nor keep the other from saying why. */
+export function keepOutputErrors() {
+  for (const [name, stream] of Object.entries(outputs)) {
+    stream.on("error", (error) => {
+      if (!outputErrors.has(name)) outputErrors.set(name, error);
+    });
+  }
+}
+
+/**
+ * Exits with code once stdout and stderr have taken everything written to them: process.exit alone drops what a slowly
+ * read pipe has not taken yet. An error of either is reported on the other, and turns code 0 into 1.
+ */
 export async function exitAfterOutput(code) {
-  // An empty write calls back once the stream has taken every write before it.
-  for (const stream of [process.stdout, process.stderr]) await new Promise((resolve, reject) => stream.write("", (error) => (error ? reject(error) : resolve())));
-  process.exit(code);
+  for (const [name, stream] of Object.entries(outputs)) {
+    // An empty write calls back once the stream has taken every write before it.
+    const error = await new Promise((resolve) => stream.write("", resolve));
+    if (error && !outputErrors.has(name)) outputErrors.set(name, error);
+  }
+  for (const [name, error] of outputErrors) {
+    const other = name === "stdout" ? outputs.stderr : outputs.stdout;
+    await new Promise((resolve) => other.write(`preview: writing to ${name} failed: ${error.message}\n`, resolve));
+  }
+  process.exit(outputErrors.size > 0 && code === 0 ? 1 : code);
 }

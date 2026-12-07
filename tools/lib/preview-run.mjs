@@ -30,6 +30,14 @@ function log(message) {
   console.log(`[preview] ${message}`);
 }
 
+/** Writes why a run failed to stderr, or to stdout when stderr cannot take it: a broken stdout is often that reason. */
+async function logFailure(message) {
+  const line = `[preview] ${message}\n`;
+  for (const stream of [process.stderr, process.stdout]) {
+    if (!(await new Promise((resolve) => stream.write(line, resolve)))) return;
+  }
+}
+
 function runScript(vm) {
   const bin = path.join(vm, "bin");
   const scripts = readdirSync(bin).filter((name) => /^run-.+-vm$/.test(name));
@@ -51,7 +59,7 @@ async function withVm(layout, mode, body) {
     log(`locked ${layout.lock}`);
     return await body(run);
   } catch (error) {
-    log(`${mode}: FAIL: ${error.message}`);
+    await logFailure(`${mode}: FAIL: ${error.message}`);
     return 1;
   } finally {
     run.stop();
@@ -198,7 +206,7 @@ export function preview(vm, worktree, changesOnStdin, steps = {}) {
     try {
       const sync = new GuestSync(
         hostShell,
-        (error) => log(error.message),
+        (error) => logFailure(error.message),
         (error) => fail(new Error(`edits under shell/ can no longer reach the VM: ${error.message}`)),
       );
       unwatch = watchChanges(changesOnStdin, hostShell, (rel) => sync.changed(rel), stop);

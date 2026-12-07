@@ -3,9 +3,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, watch } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { changedPath, exitAfterOutput, NODE_ATTR, parseArgs, VM_ATTR } from "./lib/preview.mjs";
+import { changedPath, exitAfterOutput, keepOutputErrors, NODE_ATTR, parseArgs, VM_ATTR } from "./lib/preview.mjs";
 
 const worktree = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+keepOutputErrors();
 const options = parseArgs(process.argv.slice(2));
 
 // Imported only here: lib/paths.mjs asks git for the repository, which a Windows worktree's .git cannot answer inside WSL.
