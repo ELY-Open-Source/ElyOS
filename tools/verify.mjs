@@ -4,7 +4,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { nixCommand } from "./lib/nix.mjs";
-import { hostFeatures, lockedFlakeArgs, planChecks, STAGES } from "./lib/verify.mjs";
+import { hostFeatures, lockedFlakeArgs, planChecks, planPreviewRun, STAGES } from "./lib/verify.mjs";
 
 const noSkip = process.env.ELY_VERIFY_NO_SKIP === "1";
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -51,8 +51,16 @@ const plan = planChecks({ names, system, required, features });
 
 const libDir = path.join(toolsDir, "lib");
 const nodeTests = readdirSync(libDir).filter((f) => f.endsWith(".test.mjs")).map((f) => path.join(libDir, f));
+const previewRun = planPreviewRun({ system, features });
 const hostChecks = {
   test: [{ name: "node-test", run: () => spawn(process.execPath, ["--test", ...nodeTests], false).status === 0 }],
+  run: [
+    {
+      name: "preview-selftest",
+      skip: previewRun.skip,
+      run: () => spawn(process.execPath, [path.join(toolsDir, "preview.mjs"), "--selftest"], false).status === 0,
+    },
+  ],
 };
 
 let failed = false;
@@ -66,8 +74,7 @@ for (const stage of STAGES) {
   console.log(`== ${stage}`);
   const entries = plan.filter((p) => p.stage === stage);
   const host = hostChecks[stage] ?? [];
-  if (stage === "run") console.log("  SKIP(不适用): the real run is wired in by T6");
-  else if (!entries.length && !host.length) console.log("  SKIP(不适用): this stage has no checks yet");
+  if (!entries.length && !host.length) console.log("  SKIP(不适用): this stage has no checks yet");
   for (const entry of entries) {
     if (entry.skip) {
       console.log(`  ${entry.name}: SKIP(不适用): ${entry.skip}`);
@@ -76,7 +83,14 @@ for (const stage of STAGES) {
     }
     report(entry.name, nix(lockedFlakeArgs(["build", "--no-link", "--print-build-logs", `.#checks.${system}.${entry.name}`])).status === 0);
   }
-  for (const check of host) report(check.name, check.run());
+  for (const check of host) {
+    if (check.skip) {
+      console.log(`  ${check.name}: SKIP(不适用): ${check.skip}`);
+      if (noSkip) report(`${check.name} (ELY_VERIFY_NO_SKIP=1 forbids skipping)`, false);
+      continue;
+    }
+    report(check.name, check.run());
+  }
   if (failed) {
     console.log(`verify: FAIL in stage ${stage}`);
     process.exit(1);
