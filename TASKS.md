@@ -183,6 +183,7 @@
   - 依赖：T5
   - 文件：tools/lib/vm-supervisor.mjs, tools/lib/vm-supervisor.test.mjs, tools/lib/preview*.mjs, tools/preview.mjs
   - 第 1 轮 FAIL（7f96d10）：监督方层面两条已修复并经 reviewer 独立复现；新 1 阻断（主入口把失败详情写到 stdout，stdout 是坏流时原始转发错误丢失，只剩通用 EPIPE）。已发回。
+  - 第 2 轮 FAIL（d08ac7c）：上轮一条已修复；新 1 阻断（启动前失败时先等诊断写出才停监督方，诊断流被卡住时锁不释放）。lead 读 diff 后定改法发回：清理不依赖本进程任何输出流的进度，先停监督方并等它结束再写诊断，其余路径按同一原则过一遍。
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
