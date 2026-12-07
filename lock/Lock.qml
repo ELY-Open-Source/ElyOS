@@ -48,11 +48,6 @@ Scope {
                 screens: root.surfaces.map(item => item.monitorName),
                 focusedScreen: root.focusedScreen,
                 unread: root.unread,
-                // Runs of the cleanup of the last attempt, counted from its submit.
-                cleanup: {
-                    runs: pam.reapRuns,
-                    failed: pam.reapFailures
-                },
                 card: surface === null ? null : surface.authCard.snapshot()
             });
         }
@@ -82,11 +77,6 @@ Scope {
 
         pamService: root.config?.pamService ?? ""
         timeoutSeconds: root.config?.authTimeoutSeconds ?? 0
-        reapCommand: root.config?.reapCommand ?? ""
-        reapLauncher: root.config?.reapLauncher ?? ""
-        reapPendingCode: root.config?.reapPendingCode ?? 0
-        reapRetryFirstMs: root.config?.reapRetryFirstMs ?? 0
-        reapRetryMaxMs: root.config?.reapRetryMaxMs ?? 0
         onAccepted: release.restart()
     }
 

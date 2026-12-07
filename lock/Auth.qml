@@ -11,14 +11,6 @@ Scope {
     required property string pamService
     // An attempt without PAM's result after this long is abandoned.
     required property int timeoutSeconds
-    // Ends what an abandoned attempt left running in the lock's cgroup (modules/nixos/ely-desktop/lock.nix).
-    required property string reapCommand
-    // Starts reapCommand only if it is executable, else exits 126 with the reason on stderr (modules/nixos/ely-desktop/lock.nix).
-    required property string reapLauncher
-    // reapCommand's exit code for "signalled what was left, not yet confirmed gone"; a run that failed or is not confirmed is retried after reapRetryFirstMs, doubled each time up to reapRetryMaxMs.
-    required property int reapPendingCode
-    required property int reapRetryFirstMs
-    required property int reapRetryMaxMs
     // "ready" (can submit), "verifying", or "unlocking" (accepted, fading out before the lock is released).
     property string phase: "ready"
     // A lock.* key shown on the hint line, or "" for none.
@@ -31,13 +23,6 @@ Scope {
     property string diagnostic: ""
     // Why the last attempt did not unlock (test reader): failed, max-tries, start-failed, second-prompt, timeout or pam-error.
     property string failure: ""
-    // An abandoned attempt being cleaned up: the phase stays "verifying" until a cleanup run has confirmed nothing is left, so no new attempt starts beside it.
-    property var ending: null
-    property int reapRuns: 0
-    property int reapFailures: 0
-    property int reapDelay: 0
-    // The last failure logged, so a failure that recurs unchanged is logged once.
-    property string reapProblem: ""
 
     signal rejected
     signal accepted
@@ -51,8 +36,6 @@ Scope {
         diagnostic = "";
         failure = "";
         answered = false;
-        reapRuns = 0;
-        reapFailures = 0;
         pending = password;
         if (!pam.start()) {
             pending = null;
@@ -72,35 +55,9 @@ Scope {
 
     function giveUp(reason: string, why: string): void {
         pending = null;
-        ending = {
-            reason: reason,
-            why: why
-        };
         if (pam.active)
             pam.abort();
-        reapDelay = reapRetryFirstMs;
-        reapProblem = "";
-        startReap();
-    }
-
-    // Quickshell reports a process that cannot be started only by running turning false without started.
-    function startReap(): void {
-        reapRuns++;
-        reap.began = false;
-        reap.running = true;
-    }
-
-    // problem is "" for a run that signalled leftovers and only needs confirming.
-    function retryReap(problem: string): void {
-        if (problem !== "") {
-            reapFailures++;
-            if (problem !== reapProblem)
-                console.error(`lock: cleaning up the abandoned attempt failed: ${problem}`);
-            reapProblem = problem;
-        }
-        reapRetry.interval = reapDelay;
-        reapRetry.restart();
-        reapDelay = Math.min(reapDelay * 2, reapRetryMaxMs);
+        fail("lock.error.pam_unavailable", "", reason, why);
     }
 
     function dismiss(): void {
@@ -121,8 +78,6 @@ Scope {
         config: auth.pamService
         // Every message of the conversation: the first required response gets the password, any later one ends the attempt.
         onPamMessage: {
-            if (auth.ending !== null)
-                return;
             // The text is for the card only.
             if (messageIsError) {
                 auth.diagnostic = message;
@@ -142,7 +97,7 @@ Scope {
         onError: error => console.error(`lock: PAM error: ${PamError.toString(error)}`)
         onCompleted: result => {
             auth.pending = null;
-            if (auth.phase !== "verifying" || auth.ending !== null)
+            if (auth.phase !== "verifying")
                 return;
             if (result === PamResult.Success) {
                 console.info("lock: authentication succeeded");
@@ -160,56 +115,8 @@ Scope {
 
     Timer {
         interval: auth.timeoutSeconds * 1000
-        running: auth.phase === "verifying" && auth.ending === null
+        running: auth.phase === "verifying"
         onTriggered: auth.giveUp("timeout", `no result from PAM within ${auth.timeoutSeconds} s`)
-    }
-
-    Timer {
-        id: reapRetry
-
-        onTriggered: auth.startReap()
-    }
-
-    // pam_exec runs its program in a session of its own, which aborting the conversation leaves running.
-    Process {
-        id: reap
-
-        property bool began: false
-
-        command: [auth.reapLauncher, auth.reapCommand, String(Quickshell.processId)]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                if (text.trim() !== "")
-                    console.warn(`lock: ${text.trim()}`);
-            }
-        }
-        stderr: StdioCollector {
-            id: reapErrors
-        }
-        onStarted: began = true
-        onRunningChanged: {
-            if (!running && !began)
-                auth.retryReap(`cannot start ${auth.reapLauncher}`);
-        }
-        onExited: code => {
-            const errors = reapErrors.text.trim().split("\n").join("; ");
-            if (code === auth.reapPendingCode && errors === "") {
-                auth.retryReap("");
-                return;
-            }
-            if (code === 126) {
-                auth.retryReap(errors);
-                return;
-            }
-            if (code !== 0) {
-                auth.retryReap(`${auth.reapCommand} exited with ${code}${errors !== "" ? `: ${errors}` : ""}`);
-                return;
-            }
-            console.info(`lock: the abandoned attempt is cleaned up after ${auth.reapRuns} runs, ${auth.reapFailures} failed`);
-            const ended = auth.ending;
-            auth.ending = null;
-            auth.fail("lock.error.pam_unavailable", "", ended.reason, ended.why);
-        }
     }
 
     // Hyprland reports each keyboard's caps lock; the main keyboard is the one typed on.

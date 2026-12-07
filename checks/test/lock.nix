@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the lock screen (docs/design.md section 5), a process of its own: locking over IPC as Hyprland sees it with one lock process however often it is asked, no other lock client while locked, a wrong then a right password typed on the keyboard, input kept from the desktop while locked, PAM that asks twice, hangs (also with a password typed during the cleanup, and a cleanup that fails, cannot start or cannot read its cgroup, a process that forks after the cleanup read the cgroup, a leftover PAM helper), explains itself or is missing, the unread count, the shell killed or reloaded while locked, two Hyprland instances locked at once, an unlock hyprctl cannot confirm or cannot be started for, the lock process killed, idle locking, the delivery host, and that neither the password nor PAM's diagnostic is logged or on a command line.
+# Boots ely.desktop and checks the lock screen (docs/design.md section 5), a process of its own: locking over IPC as Hyprland sees it with one lock process however often it is asked, no other lock client while locked, a wrong then a right password typed on the keyboard, input kept from the desktop while locked, PAM that asks twice, hangs (leaving a program running until the unlock, beside a new attempt) or explains itself, each attempt it abandons with no PAM helper left, PAM missing, the unread count, the shell killed or reloaded while locked, two Hyprland instances locked at once, an unlock hyprctl cannot confirm or cannot be started for, the lock process killed, idle locking, the delivery host, and that neither the password nor PAM's diagnostic is logged or on a command line.
 {
   pkgs,
   lib,
@@ -9,45 +9,23 @@ let
   desktop = import ./lib/desktop.nix { inherit self user; };
   # Spaces, capitals and punctuation, so a password split or echoed anywhere would show.
   password = "Ely lock-4471";
-  node =
-    idleSeconds:
-    { options, ... }:
-    {
-      imports = [ desktop.node ];
-      environment.systemPackages = [
-        pkgs.foot
-        pkgs.swaylock
-        pkgs.libnotify
-      ];
-      users.users.${user}.password = lib.mkForce password;
-      # PAM debugging switched on for the lock unit, which must still keep PAM's messages out of its logs.
-      systemd.user.settings.Manager.DefaultEnvironment =
-        "QT_LOGGING_RULES=quickshell.service.pam.debug=true";
-      # The shipped cleanup of an abandoned attempt, under /etc so the test can take it away; while /tmp/ely-reap-gate is a FIFO it waits for a line on it, while /tmp/ely-reap-fail exists it fails.
-      environment.etc."ely-test-reap".source = pkgs.writeShellScript "ely-lock-reap-test" ''
-        if [ -p /tmp/ely-reap-gate ]; then read -r _ < /tmp/ely-reap-gate; fi
-        if [ -e /tmp/ely-reap-fail ]; then exit 1; fi
-        exec ${options.ely.desktop.lock.reapCommand.default} "$@"
-      '';
-      ely.desktop.lock = {
-        inherit idleSeconds;
-        authTimeoutSeconds = 5;
-        reapCommand = "/etc/ely-test-reap";
-      };
+  node = idleSeconds: {
+    imports = [ desktop.node ];
+    environment.systemPackages = [
+      pkgs.foot
+      pkgs.swaylock
+      pkgs.libnotify
+    ];
+    users.users.${user}.password = lib.mkForce password;
+    # PAM debugging switched on for the lock unit, which must still keep PAM's messages out of its logs.
+    systemd.user.settings.Manager.DefaultEnvironment =
+      "QT_LOGGING_RULES=quickshell.service.pam.debug=true";
+    ely.desktop.lock = {
+      inherit idleSeconds;
+      authTimeoutSeconds = 5;
     };
+  };
   # hyprctl that fails `hyprctl locked` and passes everything else on, for a lock started with it first on PATH.
-  # Runs the cleanup ($1) as the lock would, under a stand-in for the lock that has a direct child of its own executable, as a leftover PAM helper would be; prints the first run's exit code, how the helper ended, and the next run's exit code.
-  helperHarness = pkgs.writeText "ely-reap-helper.py" ''
-    import os, subprocess, sys
-    helper = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
-    first = subprocess.run([sys.argv[1], str(os.getpid())], stdout=sys.stderr).returncode
-    if first == 0:
-        # Finished with the helper still there: end it here, so the harness ends too.
-        helper.kill()
-    ended = helper.wait()
-    second = subprocess.run([sys.argv[1], str(os.getpid())], stdout=sys.stderr).returncode
-    print(first, ended, second)
-  '';
   failingHyprctl = pkgs.writeShellScriptBin "hyprctl" ''
     if [ "$1" = locked ]; then
       echo "test: hyprctl locked fails" >&2
@@ -109,9 +87,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
 
-      import re
-      import time
-
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       RIGHT = ${builtins.toJSON password}
       WRONG = "wrong-Zq81 x"
@@ -134,21 +109,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       DIAGNOSTIC = "ely-test diagnostic"
       NOTIFY_SEND = "${lib.getExe' pkgs.libnotify "notify-send"}"
       FAILING_HYPRCTL = "${failingHyprctl}/bin"
-      REAP_GATE = "/tmp/ely-reap-gate"
-      REAP_FAIL = "/tmp/ely-reap-fail"
-      REAP = "/etc/ely-test-reap"
       HYPRCTL = "${lib.getExe' pkgs.hyprland "hyprctl"}"
       # The only directory on PATH for a lock started by the test, so taking hyprctl out of it leaves the lock unable to start hyprctl.
       HYPRCTL_DIR = "/tmp/ely-hyprctl"
-      ENDED = "left by an abandoned PAM attempt"
-      CLEANUP_FAILED = "lock: cleaning up the abandoned attempt failed: "
-      CLEANED = re.compile(r"lock: the abandoned attempt is cleaned up after (\d+) runs, (\d+) failed")
-      UNSTARTED = "Process failed to start"
-      FORK_GATE = "/tmp/ely-fork-gate"
-      CHILD = "pgrep -f '^[^ ]*/bin/sleep 601$'"
-      SLEEP_BIN = "${lib.getExe' pkgs.coreutils "sleep"}"
-      PYTHON = "${pkgs.python3.interpreter}"
-      HELPER_HARNESS = "${helperHarness}"
 
       def wait_locked(node, locked):
           """Wait until Hyprland itself reports the session lock as locked or not."""
@@ -187,66 +150,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def notify(summary):
           machine.succeed(user_shell(shlex.join([NOTIFY_SEND, "--app-name", "Ely Test", summary, ""])))
 
-      def ended_count():
-          return machine.succeed("journalctl --no-pager -o cat").count(ENDED)
+      def helpers(node):
+          """The lock process's direct children that run its executable, as Quickshell's PAM helper does."""
+          main = lock_pids(node)[0]
+          return node.succeed(f"for child in $(pgrep -P {main}); do if [ /proc/$child/exe -ef /proc/{main}/exe ]; then echo $child; fi; done").split()
 
-      def journal_count(text):
-          return machine.succeed("journalctl --no-pager -o cat").count(text)
+      def abandoned(failure, detail=""):
+          """Wait for the attempt to end as failure, back to ready with no PAM helper of it left."""
+          lock_state(machine, unavailable(failure, detail))
+          assert helpers(machine) == [], helpers(machine)
 
-      def cleanups():
-          """(runs, failed runs) of every cleanup the lock logged as done."""
-          return [(int(runs), int(failed)) for runs, failed in CLEANED.findall(machine.succeed("journalctl --no-pager -o cat"))]
-
-      def most_runs(seconds):
-          """The most cleanup runs the retry delays in /etc/ely/lock.json leave room for within seconds."""
-          config = json.loads(machine.succeed("cat /etc/ely/lock.json"))
-          runs, elapsed, delay = 1, 0, config["reapRetryFirstMs"]
-          while elapsed + delay <= seconds * 1000:
-              elapsed += delay
-              runs += 1
-              delay = min(delay * 2, config["reapRetryMaxMs"])
-          return runs
-
-      def cleanup_runs(state):
-          """How many cleanup runs the lock has tried for the attempt it abandoned last."""
-          return state.get("cleanup", {}).get("runs", 0)
-
-      def retried(state):
-          """Four cleanup runs tried, or the attempt no longer held (which the caller then fails on)."""
-          return cleanup_runs(state) >= 4 or state["phase"] != "verifying"
-
-      def held_while(take_away, problem, give_back):
-          """An attempt that hangs is abandoned while take_away holds its cleanup back: until give_back the cleanup is retried with growing delays, problem is logged once however often it recurs and nothing else is logged about it, the attempt stays verifying and a typed password starts nothing."""
-          pam_replace(HANGS)
-          submit(machine, RIGHT, lambda state: state["phase"] == "verifying")
-          machine.wait_until_succeeds(SLEEP, timeout=30)
-          errors = journal_count(CLEANUP_FAILED + problem)
-          unstarted = journal_count(UNSTARTED)
-          done = len(cleanups())
-          machine.succeed(take_away)
-          started = time.monotonic()
-          # authTimeoutSeconds later the cleanup runs, and runs again after each failure.
-          state = lock_state(machine, retried)
-          assert state["phase"] == "verifying", state
-          machine.send_chars(RIGHT + "\n")
-          state = lock_state(machine, lambda state: True)
-          assert state["phase"] == "verifying", state
-          status, output = machine.execute(SLEEP.replace("pgrep", "pgrep -c", 1))
-          assert output.strip() == "1", output
-          assert journal_count(CLEANUP_FAILED + problem) == errors + 1, journal_count(CLEANUP_FAILED + problem) - errors
-          machine.succeed(give_back)
-          lock_state(machine, unavailable("timeout"))
-          elapsed = time.monotonic() - started
-          machine.wait_until_fails(SLEEP, timeout=30)
-          assert journal_count(CLEANUP_FAILED + problem) == errors + 1, journal_count(CLEANUP_FAILED + problem) - errors
-          assert journal_count(UNSTARTED) == unstarted, journal_count(UNSTARTED) - unstarted
-          # The failed runs, the run that ended the leftover, and the one that found none left.
-          runs, failed = cleanups()[done]
-          machine.log(f"cleanup: {runs} runs, {failed} failed, within {elapsed:.1f} s")
-          assert failed >= 3 and runs >= failed + 2, (runs, failed)
-          assert runs <= most_runs(elapsed), (runs, most_runs(elapsed))
-          wait_locked(machine, True)
-          pam_restore()
+      def sleeps():
+          status, output = machine.execute(SLEEP)
+          return output.split() if status == 0 else []
 
       def outer_signature():
           return next(item["instance"] for item in json.loads(machine.succeed(user_shell("hyprctl -j instances"))) if item["wl_socket"] == "wayland-1")
@@ -347,11 +263,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("PAM asking a second time ends the attempt at once as lock.error.pam_unavailable, and the session stays locked"):
           pam_replace(TWO_PROMPTS)
           # failure tells the second prompt from the authTimeoutSeconds timeout.
-          submit(machine, RIGHT, unavailable("second-prompt"))
+          machine.send_chars(RIGHT + "\n")
+          abandoned("second-prompt")
           wait_locked(machine, True)
           pam_restore()
 
-      with subtest("PAM giving no result within authTimeoutSeconds ends the attempt the same way and ends what it left running"):
+      with subtest("PAM giving no result within authTimeoutSeconds ends the attempt the same way; what PAM started stays apart from the next attempt until the unlock"):
           pam_replace(HANGS)
           # The first key brings the field back from the error bar and is kept.
           submit(machine, RIGHT, lambda state: state["phase"] == "verifying")
@@ -360,89 +277,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # A process that ends during the scan has no command line left to read.
           cmdlines = machine.succeed("for file in /proc/[0-9]*/cmdline; do { tr '\\0' ' ' < $file; } 2>/dev/null || [ ! -e $file ]; echo; done")
           assert RIGHT not in cmdlines, "the password is on a command line"
-          done = len(cleanups())
-          lock_state(machine, unavailable("timeout"))
-          machine.wait_until_fails(SLEEP, timeout=30)
-          # The attempt opens again only once a scan after the one that ended the leftover found none.
-          runs, failed = cleanups()[done]
-          assert runs >= 2 and failed == 0, (runs, failed)
+          abandoned("timeout")
+          left = sleeps()
+          assert len(left) == 1, left
+          # A new attempt runs beside what the last one left, to its own end, and leaves that as it was.
+          submit(machine, RIGHT, lambda state: state["phase"] == "verifying")
+          machine.wait_until_succeeds(f"test $({SLEEP.replace('pgrep', 'pgrep -c', 1)}) = 2", timeout=30)
+          abandoned("timeout")
+          assert set(left) < set(sleeps()) and len(sleeps()) == 2, (left, sleeps())
           wait_locked(machine, True)
           pam_restore()
-
-      with subtest("A password typed while an abandoned attempt is being cleaned up starts no attempt for the cleanup to end"):
-          pam_replace(HANGS)
-          submit(machine, RIGHT, lambda state: state["phase"] == "verifying")
-          machine.wait_until_succeeds(SLEEP, timeout=30)
-          machine.succeed(f"mkfifo -m 666 {REAP_GATE}")
-          ended = ended_count()
-          # authTimeoutSeconds later the attempt is abandoned and its cleanup waits at the gate.
-          machine.wait_until_succeeds("pgrep -f ely-test-rea[p]", timeout=30)
-          machine.send_chars(RIGHT + "\n")
-          # A round trip to the lock after the keys: had they started an attempt, its pam_exec would be running now.
-          lock_state(machine, lambda state: True)
-          status, output = machine.execute(SLEEP.replace("pgrep", "pgrep -c", 1))
-          assert output.strip() == "1", output
-          machine.succeed(f"echo go > {REAP_GATE} && rm {REAP_GATE}")
-          lock_state(machine, unavailable("timeout"))
-          machine.wait_until_fails(SLEEP, timeout=30)
-          assert ended_count() == ended + 1, ended_count() - ended
-          # Right after the cleanup a new attempt runs until its own timeout.
-          submit(machine, RIGHT, lambda state: state["phase"] == "verifying")
-          machine.wait_until_succeeds(SLEEP, timeout=30)
-          lock_state(machine, unavailable("timeout"))
-          assert ended_count() == ended + 2, ended_count() - ended
-          wait_locked(machine, True)
-          pam_restore()
-
-      with subtest("A cleanup that exits with an error keeps the attempt verifying and runs again until it succeeds"):
-          held_while(f"touch {REAP_FAIL}", f"{REAP} exited with 1\n", f"rm {REAP_FAIL}")
-
-      with subtest("A cleanup that cannot be started keeps the attempt verifying and is started again until it runs"):
-          held_while(f"mv {REAP} {REAP}.off", f"cannot start {REAP}: ", f"mv {REAP}.off {REAP}")
-
-      with subtest("The shipped cleanup failing to read its cgroup keeps the attempt verifying until it reads it again"):
-          unit = next(name for name in lock_units(machine))
-          procs = "/sys/fs/cgroup" + machine.succeed(user_shell(f"systemctl --user show -P ControlGroup {unit}")).strip() + "/cgroup.procs"
-          # A file the user cannot read laid over the lock's cgroup.procs, until it is unmounted.
-          machine.succeed("install -m 000 /dev/null /tmp/ely-procs-blocked")
-          held_while(f"mount --bind /tmp/ely-procs-blocked {procs}", f"{REAP} exited with 1: ", f"umount {procs}")
-          assert f"cannot read {procs}" in machine.succeed("journalctl --no-pager -o cat")
-
-      with subtest("A process that starts a child and ends after the cleanup read the lock's cgroup holds the attempt until a later scan has ended the child"):
-          unit = next(name for name in lock_units(machine))
-          procs = "/sys/fs/cgroup" + machine.succeed(user_shell(f"systemctl --user show -P ControlGroup {unit}")).strip() + "/cgroup.procs"
-          main = lock_pids(machine)[0]
-          # A parent moved into the lock's cgroup that, once the gate opens, starts a child there and ends.
-          machine.succeed(f"mkfifo -m 666 {FORK_GATE}")
-          machine.succeed(user_shell(f"setsid sh -c 'read _ < {FORK_GATE}; {SLEEP_BIN} 601 & exit 0' > /dev/null 2>&1 < /dev/null &"))
-          parent = machine.wait_until_succeeds(f"pgrep -f '^sh -c read _ < {FORK_GATE[:-1]}[{FORK_GATE[-1]}]'", timeout=30).split()[0]
-          machine.succeed(f"echo {parent} > {procs}")
-          # What the cleanup reads from now on: the members as they were before the parent forked, the lock and the parent.
-          machine.succeed(f"printf '%s\\n' {main} {parent} > /tmp/ely-procs-frozen && chmod 644 /tmp/ely-procs-frozen && mount --bind /tmp/ely-procs-frozen {procs}")
-          machine.succeed(f"echo go > {FORK_GATE} && rm {FORK_GATE}")
-          machine.wait_until_fails(f"test -e /proc/{parent}", timeout=30)
-          machine.wait_until_succeeds(CHILD, timeout=30)
-          pam_replace(HANGS)
-          submit(machine, RIGHT, lambda state: state["phase"] == "verifying")
-          state = lock_state(machine, retried)
-          assert state["phase"] == "verifying", state
-          machine.succeed(CHILD)
-          machine.succeed(f"umount {procs}")
-          lock_state(machine, unavailable("timeout"))
-          # The attempt opened again only after a scan found the child gone.
-          machine.fail(CHILD)
-          wait_locked(machine, True)
-          pam_restore()
-
-      with subtest("The shipped cleanup does not finish while a PAM helper (a direct child of the lock running the lock's executable) is still running, and ends it"):
-          # Quickshell ends and waits for its helper itself when the attempt is aborted, so a stand-in for the lock holds one here.
-          output = machine.succeed(user_shell(f"systemd-run --user --wait --pipe --quiet {PYTHON} {HELPER_HARNESS} {REAP}")).split()
-          pending = json.loads(machine.succeed("cat /etc/ely/lock.json"))["reapPendingCode"]
-          assert output == [str(pending), "-9", "0"], output
 
       with subtest("PAM failing with a diagnostic of its own shows it as lock.error.pam_unavailable's detail"):
           pam_replace(DIAGNOSES)
-          submit(machine, RIGHT, unavailable("pam-error", DIAGNOSTIC))
+          machine.send_chars(RIGHT + "\n")
+          abandoned("pam-error", DIAGNOSTIC)
           wait_locked(machine, True)
           pam_restore()
 
@@ -452,8 +301,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_locked(machine, True)
           pam_restore()
 
-      with subtest("The right password unlocks the session, the lock process exits, and the desktop layers come back"):
+      with subtest("The right password unlocks the session, the lock process exits, its unit ends what abandoned attempts left, and the desktop layers come back"):
+          unit = lock_units(machine)[0]
+          cgroup = "/sys/fs/cgroup" + machine.succeed(user_shell(f"systemctl --user show -P ControlGroup {unit}")).strip()
+          assert len(sleeps()) == 2, sleeps()
+          for pid in sleeps():
+              machine.succeed(f"grep -qxF {pid} {cgroup}/cgroup.procs")
           unlock(machine)
+          wait_for_output(machine, user_shell(f"systemctl --user show -P LoadState {unit}"), lambda output: output == "not-found\n")
+          assert sleeps() == [], sleeps()
+          machine.fail(f"test -e {cgroup}")
           wait_json("hyprctl -i 0 -j layers", lambda layers: {"ely-background", "ely-bar"} <= {layer["namespace"] for screen in layers.values() for level in screen["levels"].values() for layer in level})
           wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("class") == "foot")
           typed_nothing()
