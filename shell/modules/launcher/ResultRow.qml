@@ -14,6 +14,10 @@ Item {
     property bool available: true
     property string aiMode: "none"
 
+    // Test readers: whether the title and the description are laid out as plain text.
+    readonly property bool titlePlain: titleLabel.textFormat === Text.PlainText
+    readonly property bool detailPlain: detailLabel.textFormat === Text.PlainText
+
     signal clicked
 
     // First appearance after opening: fades in from nudge above, delay set by the row's position.
@@ -35,6 +39,8 @@ Item {
         opacity: 1
 
         Text {
+
+            textFormat: Text.PlainText
             visible: row.kind === "notice"
             anchors.centerIn: parent
             text: row.title
@@ -81,6 +87,8 @@ Item {
                     color: Theme.color.overlay
 
                     Text {
+
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: row.title.slice(0, 1)
                         color: Theme.color.fg
@@ -92,6 +100,10 @@ Item {
             }
 
             Text {
+                id: titleLabel
+
+                textFormat: Text.PlainText
+
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - Theme.size.icon.xl - 2 * parent.spacing - trailing.width
                 text: row.title
@@ -105,11 +117,13 @@ Item {
                 id: trailing
 
                 anchors.verticalCenter: parent.verticalCenter
-                width: row.kind === "ask" ? badge.implicitWidth : Math.min(detail.implicitWidth, row.width / 3)
+                width: row.kind === "ask" ? badge.implicitWidth : Math.min(detailLabel.implicitWidth, row.width / 3)
                 height: row.height
 
                 Text {
-                    id: detail
+                    id: detailLabel
+
+                    textFormat: Text.PlainText
 
                     visible: row.kind === "app"
                     anchors.verticalCenter: parent.verticalCenter

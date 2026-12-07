@@ -223,7 +223,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 - 当前模式 = AI 面板里当前选中的提供方的 `kind`（D5：`ely.desktop.ai.providers.<名>.kind`），由 `AiState.mode` 提供给其他模块；打开“只用本地”时只能选 `local`。
 - 每条回复另有自己的去向标识：在发出请求的那一刻按实际请求的提供方确定，等待、流式输出、结束、出错期间一直显示，之后不随选择变化（第 11 节）。
-- 标识组件 `ModeBadge`：胶囊（`radius.full`），高 20，左右内边距 `space.sm`，图标 `memory` 或 `cloud`（`size.icon.sm`）+ 文字 `common.ai.mode.local` 或 `common.ai.mode.cloud`（`font.size.sm`、`font.weight.medium`）；本地是 `color.ai.localSubtle` 底、`color.ai.local` 字，云端是 `color.ai.cloudSubtle` 底、`color.ai.cloud` 字。未配置任何提供方时显示 `common.ai.mode.none`，`color.sunken` 底、`color.fgSubtle` 字（7.0:1）。这个状态下入口仍可点（打开的面板说明如何配置），所以文字不用禁用色。
+- 标识组件 `ModeBadge`：胶囊（`radius.full`），高 `size.control.badgeHeight`，左右内边距 `space.sm`，图标 `memory` 或 `cloud`（`size.icon.sm`）+ 文字 `common.ai.mode.local` 或 `common.ai.mode.cloud`（`font.size.sm`、`font.weight.medium`）；本地是 `color.ai.localSubtle` 底、`color.ai.local` 字，云端是 `color.ai.cloudSubtle` 底、`color.ai.cloud` 字。未配置任何提供方时显示 `common.ai.mode.none`，`color.sunken` 底、`color.fgSubtle` 字（7.0:1）。这个状态下入口仍可点（打开的面板说明如何配置），所以文字不用禁用色。
 - 出现位置：顶栏 AI 入口、启动器“问 AI”行、AI 面板标题栏、AI 面板每条回复的底部（记录这一条实际用的模式，切换模式后旧回复的标识不变）。
 
 ### 2.5 共用控件
@@ -660,7 +660,7 @@ T16 必须以测试覆盖的场景：
 ```
 
 - 输入框：`search` 图标 + 文本，`font.size.lg`，占位文字 `launcher.search.placeholder`。输入框这里不加描边和底色，与卡片融为一体，下方一条 `color.border` 分隔线。
-- 结果行：高 `size.launcher.rowHeight`，`radius.md`，左内边距 `space.md`；应用图标 `size.icon.xl`；应用名 `font.size.md`、`color.fg`；右侧说明（desktop 文件的 `GenericName` 或 `Comment`）`font.size.sm`、`color.fgSubtle`。选中行 `color.active` 底，左边缘一条 3 px 宽、`radius.full` 的 `color.focus` 竖条。
+- 结果行：高 `size.launcher.rowHeight`，`radius.md`，左内边距 `space.md`；应用图标 `size.icon.xl`；应用名 `font.size.md`、`color.fg`；右侧说明（desktop 文件的 `GenericName` 或 `Comment`）`font.size.sm`、`color.fgSubtle`。选中行 `color.active` 底，左边缘一条宽 `size.launcher.selectionBar`、`radius.full` 的 `color.focus` 竖条。
 - 列表最多 `size.launcher.maxRows` 行（含“问 AI”行），超出部分滚动。
 - **“问 AI”行**：输入非空时固定在列表最后（前缀模式下是唯一一行）。图标位置画标志（点为当前模式色）；标题 `launcher.ask_ai`（`{query}` 为将发送的文本，超长省略）；右侧一个 `ModeBadge`。这是启动器里通向 AI 面板的入口。
 - 提示行：`font.size.xs`、`color.fgSubtle`，内容为 `launcher.hint.open`、`launcher.hint.ask_ai`、`launcher.hint.prefix`、`launcher.hint.close` 用 `·` 连接；前缀模式下只显示 `launcher.hint.ask_ai_prefix_mode` 和 `launcher.hint.close`。

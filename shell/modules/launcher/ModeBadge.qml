@@ -10,8 +10,7 @@ Rectangle {
     readonly property bool known: mode === "local" || mode === "cloud"
     readonly property color foreground: mode === "local" ? Theme.color.ai.local : mode === "cloud" ? Theme.color.ai.cloud : Theme.color.fgSubtle
 
-    // docs/design.md section 2.4 gives the badge height as 20 px; there is no token for it.
-    implicitHeight: 20
+    implicitHeight: Theme.size.control.badgeHeight
     implicitWidth: content.implicitWidth + 2 * Theme.space.sm
     radius: Theme.radius.full
     color: mode === "local" ? Theme.color.ai.localSubtle : mode === "cloud" ? Theme.color.ai.cloudSubtle : Theme.color.sunken
@@ -23,6 +22,8 @@ Rectangle {
         spacing: Theme.space.xs
 
         Text {
+
+            textFormat: Text.PlainText
             visible: badge.known
             anchors.verticalCenter: parent.verticalCenter
             text: badge.mode === "local" ? "memory" : "cloud"
@@ -32,6 +33,8 @@ Rectangle {
         }
 
         Text {
+
+            textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             text: Strings.text(`common.ai.mode.${badge.known ? badge.mode : "none"}`)
             color: badge.foreground

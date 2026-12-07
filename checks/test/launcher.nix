@@ -10,45 +10,116 @@ let
     user = "alice";
   };
   sleep = lib.getExe' pkgs.coreutils "sleep";
+  # Records the argv it was started with in /tmp/ely-test-argv-<first argument>, NUL separated, then stays running.
+  recorder = pkgs.writeShellScript "ely-test-record" ''
+    printf '%s\0' "$@" > "/tmp/ely-test-argv-$1"
+    exec ${sleep} infinity
+  '';
+  entry =
+    id: desktopName: exec: extra:
+    pkgs.makeDesktopItem (
+      {
+        name = "ely-test-${id}";
+        inherit desktopName exec;
+      }
+      // extra
+    );
   # Fixture apps: a distinct sleep each, so the process shows which row was launched; "Broken" cannot be executed.
-  app =
-    name: exec:
-    pkgs.makeDesktopItem {
-      name = "ely-test-${lib.toLower name}";
-      desktopName = "Ely Test ${name}";
-      inherit exec;
-    };
-  # ai-panel (T13) is the only writer of AiState.mode; this stand-in shell starts with a local provider selected.
+  app = name: exec: entry (lib.toLower name) "Ely Test ${name}" exec { };
+  # Matched through their keyword only; pinyin order (a, bo, ci) differs from code point order (啊 U+554A, 次 U+6B21, 波 U+6CE2).
+  sortApp = id: name: entry "sort-${id}" name "${sleep} 3401" { keywords = [ "elysort" ]; };
+  # ai-panel (T13) is the only writer of AiState.mode and the ask receiver. This copy of the shell starts with a local provider selected and replaces ai-panel with a stand-in that records what ask received.
+  aiPanelStandIn = pkgs.writeText "AiPanel.qml" ''
+    import Quickshell
+    import Quickshell.Io
+    import qs.state
+
+    Scope {
+        id: root
+
+        property list<string> received: []
+
+        IpcHandler {
+            target: "ai-panel"
+
+            function toggle(): void {
+                PanelState.aiPanelOpen = !PanelState.aiPanelOpen;
+            }
+
+            function open(): void {
+                PanelState.aiPanelOpen = true;
+            }
+
+            function close(): void {
+                PanelState.aiPanelOpen = false;
+            }
+
+            function ask(text: string): void {
+                root.received = [...root.received, text];
+                PanelState.aiPanelOpen = true;
+            }
+
+            function received(): string {
+                return JSON.stringify(root.received);
+            }
+        }
+    }
+  '';
   shellWithLocalAi = pkgs.runCommand "ely-shell-local-ai" { } ''
     cp -r ${../../shell} $out
     chmod -R u+w $out
     substituteInPlace $out/state/AiState.qml --replace-fail 'property string mode: "none"' 'property string mode: "local"'
+    cp ${aiPanelStandIn} $out/modules/ai-panel/AiPanel.qml
   '';
 in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
     name = "launcher";
-    nodes.machine = {
-      imports = [ desktop.node ];
-      environment.systemPackages = [
-        pkgs.foot
-        (app "Alpha" "${sleep} 3101")
-        (app "Beta" "${sleep} 3102")
-        (app "Broken" "/run/ely-test-missing-program")
-      ];
-      specialisation.localAi.configuration.environment.etc."ely/shell".source =
-        lib.mkForce shellWithLocalAi;
-    };
+    nodes.machine =
+      { config, ... }:
+      {
+        imports = [ desktop.node ];
+        environment.systemPackages = [
+          pkgs.foot
+          pkgs.wtype
+          (app "Alpha" "${sleep} 3101")
+          (app "Beta" "${sleep} 3102")
+          (app "Broken" "/run/ely-test-missing-program")
+          # A quoted "$" is written "\$" in a desktop file (Desktop Entry spec, "The Exec key").
+          (entry "argv" "Argv Probe" ''${recorder} argv "\$HOME" "\''${PATH}" "two words"'' { })
+          (entry "terminal" "Terminal Probe" "${recorder} terminal" { terminal = true; })
+          (sortApp "ci" "次")
+          (sortApp "a" "啊")
+          (sortApp "bo" "波")
+          # While /run/ely-test-gate exists, a launch waits until the test writes to that FIFO, so a launch can be held across closing and reopening.
+          (lib.hiPrio (
+            pkgs.writeShellScriptBin "systemd-run" ''
+              if [ -p /run/ely-test-gate ]; then read -r _ < /run/ely-test-gate; fi
+              exec ${config.systemd.package}/bin/systemd-run "$@"
+            ''
+          ))
+        ];
+        xdg.terminal-exec = {
+          enable = true;
+          settings.default = [ "foot.desktop" ];
+        };
+        specialisation.localAi.configuration.environment.etc."ely/shell".source =
+          lib.mkForce shellWithLocalAi;
+      };
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
       import json
+      from typing import Any
       from PIL import Image, ImageChops
 
       ${desktop.pythonHelpers}
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
+      TOKENS = json.load(open("${../../design/tokens.json}"))
       QS = "${lib.getExe' pkgs.quickshell "qs"}"
+      WTYPE = "${lib.getExe pkgs.wtype}"
       SLEEP = "${sleep}"
+      GATE = "/run/ely-test-gate"
       HINT = " · ".join(STRINGS[key] for key in ["launcher.hint.open", "launcher.hint.ask_ai", "launcher.hint.prefix", "launcher.hint.close"])
       FIXTURES = ["Ely Test Alpha", "Ely Test Beta", "Ely Test Broken"]
 
@@ -64,14 +135,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
           output = machine.succeed(ipc_command(*args))
           assert output == "", repr(output)
 
-      # Every read also checks that the list view shows exactly the rows the launcher computed.
+      # Every read also checks that the list view shows exactly the rows the launcher computed, and highlights the selected one.
       def wait_state(predicate):
           def check(state):
-              return state["listed"] == len(state["rows"]) and predicate(state)
+              return state["listed"] == len(state["rows"]) and state["current"] == state["selected"] and predicate(state)
           output = wait_for_output(machine, ipc_command("launcher", "state"), lambda output: check(json.loads(one_line(output))))
           state = json.loads(one_line(output))
-          machine.log(f"launcher state: {state}")
+          machine.log(f"launcher state: {json.dumps(state, ensure_ascii=False)}")
           return state
+
+      def wait_received(expected):
+          output = wait_for_output(machine, ipc_command("ai-panel", "received"), lambda output: json.loads(one_line(output)) == expected)
+          machine.log(f"ai-panel received: {output}")
 
       def namespaces():
           found = []
@@ -99,6 +174,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def processes():
           return machine.succeed("ps -eo args=").splitlines()
 
+      def recorded(name):
+          path = f"/tmp/ely-test-argv-{name}"
+          raw = wait_for_output(machine, f"cat {path}", lambda output: output.endswith("\0"))
+          return raw[:-1].split("\0")
+
       def open_with_keys():
           machine.send_key("meta_l-spc")
           wait_layer(True)
@@ -108,10 +188,45 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_chars(text)
           return wait_state(lambda state: state["query"] == text)
 
+      # Characters the QEMU keyboard cannot type (full-width, Chinese) go through the Wayland virtual keyboard.
+      def type_unicode(text):
+          machine.succeed(user_shell(f"{WTYPE} {shlex.quote(text)}"))
+          return wait_state(lambda state: state["query"] == text)
+
       def close_with_esc():
           machine.send_key("esc")
           wait_layer(False)
           wait_state(lambda state: not state["shown"] and not state["visible"])
+
+      def monitor():
+          monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
+          assert len(monitors) == 1, monitors
+          return monitors[0]
+
+      # A real pointer: the VM's USB tablet, driven through QMP with absolute coordinates (0–0x7fff across the screen).
+      def send_events(events):
+          qmp = machine.qmp_client
+          assert qmp is not None
+          arguments: Any = {"events": events}
+          qmp.send("input-send-event", arguments)
+
+      def pointer_to(x, y):
+          screen = monitor()
+          send_events([{"type": "abs", "data": {"axis": axis, "value": round(position * screen["scale"] / size * 0x7FFF)}} for axis, position, size in [("x", x, screen["width"]), ("y", y, screen["height"])]])
+
+      def center(rect):
+          return rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+
+      def click_at(x, y):
+          pointer_to(x, y)
+          for down in [True, False]:
+              send_events([{"type": "btn", "data": {"down": down, "button": "left"}}])
+
+      def set_scale(scale):
+          name = monitor()["name"]
+          lua = f'hl.monitor({{ output = "{name}", mode = "preferred", position = "auto", scale = {scale} }})'
+          machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
+          wait_for_output(machine, user_shell("hyprctl -i 0 -j monitors"), lambda output: [m["scale"] for m in json.loads(output)] == [scale])
 
       # The shell's own log: the launcher's QML must not warn. IpcHandler reports its read-only `shown` property this way, as for other modules.
       def check_log():
@@ -166,6 +281,33 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert "ely-launcher" in namespaces()
           close_with_esc()
 
+      with subtest("The launched program receives the desktop entry's arguments verbatim, $ included"):
+          open_with_keys()
+          state = type_query("argv probe")
+          assert titles(state)[0] == "Argv Probe", state
+          machine.send_key("ret")
+          wait_layer(False)
+          argv = recorded("argv")
+          assert argv == ["argv", "$HOME", "''${PATH}", "two words"], argv
+
+      with subtest("A Terminal=true entry runs its command inside the default terminal"):
+          open_with_keys()
+          type_query("terminal probe")
+          machine.send_key("ret")
+          wait_layer(False)
+          assert recorded("terminal") == ["terminal"]
+          # Both probes end in `sleep infinity`; only the terminal probe's runs under foot.
+          table = [line.split(None, 1) for line in machine.succeed("ps -eo ppid=,args=").splitlines()]
+          parents = [machine.succeed(f"cat /proc/{ppid}/comm").strip() for ppid, args in table if args == f"{SLEEP} infinity"]
+          assert parents.count("foot") == 1, parents
+          wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: [client["class"] for client in json.loads(output)] == ["foot", "foot"])
+
+      with subtest("Matches are ordered by name in zh_CN (pinyin) collation"):
+          open_with_keys()
+          state = type_query("elysort")
+          assert titles(state) == ["啊", "波", "次", STRINGS["launcher.ai_unavailable"]], titles(state)
+          close_with_esc()
+
       with subtest("No match shows launcher.empty and selects the ask-AI row, which reads launcher.ai_unavailable and does nothing"):
           open_with_keys()
           state = type_query("zzqq")
@@ -191,7 +333,69 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert state["shown"] and state["ask"]["text"] == "", state
           close_with_esc()
 
-      with subtest("With a local AI provider, a ? prefix plus Enter sends the text to ai-panel ask and closes the launcher"):
+      with subtest("A launch still running when the launcher is closed and reopened does not touch the new opening"):
+          machine.succeed(f"mkfifo -m 666 {GATE}")
+          for app, query in [("Ely Test Alpha", "ely test alpha"), ("Ely Test Broken", "ely test broken")]:
+              open_with_keys()
+              type_query(query)
+              machine.send_key("ret")
+              wait_state(lambda state: state["launch"]["app"] == app and not state["launch"]["done"])
+              close_with_esc()
+              open_with_keys()
+              type_query("zzqq")
+              machine.succeed(f"echo go > {GATE}")
+              state = wait_state(lambda state: state["launch"]["app"] == app and state["launch"]["done"])
+              assert state["shown"] and state["query"] == "zzqq" and not state["error"], state
+              assert state["hint"] == HINT, state
+              close_with_esc()
+          machine.succeed(f"rm {GATE}")
+
+      with subtest("A real pointer: moving onto a row selects it, a pointer resting over the list does not, clicks launch and the scrim closes"):
+          pointer_to(4, monitor()["height"] / monitor()["scale"] - 4)
+          open_with_keys()
+          state = type_query("ely test")
+          assert state["selected"] == 0, state
+          pointer_to(*center(state["rowRects"][2]))
+          state = wait_state(lambda state: state["selected"] == 2)
+          machine.send_chars(" b")
+          state = wait_state(lambda state: state["query"] == "ely test b" and titles(state)[:2] == ["Ely Test Beta", "Ely Test Broken"])
+          assert state["selected"] == 0, state
+          before = processes().count(f"{SLEEP} 3102")
+          click_at(*center(state["rowRects"][0]))
+          wait_layer(False)
+          wait_for_output(machine, "ps -eo args=", lambda output: output.splitlines().count(f"{SLEEP} 3102") == before + 1)
+          state = open_with_keys()
+          click_at(4, state["screen"]["height"] - 4)
+          wait_layer(False)
+          wait_state(lambda state: not state["shown"])
+
+      with subtest("A pointer already resting over the list when the launcher opens does not select a row"):
+          open_with_keys()
+          state = type_query("ely test")
+          pointer_to(*center(state["rowRects"][2]))
+          wait_state(lambda state: state["selected"] == 2)
+          close_with_esc()
+          open_with_keys()
+          state = type_query("ely test")
+          assert state["selected"] == 0, state
+          close_with_esc()
+
+      with subtest("On a short logical screen the card stays on screen and the list scrolls to its last row"):
+          set_scale(2)
+          state = open_with_keys()
+          card, view, screen = state["card"], state["list"], state["screen"]
+          assert card["y"] + card["height"] <= screen["height"] - TOKENS["space"]["sm"], state
+          assert view["y"] + view["height"] <= card["y"] + card["height"], state
+          last = len(state["rows"]) - 1
+          for _ in range(last):
+              machine.send_key("down")
+          state = wait_state(lambda state: state["selected"] == last)
+          row, view = state["rowRects"][last], state["list"]
+          assert row is not None and view["y"] <= row["y"] and row["y"] + row["height"] <= view["y"] + view["height"], state
+          close_with_esc()
+          set_scale(1)
+
+      with subtest("With a local AI provider, a ? or ？ prefix plus Enter sends the text to ai-panel ask and closes the launcher"):
           check_log()
           machine.succeed("/run/current-system/specialisation/localAi/bin/switch-to-configuration test")
           machine.succeed(user_shell("pkill -f '^[^ ]*/bin/quickshell( |$)'"))
@@ -199,22 +403,49 @@ if pkgs.stdenv.hostPlatform.isLinux then
           reply = machine.succeed(user_shell("hyprctl -i 0 dispatch 'hl.dsp.exec_cmd(\"/run/current-system/sw/bin/ely-shell\")'")).strip()
           assert reply == "ok", reply
           wait_state(lambda state: not state["shown"])
+          wait_received([])
           open_with_keys()
           state = type_query("?  hello world ")
           assert state["rows"] == [{"kind": "ask", "title": ask_title("hello world"), "enabled": True}] and state["selected"] == 0, state
           machine.send_key("ret")
           wait_layer(False)
-          state = wait_state(lambda state: state["ask"]["exitCode"] == 0)
-          assert not state["shown"] and state["ask"] == {"text": "hello world", "exitCode": 0, "error": ""}, state
+          wait_received(["hello world"])
+          open_with_keys()
+          state = type_unicode("？你好 ")
+          assert state["rows"] == [{"kind": "ask", "title": ask_title("你好"), "enabled": True}], state
+          machine.send_key("ret")
+          wait_layer(False)
+          wait_received(["hello world", "你好"])
+
+      with subtest("Text that looks like an option reaches ai-panel as is"):
+          open_with_keys()
+          type_query("?--help")
+          machine.send_key("ret")
+          wait_layer(False)
+          wait_received(["hello world", "你好", "--help"])
+          open_with_keys()
+          type_query("-x --y")
+          machine.send_key("ctrl-ret")
+          wait_layer(False)
+          wait_received(["hello world", "你好", "--help", "-x --y"])
+
+      with subtest("Markup and $ sequences in the input are shown and sent as plain text"):
+          open_with_keys()
+          state = type_query("?<b>x</b>$&")
+          assert state["rows"] == [{"kind": "ask", "title": ask_title("<b>x</b>$&"), "enabled": True}], state
+          assert state["plainText"] == {"titles": [True], "details": [True], "hint": True}, state
+          machine.send_key("ret")
+          wait_layer(False)
+          wait_received(["hello world", "你好", "--help", "-x --y", "<b>x</b>$&"])
 
       with subtest("Without a prefix the ask-AI row is last, and Ctrl+Enter on any row sends the whole input"):
           open_with_keys()
           state = type_query("ely test")
           assert titles(state) == [*FIXTURES, ask_title("ely test")] and state["rows"][-1]["enabled"], state
+          assert state["plainText"] == {"titles": [True] * 4, "details": [True] * 4, "hint": True}, state
           machine.send_key("ctrl-ret")
           wait_layer(False)
-          state = wait_state(lambda state: state["ask"]["text"] == "ely test" and state["ask"]["exitCode"] == 0)
-          assert state["ask"]["error"] == "", state
+          wait_received(["hello world", "你好", "--help", "-x --y", "<b>x</b>$&", "ely test"])
 
       with subtest("Screenshot: the open launcher with a query and its results, wallpaper drift paused"):
           ipc_void("background", "toggle")

@@ -14,8 +14,9 @@ let
   qs = lib.getExe' pkgs.quickshell "qs";
   wpctl = lib.getExe' pkgs.wireplumber "wpctl";
   brightnessctl = lib.getExe pkgs.brightnessctl;
-  # Ely.Generated (Theme, compiled shaders) sits on the QML import path, so the shell runs the same from a store copy or a source checkout.
+  # Ely.Generated (Theme, compiled shaders) sits on the QML import path, so the shell runs the same from a store copy or a source checkout; LC_COLLATE gives only the shell the zh_CN (pinyin) order the launcher sorts by.
   elyShell = pkgs.writeShellScriptBin "ely-shell" ''
+    export LC_COLLATE=zh_CN.UTF-8
     export QML_IMPORT_PATH=${design.qmlModule}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
     exec ${lib.getExe pkgs.quickshell} "$@"
   '';
@@ -68,6 +69,7 @@ in
   };
 
   config = lib.mkIf config.ely.desktop.enable {
+    i18n.extraLocales = [ "zh_CN.UTF-8/UTF-8" ];
     # ely-shell, the shell and its generated module are reached through paths that follow system switches, so restarting the shell picks up new tokens.
     environment = {
       etc.${configEtc}.source = hyprlandConfig;
