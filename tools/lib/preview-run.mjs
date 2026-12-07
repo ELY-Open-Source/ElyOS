@@ -50,20 +50,23 @@ const STEPS = { rmSync, mkdirSync, runScript };
 
 /**
  * Runs body(run) while a VM supervisor holds layout.lock. However body ends, by returning, by throwing or after an
- * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after logging the failure once.
+ * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after logging the failure once:
+ * only after that, so that no output that is slow to take it can delay freeing the lock.
  */
 async function withVm(layout, mode, body) {
   const run = supervise({ lock: layout.lock, busy: `another ${mode} of this worktree is running: ${layout.lock} is locked` });
+  let failure = null;
   try {
     await run.locked();
     log(`locked ${layout.lock}`);
     return await body(run);
   } catch (error) {
-    await logFailure(`${mode}: FAIL: ${error.message}`);
+    failure = error;
     return 1;
   } finally {
     run.stop();
     await run.finished();
+    if (failure) await logFailure(`${mode}: FAIL: ${failure.message}`);
   }
 }
 

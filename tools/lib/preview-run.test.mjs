@@ -5,6 +5,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { pollUntil } from "./poll.mjs";
 import { vmLayout } from "./preview.mjs";
 import { GuestSync, preview, selftest } from "./preview-run.mjs";
 import { groupAlive, supervise } from "./vm-supervisor.mjs";
@@ -109,4 +110,52 @@ test("when the tool's stdout breaks while the VM runs on, stderr says why, the V
   await next.locked();
   next.stop();
   tool.stdin.end();
+});
+
+test("a failure before the VM starts frees the lock before its report is written, also while stderr takes nothing", { ...linuxOnly, timeout: 60000 }, async (t) => {
+  const worktree = path.posix.join(work, "slow-report");
+  mkdirSync(path.join(worktree, "shell"), { recursive: true });
+  const lock = vmLayout(worktree, "preview").lock;
+  const written = [];
+  const held = [];
+  const locked = Promise.withResolvers();
+  t.mock.method(console, "log", (line) => line.startsWith("[preview] locked ") && locked.resolve());
+  t.mock.method(process.stderr, "write", (chunk, ...rest) => {
+    written.push(String(chunk));
+    held.push(rest.find((arg) => typeof arg === "function"));
+    return true;
+  });
+  let code = null;
+  const run = preview(path.posix.join(work, "no-vm"), worktree, false, { rmSync: injected }).then((value) => {
+    code = value;
+  });
+  await locked.promise;
+  const freed = await pollUntil(
+    async () => {
+      const next = supervise({ lock, busy: "busy" });
+      try {
+        await next.locked();
+      } catch (error) {
+        if (error.message !== "busy") throw error;
+        return false;
+      }
+      next.stop();
+      await next.finished();
+      return true;
+    },
+    { timeoutMs: 20000, intervalMs: 100, what: `${lock} to be free while stderr takes nothing` },
+  ).catch((error) => error);
+  const before = { freed, code };
+  for (const done of held.splice(0)) done?.();
+  t.mock.method(process.stderr, "write", (chunk, ...rest) => {
+    written.push(String(chunk));
+    rest.find((arg) => typeof arg === "function")?.();
+    return true;
+  });
+  await run;
+  t.mock.restoreAll();
+  assert.equal(before.freed, true, String(before.freed));
+  assert.equal(before.code, null, "the report waits for stderr");
+  assert.equal(code, 1);
+  assert.match(written.join(""), /^\[preview\] preview: FAIL: injected failure: no space left on device$/m);
 });

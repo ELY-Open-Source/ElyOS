@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { Writable } from "node:stream";
@@ -443,4 +443,61 @@ test("when one output fails, exited() waits until the other, slow one has taken 
   await assert.rejects(run.exited(), /forwarding the VM supervisor's stdout: injected EPIPE/);
   assert.ok(stderr.given >= 64 << 10);
   assert.equal(Buffer.concat(stderr.chunks).length, stderr.given);
+});
+
+/** A destination that takes no write until release(), as a reader that has stopped; held counts the writes waiting. */
+function gatedSink() {
+  const held = [];
+  let open = false;
+  const sink = new Writable({
+    write(_chunk, _encoding, done) {
+      if (open) done();
+      else held.push(done);
+    },
+  });
+  sink.held = held;
+  sink.release = () => {
+    open = true;
+    for (const done of held.splice(0)) done();
+  };
+  return sink;
+}
+
+/** Resolves once a new supervisor can take lock, which it then gives back. */
+const lockFree = (lock) =>
+  pollUntil(
+    async () => {
+      const next = supervise({ lock, busy: "busy" });
+      try {
+        await next.locked();
+      } catch (error) {
+        if (error.message !== "busy") throw error;
+        return false;
+      }
+      next.stop();
+      await next.finished();
+      return true;
+    },
+    { timeoutMs: 20000, intervalMs: 100, what: `${lock} to be free` },
+  );
+
+test("while the tool's output takes nothing, stop() still ends the VM's processes and frees the lock; exited() then waits for the output", { ...linuxOnly, timeout: 60000 }, async () => {
+  const { dir, lock } = setUp("output-stuck");
+  const stderr = gatedSink();
+  const run = supervised({ lock, busy: "busy", output: { stdout: slowSink(), stderr } });
+  await run.locked();
+  // Writes as fast as the pipe takes it, and waits while it is full, as QEMU does; exec keeps its pid the group's.
+  const pgid = await run.start({ argv: ["sh", "-c", "exec yes vm-output >&2"], cwd: dir, env: {} });
+  // Full once the VM sleeps, which yes does only while write(2) waits: the pipe from the supervisor then takes nothing either.
+  await pollUntil(() => stderr.held.length > 0 && readFileSync(`/proc/${pgid}/stat`, "utf8").split(" ")[2] === "S", { timeoutMs: 10000, intervalMs: 20, what: "the pipe to be full" });
+  let settled = false;
+  const exited = run.exited().finally(() => {
+    settled = true;
+  });
+  run.stop();
+  await lockFree(lock);
+  assert.equal(groupAlive(pgid), false);
+  assert.equal(settled, false, "exited() waits until the output has taken what was forwarded to it");
+  stderr.release();
+  assert.equal(await exited, "signal SIGTERM");
 });
