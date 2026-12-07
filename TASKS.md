@@ -34,7 +34,7 @@
 
 ## 开工时对 AGENTS.md 的改动
 
-- 无重复或冲突内容，未删改。「门禁」命令由 T1 填入。
+- 无重复或冲突内容，未删改。「门禁」命令已由 T1 填为 `node tools/verify.mjs`。
 
 ## 计划审查
 
@@ -72,7 +72,7 @@
   - 第 2 轮 FAIL（f648c0d）：同一条阻断未消除，测试断言了错误的结果。lead 根因：上轮“只读一次”的提示有偏差，应是写前比对、发现冲突就不写并报错。已发回。
   - 第 3 轮 PASS（b7b5a77）。登记：配置比对与就地写入之间仍有极短并发窗口，代码已注明。
   - 自进化：同一类问题（`.wslconfig` 丢失更新）两次导致 FAIL。对应检查就是修正后的 `node --test tools/lib/` 用例；把它接进 verify 的 test 环节，并入 T1，不另开条目。
-- [>] T1 flake 骨架与最小 verify（dev-1）
+- [x] T1 flake 骨架与最小 verify（dev-1；合并 ff9fbd9，主分支 verify 退出 0）
   - 内容：让 `tools/nix.mjs` 在 Windows git 建的 worktree 里也能把当前目录当本地 flake 用（T0 登记的问题），并发两个 worktree 互不影响；`flake.nix` 锁官方当前稳定版 nixpkgs；按 D3 收集 `checks/<环节>/*.nix`；首个检查 `lint-format`（nix 格式）；把 `tools/lib/` 的 node:test 用例接进 verify 的 test 环节（纯逻辑测试，三个系统都跑）；`tools/verify.mjs` 按 D3 顺序跑各环节；MIT `LICENSE`；把 verify 命令填进 AGENTS.md「门禁」。
   - 完成标准：`node tools/verify.mjs` 退出 0，输出按序列出各环节及其检查或 `SKIP(不适用)`；故意弄乱一个 nix 文件格式时它退出非 0（输出附回报，违规不入库）；回报附官方稳定频道页面的版本号和 `ely-nix flake metadata` 里锁定的分支与 revision，两者一致。
   - 依赖：T0b
@@ -80,7 +80,14 @@
   - 第 1 轮 FAIL（b5d84cf）：1 阻断（verify 不能按单项检查区分跑不了和失败）、2 待修（未防禁入目录被 git 跟踪后进 store；verify 可能改写锁文件）。已发回。
   - 第 2 轮 FAIL（3856f03）：1 阻断（收集无法表达某检查只适用于 Linux，且 verify 求值了所有平台的派生）、1 待修（禁入目录守卫只在 verify，`tools/nix.mjs` 入口没有）。lead 根因与改法已发回：检查文件不适用时返回 null 并被收集滤掉；别的平台只取检查名；守卫移到两个入口共用的一层。
   - 约定（供后续任务）：`checks/<环节>/*.nix` 在不适用的平台返回 `null`。
-- [ ] T2 NixOS module、虚拟机主机、会话检查、截图导出
+  - 第 3 轮 FAIL（ff9fbd9）：只剩 1 待修，无阻断。按收口规则照常合并，待修合成 T1b。
+  - 登记：禁入目录守卫漏掉 Windows 上目录名大小写不同的索引条目（如 `.ENV/`）。
+- [>] T1b T1 的后续：收集测试支持含空格或中文的路径（dev-3）
+  - 内容：`tools/lib/nix.test.mjs` 的 collect 测试把 checkout 的绝对路径直接拼进 Nix 表达式的 `import`，路径含空格或非 ASCII 字符时 Nix 读不成一个路径值，verify 在这种 worktree 里失败。改成不把路径拼进表达式源码的传法。
+  - 完成标准：把仓库检出到一个名字含空格和中文的目录里跑 `node --test tools/lib/nix.test.mjs` 退出 0（修复前同一命令失败，输出附回报）；verify 退出 0。
+  - 依赖：T1
+  - 文件：tools/lib/nix.test.mjs
+- [>] T2 NixOS module、虚拟机主机、会话检查、截图导出（dev-1）
   - 内容：`nixosModules.default` = `modules/nixos/ely-desktop`，选项 `ely.desktop.enable`、`ely.desktop.autoLogin.user`；按 D6 import 全部同级文件并声明其选项；启用后开机经 greetd 进入 Hyprland 会话并拉起 Quickshell；占位 `shell/shell.qml` 画一个 namespace 为 `ely-background` 的层（此名长期保留）；`nixosConfigurations.vm`（交付主机）和 `nixosConfigurations.preview`（预览入口，先等于 vm）；`checks/test/session.nix`；`tools/screenshots.mjs <检查名>` 构建该检查并把它的截图拷到 `docs/screenshots/`。
   - 完成标准：`ely-nix build .#checks.x86_64-linux.test-session` 通过，测试只经 `nixosModules.default` 冷启动，断言 Hyprland 与 quickshell 以目标用户运行、`hyprctl layers` 含 `ely-background`；`node tools/screenshots.mjs test-session` 产出 `docs/screenshots/session.png`；verify 退出 0。
   - 依赖：T1
