@@ -6,7 +6,7 @@
 
 - **令牌引用**：正文里用反引号写的 `color.*`、`font.*`、`radius.*`、`space.*`、`border.*`、`shadow.*`、`blur.*`、`motion.*`、`opacity.*`、`size.*` 都是 `design/tokens.json` 里的路径，实现时只能从令牌取值，不写字面量。
 - **单位**：长度是逻辑像素（Hyprland 缩放前），时长是毫秒。颜色令牌都是不透明的 `#RRGGBB`；需要半透明时另取 `opacity.*`。这样 QML（`#AARRGGBB`）、Hyprland（`rgba(RRGGBBAA)`）、GTK（`rgba()`）、Plymouth（0–1 浮点）由各自的生成器拼接，不会把通道顺序弄错。
-- **曲线**：`motion.curve.*` 是三次贝塞尔的 `[x1, y1, x2, y2]`。QML 用 `Easing.BezierSpline`，`easing.bezierCurve: [x1, y1, x2, y2, 1, 1]`；Hyprland 用 `bezier = <名>, x1, y1, x2, y2`；Hyprland 的动画速度单位是 100 ms，生成器做 `毫秒 / 100`。
+- **曲线**：`motion.curve.*` 是三次贝塞尔的 `[x1, y1, x2, y2]`。QML 用 `Easing.BezierSpline`，`easing.bezierCurve: [x1, y1, x2, y2, 1, 1]`；Hyprland 0.57.2 只读 Lua 配置（`hyprland.lua`），曲线写成 `hl.curve("<名>", { type = "bezier", points = { {x1, y1}, {x2, y2} } })`，动画写成 `hl.animation({ leaf = "<叶子>", enabled = true, speed = <毫秒 / 100>, bezier = "<名>" })`（`speed` 单位是 100 ms）。本稿所有 Hyprland 写法都核对自锁定的 nixos-26.11 里 `hyprland` 0.57.2 的源码（`example/hyprland.lua`、`src/config/`），不用旧版 hyprlang 关键字。
 - **阴影**：`shadow.*` 是图层数组，每层 `{x, y, blur, opacity}`，颜色一律是 `color.shadow`。QML 用 `MultiEffect`（`shadowEnabled`）逐层叠加；做不到多层时只取最后一层。
 - **来源标注**：〔Ely〕表示取自 Ely-GPUI-Components（MIT，提交 `a1de65bd82d12376ab25300c77c4ea781b12a608`）；〔ElyOS〕表示本稿原创。具体文件见 `design/tokens.json` 的 `meta.sources`。
 - **文案**：本稿不写最终文案，界面上的字都以文案 key 表示（如 `launcher.empty`），清单见第 16 节，变量写作 `{名}`。图标名（如 `wifi_off`）是 Material Symbols 的字形名，不是文案。
@@ -78,7 +78,7 @@
 
 - 面板离屏幕边和顶栏的距离：`space.sm`。
 - 面板内边距：`space.lg`；面板内分组之间：`space.lg`；组内条目之间：`space.sm`。
-- Hyprland：`gaps_in` = `space.xs`，`gaps_out` = `space.sm`，`border_size` = `border.width.window`。
+- Hyprland（`hl.config({ general = { ... } })`）：`general.gaps_in` = `space.xs`，`general.gaps_out` = `space.sm`，`general.border_size` = `border.width.window`。
 
 ### 1.7 层级与阴影
 
@@ -95,7 +95,10 @@
 | lock | ext-session-lock 表面 | （无 layer，Hyprland 里显示为锁屏表面） | 独占 | — | 输入卡 `shadow.modal` | 自绘壁纸 + `color.scrim` × `opacity.layer.lockScrim` |
 | greeter | Overlay（登录用的独立 Hyprland 里） | `ely-greeter` | 独占 | 无 | 输入卡 `shadow.modal` | 自绘壁纸 |
 
-- Hyprland 对 `ely-bar`、`ely-control-center`、`ely-ai-panel`、`ely-notifications`、`ely-launcher`、`ely-osd` 加 `layerrule = blur` 和 `layerrule = ignorealpha 0.1`，模糊参数取 `blur.size`、`blur.passes`。
+- Hyprland 0.57.2 的图层规则写法是 `hl.layer_rule({ name = ..., match = { namespace = <正则> }, <效果> = <值> })`。ElyOS 用两条：
+  - 模糊：`hl.layer_rule({ name = "ely-blur", match = { namespace = "^ely-(bar|control-center|ai-panel|notifications|launcher|osd)$" }, blur = true, ignore_alpha = <值> })`，`ignore_alpha` 取 `blur.ignoreAlpha`；模糊强度在 `hl.config({ decoration = { blur = { enabled = true, size = <值>, passes = <值> } } })`，分别取 `blur.size`、`blur.passes`。
+  - 不让 Hyprland 再给外壳图层做进出场动画（进出场由 QML 按本稿自己做，避免叠两层）：`hl.layer_rule({ name = "ely-no-anim", match = { namespace = "^ely-" }, no_anim = true })`。
+  - 核对来源：`hl.layer_rule` 与 `match.namespace` 见锁定版本 `example/hyprland.lua`；效果名 `blur`、`ignore_alpha`、`no_anim` 见 `src/config/lua/bindings/LuaBindingsConfigRules.cpp`。
 - 面板一律加 `border.width.hairline` 的 `color.border` 描边，因为半透明面板叠在半透明窗口上时只靠阴影分不清边缘。
 - 面板内卡片（媒体卡、日历、通知历史条目）不加阴影，用 `color.overlay` 底区分；只有离开面板浮在桌面上的东西才有阴影。
 
@@ -131,13 +134,13 @@
 3. 动画不阻塞输入：面板一开始进场就接收键盘，启动器打开即可打字。
 4. 只动 `opacity`、`x/y`、`scale`，不动宽高，避免每帧重排。
 5. 循环动画只有五处：开机动画、壁纸漂移、AI 等待首段（及面板关闭时仍在回复）的标志点脉动、AI 流式光标闪烁、加载指示。别处不出现循环动画。
-6. Hyprland 窗口动画由令牌生成：`windowsIn` 用 `motion.duration.base` + `motion.curve.emphasized`（popin 96%，对应 `motion.scale.enter`），`windowsOut` 用 `motion.duration.fast` + `motion.curve.accelerate`，`workspaces` 用 `motion.duration.slow` + `motion.curve.standard`（slide），`fade` 用 `motion.duration.fast`，`border` 用 `motion.duration.base`。
+6. Hyprland 窗口动画由令牌生成（写法见第 0 节“曲线”）：先为四条曲线各定义一个 `hl.curve`，名为 `ely-standard`、`ely-decelerate`、`ely-accelerate`、`ely-emphasized`；再设叶子：`windowsIn` = `motion.duration.base` + `motion.curve.emphasized`，`style = "popin 96%"`（96% 对应 `motion.scale.enter`）；`windowsOut` = `motion.duration.fast` + `motion.curve.accelerate`，`style = "popin 96%"`；`workspaces` = `motion.duration.slow` + `motion.curve.standard`，`style = "slide"`；`fade` = `motion.duration.fast` + `motion.curve.standard`；`border` = `motion.duration.base` + `motion.curve.standard`。外壳图层不由 Hyprland 做动画（1.7 的 `no_anim` 规则）。叶子名与 `style` 取值核对自锁定版本 `example/hyprland.lua` 和 `src/animation/AnimationManager.cpp`。
 
 ### 1.9 图标
 
 外壳图标全部用 `font.family.icon` 的字形，尺寸 `size.icon.sm`（行内）、`size.icon.md`（顶栏、行首）、`size.icon.lg`（控制中心磁贴、OSD）、`size.icon.xl`（会话菜单）。应用图标从图标主题取（第 15 节），取不到时画一个 `radius.lg` 的 `color.overlay` 方块，中间写应用名首字（`font.size.lg`、`font.weight.medium`）。
 
-本稿用到的字形名：`memory`（本地）、`cloud`（云端）、`wifi`、`wifi_off`、`signal_wifi_0_bar` 至 `signal_wifi_4_bar`、`lan`、`volume_up`、`volume_down`、`volume_mute`、`volume_off`、`battery_0_bar` 至 `battery_full`、`battery_charging_full`、`bluetooth`、`bluetooth_disabled`、`brightness_medium`、`notifications`、`notifications_off`、`do_not_disturb_on`、`power_settings_new`、`lock`、`logout`、`restart_alt`、`search`、`arrow_forward`、`stop`、`send`、`content_copy`、`refresh`、`add_comment`、`close`、`play_arrow`、`pause`、`skip_next`、`skip_previous`、`chevron_left`、`chevron_right`、`keyboard_capslock`、`error`、`music_note`、`expand_more`。
+本稿用到的字形名：`memory`（本地）、`cloud`（云端）、`wifi`、`wifi_off`、`signal_wifi_0_bar`、`network_wifi_1_bar`、`network_wifi_2_bar`、`network_wifi_3_bar`、`signal_wifi_4_bar`、`lan`、`volume_up`、`volume_down`、`volume_mute`、`volume_off`、`battery_0_bar` 至 `battery_full`、`battery_charging_full`、`bluetooth`、`bluetooth_disabled`、`brightness_medium`、`notifications`、`notifications_off`、`do_not_disturb_on`、`power_settings_new`、`lock`、`logout`、`restart_alt`、`search`、`arrow_forward`、`stop`、`send`、`content_copy`、`refresh`、`add_comment`、`close`、`play_arrow`、`pause`、`skip_next`、`skip_previous`、`chevron_left`、`chevron_right`、`keyboard_capslock`、`error`、`music_note`、`expand_more`、`check`。以上字形名已逐个核对锁定的 `material-symbols`（源码 google/material-design-icons@737e3324）里 `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].codepoints`，全部存在；该字体没有 `signal_wifi_1_bar` 至 `signal_wifi_3_bar`，中间三档要用 `network_wifi_*`。
 
 ### 1.10 ElyOS 标志
 
@@ -147,7 +150,7 @@
 
 - 圆环：圆心 (48, 48)，半径 40，描边宽 6，圆头端点；弧从 340° 顺时针画到 290°（缺口 290°–340°，宽 50°）。
 - 点：圆心在 315° 方向、半径 40 处，即 (76.28, 19.72)，半径 6。
-- 颜色：环用 `color.fg`；点在开机动画里用 `color.ai.local`，在顶栏和登录界面里随 AI 模式取 `color.ai.local` 或 `color.ai.cloud`，未配置 AI 时用 `color.fgDisabled`。
+- 颜色：环用 `color.fg`。点在开机动画和登录界面里固定用 `color.ai.local`（登录前没有用户的 AI 设置，且要与 2.6 的交接帧一致）；在顶栏、启动器、AI 面板里随当前 AI 模式取 `color.ai.local` 或 `color.ai.cloud`，未配置 AI 时用 `color.fgSubtle`（`color.fgDisabled` 在顶栏底色上只有 2.2:1，不够图形的 3:1）。
 
 缩放到 `size.mark.boot`、`size.mark.greeter`、`size.mark.bar` 时等比缩放，描边宽随之缩放，但在 `size.mark.bar` 下描边不小于 2。
 
@@ -157,7 +160,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 ### 2.1 模块、namespace 与 IPC
 
-模块名固定为下表十个。layer-shell namespace 为 `ely-<模块名>`，IPC 目标名等于模块名，调用方式 `qs ipc call <模块名> <函数>`。下表只列面向用户的函数（快捷键和模块之间互调用）；测试用的读取函数由各实现任务自行登记，不在本稿约束内。
+模块名固定为下表十个。layer-shell namespace 为 `ely-<模块名>`，IPC 目标名等于模块名，调用方式 `qs ipc call <模块名> <函数>`。IPC 只给进程外的调用方用（快捷键、会话菜单执行的命令、测试）；同一进程里模块之间读状态用下面“跨模块状态”的单例。下表只列面向用户的函数；测试用的读取函数由各实现任务自行登记，不在本稿约束内。
 
 | 模块 | 函数 | 说明 |
 | --- | --- | --- |
@@ -170,9 +173,25 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | osd | `showBrightness()` | 亮度键改完背光后调用；音量 OSD 由模块自己监听 PipeWire 触发，不经 IPC |
 | session | `toggle()`、`open()`、`close()` | |
 | lock | `lock()` | 只锁，不提供解锁函数 |
-| greeter | 无 | 运行在登录用的独立 Quickshell 实例里 |
+| greeter | 无面向用户的函数 | 独立进程：登录用的 Hyprland 里单独运行的 Quickshell（T16）。目标 `greeter` 只在该进程里注册 |
 
-**互斥**：control-center 和 ai-panel 同在右侧，打开一个时另一个先关（关的那个用退场动画，同时开始进场）。launcher 和 session 打开时，其余面板保持原状但不接收键盘。
+**T5 用 `qs ipc show` 核对的目标清单**：桌面 Shell 进程里共 9 个——`background`、`bar`、`launcher`、`notifications`、`control-center`、`ai-panel`、`osd`、`session`、`lock`。`greeter` 是独立进程，不在这份清单里，由 T16 在登录界面的进程里核对。
+
+**跨模块状态**：上面 9 个模块在同一个 Quickshell 进程里（`shell/shell.qml`），模块之间读状态一律用 QML 单例的属性绑定，不用 IPC。单例文件由 T5 随空壳一起建，属性名、类型、默认值按下表；每个属性只有“提供方”写，其他模块只读、只做绑定。
+
+| 单例.属性 | 类型 | 默认 | 提供方 | 读取方 | 含义 |
+| --- | --- | --- | --- | --- | --- |
+| `AiState.mode` | string | `"none"` | ai-panel | bar、launcher | 当前选中提供方的 `kind`：`"local"` 或 `"cloud"`；没有可用提供方时 `"none"`。回复进行中不会变（第 11 节） |
+| `AiState.busy` | bool | `false` | ai-panel | bar | 有回复在等待首段或流式输出 |
+| `AiState.unseenError` | bool | `false` | ai-panel | bar | 面板关闭期间最近一次回复以错误结束；面板打开时置回 `false` |
+| `NotificationState.dnd` | bool | `false` | notifications | bar、control-center | 勿扰是否开启 |
+| `NotificationState.unreadCount` | int | `0` | notifications | lock | 自上次打开控制中心以来进入历史的通知数；notifications 在 `PanelState.controlCenterOpen` 变为 `true` 时置 0 |
+| `PanelState.controlCenterOpen` | bool | `false` | control-center | ai-panel、bar、osd、notifications | 控制中心是否打开（含进场动画期间） |
+| `PanelState.aiPanelOpen` | bool | `false` | ai-panel | control-center、bar | AI 面板是否打开（含进场动画期间） |
+
+唯一的跨模块写入口是 `NotificationState.setDnd(on: bool)`：由 notifications 实现，控制中心的勿扰磁贴调用它（同进程，不经 IPC）。
+
+**互斥**：control-center 和 ai-panel 同在右侧，各自监听对方的 `PanelState.*Open`：对方变为 `true` 时自己以退场动画关闭（同时对方开始进场）。launcher 和 session 打开时，其余面板保持原状但不接收键盘。
 
 **多显示器**：background、bar 每块屏一个实例；其余面板只出现在当前聚焦的屏上；lock 每块屏一个锁屏表面，输入卡只在聚焦屏上。
 
@@ -191,7 +210,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `XF86AudioMute` | `wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle`（OSD 自动出现） |
 | `XF86MonBrightnessUp` / `XF86MonBrightnessDown` | `brightnessctl set 5%+` / `5%-`，随后 `qs ipc call osd showBrightness` |
 
-音量和亮度键用 Hyprland 的 `bindel`（锁屏时也生效、按住连发）。表外的窗口管理键位由 T5 自定，但不得占用本表的键。
+写法（Hyprland 0.57.2 Lua，核对自锁定版本 `example/hyprland.lua` 与 `src/keybinds/Resolver.cpp`）：普通键 `hl.bind("SUPER + Space", hl.dsp.exec_cmd("qs ipc call launcher toggle"))`；修饰键名用 `SUPER`、`SHIFT`、`CTRL`、`ALT`，以 ` + ` 连接。音量和亮度键加选项 `{ locked = true, repeating = true }`（锁屏时也生效、按住连发），例如 `hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true, repeating = true })`。表外的窗口管理键位由 T5 自定，但不得占用本表的键。
 
 ### 2.3 启动器到 AI 的约定
 
@@ -201,8 +220,9 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 ### 2.4 本地/云端标识规则
 
-- 当前模式 = AI 面板里当前选中的提供方的 `kind`（D5：`ely.desktop.ai.providers.<名>.kind`）；打开“只用本地”时只能选 `local`。
-- 标识组件 `ModeBadge`：胶囊（`radius.full`），高 20，左右内边距 `space.sm`，图标 `memory` 或 `cloud`（`size.icon.sm`）+ 文字 `common.ai.mode.local` 或 `common.ai.mode.cloud`（`font.size.sm`、`font.weight.medium`）；本地是 `color.ai.localSubtle` 底、`color.ai.local` 字，云端是 `color.ai.cloudSubtle` 底、`color.ai.cloud` 字。未配置任何提供方时显示 `common.ai.mode.none`，`color.sunken` 底、`color.fgDisabled` 字。
+- 当前模式 = AI 面板里当前选中的提供方的 `kind`（D5：`ely.desktop.ai.providers.<名>.kind`），由 `AiState.mode` 提供给其他模块；打开“只用本地”时只能选 `local`。
+- 每条回复另有自己的去向标识：在发出请求的那一刻按实际请求的提供方确定，等待、流式输出、结束、出错期间一直显示，之后不随选择变化（第 11 节）。
+- 标识组件 `ModeBadge`：胶囊（`radius.full`），高 20，左右内边距 `space.sm`，图标 `memory` 或 `cloud`（`size.icon.sm`）+ 文字 `common.ai.mode.local` 或 `common.ai.mode.cloud`（`font.size.sm`、`font.weight.medium`）；本地是 `color.ai.localSubtle` 底、`color.ai.local` 字，云端是 `color.ai.cloudSubtle` 底、`color.ai.cloud` 字。未配置任何提供方时显示 `common.ai.mode.none`，`color.sunken` 底、`color.fgSubtle` 字（7.0:1）。这个状态下入口仍可点（打开的面板说明如何配置），所以文字不用禁用色。
 - 出现位置：顶栏 AI 入口、启动器“问 AI”行、AI 面板标题栏、AI 面板每条回复的底部（记录这一条实际用的模式，切换模式后旧回复的标识不变）。
 
 ### 2.5 共用控件
@@ -216,9 +236,26 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 ### 2.6 开机 → 登录 → 桌面的连续性
 
-1. Plymouth 背景色 = 登录界面首帧背景色 = 壁纸底色 = `color.wallpaper.base`，标志在屏幕正中、尺寸 `size.mark.boot`。
-2. Plymouth 退出时保留最后一帧（`plymouth quit --retain-splash`），登录界面首帧画同一位置同一尺寸的标志，然后在 `motion.duration.handoff` 内把标志移到登录卡上方并缩到 `size.mark.greeter`，同时壁纸光团从 0 淡入。整个过程没有一帧是纯黑，也没有控制台文字。
-3. 登录成功后登录界面在 `motion.duration.handoff` 内淡出到 `color.wallpaper.base`，用户会话的 background 首帧就是同一张壁纸，所以看起来是登录卡消失、壁纸不动。
+1. **交接帧**（开机动画的最后一帧 = 登录界面的第一帧，逐项相同）：
+   - 背景：整屏 `color.wallpaper.base`，没有其他图层。
+   - 光晕：圆心在屏幕中心，直径 `size.boot.halo`，径向渐变中心色 `color.wallpaper.glowLocal`、边缘全透明，整体不透明度 `opacity.boot.haloMin`。
+   - 圆环：标志的环（1.10 的几何），圆心在屏幕中心，直径 `size.mark.boot`，`color.fg`，不透明度 1。
+   - 点：在 315°（缺口正中），直径 `size.boot.dot`，`color.ai.local`，不透明度 1。
+   - 没有密码输入行，没有文字。
+   - 尺寸与屏幕：以上尺寸是逻辑像素；Plymouth 在物理高度 ≥ 1440 时用 @2x 图（缩放 2），否则缩放 1；登录用的 Hyprland 给显示器设同一缩放（同一条规则），两边物理像素一致。“屏幕”指 Plymouth 的主显示器，登录用的 Hyprland 在同一块显示器上画首帧。
+2. **Plymouth 一侧**：脚本用 `Plymouth.SetQuitFunction` 注册退出函数，在其中把光晕、圆环、点三个精灵直接设成交接帧（不做过渡）。已核对锁定版本 Plymouth 26.134.222 源码 `src/plugins/splash/script/plugin.c` 的 `stop_script_animation`：先调用脚本的退出函数，再刷新一次精灵，所以交接帧会被画到屏幕上。
+3. **交接时机**：在 greetd 启动登录用的 Hyprland 之前执行 `plymouth quit --retain-splash`，画面停在交接帧，直到 Hyprland 接管显示器画出登录界面首帧；系统默认的、不带 `--retain-splash` 的 Plymouth 退出不得早于它执行。systemd 单元的具体写法与顺序由 T17 在锁定的 NixOS 上实现并验证，T17 的逐帧截图（无纯黑帧、无控制台文字）是这一条的验收。
+4. **登录界面一侧**：首帧逐项等于交接帧（登录界面用 QML 自己画同样的光晕、环、点，不读 Plymouth 的图片）。首帧之后才开始过渡到登录界面自己的状态（第 4 节“动效”）：标志移到输入卡上方并缩到 `size.mark.greeter`，光晕淡出到 0，壁纸光团从 0 淡入，均为 `motion.duration.handoff` + `motion.curve.standard`。整个过程没有一帧是纯黑，也没有控制台文字。
+5. **登录 → 桌面**：按第 4 节“登录顺序”，登录界面先淡出到 `color.wallpaper.base`，再启动用户会话；用户会话的 background 以 `color.wallpaper.base` 开始、光团从 0 淡入（第 6 节“动效”），看起来是登录卡消失、壁纸重新亮起。
+
+### 2.7 日期与时间
+
+- 所有界面（顶栏、登录、锁屏、通知历史、控制中心月历）的日期、星期、月份一律按 zh_CN 区域格式化，与系统或进程的 `LANG` 无关（登录界面以 greeter 用户运行，不能依赖其环境的区域设置）。
+- 唯一写法：`Qt.locale("zh_CN").toString(<Date>, <格式串>)`，格式串取 `common.format.*` 的文案值。QML 的 `Locale.toString(Date, string)` 自 Qt 6.5 起提供，锁定的 `qt6.qtbase` 是 6.12.0。
+- 禁止用 `Qt.formatDateTime` / `Qt.formatDate` / `Qt.formatTime` 传字符串格式。在锁定的 Qt 6.12.0 上用 `qml` 运行器实测（offscreen，`LANG=C.UTF-8`，日期 2026-12-07 周一 14:32）：
+  - `Qt.formatDateTime(d, "M月d日 dddd ddd")` → `12月7日 Monday Mon`（英文，不可用）
+  - `Qt.locale("zh_CN").toString(d, "M月d日 dddd ddd HH:mm")` → `12月7日 星期一 周一 14:32`
+- 月历的星期行用 `Qt.locale("zh_CN").dayName(<0–6>, Locale.NarrowFormat)`（0 为周日）；月历标题用 `control.calendar.title` 填 `{year}`、`{month}` 两个数字。
 
 ## 3. 开机动画（Plymouth）
 
@@ -274,7 +311,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 1. **进场**（0 → `motion.duration.handoff`）：光晕不透明度 0 → `opacity.boot.haloMin`，圆环 0 → 1，曲线 `motion.curve.decelerate`；点在进场末尾出现在 315° 位置（缺口正中）。
 2. **循环**（周期 `motion.duration.bootLoop`）：点从缺口出发沿圆环顺时针绕一圈回到缺口，角度随时间按 `motion.curve.standard` 变化（慢起、快过底部、慢回缺口）；光晕不透明度在 `opacity.boot.haloMin` 与 `opacity.boot.haloMax` 之间按正弦呼吸，同一周期，相位让点经过缺口时光晕最亮。
-3. **退场**：不做退场动画，用 `--retain-splash` 保留最后一帧交给登录界面（2.6）。
+3. **退场**：不做过渡。退出函数里直接把三个精灵设成 2.6 的交接帧（点回到 315°、光晕回到 `opacity.boot.haloMin`、圆环不透明度 1），由 `--retain-splash` 保留给登录界面。
 
 脚本里的三次贝塞尔用 `motion.curve.standard` 的四个数在构建时代入，按牛顿迭代求 t，写成一个 `fun ease(x)`。
 
@@ -327,21 +364,31 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 | 状态 | 呈现 |
 | --- | --- |
-| 交接中 | 首帧只有 `color.wallpaper.base` 和居中的标志，随后按 2.6 过渡；过渡期间已可打字 |
+| 交接中 | 首帧是 2.6 的交接帧，随后按 2.6 第 4 条过渡；过渡期间已可打字 |
 | 加载用户 | 输入卡位置显示加载指示，不显示输入框 |
 | 正常 | 如布局 |
 | 验证中 | 密码框只读、`opacity.disabled`；提交按钮变成加载指示；提示行 `greeter.verifying`（`color.fgSubtle`） |
 | 密码错误 | 清空密码框并保持焦点，输入卡抖动；提示行 `greeter.error.auth_failed` |
 | 大写锁定 | 提示行 `greeter.caps_lock`；有错误时错误优先，大写锁定提示放在错误下一行 |
 | 没有可登录用户 | 不显示输入卡，原位显示 `greeter.error.no_users`（`color.danger`）；电源按钮仍可用 |
-| 会话启动失败 | 回到正常态，提示行 `greeter.error.session_failed`，`{detail}` 是 greetd 返回的描述 |
+| 会话启动失败 | 按下面“登录顺序”第 6 步回到正常态，提示行 `greeter.error.session_failed`，`{detail}` 是 `Greetd.error` 信号的参数 |
 | 连不上 greetd | 输入卡换成错误条：`color.dangerSubtle` 底，`error` 图标 + `greeter.error.greetd_unavailable` |
 | 电源操作失败 | 右下角按钮上方出现一行 `greeter.power.error`，`{detail}` 为 `systemctl` 的错误输出 |
-| 登录成功 | 整个界面在 `motion.duration.handoff` 内淡出到 `color.wallpaper.base`（2.6） |
+| 登录成功 | 按下面“登录顺序”第 4–5 步：先淡出到 `color.wallpaper.base`，再启动会话 |
+
+**登录顺序**（Quickshell 0.3.2 的 `Greetd` 单例。其文档写明：`launch` 只能在 `state` 为 `GreetdState.ReadyToLaunch` 时调用；动画要在调用 `launch` 之前做完；greetd 设定会话后等待过久会重启登录界面）：
+
+1. 提交：调用 `Greetd.createSession(<用户名>)`，进入“验证中”。
+2. 收到 `authMessage` 且 `responseRequired` 为真：调用 `Greetd.respond(<密码>)`。
+3. 收到 `authFailure`，或收到 `authMessage` 且 `error` 为真：进入“密码错误”；下次提交从第 1 步重新开始。
+4. 收到 `readyToLaunch`：密码框保持只读，整个界面在 `motion.duration.handoff` 内以 `motion.curve.accelerate` 淡出到 `color.wallpaper.base`。
+5. 淡出动画结束时调用 `Greetd.launch(<会话命令>)`（`quit` 用默认值，即 greetd 确认后 Quickshell 退出）；收到 `launched` 后不再画任何东西。会话命令由 T16 定。
+6. 第 4 步之后（含调用 `launch` 之后）收到 `error`：调用 `Greetd.cancelSession()`，界面以 `motion.duration.base` + `motion.curve.decelerate` 淡回正常态，密码框清空并可再次提交，提示行 `greeter.error.session_failed`（`{detail}` = 信号参数）。
+7. `Greetd.available` 为假：显示 `greeter.error.greetd_unavailable` 错误条，不显示输入框。
 
 ### 动效
 
-- 交接（2.6）：标志位移和缩放 `motion.duration.handoff` + `motion.curve.standard`；壁纸光团不透明度 0 → 目标值同时长；时钟、日期、输入卡在标志移动后半程（延迟 `motion.duration.slow`）依次以 `motion.duration.stagger` 间隔从下方 `motion.distance.slide` 处淡入上移，单项 `motion.duration.slow` + `motion.curve.decelerate`。
+- 交接（2.6）：从交接帧开始，标志位移和缩放 `motion.duration.handoff` + `motion.curve.standard`；光晕不透明度 `opacity.boot.haloMin` → 0、壁纸光团不透明度 0 → 目标值，同时长同曲线；时钟、日期、输入卡在标志移动后半程（延迟 `motion.duration.slow`）依次以 `motion.duration.stagger` 间隔从下方 `motion.distance.slide` 处淡入上移，单项 `motion.duration.slow` + `motion.curve.decelerate`。
 - 切换用户：输入卡内容向被点方向反侧滑出 `motion.distance.slide` 并淡出（`motion.duration.base` + `motion.curve.accelerate`），新用户从另一侧滑入（`motion.duration.base` + `motion.curve.decelerate`）。
 - 输错抖动：输入卡水平位移 0 → +`motion.distance.nudge` → −`motion.distance.nudge` → 0，往返两次，总时长 `motion.duration.slow`，`motion.curve.standard`。
 - 提示行出现：`motion.duration.base` 淡入。
@@ -391,7 +438,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 - 用 ext-session-lock 协议（Quickshell `WlSessionLock`），每块屏一个表面；每个表面都画壁纸组件 + 遮罩、时钟和日期；输入卡只在聚焦屏上。
 - 时钟和日期在上部，时钟顶边距屏幕顶 1/6 屏高。
 - 输入卡在下部，底边距屏幕底 `space.xxxl` × 2。和登录卡的区别：头像（直径 `size.auth.avatar` 的 3/4，即 48）与用户名横排，卡片更矮，宽 `size.auth.fieldWidth` + 2 × `space.lg`，内边距 `space.lg`，`radius.xxl`，`shadow.modal`。
-- 左下角距屏幕边 `space.xl`：有未读通知时显示 `notifications` 图标 + 数量（`font.size.sm`、`color.fgMuted`），不显示通知内容。没有时不显示。
+- 左下角距屏幕边 `space.xl`：`NotificationState.unreadCount`（2.1）大于 0 时显示 `notifications` 图标 + 该数量（`font.size.sm`、`color.fgMuted`），不显示通知内容；为 0 时不显示。
 
 ### 状态
 
@@ -421,13 +468,13 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `Enter` / 点提交 | 提交 |
 | `Esc` | 清空密码框 |
 | 鼠标移动 | 唤回输入卡 |
-| 音量键、亮度键 | 照常生效（`bindel`） |
+| 音量键、亮度键 | 照常生效（2.2 里这些键带 `locked = true`） |
 
 锁屏上没有关机、注销按钮：避免不知道密码的人结束别人的会话。
 
 ### 借鉴与原创
 
-- 借鉴：caelestia 的配置项里锁屏是 Shell 的一个模块（`lock`），与桌面同一套视觉。ElyOS 同样把锁屏做成 Shell 模块并复用壁纸组件。
+- 借鉴：caelestia 的配置项里锁屏是 Shell 的一个模块（`lock`），与桌面同一套视觉。ElyOS 同样把锁屏做成 Shell 模块并复用壁纸组件。其 README 示例配置的 `lock` 段有 `hideNotifs`（锁屏隐藏通知）和 `enableSessionControls`（锁屏上的会话控制）两个开关；ElyOS 取前者的思路但固定为“只显示数量”，不在锁屏上放会话控制。
 - 原创：上时钟、下输入卡的上下分离布局；无操作时输入卡自动隐去只留时钟；只显示未读数不显示内容的隐私处理。
 
 ## 6. 壁纸（background）
@@ -506,14 +553,14 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 中区（绝对居中于屏幕，不受左右区宽度影响）：
 
-4. **时钟**：`HH:mm` + 空格 + 星期简写（格式取 `common.format.time` 和 `common.format.weekday_short`），`font.size.md`、`font.weight.medium`、`color.fg`、等宽数字。
+4. **时钟**：时间 + 空格 + 星期简写（格式串取 `common.format.time` 和 `common.format.weekday_short`，按 2.7 格式化），`font.size.md`、`font.weight.medium`、`color.fg`、等宽数字。
 
 右区（右对齐）：
 
 5. **状态区**：一个胶囊按钮，内含网络、勿扰（仅开启时）、音量、电量（仅有电池时）图标，`size.icon.md`，`color.fg`，图标间距 `space.xs`。这是控制中心入口。
 6. **会话按钮**：`power_settings_new` 图标按钮，打开会话菜单。
 
-图标选择：网络 `signal_wifi_0_bar`–`signal_wifi_4_bar`（按信号强度）/ `lan`（有线）/ `wifi_off`（无连接）；音量 `volume_off`（静音）/ `volume_mute`（0）/ `volume_down`（≤50%）/ `volume_up`；电量 `battery_0_bar`–`battery_full`（按 1/7 分档）/ `battery_charging_full`；勿扰 `notifications_off`。
+图标选择：网络按信号强度 0–4 档依次为 `signal_wifi_0_bar`、`network_wifi_1_bar`、`network_wifi_2_bar`、`network_wifi_3_bar`、`signal_wifi_4_bar`/ `lan`（有线）/ `wifi_off`（无连接）；音量 `volume_off`（静音）/ `volume_mute`（0）/ `volume_down`（≤50%）/ `volume_up`；电量 `battery_0_bar`–`battery_full`（按 1/7 分档）/ `battery_charging_full`；勿扰 `notifications_off`。
 
 ### 状态
 
@@ -524,9 +571,9 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | 无网络设备 / 断开 | `wifi_off`，`color.fgSubtle` |
 | 音频服务未就绪 | 音量图标 `volume_off`，`opacity.disabled` |
 | 勿扰开启 | 状态区多一个 `notifications_off` |
-| 未配置 AI 提供方 | AI 入口仍可点，点为 `color.fgDisabled`，文字 `common.ai.mode.none` |
-| AI 正在回复（面板关着） | AI 入口的点做脉动：缩放 1 → 1.3 → 1，周期 `motion.duration.bootLoop` |
-| AI 回复出错（面板关着） | AI 入口的点变成 `color.danger`，直到下次打开 AI 面板 |
+| 未配置 AI 提供方（`AiState.mode` 为 `"none"`） | AI 入口仍可点；点和文字 `common.ai.mode.none` 都用 `color.fgSubtle`（在顶栏底色上 6.6:1） |
+| AI 正在回复（`AiState.busy` 且 `PanelState.aiPanelOpen` 为假） | AI 入口的点做脉动：缩放 1 → 1.3 → 1，周期 `motion.duration.bootLoop`；点色为 `AiState.mode` 的模式色，回复进行中它不会变 |
+| AI 回复出错（`AiState.unseenError`） | AI 入口的点变成 `color.danger`，直到下次打开 AI 面板 |
 | 对应面板已打开 | 该按钮保持 `color.active` 底 |
 | 电量 ≤ 10% 且未充电 | 电量图标 `color.danger` |
 
@@ -614,7 +661,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `Up` / `Down`、`CTRL + P` / `CTRL + N` | 移动选中行（到头不循环） |
 | `Enter` | 启动选中应用并关闭启动器；选中“问 AI”行时调用 `ai-panel ask` 并关闭 |
 | `CTRL + Enter` | 不论选中哪行，把完整输入发给 `ai-panel ask` 并关闭 |
-| `Esc` | 输入非空时先清空；为空时关闭 |
+| `Esc` | 关闭（不论输入是否为空；与提示行 `launcher.hint.close` 一致） |
 | 鼠标悬停 | 选中该行 |
 | 单击行 | 等同 `Enter` |
 | 点卡片外（遮罩） | 关闭 |
@@ -832,7 +879,8 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 - 用户消息：右对齐，最大宽 80%，`color.overlay` 底、`radius.lg`，内边距 `space.sm` × `space.md`，`font.size.md`、`font.lineHeight.normal`。
 - 助手回复：左对齐、全宽、无底色，`font.size.md`、`font.lineHeight.normal`、`color.fg`。支持 Markdown 的段落、列表、粗体、行内代码、代码块和链接：代码用 `font.family.mono`、`font.size.base`，代码块 `color.sunken` 底、`radius.md`、内边距 `space.sm`；链接 `color.link`，点击用默认浏览器打开。
-- 回复底部（回复完成后出现）：左侧小号 `ModeBadge` 风格的标签 `ai.message.via`（`{mode}` 填 `common.ai.mode.local` 或 `common.ai.mode.cloud` 的文案，`{model}` 为模型名），颜色按该条回复的模式；右侧复制（`content_copy`，工具提示 `ai.copy`）、重试（`refresh`，工具提示 `ai.retry`，只在最后一条回复上）。
+- 去向标签：每条助手回复（含等待首段、流式输出、完成、停止、错误块）从发出请求的那一刻起就在回复底部左侧显示小号 `ModeBadge` 风格的标签 `ai.message.via`（`{mode}` 填 `common.ai.mode.local` 或 `common.ai.mode.cloud` 的文案，`{model}` 为模型名），颜色按这次请求实际发往的提供方的 `kind`。它在请求发出时确定，之后不随标题栏的选择变化。
+- 回复结束后，同一行右侧出现复制（`content_copy`，工具提示 `ai.copy`）、重试（`refresh`，工具提示 `ai.retry`，只在最后一条回复上）。
 
 **输入区**（内边距 `space.md`，顶部一条 `color.border` 分隔线）：多行输入框（共用输入框样式），占位 `ai.input.placeholder`；右侧圆形发送按钮（`send`，`color.accent` 底、`color.onAccent` 图标，工具提示 `ai.send`）；回复进行中按钮变为停止（`stop`，工具提示 `ai.stop`）。
 
@@ -841,9 +889,9 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | 状态 | 呈现 |
 | --- | --- |
 | 空对话（欢迎） | 消息区垂直居中：标志（`size.mark.greeter`）、`ai.welcome.title`（`font.size.xl`、`font.weight.medium`）、`ai.welcome.body`（`color.fgMuted`）；下面三个建议胶囊按钮 `ai.suggestion.1`–`ai.suggestion.3`（`color.overlay` 底、`radius.full`），点击即发送其文案 |
-| 等待首段 | 回复位置显示标志的点（当前模式色）做脉动 + `ai.thinking`（`color.fgSubtle`）；按钮为停止 |
+| 等待首段 | 回复位置显示标志的点（这次请求的模式色）做脉动 + `ai.thinking`（`color.fgSubtle`），下方已有去向标签；按钮为停止；提供方选择器不可点 |
 | 流式输出 | 文字随到随显；末尾光标（宽 2、高一行、`color.fg`）按 `motion.duration.caretBlink` 闪烁；用户未上滚时自动滚到底 |
-| 完成 | 光标消失，回复底部出现模式标识和按钮 |
+| 完成 | 光标消失，去向标签右侧出现复制、重试按钮；提供方选择器恢复可点 |
 | 用户停止 | 保留已收到的文字，末尾加一行 `ai.stopped`（`color.fgSubtle`、`font.size.sm`）；可重试 |
 | 未配置任何提供方 | 整个消息区换成不可用页：`memory` 和 `cloud` 两个图标 + `ai.unavailable.no_provider`；输入框禁用；标题栏 `ModeBadge` 显示 `common.ai.mode.none` |
 | 只用本地但没有本地提供方 | 不可用页换为 `ai.error.no_local_provider`；“只用本地”开关仍可关 |
@@ -857,7 +905,11 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 **错误块**：`color.dangerSubtle` 底、`radius.lg`、内边距 `space.sm` × `space.md`，`error` 图标（`color.danger`）+ 错误文案（`color.fg`）+ 右侧文字按钮 `ai.retry`。错误块也带模式标识（这次请求本来要发往本地还是云端）。错误块不会被当作对话内容发给模型。
 
-**隐私规则**：用户在“只用本地”开启时，任何路径（发送、重试、建议按钮、`ai-panel ask`）都不向 `kind = "cloud"` 的提供方发请求；如果当前选中的是云端提供方，打开开关时自动切到第一个本地提供方，没有本地提供方则进入上表对应的不可用状态。
+**隐私规则**：
+
+- “只用本地”开启时，任何路径（发送、重试、建议按钮、`ai-panel ask`）都不向 `kind = "cloud"` 的提供方发请求。
+- 回复进行中（等待首段或流式输出）提供方选择器不可点（`opacity.disabled`），因此标题栏、顶栏、启动器显示的模式始终等于正在进行的这条回复的去向。
+- 打开“只用本地”时，按顺序：① 若有云端回复正在进行，立即中止这次请求（关闭连接，不再发送也不再接收），这条回复保留已收到的文字和它的云端去向标签，末尾加 `ai.stopped`；② 再把标题栏的选择切到第一个本地提供方（没有本地提供方则进入上表对应的不可用状态）。这样打开开关之后没有数据发往云端，界面上任何时刻都不会把云端内容标成本地。
 
 ### 动效
 
@@ -884,8 +936,8 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | 点停止 | 停止当前回复 |
 | 点复制 | 复制该条回复的 Markdown 原文到剪贴板，图标在 `motion.duration.osdHold` 内变成勾再变回 |
 | 点重试 | 删掉最后一条回复（或错误块），用同一条用户消息重新请求 |
-| 点“只用本地”开关 | 切换；切换不影响已完成的回复 |
-| 点提供方选择器 | 打开下拉；`Up` / `Down` 选择，`Enter` 确认，`Esc` 收起 |
+| 点“只用本地”开关 | 切换；已有回复的去向标签不变；云端回复进行中时按“隐私规则”先中止再切换 |
+| 点提供方选择器 | 打开下拉（回复进行中不可点）；`Up` / `Down` 选择，`Enter` 确认，`Esc` 收起 |
 | `Tab` / `SHIFT + Tab` | 在标题栏控件、消息区按钮、输入框之间移动焦点 |
 
 对话只在内存里，关闭面板不清空，注销后清空。
@@ -932,11 +984,11 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 ### 操作
 
-OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗口）。由音量键、亮度键、顶栏音量滚轮、控制中心滑块触发（控制中心打开时，它自己的滑块已显示数值，OSD 不出现）。
+OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗口）。由音量键、亮度键、顶栏音量滚轮、控制中心滑块触发；`PanelState.controlCenterOpen` 为真时不出现（控制中心自己的滑块已显示数值）。
 
 ### 借鉴与原创
 
-- 借鉴：caelestia 的 README（经核对的部分）没有单独描述 OSD，无可确认的借鉴。
+- 借鉴：caelestia README 的示例配置有独立的 `osd` 段：`enabled: true`、`hideDelay: 2000`（最后一次变化后多久隐藏）、`enableBrightness: true`（亮度也出浮层）、`enableMicrophone: false`。ElyOS 借用其中两点：停留一段时间后自动隐藏（时长用自己的 `motion.duration.osdHold`），音量和亮度都出浮层；不做麦克风浮层。
 - 原创：屏幕下方居中的胶囊（避开右上角的通知和右侧抽屉，不与它们重叠）；音量和亮度共用一个浮层切换内容；控制中心打开时不重复显示。
 
 ## 13. 会话菜单（session）
@@ -972,7 +1024,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | 执行中 | 被点按钮的图标换成加载指示，四个按钮都不可点 |
 | 执行失败 | 按钮恢复；提示行位置换成 `color.danger` 的 `session.error.action_failed`（`{action}` 为按钮标签文案，`{detail}` 为命令的错误输出），`motion.duration.errorHold` 后恢复为 `session.hint` |
 
-执行的命令：锁定 = `qs ipc call lock lock`（随后菜单关闭）；注销 = `hyprctl dispatch exit`；重启 = `systemctl reboot`；关机 = `systemctl poweroff`。不再弹确认框：菜单本身就是一次确认，且默认焦点在锁定。
+执行的命令：锁定 = `qs ipc call lock lock`（随后菜单关闭）；注销 = `hyprctl dispatch 'hl.dsp.exit()'`（锁定版本 `example/hyprland.lua` 里的写法）；重启 = `systemctl reboot`；关机 = `systemctl poweroff`。不再弹确认框：菜单本身就是一次确认，且默认焦点在锁定。
 
 ### 动效
 
@@ -1004,7 +1056,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | 层 | 用到的令牌 |
 | --- | --- |
 | QML `Theme` 单例（T5） | 全部令牌，按 JSON 路径生成同名属性（如 `Theme.color.surface`、`Theme.motion.duration.fast`） |
-| Hyprland（T5） | `border.width.window`、`color.focus`（活动边框）、`color.border`（非活动边框）、`radius.xl`（窗口圆角）、`space.xs` / `space.sm`（gaps）、`blur.size`、`blur.passes`、`shadow.floating`（窗口阴影只取最后一层）、`motion.duration.*` 与 `motion.curve.*`（1.8 第 6 条） |
+| Hyprland 0.57.2（T5，Lua：`hl.config`、`hl.curve`、`hl.animation`、`hl.layer_rule`、`hl.bind`） | `border.width.window` → `general.border_size`；`color.focus` → `general.col.active_border`；`color.border` → `general.col.inactive_border`；`radius.xl` → `decoration.rounding`；`space.xs` / `space.sm` → `general.gaps_in` / `general.gaps_out`；`blur.size` / `blur.passes` → `decoration.blur.size` / `decoration.blur.passes`；`blur.ignoreAlpha` → 图层规则的 `ignore_alpha`；`shadow.floating` 的最后一层 → `decoration.shadow`（`range` = 该层 `blur`，`offset` = (0, 该层 `y`)，`color` = `color.shadow` 以该层 `opacity` 为 alpha）；`motion.duration.*` 与 `motion.curve.*` → 1.8 第 6 条。选项名核对自锁定版本 `src/config/values/ConfigValues.cpp`（`hyprctl getoption` 用冒号形式，如 `decoration:rounding`、`general:col.active_border`） |
 | Plymouth（T17） | `color.wallpaper.base`、`color.fg`、`color.fgSubtle`、`color.ai.local`、`color.wallpaper.glowLocal`、`size.mark.boot`、`size.boot.dot`、`size.boot.halo`、`opacity.boot.haloMin`、`opacity.boot.haloMax`、`motion.duration.bootLoop`、`motion.duration.handoff`、`motion.curve.standard`、`motion.curve.decelerate`、`motion.distance.nudge`、`space.xxxl` |
 | GTK3/GTK4/Qt（T18） | `color.bg`（窗口背景）、`color.surface`（视图、卡片）、`color.sunken`（输入框）、`color.fg`、`color.fgMuted`、`color.fgDisabled`、`color.border`、`color.focus`（选中与焦点）、`color.onAccent`、`color.danger`、`color.warning`、`color.success`、`radius.md`、`font.family.sans`、`font.size.md` |
 
@@ -1026,10 +1078,19 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 许可证说明：
 
-- **OFL-1.1、Apache-2.0**：允许随任何软件一同分发，只要保留许可证文本、字体不单独出售。字体作为独立的 nixpkgs 包装入系统，许可证文件在包内，满足要求。
-- **CC-BY-SA**（光标、Adwaita 图标）：允许分发，要求署名、修改后的版本以相同许可证发布。ElyOS 不修改这两套主题，原样作为独立包装入系统，署名随包内的许可证与作者信息保留；ElyOS 自己的 MIT 代码只按名字引用主题，不受 share-alike 约束。
-- **GPL/LGPL 程序**（Plymouth、librsvg、qtshadertools）：它们是独立程序，ElyOS 以“聚合”方式与之一同分发（GPL 第 5 节），通过 nixpkgs 的源码可获得性满足源码提供义务；ElyOS 的主题文件、QML 是这些程序读取的数据，不构成其衍生作品，仍是 MIT。
-- **考虑过但不选的 GPL 图标与光标主题**：`papirus-icon-theme`（GPL-3.0-only）、`morewaita-icon-theme`（GPL-3.0-only）、`tela-icon-theme`（GPL-3.0-only）、`fluent-icon-theme`（GPL-3.0-or-later）、`bibata-cursors`（GPL-3.0-only）。它们作为独立包随发行版分发在法律上同样可以（聚合，不与 MIT 代码合并），但分发 ISO 时须为这些包履行 GPL 的源码提供义务，且 PRD 计划将来自研 `ely-icons` 并以 `Inherits` 回退到一个开源主题——回退主题若是 GPL，ElyOS 图标主题的 `index.theme` 依赖它会让许可证边界变得不清晰。所以选 CC-BY-SA 的 Adwaita 和 phinger。
+已查证的事实：
+
+- **再分发条件**：OFL-1.1 允许字体与任何软件一同再分发，条件是每份副本带版权声明和许可证文本（第 2 条），字体不得单独出售（第 1 条）；Apache-2.0 要求再分发时附许可证副本（第 4(a) 条）；CC-BY-SA-3.0 / 4.0 要求署名并附许可证或其链接，修改版以相同许可证发布；GPL-2.0 发布二进制时须按第 3 节随附对应源码或书面要约，GNU 的 GPL FAQ 说明“源码在别处能下载”不等于履行了这一义务。
+- **包内是否带许可证文本**（在锁定版本上对各包输出执行 `find <输出> -iname '*licen*' -o -iname 'OFL*' -o -iname 'copying*'`）：只有 `adwaita-icon-theme` 带，路径 `share/licenses/adwaita-icon-theme/COPYING`、`COPYING_CCBYSA3`、`COPYING_LGPL`。`inter`、`noto-fonts-cjk-sans`、`jetbrains-mono`、`material-symbols`、`phinger-cursors` 的输出里没有许可证文件（字体包由 nixpkgs 的 `installFonts` 只安装字体文件）。
+- **许可证文本在哪里**：上游源码（`<包>.src`）里有：`inter` 的 `LICENSE.txt`、`noto-fonts-cjk-sans` 的 `LICENSE`、`jetbrains-mono` 的 `OFL.txt`、`material-symbols` 的 `LICENSE`。`phinger-cursors.src` 是发布压缩包，其中没有许可证文件；其上游主页（`meta.homepage`）为 https://github.com/phisch/phinger-cursors 。nixpkgs 的 `spdx-license-list-data`（CC0-1.0）的 `text` 输出含各 SPDX 许可证标准文本，如 `text/CC-BY-SA-4.0.txt`、`text/Apache-2.0.txt`、`text/OFL-1.1.txt`。
+- **ElyOS 与这些包的关系**：ElyOS 不修改上述字体和主题，只按名字引用；Plymouth 主题文件和 QML 是 ElyOS 自己的文件（MIT），由 Plymouth、Quickshell 读取；ElyOS 不修改、不链接 Plymouth、librsvg、qtshadertools。
+
+对实现任务的要求：
+
+- **T5（字体）与 T18（光标、图标）**：系统里随包装入许可证文本，放在 `share/licenses/<包名>/`（经 `environment.systemPackages` 进入 `/run/current-system/sw/share/licenses/`）。来源：`inter`、`noto-fonts-cjk-sans`、`jetbrains-mono`、`material-symbols` 用上面列出的 `<包>.src` 里的文件；`phinger-cursors` 用 `spdx-license-list-data.text` 的 `text/CC-BY-SA-4.0.txt`，并附一个署名文件写明主题名、作者与上游主页（取自上游主页）；`adwaita-icon-theme` 已自带，不重复。
+- **对外发布二进制时（ISO、二进制缓存；不在本次任务范围）**：发布方须为其中 GPL/LGPL 的包（含 Plymouth、librsvg、qtshadertools）按各自许可证提供对应源码，不能只依赖“nixpkgs 上可以找到”。本次任务只在本机构建和运行虚拟机，不对外发布。
+
+**考虑过但不选的 GPL 图标与光标主题**：`papirus-icon-theme`（GPL-3.0-only）、`morewaita-icon-theme`（GPL-3.0-only）、`tela-icon-theme`（GPL-3.0-only）、`fluent-icon-theme`（GPL-3.0-or-later）、`bibata-cursors`（GPL-3.0-only）。不选的理由：它们会让对外发布时多出一批需要提供源码的包；PRD 计划自研 `ely-icons` 并用 `Inherits` 回退到一个开源主题，回退主题用 CC-BY-SA 的 Adwaita 许可证边界更简单。
 - `hicolor-icon-theme`（GPL-2.0-only）是 freedesktop 规定的基础回退目录，NixOS 默认就装，只含索引文件，不在本稿额外引入。
 
 ## 16. 文案 key 清单
@@ -1045,7 +1106,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `common.ai.mode.none` | 未配置 AI 时的模式标签 |
 | `common.close` | 通用“关闭”按钮的工具提示 |
 | `common.percent` | 百分比数值；变量 `{value}` |
-| `common.format.time` | 时间格式（Qt `formatDateTime` 模式串，时:分） |
+| `common.format.time` | 时间格式（Qt 日期时间格式串，时:分；按 2.7 用 zh_CN 区域格式化） |
 | `common.format.weekday_short` | 星期简写格式（模式串） |
 | `common.format.date_long` | 完整日期格式（模式串，含月、日、星期），登录、锁屏、顶栏时钟提示用 |
 | `common.format.date_short` | 短日期格式（模式串，月、日），通知历史中超过昨天的时间用 |
