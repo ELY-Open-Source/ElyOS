@@ -56,12 +56,17 @@ export function recoverWslConfig({ file, backup, fs = nodeFs }) {
 }
 
 /**
- * Writes text to file in place. The old state (existed, before: the same read text was computed from)
- * is saved to backup (outside the file's directory) first, via a temp file renamed on the same drive so
- * backup is never partial; if the write throws or reads back differently, the old state is restored and
- * the error rethrown.
+ * Writes text to file in place. If file no longer matches the state text was computed from (existed,
+ * before), nothing is written and an error asks for a re-run. Otherwise the old state is saved to backup
+ * (outside the file's directory) first, via a temp file renamed on the same drive so backup is never
+ * partial; if the write throws or reads back differently, the old state is restored and the error rethrown.
+ * A short window between that comparison and the write remains: Node cannot lock the file exclusively on Windows.
  */
 export function writeWslConfig({ file, backup, existed, before, text, fs = nodeFs }) {
+  const nowExists = fs.existsSync(file);
+  if (nowExists !== existed || (nowExists && fs.readFileSync(file, "utf8") !== before)) {
+    throw new Error(`${file} was changed by something else while setup-env was running; nothing was written, re-run`);
+  }
   fs.writeFileSync(`${backup}.tmp`, JSON.stringify({ existed, content: before }));
   fs.renameSync(`${backup}.tmp`, backup);
   try {

@@ -215,28 +215,27 @@ test("a .wslconfig write that reads back differently is rolled back and reported
   });
 });
 
-test("the backup and the new .wslconfig come from the same read, even if the file changes meanwhile", async () => {
+test("a .wslconfig changed elsewhere while setup runs is left as is and reported; a re-run then updates it", async () => {
   await withDirs(async (dirs) => {
     const file = path.join(dirs.home, ".wslconfig");
-    const backupTmp = path.join(dirs.env, "wslconfig.bak.tmp");
+    const changedElsewhere = "[wsl2]\nmemory=16GB\n";
     realFs.writeFileSync(file, ORIGINAL_WSLCONFIG);
-    let backedUp;
     let reads = 0;
     const racingFs = {
       ...realFs,
       readFileSync: (p, ...rest) => {
         const text = realFs.readFileSync(p, ...rest);
-        if (p === file && reads++ === 0) realFs.writeFileSync(file, "[wsl2]\nmemory=16GB\n");
+        if (p === file && reads++ === 0) realFs.writeFileSync(file, changedElsewhere);
         return text;
       },
-      writeFileSync: (p, d) => {
-        if (p === backupTmp) backedUp = JSON.parse(d).content;
-        return realFs.writeFileSync(p, d);
-      },
     };
-    await S.setupEnv(fakeHost({ registered: true }).deps(dirs, racingFs));
-    assert.equal(backedUp, ORIGINAL_WSLCONFIG);
-    assert.equal(realFs.readFileSync(file, "utf8"), EXPECTED_WSLCONFIG);
+    await assert.rejects(S.setupEnv(fakeHost({ registered: true }).deps(dirs, racingFs)), /changed by something else.*re-run/);
+    assert.equal(realFs.readFileSync(file, "utf8"), changedElsewhere);
+    assert.deepEqual(realFs.readdirSync(dirs.env), []);
+
+    await S.setupEnv(fakeHost({ registered: true }).deps(dirs));
+    assert.equal(realFs.readFileSync(file, "utf8"), "[wsl2]\nswapFile=E:\\\\ELYOS\\\\.env\\\\swap.vhdx\nmemory=16GB\n");
+    assert.deepEqual(realFs.readdirSync(dirs.env), []);
   });
 });
 
