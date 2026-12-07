@@ -21,6 +21,35 @@ let
     executable = true;
     text = "#!/run/ely-test-missing-interpreter\n";
   };
+  # A terminal emulator the test picks through the user's xdg-terminals.list; hidden from the launcher. Its command follows "-e".
+  terminalEntry =
+    id: exec:
+    entry id "Fixture Terminal ${id}" exec {
+      noDisplay = true;
+      categories = [
+        "System"
+        "TerminalEmulator"
+      ];
+      extraConfig."X-TerminalArgExec" = "-e";
+    };
+  # Runs its command under strace, which holds the exec of the recorder at syscall entry: the helper can be killed before that exec.
+  interruptTerminal = pkgs.writeShellScript "ely-test-interrupt-terminal" ''
+    [ "$1" = -e ] && shift
+    exec ${lib.getExe pkgs.strace} -f -qq -o /dev/null -P ${recorder} -e trace=execve -e inject=execve:delay_enter=3600s -- "$@"
+  '';
+  # A terminal client that hands its command to a separate user service and exits; that service waits for the test's gate, then runs the command in foot.
+  proxyTerminal = pkgs.writeShellScript "ely-test-proxy-terminal" ''
+    [ "$1" = -e ] && shift
+    unit=$(${lib.getExe' pkgs.coreutils "basename"} "$(${lib.getExe' pkgs.coreutils "cut"} -d: -f3 /proc/self/cgroup)")
+    echo "$unit" > /tmp/ely-test-proxy-unit
+    exec systemd-run --user --collect --quiet --expand-environment=no -- ${proxyServer} "$@"
+  '';
+  proxyServer = pkgs.writeShellScript "ely-test-proxy-server" ''
+    read -r _ < /run/ely-test-proxy-gate
+    exec ${lib.getExe pkgs.foot} -- "$@"
+  '';
+  # Starts, never runs its command and never exits.
+  stuckTerminal = pkgs.writeShellScript "ely-test-stuck-terminal" "exec ${sleep} infinity";
   entry =
     id: desktopName: exec: extra:
     pkgs.makeDesktopItem (
@@ -75,6 +104,7 @@ let
     cp -r ${../../shell} $out
     chmod -R u+w $out
     substituteInPlace $out/state/AiState.qml --replace-fail 'property string mode: "none"' 'property string mode: "local"'
+    substituteInPlace $out/modules/launcher/Launcher.qml --replace-fail 'terminalDeadline: 30000' 'terminalDeadline: 5000'
     cp ${aiPanelStandIn} $out/modules/ai-panel/AiPanel.qml
   '';
 in
@@ -97,6 +127,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           })
           (entry "terminal-missing" "Terminal Missing" "/run/ely-test-missing-program" { terminal = true; })
           (entry "terminal-interpreter" "Terminal Interpreter" "${badInterpreter}" { terminal = true; })
+          (entry "terminal-interrupt" "Terminal Interrupt" "${recorder} interrupt" { terminal = true; })
+          (terminalEntry "footclient-no-wait" "${lib.getExe' pkgs.foot "footclient"} --no-wait")
+          (terminalEntry "interrupt" "${interruptTerminal}")
+          (terminalEntry "stuck" "${stuckTerminal}")
+          (terminalEntry "proxy" "${proxyTerminal}")
           (sortApp "ci" "次")
           (sortApp "a" "啊")
           (sortApp "bo" "波")
@@ -116,6 +151,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           "-foot.desktop"
           "-footclient.desktop"
           "-foot-server.desktop"
+          "-ely-test-footclient-no-wait.desktop"
+          "-ely-test-interrupt.desktop"
+          "-ely-test-stuck.desktop"
+          "-ely-test-proxy.desktop"
         ];
         specialisation.localAi.configuration.environment.etc."ely/shell".source =
           lib.mkForce shellWithLocalAi;
@@ -132,6 +171,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       TOKENS = json.load(open("${../../design/tokens.json}"))
       WTYPE = "${lib.getExe pkgs.wtype}"
       SLEEP = "${sleep}"
+      FOOT = "${lib.getExe pkgs.foot}"
       GATE = "/run/ely-test-gate"
       HINT = " · ".join(STRINGS[key] for key in ["launcher.hint.open", "launcher.hint.ask_ai", "launcher.hint.prefix", "launcher.hint.close"])
       FIXTURES = ["Ely Test Alpha", "Ely Test Beta", "Ely Test Broken"]
@@ -243,13 +283,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def client_classes(output):
           return [client["class"] for client in json.loads(output)]
 
-      # Enter on the only match fails to launch it: the launcher stays open with the launch error and no window opens.
-      def launch_fails(query, app):
+      # The user's xdg-terminals.list comes first in xdg-terminal-exec's search, so a test can pick the default terminal at run time; None restores the system's.
+      def use_terminal(entry_id):
+          if entry_id is None:
+              machine.succeed(user_shell("rm ~/.config/xdg-terminals.list"))
+          else:
+              machine.succeed(user_shell(f"mkdir -p ~/.config && echo {entry_id} > ~/.config/xdg-terminals.list"))
+          chosen = machine.succeed(user_shell("xdg-terminal-exec --print-id")).strip()
+          assert chosen == (entry_id or "foot.desktop"), chosen
+
+      # Enter on the only match fails to launch it: the launcher stays open with the launch error and no window opens. after_enter runs right after Enter.
+      def launch_fails(query, app, after_enter=lambda: None):
           before = client_classes(machine.succeed(user_shell("hyprctl -i 0 -j clients")))
           open_with_keys()
           state = type_query(query)
           assert titles(state)[0] == app and state["selected"] == 0, state
           machine.send_key("ret")
+          after_enter()
           state = wait_state(lambda state: state["error"] and state["launch"] == {"app": app, "done": True})
           assert state["shown"] and state["hint"] == STRINGS["launcher.error.launch_failed"].replace("{app}", app), state
           assert "ely-launcher" in namespaces()
@@ -321,11 +371,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           type_query("terminal probe")
           machine.send_key("ret")
           wait_layer(False)
-          assert recorded("terminal") == ["terminal", "$HOME", "''${PATH}", "two words"]
-          # Both probes end in `sleep infinity`; only the terminal probe's runs under foot.
-          table = [line.split(None, 1) for line in machine.succeed("ps -eo ppid=,args=").splitlines()]
-          parents = [machine.succeed(f"cat /proc/{ppid}/comm").strip() for ppid, args in table if args == f"{SLEEP} infinity"]
-          assert parents.count("foot") == 1, parents
+          argv = recorded("terminal")
+          assert argv == ["terminal", "$HOME", "''${PATH}", "two words"], argv
+          # Both probes end in `sleep infinity`; only the terminal probe's runs under foot, as the child of the receipt helper.
+          parent = {pid: ppid for pid, ppid in (line.split() for line in machine.succeed("ps -eo pid=,ppid=").splitlines())}
+          table = [line.split(None, 1) for line in machine.succeed("ps -eo pid=,args=").splitlines()]
+          chains = [[machine.succeed(f"cat /proc/{parent[pid]}/comm").strip(), machine.succeed(f"cat /proc/{parent[parent[pid]]}/comm").strip()] for pid, args in table if args == f"{SLEEP} infinity"]
+          assert chains.count(["perl", "foot"]) == 1, chains
           wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: client_classes(output) == ["foot", "foot"])
           assert_no_receipts()
 
@@ -341,6 +393,55 @@ if pkgs.stdenv.hostPlatform.isLinux then
           launch_fails("terminal probe", "Terminal Probe")
           machine.succeed("/run/booted-system/bin/switch-to-configuration test")
           machine.succeed(user_shell("xdg-terminal-exec --print-id"))
+
+      with subtest("A terminal client that exits before its server runs the command still counts as launched"):
+          machine.succeed(user_shell(f"systemd-run --user --collect --unit=ely-test-foot-server {FOOT} --server"))
+          wait_for_output(machine, user_shell("ls -A $XDG_RUNTIME_DIR"), lambda output: "foot-wayland-1.sock" in output.split())
+          use_terminal("ely-test-footclient-no-wait.desktop")
+          machine.succeed("rm /tmp/ely-test-argv-terminal")
+          open_with_keys()
+          type_query("terminal probe")
+          machine.send_key("ret")
+          wait_layer(False)
+          state = wait_state(lambda state: state["launch"] == {"app": "Terminal Probe", "done": True})
+          assert not state["shown"] and not state["error"], state
+          argv = recorded("terminal")
+          assert argv == ["terminal", "$HOME", "''${PATH}", "two words"], argv
+          assert_no_receipts()
+          use_terminal(None)
+
+      with subtest("A terminal client whose service ends before the command runs elsewhere still counts as launched"):
+          machine.succeed("mkfifo -m 666 /run/ely-test-proxy-gate")
+          use_terminal("ely-test-proxy.desktop")
+          machine.succeed("rm /tmp/ely-test-argv-terminal")
+          open_with_keys()
+          type_query("terminal probe")
+          machine.send_key("ret")
+          unit = wait_for_output(machine, "cat /tmp/ely-test-proxy-unit", lambda output: output.strip().endswith(".service")).strip()
+          # Inactive means its ExecStopPost has run too, so the launcher saw the client's service end before the command could run.
+          wait_for_output(machine, user_shell(f"systemctl --user is-active {unit} || true"), lambda output: output.strip() in ["inactive", "failed"])
+          machine.succeed("echo go > /run/ely-test-proxy-gate")
+          wait_layer(False)
+          state = wait_state(lambda state: state["launch"] == {"app": "Terminal Probe", "done": True})
+          assert not state["shown"] and not state["error"], state
+          argv = recorded("terminal")
+          assert argv == ["terminal", "$HOME", "''${PATH}", "two words"], argv
+          assert_no_receipts()
+          use_terminal(None)
+          machine.succeed("rm /run/ely-test-proxy-gate")
+
+      with subtest("A helper killed before it executes the command is a launch failure"):
+          use_terminal("ely-test-interrupt.desktop")
+
+          def kill_helper():
+              def held(output):
+                  return any(line.split(None, 1)[0].startswith("t") and "ely-test-record interrupt" in line for line in output.splitlines())
+              wait_for_output(machine, "ps -eo stat=,args=", held)
+              machine.succeed("pkill -KILL -f 'terminal.pl exec .*-ely-test-record interrupt'")
+
+          launch_fails("terminal interrupt", "Terminal Interrupt", kill_helper)
+          machine.fail("cat /tmp/ely-test-argv-interrupt")
+          use_terminal(None)
 
       with subtest("Matches are ordered by name in zh_CN (pinyin) collation, also under a conflicting LC_ALL"):
           hyprland = machine.succeed(HYPRLAND).split()
@@ -490,6 +591,17 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("ctrl-ret")
           wait_layer(False)
           wait_received(["hello world", "你好", "--help", "-x --y", "<b>x</b>$&", "ely test"])
+
+      with subtest("A terminal that never runs the command fails the launch at the deadline, and the next launch starts at once"):
+          use_terminal("ely-test-stuck.desktop")
+          launch_fails("terminal probe", "Terminal Probe")
+          use_terminal(None)
+          before = processes().count(f"{SLEEP} 3101")
+          open_with_keys()
+          type_query("ely test alpha")
+          machine.send_key("ret")
+          wait_layer(False)
+          wait_for_output(machine, "ps -eo args=", lambda output: output.splitlines().count(f"{SLEEP} 3101") == before + 1)
 
       with subtest("Screenshot: the open launcher with a query and its results, wallpaper drift paused"):
           ipc_void("background", "toggle")

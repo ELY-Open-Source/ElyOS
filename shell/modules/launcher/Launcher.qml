@@ -25,6 +25,8 @@ Scope {
     property int askExitCode: -1
     property string askError: ""
     property ShellScreen targetScreen: null
+    // Longest wait for a terminal to report that it executed the app's program; covers a cold terminal start on a loaded machine.
+    readonly property int terminalDeadline: 30000
     // The last app launch: its name, and whether its systemd-run has finished.
     property string launchApp: ""
     property bool launchDone: true
@@ -181,7 +183,7 @@ Scope {
                 launchCall.fail("ELY_PERL is not set; ely-shell sets it");
                 return;
             }
-            launchCall.command = [perl, Quickshell.shellPath("modules/launcher/terminal.pl"), "launch", app.workingDirectory, ...app.command];
+            launchCall.command = [perl, Quickshell.shellPath("modules/launcher/terminal.pl"), "launch", String(terminalDeadline), app.workingDirectory, ...app.command];
         } else {
             // A transient user service of Type=exec: systemd-run exits non-zero when the program cannot be executed, and the app outlives the shell.
             const directory = app.workingDirectory === "" ? [] : [`--working-directory=${app.workingDirectory}`];
