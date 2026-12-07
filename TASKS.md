@@ -105,6 +105,8 @@
   - 完成标准：`ely-nix eval --impure --expr 'builtins.fromJSON (builtins.readFile ./design/tokens.json)'` 成功；`docs/design.md` 对上述 11 个界面各有一节，每节含布局、状态、动效、操作、借鉴与原创说明五项；素材清单里每项的许可证可与 MIT 项目一同分发；verify 退出 0。
   - 依赖：T1
   - 文件：docs/design.md, design/tokens.json
+  - 第 1 轮 FAIL（a12a0af）：4 阻断（Hyprland 配置语法不是锁定的 0.57.2；开机动画保留帧与登录首帧不一致；流式期间云端回复可能被标成本地；启动器 Esc 与 T9 冲突）、7 待修（跨模块状态约定、登录淡出与 greetd 的先后、Wi-Fi 字形名、日期区域、“未设置”对比度、许可证说明、OSD 参考说明）。已发回。
+  - lead 决定：文案 key 和文案不变；启动器 Esc 一律关闭；日期一律按 zh_CN 区域格式化；每条 AI 回复从请求发出起就带自己的去向标识。
 - [x] W1 文案（writer，按 d7579e2 的 key 清单；133 个 key 齐，JSON 可解析，key 集合与清单一致；定稿存 `E:\ELYOS\.cache\w1-zh_CN.json`，随 T5 下发。T4 审查若改了 key 清单再补写）
   - 内容：按 `docs/design.md` 的 key 清单写简体中文文案，含错误和空状态。writer 只读，交回 key 到文案的 JSON 文本，由 lead 随 T5 下发。
   - 完成标准：交回的 JSON 能被 `node -e "JSON.parse(...)"` 解析，key 集合等于设计稿清单。
