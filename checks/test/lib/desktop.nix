@@ -22,6 +22,20 @@
     };
   };
 
+  # For tests that read agreety's prompt on tty1: kernel messages go to tty12 instead, the serial console still gets them.
+  promptNode =
+    { pkgs, ... }:
+    {
+      systemd.services.ely-test-kmsg-console = {
+        requiredBy = [ "greetd.service" ];
+        before = [ "greetd.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${pkgs.busybox}/bin/setlogcons 12";
+        };
+      };
+    };
+
   # user_shell runs a command in the user's Wayland session; wait_for_output waits for a command's output to satisfy a Python check; owners lists who runs an executable; login types one agreety login on tty1.
   pythonHelpers = ''
     import datetime as dt
