@@ -8,9 +8,10 @@
 let
   cfg = config.ely.desktop;
   hyprland = config.programs.hyprland.package;
-  # The session always loads the module's config; a user's ~/.config/hypr/hyprland.lua is not used in it.
+  # HYPRLAND_CONFIG, unlike --config, is not resolved to its store file at start, so `hyprctl reload` follows a system switch; ~/.config/hypr is not used.
   session = pkgs.writeShellScript "ely-session" ''
-    exec ${lib.getExe' hyprland "start-hyprland"} -- --config ${config.ely.desktop.hyprland.configFile}
+    export HYPRLAND_CONFIG=${config.ely.desktop.hyprland.configFile}
+    exec ${lib.getExe' hyprland "start-hyprland"}
   '';
 in
 {
@@ -26,6 +27,12 @@ in
 
   options.ely.desktop = {
     enable = lib.mkEnableOption "the ElyOS desktop session";
+    tokens = lib.mkOption {
+      type = lib.types.attrs;
+      default = lib.importJSON ../../../design/tokens.json;
+      internal = true;
+      description = "Design tokens the desktop is generated from; tests override single tokens to check that a system switch applies them.";
+    };
     autoLogin.user = lib.mkOption {
       type = lib.types.nullOr lib.types.nonEmptyStr;
       default = null;

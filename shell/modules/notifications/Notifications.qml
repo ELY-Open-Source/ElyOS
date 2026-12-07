@@ -7,8 +7,11 @@ Scope {
     IpcHandler {
         target: "notifications"
 
+        // Test reader: `qs ipc prop get notifications dnd`.
+        readonly property bool dnd: NotificationState.dnd
+
         function toggleDnd(): void {
-            NotificationState.dnd = !NotificationState.dnd;
+            NotificationState.setDnd(!NotificationState.dnd);
         }
 
         function clearAll(): void {

@@ -1,7 +1,11 @@
 # Everything generated from tokens.json: the Ely.Generated QML module (Theme singleton, compiled shaders) and the Hyprland Lua look-and-feel.
-{ pkgs, lib }:
+# The NixOS module passes config.ely.desktop.tokens; other callers get tokens.json as is.
+{
+  pkgs,
+  lib,
+  tokens ? lib.importJSON ./tokens.json,
+}:
 let
-  tokens = lib.importJSON ./tokens.json;
   inherit (tokens) color motion;
 
   pascal =
@@ -115,7 +119,6 @@ let
 in
 {
   inherit tokens;
-  tokensFile = ./tokens.json;
 
   # Import path entry for `import Ely.Generated`; the shell finds it through QML_IMPORT_PATH.
   qmlModule =

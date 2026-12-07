@@ -10,6 +10,9 @@ Scope {
     IpcHandler {
         target: "launcher"
 
+        // Test reader: `qs ipc prop get launcher shown`.
+        readonly property bool shown: root.shown
+
         function toggle(): void {
             root.shown = !root.shown;
         }

@@ -6,7 +6,7 @@
   ...
 }:
 let
-  inherit ((import ../../../design { inherit pkgs lib; }).tokens.font) family;
+  inherit (config.ely.desktop.tokens.font) family;
   # License file in each package's upstream source (docs/design.md, section 15); the font packages themselves ship none.
   licenses = {
     inter = "LICENSE.txt";

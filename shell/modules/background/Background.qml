@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 // The wallpaper layer on every screen, and the background IPC target.
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import Ely.Generated
@@ -10,6 +11,7 @@ import qs
 Scope {
     id: root
 
+    // Manual pause from `background toggle`; a screen whose active workspace has a fullscreen window pauses on its own as well.
     property bool paused: false
 
     IpcHandler {
@@ -28,13 +30,28 @@ Scope {
         function formatDate(iso: string, formatKey: string): string {
             return Strings.formatDate(new Date(iso), formatKey);
         }
+
+        // Test reader: the names of the screens whose drift is paused, comma separated.
+        function pausedScreens(): string {
+            return screens.instances.filter(window => !window.drifting).map(window => window.screen.name).join(",");
+        }
+
+        // Test reader: a Theme value by dotted path, e.g. radius.xl.
+        function token(path: string): string {
+            return String(path.split(".").reduce((group, name) => group[name], Theme));
+        }
     }
 
     Variants {
+        id: screens
+
         model: Quickshell.screens
 
         PanelWindow {
-            required property var modelData
+            id: window
+
+            required property ShellScreen modelData
+            readonly property bool drifting: !root.paused && !(Hyprland.monitorFor(modelData)?.activeWorkspace?.hasFullscreen ?? false)
 
             screen: modelData
             WlrLayershell.layer: WlrLayer.Background
@@ -53,7 +70,7 @@ Scope {
 
             Wallpaper {
                 anchors.fill: parent
-                paused: root.paused
+                paused: !window.drifting
             }
         }
     }
