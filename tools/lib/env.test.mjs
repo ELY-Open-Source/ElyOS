@@ -21,7 +21,10 @@ function fakeHost({ registered, files = {}, rebuildFails = false, swap = GOOD_SW
   const h = { registered, files: { ...files }, rebuildFails, calls: [], current: "/nix/store/sys-0", profile: "/nix/store/sys-0" };
   const sh = (argv, opts) => {
     const [cmd, ...a] = argv;
-    if (cmd === "sh" && a[1] === 'cat > "$1"') return void (h.files[a[3]] = opts.input);
+    if (cmd === "sh" && a[1] === 'cat > "$1"') {
+      h.files[a[3]] = opts.input;
+      return;
+    }
     if (cmd === "cat" && a[0] === "/proc/swaps") return "Filename Type Size Used Priority\n/dev/sdc partition 1 0 -2\n";
     if (cmd === "cat") {
       if (!(a[0] in h.files)) throw new Error(`cat: ${a[0]}: No such file`);
@@ -130,7 +133,7 @@ test("a host with no WSL distro at all reaches the import", async () => {
   await runSetup(h);
   assert.ok(h.calls.some((c) => c[0] === "--import"));
   assertConverged(h);
-  const noLxss = (cmd, args) => (!args.includes("/s") ? "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n" : assert.fail("queried Lxss"));
+  const noLxss = (_cmd, args) => (!args.includes("/s") ? "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n" : assert.fail("queried Lxss"));
   assert.deepEqual(lxssDistros(noLxss), []);
 });
 
@@ -167,7 +170,11 @@ test("writing .wslconfig creates no other file in the user's directory", async (
     const touched = [];
     const spyFs = { ...realFs };
     for (const fn of ["writeFileSync", "renameSync", "copyFileSync", "appendFileSync", "mkdirSync", "openSync"]) {
-      spyFs[fn] = (p, ...rest) => (touched.push(path.resolve(String(p))), realFs[fn](p, ...rest));
+      const original = spyFs[fn];
+      spyFs[fn] = (p, ...rest) => {
+        touched.push(path.resolve(String(p)));
+        return original(p, ...rest);
+      };
     }
     await S.setupEnv(fakeHost({ registered: true }).deps(dirs, spyFs));
     assert.deepEqual([...new Set(touched.filter((p) => p.startsWith(dirs.home)))], [file]);
@@ -183,7 +190,11 @@ test("an interrupted backup write never leaves a partial backup; the next run co
     realFs.writeFileSync(file, ORIGINAL_WSLCONFIG);
     const killedFs = {
       ...realFs,
-      writeFileSync: (p, d) => (p.startsWith(dirs.env) ? (realFs.writeFileSync(p, String(d).slice(0, 5)), assert.fail("killed")) : realFs.writeFileSync(p, d)),
+      writeFileSync: (p, d) => {
+        if (!p.startsWith(dirs.env)) return realFs.writeFileSync(p, d);
+        realFs.writeFileSync(p, String(d).slice(0, 5));
+        assert.fail("killed");
+      },
     };
     await assert.rejects(S.setupEnv(fakeHost({ registered: true }).deps(dirs, killedFs)), /killed/);
     assert.ok(!realFs.existsSync(path.join(dirs.env, "wslconfig.bak")), "a partial backup must never carry the final name");
@@ -201,7 +212,11 @@ test("a .wslconfig write killed after the backup is complete is restored, then r
     realFs.writeFileSync(file, ORIGINAL_WSLCONFIG);
     const killedFs = {
       ...realFs,
-      writeFileSync: (p, d) => (p === file ? (realFs.writeFileSync(p, "[ws"), assert.fail("killed")) : realFs.writeFileSync(p, d)),
+      writeFileSync: (p, d) => {
+        if (p !== file) return realFs.writeFileSync(p, d);
+        realFs.writeFileSync(p, "[ws");
+        assert.fail("killed");
+      },
       rmSync: () => {},
     };
     await assert.rejects(S.setupEnv(fakeHost({ registered: true }).deps(dirs, killedFs)), /killed/);
@@ -259,7 +274,10 @@ test("the configured swap file is not counted as a busy default swap file when %
     try {
       assert.deepEqual(W.defaultSwapFiles(configured), [stray]);
     } finally {
-      vars.forEach((v, i) => (saved[i] === undefined ? delete process.env[v] : (process.env[v] = saved[i])));
+      for (const [i, v] of vars.entries()) {
+        if (saved[i] === undefined) delete process.env[v];
+        else process.env[v] = saved[i];
+      }
     }
   });
 });
