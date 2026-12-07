@@ -1010,7 +1010,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 ## 15. 素材清单
 
-只用 nixpkgs 里已有、许可证可随 MIT 项目一同分发的包。许可证以 `node tools/nix.mjs eval --raw nixpkgs#<包>.meta.license.spdxId` 的输出为准（2026-12-07 用 nixpkgs `27.05.20261201.0239e85` 查证；最终锁定版本由 T1 定，T5/T18 锁定后需复查一次）。
+只用 nixpkgs 里已有、许可证可随 MIT 项目一同分发的包。许可证以 `node tools/nix.mjs eval --raw nixpkgs#<包>.meta.license.spdxId` 的输出为准（2026-12-07 用本仓库 `flake.lock` 锁定的 nixos-26.11，nixpkgs `26.11.20261203.dd3cfca`，以 `node tools/nix.mjs eval --raw --inputs-from . nixpkgs#<包>.meta.license.spdxId` 查证；`qt6.qtshadertools` 是多许可证列表，用 `--json ... meta.license --apply` 列出）。
 
 | 名称 | nixpkgs 包名 | 许可证 | 用途 |
 | --- | --- | --- | --- |
