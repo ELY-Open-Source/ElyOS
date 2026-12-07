@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { test } from "node:test";
 import * as P from "./preview.mjs";
 
@@ -24,6 +25,7 @@ test("each mode of each worktree keeps its files under its own .vm/<mode>/", () 
     agentSocket: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/tmp/qga.sock",
     log: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/qemu.log",
     shellCopy: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/shell",
+    lock: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest.lock",
   });
   for (const key of Object.keys(a)) {
     assert.notEqual(a[key], b[key]);
@@ -31,16 +33,18 @@ test("each mode of each worktree keeps its files under its own .vm/<mode>/", () 
   }
 });
 
-test("a worktree path that makes the agent socket longer than a unix socket allows is refused", () => {
-  const deep = `/${"d".repeat(90)}`;
-  assert.throws(() => P.vmLayout(deep, "selftest"), /longer than 107 bytes/);
+test("the lock of a mode lies outside the directory that a new run of that mode clears", () => {
+  const layout = P.vmLayout("/w x/中文", "selftest");
+  assert.equal(layout.lock.startsWith(`${layout.dir}/`), false);
+  assert.equal(path.posix.dirname(layout.lock), path.posix.dirname(layout.dir));
 });
 
-test("the run script's environment points disk, temporary files and the shared shell/ into the layout", () => {
+test("the run script's environment points disk and shared shell/ into the layout; TMPDIR is the run script's working directory", () => {
   const layout = P.vmLayout("/w", "preview");
+  // The run script passes $TMPDIR-based socket paths to QEMU unquoted; "." keeps them free of spaces and short.
   assert.deepEqual(P.vmEnv(layout, "/w/shell", false), {
     NIX_DISK_IMAGE: "/w/.vm/preview/disk.qcow2",
-    TMPDIR: "/w/.vm/preview/tmp",
+    TMPDIR: ".",
     USE_TMPDIR: "1",
     ELY_PREVIEW_SHELL: "/w/shell",
     QEMU_OPTS: "",
@@ -67,16 +71,14 @@ test("the directory to copy is the changed directory itself, else the nearest ex
   assert.equal(P.syncDir(".", isDir), ".");
 });
 
-test("the guest copy command writes files in place, once per directory, and copies everything when asked to", () => {
+test("the guest copy command compares content, writes files in place, once per directory, and copies everything when asked to", () => {
+  const flags = "--recursive --times --checksum --delete --mkpath --inplace";
   assert.equal(
     P.guestSyncCommand(["modules/background", "modules/background", "state"]),
-    "rsync --recursive --times --delete --mkpath --inplace '/mnt/ely-shell/modules/background/' '/run/ely-preview/shell/modules/background/'" +
-      " && rsync --recursive --times --delete --mkpath --inplace '/mnt/ely-shell/state/' '/run/ely-preview/shell/state/'",
+    `rsync ${flags} '/mnt/ely-shell/modules/background/' '/run/ely-preview/shell/modules/background/'` +
+      ` && rsync ${flags} '/mnt/ely-shell/state/' '/run/ely-preview/shell/state/'`,
   );
-  assert.equal(
-    P.guestSyncCommand(["state", "."]),
-    "rsync --recursive --times --delete --mkpath --inplace '/mnt/ely-shell/' '/run/ely-preview/shell/'",
-  );
+  assert.equal(P.guestSyncCommand(["state", "."]), `rsync ${flags} '/mnt/ely-shell/' '/run/ely-preview/shell/'`);
 });
 
 test("guest commands run under bash with the system PATH; user commands drop to the user without a PAM session", () => {

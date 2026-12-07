@@ -113,3 +113,19 @@ test("after a reply goes missing every later request fails instead of taking the
     },
   );
 });
+
+test("broken is null while the channel works and the error once a reply went missing", async () => {
+  let answered = false;
+  await withAgent(
+    () => {
+      if (answered) return { return: {} };
+      answered = true;
+      return undefined;
+    },
+    async (agent) => {
+      assert.equal(agent.broken, null);
+      await assert.rejects(agent.request("guest-info", undefined, 50));
+      assert.match(agent.broken.message, /later replies cannot be matched/);
+    },
+  );
+});

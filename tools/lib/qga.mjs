@@ -45,6 +45,11 @@ export class GuestAgent {
     });
   }
 
+  /** The error that made the channel unusable (closed, failed, or a reply went missing); null while it works. */
+  get broken() {
+    return this.#closed;
+  }
+
   static connect(path) {
     return new Promise((resolve, reject) => {
       const socket = net.connect(path);
