@@ -1,6 +1,6 @@
 // The Linux side of tools/preview.mjs: starts the preview VM from its run script, keeps the guest's copy of shell/ in step, and the self-test.
-import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import readline from "node:readline";
@@ -37,22 +37,50 @@ function runScript(vm) {
   return path.join(bin, scripts[0]);
 }
 
-/** Starts the VM; stdio is "inherit" or a file descriptor that takes its output. Resolves `exited` with the exit code. */
+/**
+ * Takes an exclusive lock on layout.lock for the rest of this process, or throws when another run of the same mode in
+ * this worktree holds it. flock(1) locks the open file that this process keeps, so the lock ends when this process does.
+ */
+function lockLayout(layout, mode) {
+  mkdirSync(path.posix.dirname(layout.lock), { recursive: true });
+  const fd = openSync(layout.lock, "w");
+  const result = spawnSync("flock", ["--nonblock", "--conflict-exit-code", "75", "3"], { stdio: ["ignore", "inherit", "inherit", fd] });
+  if (result.error) throw result.error;
+  if (result.status === 75) throw new Error(`another ${mode} of this worktree is running: ${layout.lock} is locked`);
+  if (result.status !== 0) throw new Error(`flock ${layout.lock} exited with ${result.status ?? result.signal}`);
+  log(`locked ${layout.lock}`);
+}
+
+/**
+ * Starts the VM in its own process group; stdio is "inherit" or a file descriptor that takes its output. Resolves
+ * `exited` with the run script's exit code. stop() sends SIGTERM to the whole group, which also reaches virtiofsd while
+ * the run script has not yet set up its own handling of SIGTERM, and runs when this process exits.
+ */
 function startVm(vm, layout, shellDir, headless, stdio) {
   rmSync(layout.tmp, { recursive: true, force: true });
   mkdirSync(layout.tmp, { recursive: true });
   const script = runScript(vm);
   log(`starting ${script}`);
-  // If this process dies, the kernel sends the run script SIGTERM, on which it stops QEMU and virtiofsd: no VM outlives this tool.
+  // If this process is killed outright, the kernel sends the run script SIGTERM, on which it stops QEMU and virtiofsd once started.
   const child = spawn("setpriv", ["--pdeathsig", "TERM", "--", script], {
+    cwd: layout.tmp,
+    detached: true,
     env: { ...process.env, ...vmEnv(layout, shellDir, headless) },
     stdio: ["ignore", stdio, stdio],
   });
+  const stop = () => {
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  };
+  process.on("exit", stop);
   const exited = new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", (code, signal) => resolve(code ?? `signal ${signal}`));
   });
-  return { child, exited };
+  return { stop, exited };
 }
 
 /** Waits for the guest agent's socket and for the agent to answer; fails at once when signal is aborted. */
@@ -63,7 +91,8 @@ async function connectAgent(layout, signal) {
     what: `the guest agent socket ${layout.agentSocket}`,
     signal,
   });
-  const agent = await GuestAgent.connect(layout.agentSocket);
+  // Relative, as a unix socket path is limited to 107 bytes.
+  const agent = await GuestAgent.connect(path.posix.relative(process.cwd(), layout.agentSocket));
   await agent.sync(300000, signal);
   return agent;
 }
@@ -83,17 +112,24 @@ function watchChanges(changesOnStdin, root, onPath, onEnd) {
   return () => watcher.close();
 }
 
-/** Copies changed directories of the host's shell/ into the guest's copy through the guest agent, one guest command at a time. */
-class GuestSync {
+/**
+ * Copies changed directories of the host's shell/ into the guest's copy through the guest agent, one guest command at a
+ * time. A failure goes to onError; one that leaves the agent unusable goes to onFatal instead, and copying stops.
+ */
+export class GuestSync {
   #hostShell;
   #onError;
+  #onFatal;
   #agent = null;
   #pending = [];
+  #idle = Promise.resolve();
   #running = false;
+  #dead = false;
 
-  constructor(hostShell, onError) {
+  constructor(hostShell, onError, onFatal) {
     this.#hostShell = hostShell;
     this.#onError = onError;
+    this.#onFatal = onFatal;
   }
 
   changed(rel) {
@@ -108,18 +144,34 @@ class GuestSync {
     this.#run();
   }
 
-  async #run() {
-    if (this.#running || this.#agent === null || this.#pending.length === 0) return;
+  /** Resolves once no copy is running or waiting. */
+  idle() {
+    return this.#idle;
+  }
+
+  #run() {
+    if (this.#running || this.#dead || this.#agent === null) return;
     this.#running = true;
-    const dirs = this.#pending.splice(0);
-    try {
-      const result = await this.#agent.exec(guestRoot(`${guestSyncCommand(dirs)} 2>&1`));
-      if (result.code !== 0) throw new Error(`exited with ${result.code ?? result.signal}: ${result.stdout}`);
-    } catch (error) {
-      this.#onError(new Error(`copying ${dirs.join(", ")} of shell/ into the guest failed: ${error.message}`));
+    this.#idle = this.#drain();
+  }
+
+  async #drain() {
+    while (this.#pending.length > 0 && !this.#dead) {
+      const dirs = this.#pending.splice(0);
+      try {
+        const result = await this.#agent.exec(guestRoot(`${guestSyncCommand(dirs)} 2>&1`));
+        if (result.code !== 0) throw new Error(`exited with ${result.code ?? result.signal}: ${result.stdout}`);
+      } catch (error) {
+        const failure = new Error(`copying ${dirs.join(", ")} of shell/ into the guest failed: ${error.message}`);
+        if (this.#agent.broken) {
+          this.#dead = true;
+          this.#onFatal(failure);
+        } else {
+          this.#onError(failure);
+        }
+      }
     }
     this.#running = false;
-    this.#run();
   }
 }
 
@@ -134,15 +186,23 @@ function describe(layout) {
 export async function preview(vm, worktree, changesOnStdin) {
   const layout = vmLayout(worktree, "preview");
   const hostShell = path.posix.join(worktree, "shell");
+  lockLayout(layout, "preview");
   mkdirSync(layout.dir, { recursive: true });
   describe(layout);
   log(`config root in the guest: a copy of ${hostShell}, updated through the guest agent after each change`);
   log("close the QEMU window or press Ctrl+C to stop the VM");
-  const { child, exited } = startVm(vm, layout, hostShell, false, "inherit");
+  const { stop, exited } = startVm(vm, layout, hostShell, false, "inherit");
   let failed = false;
-  const stop = () => child.kill("SIGTERM");
   for (const signal of SIGNALS) process.on(signal, stop);
-  const sync = new GuestSync(hostShell, (error) => log(error.message));
+  const sync = new GuestSync(
+    hostShell,
+    (error) => log(error.message),
+    (error) => {
+      failed = true;
+      log(`stopping the VM: edits under shell/ can no longer reach it: ${error.message}`);
+      stop();
+    },
+  );
   const unwatch = watchChanges(changesOnStdin, hostShell, (rel) => sync.changed(rel), stop);
   const vmGone = new AbortController();
   exited.then((code) => vmGone.abort(new Error(`the VM exited with ${code}`)));
@@ -161,6 +221,7 @@ export async function preview(vm, worktree, changesOnStdin) {
     },
   );
   const code = await exited;
+  stop();
   unwatch();
   agent?.close();
   for (const signal of SIGNALS) process.off(signal, stop);
@@ -171,6 +232,7 @@ export async function preview(vm, worktree, changesOnStdin) {
 /** Boots a fresh VM on a copy of shell/, checks the desktop, times one QML hot reload and shuts down; returns the exit code. */
 export async function selftest(vm, worktree, changesOnStdin) {
   const layout = vmLayout(worktree, "selftest");
+  lockLayout(layout, "selftest");
   rmSync(layout.dir, { recursive: true, force: true });
   mkdirSync(layout.dir, { recursive: true });
   cpSync(path.posix.join(worktree, "shell"), layout.shellCopy, { recursive: true });
@@ -179,9 +241,13 @@ export async function selftest(vm, worktree, changesOnStdin) {
   const failure = new AbortController();
   const interrupt = () => failure.abort(new Error("interrupted"));
   for (const signal of SIGNALS) process.on(signal, interrupt);
-  const sync = new GuestSync(layout.shellCopy, (error) => failure.abort(error));
+  const sync = new GuestSync(
+    layout.shellCopy,
+    (error) => failure.abort(error),
+    (error) => failure.abort(error),
+  );
   const unwatch = watchChanges(changesOnStdin, layout.shellCopy, (rel) => sync.changed(rel), interrupt);
-  const { child, exited } = startVm(vm, layout, layout.shellCopy, true, openSync(layout.log, "w"));
+  const { stop, exited } = startVm(vm, layout, layout.shellCopy, true, openSync(layout.log, "w"));
   let code = null;
   let shuttingDown = false;
   exited.then((value) => {
@@ -239,10 +305,14 @@ export async function selftest(vm, worktree, changesOnStdin) {
     if (before !== "") throw new Error(`the wallpaper drift is paused before the edit: ${JSON.stringify(before)}`);
 
     const file = path.posix.join(layout.shellCopy, "modules", "background", "Background.qml");
+    // Same length and same mtime as the file before: the edit can only reach the guest by its content.
+    const { atime, mtime } = statSync(file);
     const reload = async (label, from, to, expected) => {
+      if (from.length !== to.length) throw new Error(`the edit ${from} -> ${to} changes the length of ${file}`);
       const edited = replaceOnce(readFileSync(file, "utf8"), `property bool paused: ${from}`, `property bool paused: ${to}`, file);
       const written = performance.now();
       writeFileSync(file, edited);
+      utimesSync(file, atime, mtime);
       await pollUntil(async () => (await pausedScreens()) === expected, {
         timeoutMs: RELOAD_TIMEOUT_MS,
         intervalMs: 20,
@@ -253,8 +323,8 @@ export async function selftest(vm, worktree, changesOnStdin) {
       log(`QML hot reload, ${label}: ${ms} ms from writing modules/background/Background.qml (paused: ${from} -> ${to}) to IPC reading the new value`);
     };
     // The first reload of a Quickshell process also loads its reload notice's icons, which is slow over the VM's shared /nix/store.
-    await reload("first (warm-up)", "false", "true", monitors[0]);
-    await reload("second", "true", "false", "");
+    await reload("first (warm-up)", "false", " true", monitors[0]);
+    await reload("second", " true", "false", "");
 
     shuttingDown = true;
     agent.send("guest-shutdown");
@@ -267,11 +337,12 @@ export async function selftest(vm, worktree, changesOnStdin) {
     log(`selftest: FAIL: ${error.message}`);
     log(`QEMU output: ${layout.log}`);
     if (code === null) {
-      child.kill("SIGTERM");
+      stop();
       log(`VM stopped: ${await exited}`);
     }
     return 1;
   } finally {
+    stop();
     unwatch();
     agent?.close();
     for (const name of SIGNALS) process.off(name, interrupt);
