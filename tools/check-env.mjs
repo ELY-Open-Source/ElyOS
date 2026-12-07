@@ -2,7 +2,8 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { cacheDir, DEV_USER, DISTRO } from "./lib/paths.mjs";
-import { assertSwapInUse, configuredSwapFile, findDistro, wslExec } from "./lib/wsl.mjs";
+import { assertSwapInUse } from "./lib/setup.mjs";
+import { configuredSwapFile, findDistro, swapState, wslExec } from "./lib/wsl.mjs";
 
 const REQUIRED_DRIVE = "E:\\";
 
@@ -19,7 +20,7 @@ function registeredDistro() {
 function swapFilePath() {
   const file = configuredSwapFile();
   if (file === undefined) throw new Error(".wslconfig has no [wsl2] swapFile; WSL would use its default under %TEMP%");
-  assertSwapInUse(file, DEV_USER);
+  assertSwapInUse(file, swapState(file, wslExec));
   return file;
 }
 

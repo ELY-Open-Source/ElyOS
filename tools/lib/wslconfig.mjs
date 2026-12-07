@@ -1,3 +1,5 @@
+import * as nodeFs from "node:fs";
+
 /** Sets key=value inside [section] of INI text, keeping every other line untouched. */
 export function setIniValue(text, section, key, value) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
@@ -37,6 +39,37 @@ export function getIniValue(text, section, key) {
     }
   }
   return undefined;
+}
+
+/**
+ * Puts file back as recorded in backup (left behind by an interrupted write) and deletes backup.
+ * Returns true when a restore happened.
+ */
+export function recoverWslConfig({ file, backup, fs = nodeFs }) {
+  if (!fs.existsSync(backup)) return false;
+  const saved = JSON.parse(fs.readFileSync(backup, "utf8"));
+  if (saved.existed) fs.writeFileSync(file, saved.content);
+  else fs.rmSync(file, { force: true });
+  fs.rmSync(backup);
+  return true;
+}
+
+/**
+ * Writes text to file in place. The old state is saved to backup (outside the file's directory) first;
+ * if the write throws or reads back differently, the old state is restored and the error rethrown.
+ */
+export function writeWslConfig({ file, backup, text, fs = nodeFs }) {
+  const existed = fs.existsSync(file);
+  fs.writeFileSync(backup, JSON.stringify({ existed, content: existed ? fs.readFileSync(file, "utf8") : "" }));
+  try {
+    fs.writeFileSync(file, text);
+    const readBack = fs.readFileSync(file, "utf8");
+    if (readBack !== text) throw new Error(`${file} reads back differently from what was written`);
+  } catch (err) {
+    recoverWslConfig({ file, backup, fs });
+    throw err;
+  }
+  fs.rmSync(backup);
 }
 
 /** .wslconfig path values use doubled backslashes. */

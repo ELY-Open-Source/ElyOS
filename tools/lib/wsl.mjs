@@ -1,16 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isFileBusy, swapProblem } from "./env.mjs";
+import { isFileBusy } from "./env.mjs";
 import { DISTRO } from "./paths.mjs";
 import { run } from "./run.mjs";
 import { decodeWslPath, getIniValue } from "./wslconfig.mjs";
 
-const LXSS = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss";
+const CURRENT_VERSION = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion";
+const LXSS = `${CURRENT_VERSION}\\Lxss`;
 
-/** Reads the registry entries of every registered WSL distro. */
-export function lxssDistros() {
-  const out = run("reg", ["query", LXSS, "/s"], { capture: true });
+/** Parses `reg query <Lxss> /s` output into one object per distro subkey. */
+export function parseLxss(out) {
   const distros = [];
   let cur = null;
   for (const line of out.split(/\r?\n/)) {
@@ -25,32 +25,21 @@ export function lxssDistros() {
   return distros;
 }
 
+/** Registry entries of every registered WSL distro; empty when WSL has never registered one. */
+export function lxssDistros(runCmd = run) {
+  const subkeys = runCmd("reg", ["query", CURRENT_VERSION], { capture: true }).split(/\r?\n/);
+  if (!subkeys.some((l) => l.trim().toLowerCase() === LXSS.replace(/^HKCU/, "HKEY_CURRENT_USER").toLowerCase())) return [];
+  return parseLxss(runCmd("reg", ["query", LXSS, "/s"], { capture: true }));
+}
+
 export function findDistro(name = DISTRO) {
   return lxssDistros().find((d) => d.DistributionName === name);
 }
 
-/**
- * Runs argv inside the distro (no shell, NixOS system PATH) as user, or as the default user when user is null.
- * Returns stdout when capture is set.
- */
+/** Runs argv in the distro (no shell, NixOS system PATH) as user, or the default user when user is null. */
 export function wslExec(user, argv, opts = {}) {
   const env = ["/run/current-system/sw/bin/env", "PATH=/run/wrappers/bin:/run/current-system/sw/bin"];
-  const as = user === null ? [] : ["-u", user];
-  return run("wsl.exe", ["-d", DISTRO, ...as, "-e", ...env, ...argv], opts);
-}
-
-/** Names of the WSL distros that are currently running. */
-export function runningDistros() {
-  const rows = run("wsl.exe", ["--list", "--verbose"], { capture: true }).split(/\r?\n/).slice(1);
-  return rows
-    .map((r) => r.replace(/^\s*\*?\s*/, "").split(/\s+/))
-    .filter(([name, state]) => name && state === "Running")
-    .map(([name]) => name);
-}
-
-/** Number of swap devices active in the WSL VM (starts the distro, and with it the VM, if needed). */
-export function activeSwapCount(user) {
-  return wslExec(user, ["cat", "/proc/swaps"], { capture: true }).trim().split("\n").length - 1;
+  return run("wsl.exe", ["-d", DISTRO, ...(user === null ? [] : ["-u", user]), "-e", ...env, ...argv], opts);
 }
 
 /** Path of [wsl2] swapFile in %USERPROFILE%\.wslconfig, or undefined when unset. */
@@ -61,13 +50,20 @@ export function configuredSwapFile() {
   return value === undefined ? undefined : path.resolve(decodeWslPath(value));
 }
 
-/** Throws unless the running WSL VM swaps to file. Starts the distro as user to make sure the VM is up. */
-export function assertSwapInUse(file, user) {
-  const activeSwaps = activeSwapCount(user);
-  const problem = swapProblem({ fileExists: existsSync(file), activeSwaps, fileBusy: isFileBusy(file) });
-  if (problem) throw new Error(`swap file ${file}: ${problem}`);
+/** WSL's default swap files: %TEMP%\swap.vhdx and %TEMP%\<subdir>\swap.vhdx. */
+function defaultSwapFiles() {
+  const tmp = os.tmpdir();
+  const dirs = readdirSync(tmp, { withFileTypes: true }).filter((e) => e.isDirectory());
+  return [path.join(tmp, "swap.vhdx"), ...dirs.map((e) => path.join(tmp, e.name, "swap.vhdx"))].filter((f) => existsSync(f));
 }
 
-export function wslTerminate() {
-  run("wsl.exe", ["--terminate", DISTRO]);
+/** Inputs for swapProblem. exec runs a command in the distro, which also starts the WSL VM. */
+export function swapState(file, exec) {
+  const swaps = exec("root", ["cat", "/proc/swaps"], { capture: true }).trim().split("\n");
+  return {
+    activeSwaps: swaps.length - 1,
+    fileExists: existsSync(file),
+    fileBusy: isFileBusy(file),
+    defaultBusy: defaultSwapFiles().filter((f) => isFileBusy(f)),
+  };
 }
