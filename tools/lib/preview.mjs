@@ -148,3 +148,10 @@ export function replaceOnce(text, from, to, file) {
   if (count !== 1) throw new Error(`expected exactly one ${JSON.stringify(from)} in ${file}, found ${count}`);
   return text.replace(from, to);
 }
+
+/** Exits with code once stdout and stderr have taken everything written to them: process.exit alone drops what a slowly read pipe has not taken yet. */
+export async function exitAfterOutput(code) {
+  // An empty write calls back once the stream has taken every write before it.
+  for (const stream of [process.stdout, process.stderr]) await new Promise((resolve, reject) => stream.write("", (error) => (error ? reject(error) : resolve())));
+  process.exit(code);
+}

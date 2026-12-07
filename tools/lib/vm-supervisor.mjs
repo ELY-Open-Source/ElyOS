@@ -63,6 +63,46 @@ export function parseStatus(line) {
 }
 
 /**
+ * Copies source to destination, pausing source while destination is full, without ending destination. Resolves once
+ * source has closed and destination has taken every chunk copied to it; fails on the first write error, naming `name`.
+ */
+function forward(source, destination, name) {
+  return new Promise((resolve, reject) => {
+    let writing = 0;
+    let closed = false;
+    let failed = null;
+    const settle = () => {
+      if (failed) return reject(new Error(`forwarding the VM supervisor's ${name}: ${failed.message}`));
+      if (!(closed && writing === 0)) return;
+      // Only here: a failed destination emits "error" after the write's callback, and it stays failed.
+      destination.off("error", onError);
+      resolve();
+    };
+    const onError = (error) => {
+      failed ??= error;
+      settle();
+    };
+    destination.on("error", onError);
+    source.on("data", (chunk) => {
+      writing += 1;
+      const more = destination.write(chunk, (error) => {
+        writing -= 1;
+        if (error) failed ??= error;
+        settle();
+      });
+      if (!more) {
+        source.pause();
+        destination.once("drain", () => source.resume());
+      }
+    });
+    source.once("close", () => {
+      closed = true;
+      settle();
+    });
+  });
+}
+
+/**
  * Starts a supervisor that takes an exclusive flock on `lock` (`busy` is the error when another holds it) and then
  * runs one command on start(). It lives in its own session, so killing this process does not kill it; stop(), or this
  * process ending in any way, closes its stdin, on which it ends the command's process group. Its stdout and stderr,
@@ -82,8 +122,7 @@ export function supervise({
     detached: true,
     stdio: ["pipe", "pipe", "pipe", "pipe"],
   });
-  child.stdout.pipe(output.stdout, { end: false });
-  child.stderr.pipe(output.stderr, { end: false });
+  const forwarded = [forward(child.stdout, output.stdout, "stdout"), forward(child.stderr, output.stderr, "stderr")];
   // Promises here only resolve, so none is left rejected when its caller has stopped waiting.
   const messages = {};
   const message = (event) => {
@@ -99,19 +138,23 @@ export function supervise({
     });
     lines.on("close", resolve);
   });
-  const closed = (stream) => new Promise((resolve) => stream.once("close", resolve));
-  const pipesDone = Promise.all([statusDone, closed(child.stdout), closed(child.stderr)]);
+  const outputWritten = Promise.all(forwarded).then(
+    () => null,
+    (error) => error,
+  );
   // Settles when the supervisor exits, or when it reports processes it cannot end: then it keeps the lock until they are gone, and this process need not wait for it.
+  // Either way only once output has taken what was forwarded to it.
   const outcome = new Promise((resolve) => {
     child.once("error", (error) => resolve({ error }));
     child.once("exit", async (code, signal) => {
-      await pipesDone;
-      resolve({ code, how: code ?? `signal ${signal}` });
+      await statusDone;
+      const error = await outputWritten;
+      resolve(error ? { error } : { code, how: code ?? `signal ${signal}` });
     });
-    message("stuck").then((stuck) => {
+    message("stuck").then(async (stuck) => {
       child.unref();
       for (const stream of [child.stdout, child.stderr, child.stdio[3]]) stream.destroy();
-      resolve({ stuck });
+      resolve({ stuck, error: await outputWritten });
     });
   });
   const failure = (end, what) => end.error ?? new Error(`the VM supervisor exited with ${end.how} ${what}; its output is above or in the VM output`);
@@ -141,13 +184,13 @@ export function supervise({
      */
     async exited() {
       const end = await outcome;
-      if (end.stuck) throw new Error(`${end.stuck.error}; the VM supervisor (pid ${child.pid}) holds ${lock} until they are gone`);
+      if (end.stuck) throw new Error(`${end.stuck.error}; the VM supervisor (pid ${child.pid}) holds ${lock} until they are gone${end.error ? `; ${end.error.message}` : ""}`);
       const report = messages.exited && (await messages.exited.promise);
       if (report?.errors.length) throw new Error(`the VM exited with ${report.code}, but its supervisor failed: ${report.errors.join("; ")}`);
       if (end.code === 0 && report) return report.code;
       throw failure(end, "before reporting the exit of its command");
     },
-    /** Resolves once the supervisor has exited, or reported processes it cannot end. */
+    /** Resolves once the supervisor has exited, or reported processes it cannot end, and output has taken what was copied to it. */
     async finished() {
       await outcome;
     },
@@ -158,10 +201,10 @@ export function supervise({
 }
 
 /**
- * The supervisor process: see supervise(); kill and closeLog stand in for process.kill and closing the VM's log file in tests. Once the VM runs, nothing may keep
+ * The supervisor process: see supervise(); kill, closeLog and closeNull stand in for process.kill, closing the VM's log file and closing the /dev/null over its fd 3 in tests. Once the VM runs, nothing may keep
  * it from ending the VM's process group: failures to write the log or the status are collected and reported after that.
  */
-export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { kill = process.kill, closeLog = closeSync } = {}) {
+export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { kill = process.kill, closeLog = closeSync, closeNull = closeSync } = {}) {
   const errors = [];
   let logFd = 2;
   const attempt = (what, action) => {
@@ -208,19 +251,20 @@ export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { ki
   const start = await Promise.race([request, stopRequested.then(() => null)]);
   if (start === null) return finish(null);
 
+  let devNull;
   const vm = attempt(`starting ${start.argv[0]}`, () => {
     if (start.output !== null) logFd = openSync(start.output, "w");
     const out = logFd === 2 ? "inherit" : logFd;
     // /dev/null over fd 3, which the VM would otherwise inherit: the status pipe must close when this process exits.
-    const devNull = openSync("/dev/null", "r");
-    const child = spawn(start.argv[0], start.argv.slice(1), { cwd: start.cwd, detached: true, env: { ...process.env, ...start.env }, stdio: ["ignore", out, out, devNull] });
-    closeSync(devNull);
-    return child;
+    devNull = openSync("/dev/null", "r");
+    return spawn(start.argv[0], start.argv.slice(1), { cwd: start.cwd, detached: true, env: { ...process.env, ...start.env }, stdio: ["ignore", out, out, devNull] });
   });
+  // Apart from the start: once the VM runs, a failure here must not lose its process group.
+  if (devNull !== undefined) attempt(`closing /dev/null after starting ${start.argv[0]}`, () => closeNull(devNull));
   if (vm === undefined) return finish(null);
   if (vm.pid === undefined) {
     const error = await new Promise((resolve) => vm.once("error", resolve));
-    log(`cannot start ${start.argv[0]}: ${error.message}`);
+    log([`cannot start ${start.argv[0]}: ${error.message}`, ...errors].join("; "));
     process.exit(1);
   }
 
