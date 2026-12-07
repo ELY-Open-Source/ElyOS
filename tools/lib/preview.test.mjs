@@ -27,6 +27,7 @@ test("each mode of each worktree keeps its files under its own .vm/<mode>/", () 
     agentSocket: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/tmp/qga.sock",
     log: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest.log",
     shellCopy: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/shell",
+    flakeCopy: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/flake",
     lock: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest.lock",
   });
   for (const key of Object.keys(a)) {
@@ -149,4 +150,113 @@ await exitAfterOutput(3);`;
   assert.equal(out.every((byte) => byte === 120), true);
   assert.equal(err.length, 1 << 20, err.subarray(0, 200).toString());
   assert.equal(status, 3);
+});
+
+test("change lines carry their kind and the path as is, spaces included; other lines are rejected", () => {
+  for (const [kind, rel] of [
+    ["shell", "modules/bar/Bar.qml"],
+    ["config", "design/tokens.json"],
+    ["shell", "a b/c d.qml"],
+    ["config", "."],
+  ]) {
+    const line = P.changeLine(kind, rel);
+    assert.equal(line.endsWith("\n"), true);
+    assert.deepEqual(P.parseChangeLine(line.slice(0, -1)), { kind, rel });
+  }
+  assert.throws(() => P.parseChangeLine("modules/bar/Bar.qml"), /not a change line/);
+  assert.throws(() => P.parseChangeLine("nix design/tokens.json"), /not a change line/);
+});
+
+test("an output tail keeps at most maxBytes and gives the last whole lines of what was pushed, however it arrives", () => {
+  // Deterministic pseudo-random output in random chunks: lines of any length, some longer than everything kept.
+  let seed = 11;
+  const random = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return Math.floor((seed / 2 ** 31) * n);
+  };
+  for (let round = 0; round < 200; round++) {
+    const [maxBytes, maxLines] = [1 + random(300), 1 + random(12)];
+    const lines = Array.from({ length: random(40) }, (_, i) => `${i}:${"x".repeat(random(i % 7 === 0 ? 600 : 40))}`);
+    const text = lines.map((line) => `${line}\n`).join("");
+    const tail = new P.OutputTail(maxBytes, maxLines);
+    for (let at = 0; at < text.length; ) {
+      const next = at + 1 + random(80);
+      tail.push(text.slice(at, next));
+      at = next;
+    }
+    const got = tail.lines();
+    assert.ok(got.length <= maxLines, JSON.stringify({ maxLines, got }));
+    assert.ok(Buffer.byteLength(got.join("\n")) <= maxBytes, JSON.stringify({ maxBytes, got }));
+    // Whole lines, the last ones, in order: what fits of the end.
+    assert.deepEqual(got, lines.slice(lines.length - got.length));
+    const fit = [];
+    for (const line of [...lines].reverse()) {
+      if (fit.length === maxLines || Buffer.byteLength([line, ...fit].join("\n")) + 1 > maxBytes) break;
+      fit.unshift(line);
+    }
+    assert.ok(got.length >= fit.length, JSON.stringify({ maxBytes, maxLines, got, fit }));
+  }
+});
+
+/** A build that test code finishes with finish(result); cancelled tells whether it was cancelled. */
+function fakeBuild() {
+  const done = Promise.withResolvers();
+  const build = { result: done.promise, cancelled: false, finish: done.resolve };
+  build.cancel = () => {
+    build.cancelled = true;
+    done.resolve({ ok: false, lines: ["cancelled"] });
+  };
+  return build;
+}
+
+test("rebuilds run one build at a time; a change during a build outdates it, and only the build after it reports", async () => {
+  const builds = [];
+  const results = [];
+  const rebuilds = new P.Rebuilds(
+    () => {
+      builds.push(fakeBuild());
+      return builds.at(-1);
+    },
+    (result) => results.push(result),
+  );
+  rebuilds.changed();
+  rebuilds.changed();
+  rebuilds.changed();
+  assert.equal(builds.length, 1, "one build at a time");
+  builds[0].finish({ ok: true, path: "/nix/store/old" });
+  await builds[0].result;
+  await Promise.resolve();
+  assert.equal(builds.length, 2, "the changes during the first build start another");
+  assert.deepEqual(results, [], "the outdated build does not report");
+  builds[1].finish({ ok: false, lines: ["error: syntax error"] });
+  await builds[1].result;
+  await Promise.resolve();
+  assert.deepEqual(results, [{ ok: false, lines: ["error: syntax error"] }]);
+  rebuilds.changed();
+  builds[2].finish({ ok: true, path: "/nix/store/new" });
+  await builds[2].result;
+  await Promise.resolve();
+  assert.deepEqual(results.at(-1), { ok: true, path: "/nix/store/new" });
+  assert.equal(builds.length, 3);
+});
+
+test("closing rebuilds cancels the running build, drops its result and starts no other", async () => {
+  const builds = [];
+  const results = [];
+  const rebuilds = new P.Rebuilds(
+    () => {
+      builds.push(fakeBuild());
+      return builds.at(-1);
+    },
+    (result) => results.push(result),
+  );
+  rebuilds.changed();
+  rebuilds.changed();
+  rebuilds.close();
+  assert.equal(builds[0].cancelled, true);
+  await builds[0].result;
+  await Promise.resolve();
+  rebuilds.changed();
+  assert.equal(builds.length, 1);
+  assert.deepEqual(results, []);
 });

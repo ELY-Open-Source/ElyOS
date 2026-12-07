@@ -25,6 +25,99 @@ export function parseArgs(argv) {
   return options;
 }
 
+/** Directories of the worktree whose changes rebuild the VM's system and switch the running VM to it. */
+export const CONFIG_DIRS = ["modules", "hosts", "design"];
+/** What the preview's system is built from: copied into the VM's flake copy before each rebuild. */
+export const FLAKE_SOURCES = ["flake.nix", "flake.lock", "modules", "hosts", "design", "shell"];
+/** Attribute of the system a rebuild builds, in the flake copy. */
+export const TOPLEVEL_ATTR = "nixosConfigurations.preview.config.system.build.toplevel";
+
+/** One stdin line of --changes-on-stdin: kind is "shell" for a path under shell/, "config" for one under CONFIG_DIRS. */
+export function changeLine(kind, rel) {
+  return `${kind} ${rel}\n`;
+}
+
+/** Parses a stdin line of --changes-on-stdin into {kind, rel}. */
+export function parseChangeLine(line) {
+  const space = line.indexOf(" ");
+  const kind = line.slice(0, space);
+  if (space < 0 || !["shell", "config"].includes(kind)) throw new Error(`not a change line: ${JSON.stringify(line)}`);
+  return { kind, rel: line.slice(space + 1) };
+}
+
+/**
+ * Keeps the end of a stream's output within maxBytes; lines() returns its last maxLines whole lines, so what is shown
+ * of output of any size stays bounded.
+ */
+export class OutputTail {
+  #maxBytes;
+  #maxLines;
+  // One byte more than shown: whether the byte before the shown part ends a line tells whether its first line is whole.
+  #kept = Buffer.alloc(0);
+
+  constructor(maxBytes, maxLines) {
+    this.#maxBytes = maxBytes;
+    this.#maxLines = maxLines;
+  }
+
+  push(chunk) {
+    const all = Buffer.concat([this.#kept, Buffer.from(chunk)]);
+    this.#kept = all.subarray(Math.max(0, all.length - this.#maxBytes - 1));
+  }
+
+  lines() {
+    let shown = this.#kept;
+    if (shown.length > this.#maxBytes) {
+      const cutLineEnd = shown[0] === 0x0a ? 0 : shown.indexOf(0x0a);
+      shown = cutLineEnd < 0 ? Buffer.alloc(0) : shown.subarray(cutLineEnd + 1);
+    }
+    const lines = shown.toString("utf8").split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    return lines.slice(-this.#maxLines);
+  }
+}
+
+/**
+ * Runs build() on changed(), one build at a time: a change during a build outdates it, and another build follows. Only a
+ * build that no change outdated reaches onResult. build() returns {result, cancel}; result resolves, never rejects, with
+ * {ok: true, path} or {ok: false, lines}. close() cancels a running build and drops its result.
+ */
+export class Rebuilds {
+  #build;
+  #onResult;
+  #running = null;
+  #outdated = false;
+  #closed = false;
+
+  constructor(build, onResult) {
+    this.#build = build;
+    this.#onResult = onResult;
+  }
+
+  changed() {
+    if (this.#closed) return;
+    if (this.#running) this.#outdated = true;
+    else this.#start();
+  }
+
+  #start() {
+    this.#outdated = false;
+    const running = this.#build();
+    this.#running = running;
+    running.result.then((result) => {
+      this.#running = null;
+      if (this.#closed) return;
+      if (this.#outdated) this.#start();
+      else this.#onResult(result);
+    });
+  }
+
+  close() {
+    this.#closed = true;
+    this.#running?.cancel();
+  }
+}
+
 /**
  * Where one VM keeps its files: <worktree>/.vm/<mode>/, with mode "preview" or "selftest" so a self-test can run
  * while the preview of the same worktree is open; <worktree>/.vm/<mode>.lock lets one run of a mode at a time
@@ -41,6 +134,7 @@ export function vmLayout(worktree, mode) {
     agentSocket: path.posix.join(tmp, "qga.sock"),
     log: path.posix.join(worktree, ".vm", `${mode}.log`),
     shellCopy: path.posix.join(dir, "shell"),
+    flakeCopy: path.posix.join(dir, "flake"),
     lock: path.posix.join(worktree, ".vm", `${mode}.lock`),
   };
   return layout;
