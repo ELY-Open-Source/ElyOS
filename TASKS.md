@@ -162,6 +162,7 @@
   - 完成标准：`node tools/preview.mjs --selftest` 退出 0，输出的重载耗时小于 2000 ms；在两个 worktree 同时跑 `--selftest` 都退出 0，输出的磁盘路径和端口互不相同；`node tools/preview.mjs` 启动后宿主上出现 QEMU 窗口进程（回报附进程列表和一张窗口截图）；verify 退出 0 且输出含真实运行环节。
   - 依赖：T5
   - 文件：tools/preview.mjs, tools/verify.mjs, hosts/vm/preview.nix, hosts/vm/default.nix, flake.nix, README.md, docs/screenshots/preview.png
+  - 记录：dev-1 回报 BLOCKED（重载耗时 < 2000 ms 达不到：非首次 1.7–2.1 s，主机有负载时 6–10 s，首次 5–8 s；原因是 Quickshell 重建全部 QML 且 VM 内软件渲染、/nix/store 经 virtiofs）。lead 决定：该上限是 lead 自己写的完成标准，改为 selftest 热身一次后再测一次、两次耗时都打印、只判定“在轮询超时内读到新值”，不设硬上限；README 如实写生效时间。实测结论：guest 的 inotify 看不到宿主写入，改为宿主监视 + 经 guest agent 同步到 guest 的 tmpfs 副本。
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
@@ -170,24 +171,28 @@
 
 ### 阶段 C 桌面组件
 
-- [>] T8 顶栏（dev-2）
+- [x] T8 顶栏（dev-2，8d28ea5，第 3 轮 PASS，已合并）
   - 内容：工作区指示、当前窗口标题、时钟、状态区（网络、音量、电量）、AI 入口、控制中心入口（两个入口调对应模块的 IPC）。
   - 完成标准：`test-bar` 通过，断言：`ely-bar` 层存在；切工作区后经 IPC 读到的当前工作区变化；开一个窗口后读到的标题等于该窗口标题；时钟文本等于虚拟机当前时间的格式化结果；改音量、断开网络后状态区读数随之变化；无电池时电量项不显示。导出 `docs/screenshots/bar.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/bar/*, checks/test/bar.nix, docs/screenshots/bar.png
   - 记录：dev-2 回报 BLOCKED（test-theme 断言“只有 ely-background 一层”与顶栏冲突）。lead 决定：批准 dev-2 把期望改为 {ely-background, ely-bar}；由 T8 在模块里新增 services.nix 开启 NetworkManager 和 UPower（default.nix 加一行 import）。
   - 第 1 轮 FAIL（0a2eb6b）：2 阻断（长标题盖到居中时钟；标题和 tooltip 按 AutoText 解释应用文本）、6 待修（零位移滚轮事件被当作向下；test-theme 的壁纸比较混入顶栏；活动胶囊缺宽度过渡；时钟按钮缺打开态底色；Logo 最小描边写死 2 px；bar 与 theme 重复 IPC 辅助）。已发回，允许把共用 IPC 辅助移进 desktop.nix。
+  - 第 2 轮 FAIL（edee73e）：上轮 7 条已落实；剩 2 待修（工作区胶囊两轮各只做了位置或宽度的一半；共用 IPC 辅助用空格拼命令，不保持参数边界）。lead 读 diff 后定改法发回：唯一活动胶囊按中心移动并在同一时长内收放宽度，点恒定；辅助逐参数引用。
   - 登记：三个入口经 `/proc/self/exe ipc call` 调其他模块，待 ai-panel、control-center、session 落地后改为同进程接口；会话按钮的 active 底色待 T15 后补；Logo 的点在 18 px 下约 2.25 px 看不清；PopupAnchor 在 qmltypes 里是 opaque 类型，qmllint 报 missing-property，tooltip 改画在顶栏自己的层里。
 - [>] T9 启动器（dev-3）
   - 内容：快捷键唤起；搜索已安装应用并启动；输入以设计稿约定的前缀开头时，把文本交给 ai-panel 的 IPC。
   - 完成标准：`test-launcher` 通过，断言：真实按键唤起后 `ely-launcher` 层出现；键入应用名回车后该应用进程出现、启动器关闭；无匹配时显示空状态文案；Esc 关闭。导出 `docs/screenshots/launcher.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/launcher/*, checks/test/launcher.nix, docs/screenshots/launcher.png
+  - 第 1 轮 FAIL（e9213fd）：4 阻断（Terminal=true 的应用不开终端；systemd-run 二次展开实参；AI 文本可被 qs 当成选项；用户输入按富文本解释）、5 待修（排序不是 zh_CN；短屏结果落到屏外；旧启动回调影响新一次打开；首次移入不选中；两处像素未用令牌）。已发回。lead 允许：改 ely-shell 启动环境固定排序区域；tokens.json 加两个尺寸。
+  - 自进化：“外部文本按 AutoText 解释”在 T8、T9 各出现一次，机器查不了，已加进 REVIEW.md「项目专属」第 1 条；独占区与命令行传参加为第 2 条。
 - [>] T10 通知（dev-4）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
+  - 第 1 轮 FAIL（c764c30）：4 阻断（清除全部会清掉动画期间新到的通知；拖动关闭的位移取自移动中的 MouseArea；app_icon 可让 Shell 请求远程 URL；resident 通知的动作后本地记录与服务端不一致）、5 待修（动作文案更新未订阅；unreadCount 不合 2.1 定义；错误条与历史组件未在运行时验收；缺关闭 tooltip 和键盘操作；Shell 被杀后残留 dbus-monitor）。已发回。
 - [ ] T11 控制中心：开关与滑块
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
@@ -203,10 +208,11 @@
   - 完成标准：`test-ai-panel` 通过（VM 内起两个桩：local 和要求 Bearer 的 cloud），断言：发消息后桩只送出首段时，经 IPC 已读到首段；送完后全文等于桩输出；选 cloud 时桩收到的 Authorization 等于存进密钥环的值，界面标识读到“云端”对应 key 的文案；打开“只用本地”后 cloud 桩收不到请求；桩中途断开时界面读到错误文案；`journalctl` 里搜不到密钥。导出 `docs/screenshots/ai-panel.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
+  - 第 1 轮 FAIL（4f01d24）：5 阻断（curl 会读用户 curlrc；上游错误原样进日志可带出密钥或对话；云端连接未确认关闭就切到只用本地；密钥环查找无超时；抽屉占独占区）、7 待修（[DONE] 后依赖 curl 退出；多行 SSE data；流式时把上滚的用户拉回底部；切本地时选了默认而非第一个本地；Markdown 代码块样式；阴影与进场动效；只用本地的验收只驱动了 ask）。已发回。
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
-- [ ] T14 锁屏与空闲
+- [>] T14 锁屏与空闲（dev-2）
   - 内容：session-lock 协议锁屏，PAM 验证；选项 `ely.desktop.lock.idleSeconds`，空闲超时自动锁；解锁失败显示文案。
   - 完成标准：`test-lock` 通过，断言：经 IPC 锁屏后会话已锁；输错密码后读到失败文案、仍锁、此时发给桌面的按键没有启动任何应用；输对后解锁；把超时设为数秒并停止输入后会话自动锁上。导出 `docs/screenshots/lock.png`；verify 退出 0。
   - 依赖：T5
@@ -239,8 +245,13 @@
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
   - 依赖：T3, T6
   - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
+- [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
+  - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
+  - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
+  - 依赖：T8, T9, T10, T12, T13, T15
+  - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7, T8, T9, T10, T12, T13, T15, T16, T17, T18, T19
+  - 依赖：T3, T7, T8, T9, T10, T12, T13, T15, T16, T17, T18, T19, T21
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png

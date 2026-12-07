@@ -23,6 +23,7 @@ in
     ./apps-theme.nix
     ./hyprland.nix
     ./fonts.nix
+    ./services.nix
   ];
 
   options.ely.desktop = {
