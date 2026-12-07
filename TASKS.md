@@ -168,17 +168,24 @@
   - 第 2 轮 FAIL（541c0e2）：上轮 6 条已落实；新 1 阻断（启动阶段预览进程被强杀时残留 virtiofsd 且锁被释放）、1 待修（启动命令无法执行时清理再抛一个错误）。lead 定改法发回：加独立监督进程持锁，控制端管道关闭即清理整个 VM 进程组，确认无残留再释放锁。
   - 第 3 轮 FAIL（6e2822c）：上轮 2 条已落实；新 3 阻断，都在监督进程的失败路径（发出 start 前出错时不关 stdin，一直等并占锁；写停止日志失败会跳过进程组清理；清理超时后进程仍在就释放锁）。
   - 重拆理由：预览、自检、热同步、并发、路径、重复启动、强杀清理都已成立并有证据；剩余是新加的监督进程的三条失败路径，拆成 T6b 在 6e2822c 之上收尾。
-- [>] T6b 预览收尾（dev-1，接替 T6，基于 failed/T6）
+- [!] T6b 预览收尾（dev-1，3 轮未过，最后提交存为 failed/T6b = b73efd2；由 T6c 接替）
   - 内容：主入口任何在 start 之前的失败都先让监督方停止再等它退出；监督方的清理不受日志写入失败影响；清理超时后继续持锁并继续轮询，直到确认进程组清空。
   - 完成标准：三条各有先失败后通过的用例（启动前失败不挂住且锁被释放；日志写失败时组仍被清空并报错；SIGKILL 后仍存活的组期间同模式启动被拒，组清空后可启动）；原有单测与 selftest 不减且通过；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：tools/preview.mjs, tools/lib/*, tools/verify.mjs, hosts/vm/*, flake.nix, README.md
   - 第 1 轮 FAIL（c728cc7）：三条主体已核对；新 1 阻断（清理超时后监督方和 VM 仍持有调用方的输出描述符，管道式调用一直等不到 EOF）、1 待修（关闭日志失败时主进程收不到具体原因）。已发回。
   - 第 2 轮 FAIL（6ba49d0）：上轮两条已落实；dev 另修了开机拷贝与首次同步并发写的竞态（两处取同一把 flock）；新 1 阻断（管道转发在主进程退出时截断未写完的 VM 输出，退出码仍为 0）、1 待修（关闭占位描述符失败时已启动的进程组失去追踪）。lead 读 diff 后定改法发回：完成条件改为来源结束且目的流写完；spawn 与关闭占位描述符分开处理，后者失败只记错误不跳过清理。
+  - 第 3 轮 FAIL（b73efd2）：上轮两条已落实（慢读不截断、关闭占位描述符失败仍清理）；新 1 阻断（运行中输出转发写失败后预览继续运行并占锁，直到外部停止才报错）、1 待修（一条流写失败时不等另一条健康流写完）。
+  - 重拆理由：T6b 原定三条与前两轮问题全部消除；剩余两条都在第 2 轮新加的输出转发里，范围限于 vm-supervisor.mjs 的 forward 与 outcome，拆成 T6c 在 b73efd2 之上收尾。
+- [>] T6c 预览输出转发收尾（dev-1，接替 T6b，基于 failed/T6b）
+  - 内容：收到首个转发写入错误时立即让监督方停止并清理进程组，随后以该错误结束；两条流各自收集错误，健康流的在途写入等完再返回。
+  - 完成标准：两条各有先失败后通过的用例（注入写错误且子进程持续运行时，无需外部停止即报错、组清空、锁可再取；一条失败另一条慢写时慢写的内容完整）；原有单测与 selftest 不减且通过；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：tools/lib/vm-supervisor.mjs, tools/lib/vm-supervisor.test.mjs, tools/lib/preview*.mjs, tools/preview.mjs
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
-  - 依赖：T6b
+  - 依赖：T6c
   - 文件：tools/preview.mjs, hosts/vm/preview.nix, README.md
 
 ### 阶段 C 桌面组件
@@ -294,7 +301,7 @@
 - [ ] T19 CI：三个系统各跑 verify
   - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑 `node tools/verify.mjs`。Linux 任务有 KVM，设 `ELY_VERIFY_NO_SKIP=1`，一项都不许跳。Windows 任务用同一个 `tools/setup-env.mjs` 建 `elyos`。macOS 上 x86_64-linux 的构建和 VM 检查属不适用，日志逐项列出。Windows runner 若没有嵌套虚拟化，VM 环节同样逐项列出并注明是资源缺失。
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
-  - 依赖：T3, T6b
+  - 依赖：T3, T6c
   - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
