@@ -178,7 +178,7 @@
   - 记录：dev-2 回报 BLOCKED（test-theme 断言“只有 ely-background 一层”与顶栏冲突）。lead 决定：批准 dev-2 把期望改为 {ely-background, ely-bar}；由 T8 在模块里新增 services.nix 开启 NetworkManager 和 UPower（default.nix 加一行 import）。
   - 第 1 轮 FAIL（0a2eb6b）：2 阻断（长标题盖到居中时钟；标题和 tooltip 按 AutoText 解释应用文本）、6 待修（零位移滚轮事件被当作向下；test-theme 的壁纸比较混入顶栏；活动胶囊缺宽度过渡；时钟按钮缺打开态底色；Logo 最小描边写死 2 px；bar 与 theme 重复 IPC 辅助）。已发回，允许把共用 IPC 辅助移进 desktop.nix。
   - 登记：三个入口经 `/proc/self/exe ipc call` 调其他模块，待 ai-panel、control-center、session 落地后改为同进程接口；会话按钮的 active 底色待 T15 后补；Logo 的点在 18 px 下约 2.25 px 看不清；PopupAnchor 在 qmltypes 里是 opaque 类型，qmllint 报 missing-property，tooltip 改画在顶栏自己的层里。
-- [>] T9 启动器（dev-3）
+- [>] T9 启动器（dev-3，第 1 轮 e9213fd 送审）
   - 内容：快捷键唤起；搜索已安装应用并启动；输入以设计稿约定的前缀开头时，把文本交给 ai-panel 的 IPC。
   - 完成标准：`test-launcher` 通过，断言：真实按键唤起后 `ely-launcher` 层出现；键入应用名回车后该应用进程出现、启动器关闭；无匹配时显示空状态文案；Esc 关闭。导出 `docs/screenshots/launcher.png`；verify 退出 0。
   - 依赖：T5
@@ -241,8 +241,13 @@
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
   - 依赖：T3, T6
   - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
+- [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
+  - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
+  - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
+  - 依赖：T8, T9, T10, T12, T13, T15
+  - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7, T8, T9, T10, T12, T13, T15, T16, T17, T18, T19
+  - 依赖：T3, T7, T8, T9, T10, T12, T13, T15, T16, T17, T18, T19, T21
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
