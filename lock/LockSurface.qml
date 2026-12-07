@@ -7,16 +7,21 @@ import Quickshell.Hyprland
 import Quickshell.Wayland
 import Ely.Generated
 import qs
-import qs.state
-import "../background"
-import "../bar"
-import "../bar/format.mjs" as Format
+import "modules/background"
+import "modules/bar"
+import "modules/bar/format.mjs" as Format
 
 WlSessionLockSurface {
     id: surface
 
     required property Auth auth
-    readonly property bool focused: Hyprland.focusedMonitor !== null && Hyprland.monitorFor(screen) === Hyprland.focusedMonitor
+    // The shell's unread notification count when it started the lock.
+    required property int unread
+    // The name of the screen Hyprland has focused.
+    required property string focusedScreen
+    // A new process gets Hyprland's monitor list after its surfaces exist; going through the list makes this follow it.
+    readonly property string monitorName: Hyprland.monitors.values.find(monitor => monitor === Hyprland.monitorFor(screen))?.name ?? ""
+    readonly property bool focused: focusedScreen !== "" && monitorName === focusedScreen
     readonly property AuthCard authCard: card
     readonly property bool leaving: auth.phase === "unlocking"
     // False until the first frame, so the scrim, clock and card play their entrance.
@@ -128,10 +133,10 @@ WlSessionLockSurface {
             anchors.bottom: parent.bottom
             anchors.margins: Theme.space.xl
             spacing: Theme.space.xs
-            visible: NotificationState.unreadCount > 0
+            visible: surface.unread > 0
             Accessible.role: Accessible.StaticText
             Accessible.name: Format.fill(Strings.text("lock.notifications.count"), {
-                count: NotificationState.unreadCount
+                count: surface.unread
             })
 
             Icon {
@@ -142,7 +147,7 @@ WlSessionLockSurface {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: NotificationState.unreadCount
+                text: surface.unread
                 color: Theme.color.fgMuted
                 font.family: Theme.font.family.sans
                 font.pixelSize: Theme.font.size.sm

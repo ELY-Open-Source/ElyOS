@@ -7,8 +7,8 @@ import QtQuick.Shapes
 import Quickshell
 import Ely.Generated
 import qs
-import "../bar"
-import "../bar/format.mjs" as Format
+import "modules/bar"
+import "modules/bar/format.mjs" as Format
 
 Item {
     id: card

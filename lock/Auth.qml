@@ -11,6 +11,8 @@ Scope {
     required property string pamService
     // An attempt without PAM's result after this long is abandoned.
     required property int timeoutSeconds
+    // Ends what an abandoned attempt left running in the lock's cgroup (modules/nixos/ely-desktop/lock.nix).
+    required property string reapCommand
     // "ready" (can submit), "verifying", or "unlocking" (accepted, fading out before the lock is released).
     property string phase: "ready"
     // A lock.* key shown on the hint line, or "" for none.
@@ -18,7 +20,11 @@ Scope {
     property string detail: ""
     property bool capsLock: false
     property var pending: null
-    property string pamError: ""
+    property bool answered: false
+    // PAM's own error message in this attempt, kept for {detail}: Quickshell clears pam.message before it reports the result.
+    property string diagnostic: ""
+    // Why the last attempt did not unlock (test reader): failed, max-tries, start-failed, second-prompt, timeout or pam-error.
+    property string failure: ""
 
     signal rejected
     signal accepted
@@ -28,45 +34,36 @@ Scope {
             return;
         phase = "verifying";
         messageKey = "";
-        pamError = "";
         detail = "";
-        if (pam.responseRequired) {
-            pam.respond(password);
-            return;
-        }
+        diagnostic = "";
+        failure = "";
+        answered = false;
         pending = password;
-        if (!pam.active && !pam.start()) {
+        if (!pam.start()) {
             pending = null;
-            fail("lock.error.pam_unavailable", "", `PAM service ${pamService} could not start`);
+            fail("lock.error.pam_unavailable", "", "start-failed", `PAM service ${pamService} could not start`);
         }
     }
 
-    // pamDetail is PAM's own diagnostic for the error bar; why goes only to the log.
-    function fail(key: string, pamDetail: string, why: string): void {
-        console.warn(`lock: authentication ended: ${key}${why !== "" ? `, ${why}` : ""}`);
+    // pamDetail is PAM's own diagnostic for the error bar; reason and why go only to the log.
+    function fail(key: string, pamDetail: string, reason: string, why: string): void {
+        console.warn(`lock: authentication ended: ${key}, ${reason}${why !== "" ? `: ${why}` : ""}`);
+        failure = reason;
         messageKey = key;
         detail = pamDetail;
         phase = "ready";
         rejected();
     }
 
-    function giveUp(why: string): void {
+    function giveUp(reason: string, why: string): void {
         pending = null;
         if (pam.active)
             pam.abort();
-        fail("lock.error.pam_unavailable", "", why);
+        reap.running = true;
+        fail("lock.error.pam_unavailable", "", reason, why);
     }
 
     function dismiss(): void {
-        messageKey = "";
-        detail = "";
-    }
-
-    function reset(): void {
-        if (pam.active)
-            pam.abort();
-        pending = null;
-        phase = "ready";
         messageKey = "";
         detail = "";
     }
@@ -80,21 +77,24 @@ Scope {
         id: pam
 
         config: auth.pamService
-        onResponseRequiredChanged: {
-            if (!responseRequired)
-                return;
-            if (auth.pending !== null) {
-                const password = auth.pending;
-                auth.pending = null;
-                respond(password);
-            } else if (auth.phase === "verifying") {
-                auth.giveUp("PAM asked for a second response");
+        // Every message of the conversation: the first required response gets the password, any later one ends the attempt.
+        onPamMessage: {
+            if (messageIsError) {
+                auth.diagnostic = message;
+                console.warn(`lock: PAM says: ${message}`);
             }
+            if (!responseRequired || auth.phase !== "verifying")
+                return;
+            if (auth.answered) {
+                auth.giveUp("second-prompt", "PAM asked for a second response");
+                return;
+            }
+            const password = auth.pending;
+            auth.pending = null;
+            auth.answered = true;
+            respond(password);
         }
-        onError: error => {
-            auth.pamError = PamError.toString(error);
-            console.error(`lock: PAM error: ${auth.pamError}`);
-        }
+        onError: error => console.error(`lock: PAM error: ${PamError.toString(error)}`)
         onCompleted: result => {
             auth.pending = null;
             if (auth.phase !== "verifying")
@@ -104,11 +104,11 @@ Scope {
                 auth.phase = "unlocking";
                 auth.accepted();
             } else if (result === PamResult.Failed) {
-                auth.fail("lock.error.auth_failed", "", "");
+                auth.fail("lock.error.auth_failed", "", "failed", "");
             } else if (result === PamResult.MaxTries) {
-                auth.fail("lock.error.too_many", "", "");
+                auth.fail("lock.error.too_many", "", "max-tries", "");
             } else {
-                auth.fail("lock.error.pam_unavailable", pam.messageIsError ? pam.message : "", `PAM result ${result}${auth.pamError !== "" ? `, ${auth.pamError}` : ""}`);
+                auth.fail("lock.error.pam_unavailable", auth.diagnostic, "pam-error", `PAM result ${result}`);
             }
         }
     }
@@ -116,7 +116,24 @@ Scope {
     Timer {
         interval: auth.timeoutSeconds * 1000
         running: auth.phase === "verifying"
-        onTriggered: auth.giveUp(`no result from PAM within ${auth.timeoutSeconds} s`)
+        onTriggered: auth.giveUp("timeout", `no result from PAM within ${auth.timeoutSeconds} s`)
+    }
+
+    // pam_exec runs its program in a session of its own, which aborting the conversation leaves running.
+    Process {
+        id: reap
+
+        command: [auth.reapCommand, String(Quickshell.processId)]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (text.trim() !== "")
+                    console.warn(`lock: ${text.trim()}`);
+            }
+        }
+        onExited: (code, status) => {
+            if (code !== 0)
+                console.error(`lock: ${auth.reapCommand} exited with ${code} (${status})`);
+        }
     }
 
     // Hyprland reports each keyboard's caps lock; the main keyboard is the one typed on.
