@@ -103,7 +103,7 @@
   - 完成标准：同 T2；另 test-session 日志里 `nouser` 节点有登录成功后的进程用户和图层断言输出；`git diff failed/T2 --stat` 只有 checks/test/ 下的文件。
   - 依赖：T1
   - 文件：checks/test/session.nix, checks/test/lib/desktop.nix
-- [>] T3 verify 补全：lint、类型检查、机械规则（dev-1）
+- [x] T3 verify 补全：lint、类型检查、机械规则（dev-1；第 3 轮 PASS，合并 43e47b8，主分支 verify 退出 0）
   - 内容：新增检查：`lint-statix`、`lint-qmlformat`、`lint-js`、`type-qmllint`（带 Quickshell 类型路径，未使用的 import 等设为报错）、`rule-deadnix`（未使用的 Nix 代码）、`rule-file-size`（手写源码单文件不超过 3000 行，用现成工具，不自己写解析器）；都不扫 `.cindy-worktrees/` 和 `.env/`。
   - 完成标准：verify 退出 0；回报里每项检查各给两段输出：合规的 Quickshell 样例通过、故意违规时该检查失败（违规不入库）。
   - 依赖：T2b
@@ -111,6 +111,8 @@
   - 第 1 轮 FAIL（bfc67fc）：2 阻断（qmllint 的输入丢掉了本地 qmldir 等，后续的本地单例过不了类型门禁；lint-js 只覆盖 tools 下的 .mjs）、1 待修（行数规则把文档也算成源码）、1 登记（末行无换行时少算一行，要求顺手修）。已发回。
   - lead 决定：同意关掉 qmllint 的 compiler 类别（查 AOT 可编译性，Quickshell 上游类型会让所有文件报错），其余类别全为 error；“手写源码”按扩展名取：.nix .qml .js .mjs .cjs .lua .frag .vert .glsl .py .sh .script，文档和数据不计。
   - 第 2 轮 FAIL（b6edc49）：行数规则两项通过；2 阻断（qmllint 的输入仍裁掉根外的本地依赖；QML 根目录下的普通 .js 被整目录排除出 biome）。lead 根因：检查输入靠相关性过滤裁出来，每条过滤都有漏的边。改法已发回：qmllint 用整个 flake 源码；lint-js 不排除任何文件，约定给 QML 用的脚本一律写成标准 ES 模块 .mjs（先验证可行）。
+  - 登记：配置根之外的相对 import 能过 qmllint，但 Quickshell 0.3.2 运行时拒绝（qsintercept.cpp）。约定：一个 Quickshell 配置用到的代码都放在它自己的配置根之内；shell 与 greeter 的共享由 T16 用 Nix 在构建时放进各自的根。
+  - 阶段 A 核对（lead，主分支 43e47b8 合入后）：verify 退出 0；`docs/screenshots/session.png` 为 T2b 从 test-session 导出并入库的图（1280×800，整屏占位底色，中央是指针）。
   - 约定（供后续任务）：QML 本地单例不手写 qmldir，用大写开头的 .qml 加 `pragma Singleton`，跨目录 `import qs.<子目录>`；给 QML 用的脚本写成 .mjs。
 
 ### 阶段 B 设计与骨架
@@ -139,7 +141,7 @@
   - 完成标准：交回的 JSON 能被 `node -e "JSON.parse(...)"` 解析，key 集合等于设计稿清单。
   - 依赖：T4
   - 文件：无（文本交付）
-- [ ] T5 Shell 骨架与主题接线
+- [>] T5 Shell 骨架与主题接线（dev-1）
   - 内容：Nix 在构建时从令牌生成 QML 单例 `Theme` 和 Hyprland 的边框、圆角、动画配置；字体打包；`shell/strings/zh_CN.json` 放入 W1 的文案和读取它的单例；按 D6 在 `shell/shell.qml` 实例化全部模块，每个模块目录放空壳并登记 IpcHandler；Hyprland 快捷键调 `qs ipc call <模块> toggle`（配置语法以锁定的 Hyprland 版本为准，设计稿称 0.57.2 用 Lua 配置）；按设计稿 2.1 建跨模块状态单例 `AiState`、`NotificationState`、`PanelState`；按设计稿素材一节把字体许可证文本装到 `share/licenses/<包名>/`；按设计稿用 QML 绘制壁纸，层名保持 `ely-background`。
   - 完成标准：`ely-nix build .#checks.x86_64-linux.test-theme` 通过，测试断言 `hyprctl getoption` 的圆角和边框色等于令牌值、`qs ipc show` 列出全部模块目标名、`ely-background` 层仍在、截图里壁纸非纯色；test-session 仍通过；导出 `docs/screenshots/theme.png`；verify 退出 0。
   - 依赖：T2b, T3, T4b, W1
@@ -201,7 +203,7 @@
   - 依赖：T5, T14
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [ ] T16 登录界面
-  - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
+  - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
   - 依赖：T5
   - 文件：greeter/*, modules/nixos/ely-desktop/greeter.nix, checks/test/greeter.nix, 需要显式自动登录的既有 checks/test/*.nix, docs/screenshots/greeter.png
