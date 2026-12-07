@@ -251,7 +251,7 @@
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
-- [>] T14 锁屏与空闲（dev-2）
+- [!] T14 锁屏与空闲（dev-2，3 轮未过，最后提交存为 failed/T14 = b935ae1；由 T14b 接替）
   - 内容：session-lock 协议锁屏，PAM 验证；选项 `ely.desktop.lock.idleSeconds`，空闲超时自动锁；解锁失败显示文案。
   - 完成标准：`test-lock` 通过，断言：经 IPC 锁屏后会话已锁；输错密码后读到失败文案、仍锁、此时发给桌面的按键没有启动任何应用；输对后解锁；把超时设为数秒并停止输入后会话自动锁上。导出 `docs/screenshots/lock.png`；verify 退出 0。
   - 依赖：T5
@@ -259,10 +259,17 @@
   - 第 1 轮 FAIL（83289c5）：4 阻断（常开 allow_session_lock_restore 让其他客户端可接管锁；QML 热重载会释放锁；交付 VM 默认会自动锁而 ely 尚无密码；PAM 第二个提示或无响应时卡在验证中）、1 待修（PAM 启动失败时界面出现自写英文）。已发回。lead 的方向：恢复选项默认关，仅崩溃恢复时由 shell 临时打开再关回；锁定状态跨重载保留；T6 先于 T14 合并。lead 先前接受常开该选项是误判。
   - 第 2 轮 FAIL（32705c4）：热重载持锁、交付 VM 密码已修好；新 3 阻断（恢复窗口内任一客户端可接管锁；恢复开关可能永久留在开启；hyprctl -i 0 在多实例下指向别的会话）、3 待修（连续第二个提示不立即拒绝；PAM 诊断被清空前未保存；超时后遗留 pam_exec 的外部进程）。
   - lead 改方向（上一轮“临时打开恢复开关”是 lead 的误判）：锁屏改由独立进程（自己的 Quickshell 配置根 lock/，用户级 systemd 单元）持有，主 shell 只负责触发；任何时候都不打开 allow_session_lock_restore；锁屏进程自身崩溃时会话保持锁定、不自动恢复（登记，写进 README）。
+  - 第 3 轮 FAIL（b935ae1）：上轮 3 阻断、3 待修已落实，独立锁屏进程成立，15 个子测试通过；新 2 阻断（同一用户第二个 Hyprland 会话因固定单元名无法上锁；旧 PAM 尝试的异步清理会杀掉下一次尝试的进程）、3 待修（锁定期间新通知不更新计数；解锁确认遇持续的 hyprctl 错误无界重试；PAM 原始诊断写进日志）、1 登记（锁屏进程崩溃后保持 lockdead，按已定边界保留）。
+  - 重拆理由：结构已按独立进程定型，前两轮的阻断全部消除；剩余问题范围明确且互不牵连，拆成 T14b 在 b935ae1 之上收尾。
+- [>] T14b 锁屏收尾（dev-2，接替 T14，基于 failed/T14）
+  - 内容：锁屏单元按合成器实例区分并保留每实例的启动互斥；旧 PAM 尝试停止且清理完成后才开放再次提交；锁屏计数与当前未读数同步（只传数字）；解锁确认区分查询失败与尚未解锁，持续失败有明确出口；PAM 原始诊断只给界面不进日志；README 写明锁屏进程崩溃后保持锁定。先 merge origin/main（含 T10b 通知）。
+  - 完成标准：test-lock 新增并通过：同一用户两个 Hyprland 实例分别上锁、互不阻塞；门控清理下紧接着再次提交不被误杀；锁前未读非零与锁中新增通知后读到的计数正确；hyprctl 持续失败时锁屏进程按定义的出口结束且可再次上锁；界面诊断文本不出现在 journal 与 qslog；原有 15 个子测试不减；verify 退出 0；flake check 通过。
+  - 依赖：T5, T10b
+  - 文件：lock/*, shell/modules/lock/*, modules/nixos/ely-desktop/lock.nix, checks/test/lock.nix, checks/type/qmllint.nix, README.md, docs/screenshots/lock.png
 - [ ] T15 OSD 与会话菜单
   - 内容：音量变化的浮层（亮度在有背光设备时同样触发）；会话菜单：锁定、注销、重启、关机。
   - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。
-  - 依赖：T5, T14
+  - 依赖：T5, T14b
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [ ] T16 登录界面
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
@@ -293,9 +300,9 @@
   - 依赖：T8, T9b, T10b, T12, T13b, T15
   - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [ ] T22 Shell 受监督运行
-  - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）；锁定期间崩溃后重启的 shell 接回锁屏。来源：T14 回报，shell 崩溃后停在 Hyprland 的 lockdead 画面，需从别处重启。
-  - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉后自动回到锁屏并能解锁；注销时不残留。verify 退出 0。
-  - 依赖：T14
+  - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14b），主 shell 重启不涉及接回锁。
+  - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
+  - 依赖：T14b
   - 文件：modules/nixos/ely-desktop/hyprland.nix, checks/test/*
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
