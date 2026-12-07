@@ -1,4 +1,6 @@
 // One streamed chat completion: reads a cloud provider's key from the Secret Service keyring, then runs curl with the whole request on its stdin.
+// Every end (reply complete, bad data, error, timeout, no key, a process that fails to start, stop) goes one way: the first result is kept, secret-tool and curl are stopped,
+// and only once neither runs does finished(result) go out, once.
 // Logs name the provider, the error category, exit codes and the HTTP status only: never the key, the conversation or what the server sent.
 import QtQuick
 import Quickshell
@@ -14,19 +16,17 @@ Scope {
     // The assistant row this request fills.
     required property int row
 
-    // No more chunk or completed signals once true.
-    property bool closed: false
-    property bool aborted: false
-    property int status: 0
-    property string detail: ""
+    // The first result, or null: { done: true }, { stopped: true } or { error: <strings key>, args }.
+    property var result: null
+    property bool sent: false
     property bool lookupExited: false
     property bool transferExited: false
-    property bool releaseSent: false
+    property var stream: Chat.newStream()
+    property string detail: ""
 
     signal chunk(string text)
-    signal completed(var result)
-    // After abort(): neither secret-tool nor curl runs any more, so nothing more is sent or received.
-    signal released
+    // The request's only end: neither secret-tool nor curl runs any more, so nothing more is sent or received.
+    signal finished(var result)
 
     function begin(): void {
         console.info(`ai-panel: request to provider "${provider.name}" (${provider.kind})`);
@@ -37,62 +37,63 @@ Scope {
             transfer.send("");
     }
 
-    function abort(): void {
-        if (aborted)
+    function stop(): void {
+        if (result === null)
+            console.info(`ai-panel: request to provider "${provider.name}" stopped`);
+        finish({
+            stopped: true
+        });
+    }
+
+    function finish(outcome: var): void {
+        if (result !== null)
             return;
-        aborted = true;
-        closed = true;
+        result = outcome;
         firstChunk.stop();
         lookup.running = false;
         transfer.running = false;
-        console.info(`ai-panel: request to provider "${provider.name}" aborted`);
-        checkReleased();
-    }
-
-    function checkReleased(): void {
-        if (aborted && !releaseSent && !lookup.running && !transfer.running) {
-            releaseSent = true;
-            console.info(`ai-panel: request to provider "${provider.name}" released`);
-            released();
-        }
-    }
-
-    function end(result: var): void {
-        if (closed)
-            return;
-        closed = true;
-        firstChunk.stop();
-        lookup.running = false;
-        transfer.running = false;
-        if (result.error)
-            console.warn(`ai-panel: request to provider "${provider.name}" failed: ${result.error}`);
-        else
+        if (outcome.error)
+            console.warn(`ai-panel: request to provider "${provider.name}" failed: ${outcome.error}`);
+        else if (outcome.done)
             console.info(`ai-panel: request to provider "${provider.name}" done`);
-        completed(result);
+        checkFinished();
     }
 
-    function onEvent(block: string): void {
-        if (closed)
+    function checkFinished(): void {
+        if (result === null || sent || lookup.running || transfer.running)
             return;
-        const event = Chat.parseEvent(block);
-        if (event === null)
+        sent = true;
+        console.info(`ai-panel: request to provider "${provider.name}" finished`);
+        finished(result);
+    }
+
+    function onReceived(received: string): void {
+        if (result !== null)
             return;
-        if (event.malformed || event.error) {
-            console.warn(`ai-panel: provider "${provider.name}" sent ${event.malformed ? "data that is not JSON" : "an error event"}`);
-            end({
-                error: "ai.error.interrupted",
-                args: {}
-            });
-            return;
+        for (const event of Chat.readStream(stream, received)) {
+            if (result !== null)
+                return;
+            if (event.status !== undefined) {
+                console.info(`ai-panel: provider "${provider.name}" answered HTTP ${event.status}`);
+                if (event.status < 200 || event.status >= 300)
+                    finish(Chat.outcome(event.status, "", provider.name));
+            } else if (event.malformed || event.error) {
+                console.warn(`ai-panel: provider "${provider.name}" sent ${event.malformed ? "data that is not a chat completion chunk" : "an error event"}`);
+                finish({
+                    error: "ai.error.interrupted",
+                    args: {}
+                });
+            } else {
+                if (!event.done && event.content !== "") {
+                    firstChunk.stop();
+                    chunk(event.content);
+                }
+                if (event.done || event.finished)
+                    finish({
+                        done: true
+                    });
+            }
         }
-        if (event.content !== undefined && event.content !== "") {
-            firstChunk.stop();
-            chunk(event.content);
-        }
-        if (event.done || event.finished)
-            end({
-                done: true
-            });
     }
 
     Process {
@@ -105,12 +106,12 @@ Scope {
 
         onExited: (exitCode, exitStatus) => {
             request.lookupExited = true;
-            if (request.closed)
+            if (request.result !== null)
                 return;
             const key = secret.text.replace(/\n$/, "");
             if (exitCode !== 0 || exitStatus !== 0 || key === "") {
                 console.warn(`ai-panel: no key for provider "${request.provider.name}" from the keyring (secret-tool exit ${exitCode}, status ${exitStatus})`);
-                request.end({
+                request.finish({
                     error: "ai.error.no_key",
                     args: {
                         provider: request.provider.name
@@ -122,16 +123,16 @@ Scope {
         }
         // Quickshell reports a command that fails to start only by running turning false, without exited.
         onRunningChanged: {
-            if (!running && !request.lookupExited && !request.closed) {
+            if (!running && !request.lookupExited && request.result === null) {
                 console.error(`ai-panel: secret-tool ${request.config.secretTool} failed to start`);
-                request.end({
+                request.finish({
                     error: "ai.error.no_key",
                     args: {
                         provider: request.provider.name
                     }
                 });
             }
-            request.checkReleased();
+            request.checkFinished();
         }
     }
 
@@ -147,37 +148,36 @@ Scope {
         // --disable must come first: curl then skips ~/.curlrc and every other default config, so only this request's config applies.
         command: [request.config.curl, "--disable", "--config", "-"]
         stdinEnabled: true
-        stdout: SplitParser {
-            splitMarker: "\n\n"
-            onRead: block => request.onEvent(block)
+        // All of stdout so far on each read: chat.mjs frames it into lines itself, as SplitParser misses a marker right after another and knows no CR line ends.
+        stdout: StdioCollector {
+            id: received
+
+            waitForEnd: false
+            onDataChanged: request.onReceived(received.text)
         }
         stderr: SplitParser {
             onRead: line => {
-                const text = line.trim();
-                if (text.startsWith(Chat.STATUS_MARKER))
-                    request.status = Number(text.slice(Chat.STATUS_MARKER.length));
-                else if (text !== "")
-                    request.detail = text;
+                if (line.trim() !== "")
+                    request.detail = line.trim();
             }
         }
 
         onExited: (exitCode, exitStatus) => {
             request.transferExited = true;
-            console.info(`ai-panel: curl for provider "${request.provider.name}" exited ${exitCode} (status ${exitStatus}), HTTP ${request.status}`);
-            if (!request.closed)
-                request.end(Chat.outcome(request.status, request.detail, request.provider.name));
+            console.info(`ai-panel: curl for provider "${request.provider.name}" exited ${exitCode} (status ${exitStatus}), HTTP ${request.stream.status}`);
+            request.finish(Chat.outcome(request.stream.status, request.detail, request.provider.name));
         }
         onRunningChanged: {
-            if (!running && !request.transferExited && !request.closed) {
+            if (!running && !request.transferExited && request.result === null) {
                 console.error(`ai-panel: curl ${request.config.curl} failed to start`);
-                request.end({
+                request.finish({
                     error: "ai.error.network",
                     args: {
                         detail: ""
                     }
                 });
             }
-            request.checkReleased();
+            request.checkFinished();
         }
     }
 
@@ -185,7 +185,7 @@ Scope {
         id: firstChunk
 
         interval: request.config.firstChunkTimeoutMs
-        onTriggered: request.end({
+        onTriggered: request.finish({
             error: "ai.error.timeout",
             args: {}
         })

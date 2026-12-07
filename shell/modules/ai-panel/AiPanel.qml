@@ -121,6 +121,7 @@ Scope {
                 menuOpen: root.menuOpen,
                 inputFocused: composer.input.activeFocus,
                 follow: list.follow,
+                moving: list.moving,
                 atEnd: list.atYEnd,
                 trace: conversation.trace,
                 input: composer.input.text,

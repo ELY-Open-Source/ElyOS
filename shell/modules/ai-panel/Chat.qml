@@ -19,8 +19,10 @@ Scope {
     property Request current: null
     readonly property bool busy: current !== null
     readonly property alias messages: conversation
-    // Test reader: provider changes and stopped requests releasing their processes, in order.
+    // Test reader: provider changes and finished requests, in order.
     property var trace: []
+    // Called in order once the request in progress has finished.
+    property var pending: []
 
     // A reply ended with an error.
     signal failed
@@ -44,10 +46,15 @@ Scope {
         });
     }
 
-    // Sends text as a user message; false when nothing was sent (empty, a reply in progress, or no usable provider).
+    // Whether a new request can go out now: nothing in progress and a provider the privacy rule allows.
+    function ready(): bool {
+        return !busy && unavailable === "" && selected !== null && !(localOnly && selected.kind !== "local");
+    }
+
+    // Sends text as a user message; false when nothing was sent (empty, a reply in progress, or no usable provider), and then nothing is added.
     function send(text: string): bool {
         const message = text.trim();
-        if (message === "" || busy || unavailable !== "" || selected === null)
+        if (message === "" || !ready())
             return false;
         conversation.append({
             author: "user",
@@ -100,53 +107,50 @@ Scope {
             conversation.setProperty(index, "body", conversation.get(index).body + text);
             conversation.setProperty(index, "phase", "streaming");
         });
-        request.completed.connect(result => {
-            if (current !== request)
-                return;
-            current = null;
-            if (result.done) {
-                conversation.setProperty(index, "phase", "done");
-            } else {
-                conversation.setProperty(index, "phase", "error");
-                conversation.setProperty(index, "errorKey", result.error);
-                conversation.setProperty(index, "errorArgs", JSON.stringify(result.args));
-                chat.failed();
-            }
-            request.destroy();
-        });
+        request.finished.connect(result => chat.finish(request, result));
         current = request;
         request.begin();
+    }
+
+    // The fixed order once a request has finished (its processes have exited): the reply's last state, then a pending switch to "local only", then waiting input.
+    function finish(request: Request, result: var): void {
+        const index = request.row;
+        trace.push(`finished:${request.provider.kind}`);
+        if (result.done) {
+            conversation.setProperty(index, "phase", "done");
+        } else if (result.stopped) {
+            conversation.setProperty(index, "phase", "stopped");
+        } else {
+            conversation.setProperty(index, "phase", "error");
+            conversation.setProperty(index, "errorKey", result.error);
+            conversation.setProperty(index, "errorArgs", JSON.stringify(result.args));
+            chat.failed();
+        }
+        current = null;
+        request.destroy();
+        applyLocalOnly();
+        const waiting = pending;
+        pending = [];
+        for (const after of waiting)
+            after();
     }
 
     // Stops the reply in progress, then calls after (or nothing when null). The reply stays busy until secret-tool and curl have exited;
     // then it keeps what arrived and ends with ai.stopped.
     function stop(after: var): void {
-        const request = current;
-        if (request === null) {
+        if (current === null) {
             if (after !== null)
                 after();
             return;
         }
-        if (!request.aborted) {
-            request.released.connect(() => {
-                trace.push(`released:${request.provider.kind}`);
-                conversation.setProperty(request.row, "phase", "stopped");
-                current = null;
-                request.destroy();
-            });
-            request.abort();
-        }
-        if (after !== null) {
-            if (current === null)
-                after();
-            else
-                request.released.connect(after);
-        }
+        if (after !== null)
+            pending.push(after);
+        current.stop();
     }
 
     // Drops the last reply or error block and asks again with the same user message.
     function retry(): void {
-        if (busy || conversation.count === 0 || unavailable !== "" || selected === null || conversation.get(conversation.count - 1).author !== "assistant")
+        if (!ready() || conversation.count === 0 || conversation.get(conversation.count - 1).author !== "assistant")
             return;
         conversation.remove(conversation.count - 1);
         start();
@@ -164,7 +168,7 @@ Scope {
     }
 
     // Section 11's order: "local only" takes effect at once, so no new request can go to the cloud; a cloud reply in progress is stopped,
-    // and only once its curl has exited does the selection move to the first local provider.
+    // and only once it has finished does the selection move to the first local provider.
     function setLocalOnly(on: bool): void {
         localOnly = on;
         if (!on) {
@@ -172,14 +176,15 @@ Scope {
                 selectedName = initialSelection(false);
             return;
         }
-        const toLocal = () => {
-            if (localOnly && mode !== "local")
-                selectedName = providers.find(provider => provider.kind === "local")?.name ?? "";
-        };
-        if (current !== null && current.provider.kind !== "local")
-            stop(toLocal);
-        else
-            toLocal();
+        if (current === null)
+            applyLocalOnly();
+        else if (current.provider.kind !== "local")
+            current.stop();
+    }
+
+    function applyLocalOnly(): void {
+        if (localOnly && mode !== "local")
+            selectedName = providers.find(provider => provider.kind === "local")?.name ?? "";
     }
 
     function lastUserText(): string {

@@ -21,8 +21,7 @@ let
     inherit (cfg) localOnly;
     # docs/design.md section 11: a reply with no first chunk within 60 seconds ends as ai.error.timeout.
     firstChunkTimeoutMs = 60000;
-    curl = lib.getExe pkgs.curl;
-    inherit (cfg) secretTool;
+    inherit (cfg) curl secretTool;
   };
 in
 {
@@ -75,6 +74,13 @@ in
       defaultText = lib.literalExpression "lib.getExe' pkgs.libsecret \"secret-tool\"";
       internal = true;
       description = "The secret-tool the shell runs to read cloud keys; tests replace it to simulate a keyring that hangs or cannot start.";
+    };
+    curl = lib.mkOption {
+      type = lib.types.str;
+      default = lib.getExe pkgs.curl;
+      defaultText = lib.literalExpression "lib.getExe pkgs.curl";
+      internal = true;
+      description = "The curl the shell runs for each request; tests replace it to simulate a transfer that is slow to exit.";
     };
   };
 
