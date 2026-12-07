@@ -173,6 +173,7 @@
   - 完成标准：三条各有先失败后通过的用例（启动前失败不挂住且锁被释放；日志写失败时组仍被清空并报错；SIGKILL 后仍存活的组期间同模式启动被拒，组清空后可启动）；原有单测与 selftest 不减且通过；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：tools/preview.mjs, tools/lib/*, tools/verify.mjs, hosts/vm/*, flake.nix, README.md
+  - 第 1 轮 FAIL（c728cc7）：三条主体已核对；新 1 阻断（清理超时后监督方和 VM 仍持有调用方的输出描述符，管道式调用一直等不到 EOF）、1 待修（关闭日志失败时主进程收不到具体原因）。已发回。
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
@@ -205,6 +206,7 @@
   - 完成标准：Terminal=true 且 Exec 为“有执行权限但解释器不存在”的夹具 → launch_failed、启动器仍打开（先在 28d3e8d 上失败）；程序不存在、选不出终端、成功三种用例照常通过；test-launcher 原有断言不减；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/launcher/*, modules/nixos/ely-desktop/*, checks/test/launcher.nix
+  - 第 1 轮 FAIL（1bee968）：3 阻断（代理式终端客户端先退出会被报成失败；S 在 exec 之前写出，不能证明 exec 成功；终端卡住时启动器永久占用）、1 待修（.pl 未纳入行数门禁）。已发回，lead 定方向：helper 先 fork，确认 exec 成功后才发成功回执；unit 正常结束不算失败；加具名的等待上限。
 - [!] T10 通知（dev-4，3 轮未过，最后提交存为 failed/T10 = 449f11f；由 T10b 接替）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
@@ -214,13 +216,13 @@
   - 第 2 轮 FAIL（0ccce2a）：上轮 9 条已落实；新 1 阻断（resident 通知在气泡退场期间被更新，新气泡被旧动画删掉）、3 待修（清除的提交依赖视图存活；拒绝远程图标时把 URL 写进日志；动作记录只增不减）。lead 读 diff 后定改法发回：气泡行用独立编号与通知 key 分开；清除由存储层提交。
   - 第 3 轮 FAIL（449f11f）：上轮 4 条已落实；新 1 阻断（退场中的旧气泡仍可点击，按通知 key 触发到替换后的动作）、1 待修（为两个竞态用例把动画令牌拉长到 10 s/20 s，整套测试约 15 分钟）。
   - 重拆理由：功能主体和 19 个子测试已成立；剩余是退场窗口内的输入与测试耗时，范围明确，拆成 T10b 在 449f11f 之上收尾。
-- [>] T10b 通知收尾（dev-4，接替 T10，基于 failed/T10）
+- [x] T10b 通知收尾（dev-4，接替 T10；bd0bf2f，第 2 轮 PASS，已合并）
   - 内容：气泡开始退场即不再接收输入；动作与默认动作按气泡编号校验，过期的拒绝；长动画的令牌覆盖只用于两个竞态用例（专用节点或特化），其余用例用交付令牌。
   - 完成标准：退场窗口内点击旧气泡的动作按钮和正文，总线上没有新的 ActionInvoked、无异常日志（先在 449f11f 上失败）；test-notifications 原有断言不减且通过，给出耗时（目标与改长动画前同量级）；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
   - 第 1 轮 FAIL（b86883c）：实现已核对；1 阻断在测试——夹具没有 default 动作，点正文的反证没有命中默认动作路径。已发回。
-- [ ] T11 控制中心：开关与滑块
+- [>] T11 控制中心：开关与滑块（dev-4）
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
   - 依赖：T5, T10b
@@ -245,19 +247,29 @@
   - 完成标准：curlGated 夹具下“ask 后新对话”“新对话后 ask”两种顺序的断言通过（无孤立请求、对话行与在途请求一致）；带 BOM 的整段与分段 node 用例和 VM 用例通过；持续保活注释的桩下读到的缓冲长度有界；test-ai-panel 原有断言不减且通过；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, tools/lib/ai-chat.test.mjs, docs/screenshots/ai-panel.png
+  - 第 1 轮 FAIL（2ff7aed）：上轮 2 阻断已落实；新 3 阻断（连续两次 ask 丢掉第一条；合规的两条事件因读取分段被判超限；4 MiB 上限按 UTF-16 码元而非原始字节计）、2 登记（自动跟随缺可区分新旧的确定性用例，VM 输入驱动命不中拖动窗口；Markdown 代码块）。已发回。
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
-- [>] T14 锁屏与空闲（dev-2）
+- [!] T14 锁屏与空闲（dev-2，3 轮未过，最后提交存为 failed/T14 = b935ae1；由 T14b 接替）
   - 内容：session-lock 协议锁屏，PAM 验证；选项 `ely.desktop.lock.idleSeconds`，空闲超时自动锁；解锁失败显示文案。
   - 完成标准：`test-lock` 通过，断言：经 IPC 锁屏后会话已锁；输错密码后读到失败文案、仍锁、此时发给桌面的按键没有启动任何应用；输对后解锁；把超时设为数秒并停止输入后会话自动锁上。导出 `docs/screenshots/lock.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/lock/*, modules/nixos/ely-desktop/lock.nix, checks/test/lock.nix, docs/screenshots/lock.png
   - 第 1 轮 FAIL（83289c5）：4 阻断（常开 allow_session_lock_restore 让其他客户端可接管锁；QML 热重载会释放锁；交付 VM 默认会自动锁而 ely 尚无密码；PAM 第二个提示或无响应时卡在验证中）、1 待修（PAM 启动失败时界面出现自写英文）。已发回。lead 的方向：恢复选项默认关，仅崩溃恢复时由 shell 临时打开再关回；锁定状态跨重载保留；T6 先于 T14 合并。lead 先前接受常开该选项是误判。
+  - 第 2 轮 FAIL（32705c4）：热重载持锁、交付 VM 密码已修好；新 3 阻断（恢复窗口内任一客户端可接管锁；恢复开关可能永久留在开启；hyprctl -i 0 在多实例下指向别的会话）、3 待修（连续第二个提示不立即拒绝；PAM 诊断被清空前未保存；超时后遗留 pam_exec 的外部进程）。
+  - lead 改方向（上一轮“临时打开恢复开关”是 lead 的误判）：锁屏改由独立进程（自己的 Quickshell 配置根 lock/，用户级 systemd 单元）持有，主 shell 只负责触发；任何时候都不打开 allow_session_lock_restore；锁屏进程自身崩溃时会话保持锁定、不自动恢复（登记，写进 README）。
+  - 第 3 轮 FAIL（b935ae1）：上轮 3 阻断、3 待修已落实，独立锁屏进程成立，15 个子测试通过；新 2 阻断（同一用户第二个 Hyprland 会话因固定单元名无法上锁；旧 PAM 尝试的异步清理会杀掉下一次尝试的进程）、3 待修（锁定期间新通知不更新计数；解锁确认遇持续的 hyprctl 错误无界重试；PAM 原始诊断写进日志）、1 登记（锁屏进程崩溃后保持 lockdead，按已定边界保留）。
+  - 重拆理由：结构已按独立进程定型，前两轮的阻断全部消除；剩余问题范围明确且互不牵连，拆成 T14b 在 b935ae1 之上收尾。
+- [>] T14b 锁屏收尾（dev-2，接替 T14，基于 failed/T14）
+  - 内容：锁屏单元按合成器实例区分并保留每实例的启动互斥；旧 PAM 尝试停止且清理完成后才开放再次提交；锁屏计数与当前未读数同步（只传数字）；解锁确认区分查询失败与尚未解锁，持续失败有明确出口；PAM 原始诊断只给界面不进日志；README 写明锁屏进程崩溃后保持锁定。先 merge origin/main（含 T10b 通知）。
+  - 完成标准：test-lock 新增并通过：同一用户两个 Hyprland 实例分别上锁、互不阻塞；门控清理下紧接着再次提交不被误杀；锁前未读非零与锁中新增通知后读到的计数正确；hyprctl 持续失败时锁屏进程按定义的出口结束且可再次上锁；界面诊断文本不出现在 journal 与 qslog；原有 15 个子测试不减；verify 退出 0；flake check 通过。
+  - 依赖：T5, T10b
+  - 文件：lock/*, shell/modules/lock/*, modules/nixos/ely-desktop/lock.nix, checks/test/lock.nix, checks/type/qmllint.nix, README.md, docs/screenshots/lock.png
 - [ ] T15 OSD 与会话菜单
   - 内容：音量变化的浮层（亮度在有背光设备时同样触发）；会话菜单：锁定、注销、重启、关机。
   - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。
-  - 依赖：T5, T14
+  - 依赖：T5, T14b
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [ ] T16 登录界面
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
@@ -288,9 +300,9 @@
   - 依赖：T8, T9b, T10b, T12, T13b, T15
   - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [ ] T22 Shell 受监督运行
-  - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）；锁定期间崩溃后重启的 shell 接回锁屏。来源：T14 回报，shell 崩溃后停在 Hyprland 的 lockdead 画面，需从别处重启。
-  - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉后自动回到锁屏并能解锁；注销时不残留。verify 退出 0。
-  - 依赖：T14
+  - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14b），主 shell 重启不涉及接回锁。
+  - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
+  - 依赖：T14b
   - 文件：modules/nixos/ely-desktop/hyprland.nix, checks/test/*
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
