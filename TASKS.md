@@ -292,6 +292,7 @@
   - 依赖：T5
   - 文件：shell/modules/ai-panel/*, checks/test/ai-panel.nix, tools/lib/ai-chat.test.mjs
   - 第 1 轮 FAIL（c2bef36）：按字节解析与空白 ask 已核对；2 阻断（超过总接收上限时结果仍取决于切分；完整的非法 UTF-8 data 行要等空行才报中断，流挂起时一直 busy）。已发回，并要求属性用例用一条总则覆盖所有终止原因：输出只由字节前缀决定，逐批累计输出是整段输出的前缀。
+  - 第 2 轮 FAIL（99659f9）：上轮 2 阻断已修复；1 待修（属性用例未覆盖 error、malformed、finished 三种由请求层结束的终止原因）。已发回，只改测试。
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
