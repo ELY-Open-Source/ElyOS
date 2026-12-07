@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import * as nodeFs from "node:fs";
 import path from "node:path";
+import { KEPT_OUT } from "./kept-out.mjs";
 import { DEV_USER, DISTRO, toWslPath } from "./paths.mjs";
 
 /**
@@ -26,8 +27,6 @@ export function gitOverlays(cwd, fs = nodeFs) {
   }
 }
 
-/** Directories that must never reach the Nix store; git must not track anything under them. */
-export const KEPT_OUT = [".cindy-worktrees", ".env", ".vm", ".cache"];
 
 /** Files git tracks under KEPT_OUT in the repository containing dir, as repo-relative paths. */
 export function trackedKeptOut(dir) {

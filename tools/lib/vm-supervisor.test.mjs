@@ -153,6 +153,18 @@ test("when the VM exits, the processes it left behind are ended before exited() 
   assert.equal(groupAlive(pgid), false);
 });
 
+test("after the VM exits by itself, the supervisor keeps the lock until stop(), so that what the tool still runs, as a rebuild, stays under it", linuxOnly, async () => {
+  const { dir, lock } = setUp("held");
+  const run = supervised({ lock, busy: "busy" });
+  await run.locked();
+  await run.start({ argv: [process.execPath, "-e", ""], cwd: dir, env: {} });
+  assert.equal(await run.exited(), 0);
+  await assert.rejects(supervised({ lock, busy: "busy" }).locked(), { message: "busy" });
+  run.stop();
+  await run.finished();
+  await lockFree(lock);
+});
+
 test("stop() ends the VM's processes, with SIGKILL for those that ignore SIGTERM", linuxOnly, async () => {
   const { dir, lock } = setUp("stopped");
   const run = supervised({ lock, busy: "busy", termTimeoutMs: 300 });
@@ -312,6 +324,8 @@ test("the VM's output and the supervisor's own go to the log, all of it, in the 
   await run.locked();
   await run.start({ argv: [process.execPath, "-e", `process.stdout.write(Buffer.alloc(${1 << 20}, "x")); process.stderr.write("done\\n");`], cwd: dir, env: {} });
   assert.equal(await run.exited(), 0);
+  run.stop();
+  await run.finished();
   const text = readFileSync(`${lock}.log`, "utf8");
   assert.equal(text.slice(0, 1 << 20), "x".repeat(1 << 20));
   assert.match(text.slice(1 << 20), /^done\n\[vm-supervisor\] stopping process group \d+: the VM exited with 0\n\[vm-supervisor\] process group \d+ is gone; releasing .*logged\.lock\n$/);

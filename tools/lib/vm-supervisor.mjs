@@ -91,7 +91,8 @@ export function parseStatus(line) {
 /**
  * Starts a supervisor that takes an exclusive flock on `lock` (`busy` is the error when another holds it) and then
  * runs one command on start(). It lives in its own session, so killing this process does not kill it; stop(), or this
- * process ending in any way, closes its stdin, on which it ends the command's process group. Its stdout and stderr, and
+ * process ending in any way, closes its stdin, on which it ends the command's process group. Once the command has started,
+ * the lock is released only when its group is gone and stdin has ended: one that exits by itself leaves it held until stop(). Its stdout and stderr, and
  * the command's, go to the file `log`, which it empties once it holds the lock: no output of this process's can hold it
  * up. entry is the supervisor's script, which tests replace; close stands in for closing this process's copy of the log in tests.
  */
@@ -171,15 +172,16 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
       return end.pid;
     },
     /**
-     * Resolves with the command's exit code or "signal NAME" once none of its processes is left. Fails when the
-     * supervisor failed, also after the processes are gone, and at once when processes are left after SIGKILL.
+     * Resolves with the command's exit code or "signal NAME" once none of its processes is left; the supervisor then
+     * holds the lock until stop(). Fails when the supervisor failed, also after the processes are gone, and at once when
+     * processes are left after SIGKILL.
      */
     async exited() {
-      const end = await outcome;
+      const end = await Promise.race([message("exited").then((report) => ({ report })), outcome]);
       if (end.stuck) throw new Error(`${end.stuck.error}; the VM supervisor (pid ${child.pid}) holds ${lock} until they are gone`);
-      const report = messages.exited && (await messages.exited.promise);
+      const { report } = end;
       if (report?.errors.length) throw new Error(`the VM exited with ${report.code}, but its supervisor failed: ${report.errors.join("; ")}`);
-      if (end.code === 0 && report) return report.code;
+      if (report) return report.code;
       throw failure(end, "before reporting the exit of its command");
     },
     /** Resolves once the supervisor has exited, or reported processes it cannot end. */
@@ -275,8 +277,12 @@ export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { ki
     },
   });
   const code = await vmExited;
+  if (errors.length) log(`failed: ${errors.join("; ")}`);
+  status({ event: "exited", code, errors });
+  // What the tool still runs for this VM, as a rebuild, stays under the lock until the tool lets go of it, or dies.
+  await stopRequested;
   log(`process group ${vm.pid} is gone${ended ? ` after ${ended}` : ""}; releasing ${lock}`);
-  finish(code);
+  process.exit(errors.length ? 1 : 0);
 }
 
 if (process.argv[1] === SUPERVISOR) await runSupervisor(JSON.parse(process.argv[2]));
