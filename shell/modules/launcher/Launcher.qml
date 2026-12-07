@@ -401,7 +401,7 @@ Scope {
 
                 x: (parent.width - width) / 2
                 y: parent.height * Theme.size.launcher.topRatio
-                width: Theme.size.launcher.width
+                width: Math.min(Theme.size.launcher.width, parent.width - 2 * Theme.space.sm)
                 height: column.implicitHeight + 2 * Theme.space.sm
                 transformOrigin: Item.Top
                 opacity: root.shown ? 1 : 0

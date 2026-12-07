@@ -80,7 +80,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       {
         imports = [ desktop.node ];
         environment.systemPackages = [
-          pkgs.foot
           pkgs.wtype
           (app "Alpha" "${sleep} 3101")
           (app "Beta" "${sleep} 3102")
@@ -99,10 +98,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
             ''
           ))
         ];
-        xdg.terminal-exec = {
-          enable = true;
-          settings.default = [ "foot.desktop" ];
-        };
         specialisation.localAi.configuration.environment.etc."ely/shell".source =
           lib.mkForce shellWithLocalAi;
       };
@@ -275,7 +270,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           argv = recorded("argv")
           assert argv == ["argv", "$HOME", "''${PATH}", "two words"], argv
 
-      with subtest("A Terminal=true entry runs its command inside the default terminal"):
+      with subtest("A Terminal=true entry runs its command inside the system's default terminal"):
           open_with_keys()
           type_query("terminal probe")
           machine.send_key("ret")
@@ -370,6 +365,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           state = open_with_keys()
           card, view, screen = state["card"], state["list"], state["screen"]
           assert card["y"] + card["height"] <= screen["height"] - TOKENS["space"]["sm"], state
+          assert card["x"] >= TOKENS["space"]["sm"] and card["x"] + card["width"] <= screen["width"] - TOKENS["space"]["sm"], state
           assert view["y"] + view["height"] <= card["y"] + card["height"], state
           last = len(state["rows"]) - 1
           for _ in range(last):
