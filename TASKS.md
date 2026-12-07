@@ -82,7 +82,8 @@
   - 约定（供后续任务）：`checks/<环节>/*.nix` 在不适用的平台返回 `null`。
   - 第 3 轮 FAIL（ff9fbd9）：只剩 1 待修，无阻断。按收口规则照常合并，待修合成 T1b。
   - 登记：禁入目录守卫漏掉 Windows 上目录名大小写不同的索引条目（如 `.ENV/`）。
-- [>] T1b T1 的后续：收集测试支持含空格或中文的路径（dev-3）
+- [x] T1b T1 的后续：收集测试支持含空格或中文的路径（dev-3；第 1 轮 PASS，合并 a47a013，主分支 verify 退出 0）
+  - 登记：Git Bash 里 `node tools/verify.mjs | tail` 曾一次输出 `verify: ok` 后退出码为 139，原因未确认；不接管道时退出 0（dev-1、dev-3 各见过一次）。
   - 内容：`tools/lib/nix.test.mjs` 的 collect 测试把 checkout 的绝对路径直接拼进 Nix 表达式的 `import`，路径含空格或非 ASCII 字符时 Nix 读不成一个路径值，verify 在这种 worktree 里失败。改成不把路径拼进表达式源码的传法。
   - 完成标准：把仓库检出到一个名字含空格和中文的目录里跑 `node --test tools/lib/nix.test.mjs` 退出 0（修复前同一命令失败，输出附回报）；verify 退出 0。
   - 依赖：T1
