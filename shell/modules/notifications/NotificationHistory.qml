@@ -14,18 +14,19 @@ ColumnLayout {
     property real maxListHeight: Infinity
     property bool clearing: false
 
-    // Entries fade out one after another, spaced by motion.duration.stagger for the first 7, then the history is cleared.
+    // The entries shown now fade out one after another, spaced by motion.duration.stagger for the first 7, then only they are removed: one arriving meanwhile stays.
     function clearAll(): void {
         if (clearing)
             return;
         clearing = true;
+        cleared.keys = NotificationStore.beginClear();
         const staggered = 7;
         for (let i = 0; i < list.count; i++) {
             const entry = list.itemAtIndex(i) as HistoryEntry;
             if (entry)
                 entry.fadeDelay = Math.min(i, staggered) * Theme.motion.duration.stagger;
         }
-        cleared.interval = Math.min(list.count - 1, staggered) * Theme.motion.duration.stagger + Theme.motion.duration.base;
+        cleared.interval = Math.min(cleared.keys.length - 1, staggered) * Theme.motion.duration.stagger + Theme.motion.duration.base;
         cleared.start();
     }
 
@@ -34,8 +35,10 @@ ColumnLayout {
     Timer {
         id: cleared
 
+        property list<int> keys: []
+
         onTriggered: {
-            NotificationStore.clearAll();
+            NotificationStore.clear(keys);
             root.clearing = false;
         }
     }
@@ -50,6 +53,7 @@ ColumnLayout {
         Text {
             id: errorLabel
 
+            objectName: "errorText"
             x: Theme.space.md
             y: Theme.space.sm
             width: parent.width - 2 * Theme.space.md
@@ -75,11 +79,22 @@ ColumnLayout {
         }
 
         Item {
+            id: clearButton
+
+            objectName: "clearAll"
             visible: NotificationStore.history.count > 0
             implicitWidth: clearLabel.implicitWidth + 2 * Theme.space.sm
             implicitHeight: clearLabel.implicitHeight + 2 * Theme.space.xs
+            activeFocusOnTab: true
             Accessible.role: Accessible.Button
             Accessible.name: clearLabel.text
+            Keys.onSpacePressed: root.clearAll()
+            Keys.onReturnPressed: root.clearAll()
+            Keys.onEnterPressed: root.clearAll()
+
+            FocusRing {
+                shown: clearButton.activeFocus
+            }
 
             Rectangle {
                 anchors.fill: parent

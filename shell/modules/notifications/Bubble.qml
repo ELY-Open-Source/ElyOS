@@ -29,6 +29,8 @@ Item {
     // The enter animation has finished and the bubble is not leaving.
     readonly property bool settled: entered && !enter.running && !leaving
     readonly property alias header: header
+    readonly property real offset: content.x
+    readonly property alias actionButtons: actionRepeater
     readonly property alias summaryText: summaryLabel.text
     readonly property alias bodyText: bodyLabel.text
     property bool entered: false
@@ -192,6 +194,7 @@ Item {
         }
 
         // Click, middle click and drag on the whole card; the header's close button and the action buttons sit above it.
+        // The card moves with the drag, so positions are taken in the bubble's own coordinates, which stay put.
         MouseArea {
             id: gesture
 
@@ -201,11 +204,11 @@ Item {
             anchors.fill: card
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton
             onPressed: mouse => {
-                pressX = mouse.x;
+                pressX = mapToItem(root, mouse.x, mouse.y).x;
                 dragging = false;
             }
             onPositionChanged: mouse => {
-                const distance = Math.max(0, mouse.x - pressX);
+                const distance = Math.max(0, mapToItem(root, mouse.x, mouse.y).x - pressX);
                 if (!dragging && distance < Application.styleHints.startDragDistance)
                     return;
                 dragging = true;
@@ -324,6 +327,8 @@ Item {
                 spacing: Theme.space.sm
 
                 Repeater {
+                    id: actionRepeater
+
                     model: root.actions
 
                     Rectangle {

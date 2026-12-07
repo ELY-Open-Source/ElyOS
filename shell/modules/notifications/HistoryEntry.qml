@@ -57,6 +57,7 @@ Rectangle {
             appName: root.appName
             appIcon: root.appIcon
             time: root.time
+            focusable: true
             onCloseClicked: NotificationStore.removeHistory(root.key)
         }
 

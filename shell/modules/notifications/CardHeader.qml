@@ -13,13 +13,19 @@ RowLayout {
     required property real time
     // The close button's opacity; it takes clicks whenever the header is shown.
     property real closeOpacity: 1
+    // The close button takes keyboard focus (history entries); bubbles never take it.
+    property bool focusable: false
     readonly property string appText: app.text
+    readonly property string iconUrl: icon.iconUrl
+    readonly property string tooltipText: tooltip.showing ? tooltip.text : ""
 
     signal closeClicked
 
     spacing: Theme.space.xs
 
     IconImage {
+        id: icon
+
         readonly property string iconUrl: NotificationStore.iconSource(root.appIcon)
 
         visible: iconUrl !== ""
@@ -65,11 +71,20 @@ RowLayout {
     Item {
         id: close
 
+        objectName: "close"
         implicitWidth: Theme.size.icon.md
         implicitHeight: Theme.size.icon.md
         opacity: root.closeOpacity
+        activeFocusOnTab: root.focusable
         Accessible.role: Accessible.Button
         Accessible.name: Strings.text("notifications.close")
+        Keys.onSpacePressed: root.closeClicked()
+        Keys.onReturnPressed: root.closeClicked()
+        Keys.onEnterPressed: root.closeClicked()
+
+        FocusRing {
+            shown: close.activeFocus
+        }
 
         Rectangle {
             anchors.fill: parent
@@ -98,6 +113,16 @@ RowLayout {
             anchors.fill: parent
             hoverEnabled: true
             onClicked: root.closeClicked()
+        }
+
+        Tooltip {
+            id: tooltip
+
+            x: -width - Theme.space.xs
+            anchors.verticalCenter: parent.verticalCenter
+            z: 1
+            text: Strings.text("notifications.close")
+            hovered: closeArea.containsMouse
         }
     }
 }

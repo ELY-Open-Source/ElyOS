@@ -61,20 +61,42 @@ Scope {
             });
         }
 
-        // Test reader: the bubbles on screen, top first, as JSON [{app, summary, body, critical, settled, hovered}] read from their text items.
+        // Test reader: the bubbles on screen, top first, as JSON read from their items; geometry is in layer coordinates.
         function bubbles(): string {
+            const geometry = item => {
+                const at = item.mapToItem(popupWindow.contentItem, 0, 0);
+                return {
+                    x: at.x,
+                    y: at.y,
+                    w: item.width,
+                    h: item.height
+                };
+            };
             const shown = [];
             for (let i = 0; i < bubbleRepeater.count; i++) {
                 const bubble = bubbleRepeater.itemAt(i) as Bubble;
-                if (bubble?.shown)
-                    shown.push({
-                        app: bubble.header.appText,
-                        summary: bubble.summaryText,
-                        body: bubble.bodyText,
-                        critical: bubble.critical,
-                        settled: bubble.settled,
-                        hovered: bubble.hovered
-                    });
+                if (!bubble?.shown)
+                    continue;
+                const actions = [];
+                for (let j = 0; j < bubble.actionButtons.count; j++) {
+                    const button = bubble.actionButtons.itemAt(j);
+                    actions.push(Object.assign({
+                        text: button.text
+                    }, geometry(button)));
+                }
+                shown.push({
+                    app: bubble.header.appText,
+                    summary: bubble.summaryText,
+                    body: bubble.bodyText,
+                    critical: bubble.critical,
+                    settled: bubble.settled,
+                    hovered: bubble.hovered,
+                    icon: bubble.header.iconUrl,
+                    tooltip: bubble.header.tooltipText ?? "",
+                    offset: bubble.offset,
+                    card: geometry(bubble),
+                    actions: actions
+                });
             }
             return JSON.stringify(shown);
         }
@@ -86,6 +108,8 @@ Scope {
     }
 
     PanelWindow {
+        id: popupWindow
+
         screen: root.focusedScreen()
         visible: NotificationStore.popups.count > 0
         WlrLayershell.layer: WlrLayer.Overlay

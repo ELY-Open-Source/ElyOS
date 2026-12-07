@@ -27,8 +27,10 @@ Singleton {
     property int nextKey: 1
     // The bus name changed owner while a check was running, so that check may be stale.
     property bool recheck: false
-    // Notification objects of the bubbles by key, for actions and for closing them on the bus.
+    // Notification objects still open on the bus, by key: a bubble's until it closes, a resident one's until it leaves the history.
     property var live: ({})
+    // The NotificationAction objects whose textChanged is connected, by key.
+    property var watchedActions: ({})
 
     function appLabel(appName: string): string {
         return appName === "" ? Strings.text("notifications.app.unknown") : appName;
@@ -50,14 +52,18 @@ Singleton {
         return Strings.formatDate(then, "common.format.date_short");
     }
 
-    // An app or theme icon name, path or URL as an image source; "" when there is none.
+    // An app_icon as an image source: an absolute path or file URI, or an icon theme name (notification spec, icons and images); "" for none or anything else.
     function iconSource(icon: string): string {
         if (icon === "")
             return "";
         if (icon.startsWith("/"))
             return "file://" + icon;
-        if (icon.includes(":"))
+        if (icon.startsWith("file:///"))
             return icon;
+        if (icon.includes(":") || icon.includes("/")) {
+            console.warn(`notifications: app icon "${icon}" is neither a file nor an icon name, not loaded`);
+            return "";
+        }
         return Quickshell.iconPath(icon, true);
     }
 
@@ -102,35 +108,62 @@ Singleton {
             critical: data.critical,
             time: Date.now()
         });
-        if (root.history.count > root.historyLimit)
-            root.history.remove(root.historyLimit, root.history.count - root.historyLimit);
-        NotificationState.unreadCount = Math.min(NotificationState.unreadCount + 1, root.history.count);
-        if (NotificationState.dnd && !data.critical) {
+        while (root.history.count > root.historyLimit)
+            root.forget(root.history.get(root.history.count - 1).key);
+        NotificationState.unreadCount++;
+        if (!root.popupAllowed(data)) {
             // No bubble: the server closes it as soon as this handler returns.
             notification.tracked = false;
             return;
         }
         notification.tracked = true;
         root.live[key] = notification;
+        root.watchedActions[key] = [];
+        root.watchActions(key);
+        root.showPopup(key, data);
+        notification.closed.connect(() => root.closedBySender(key));
+        for (const signal of [notification.appNameChanged, notification.appIconChanged, notification.summaryChanged, notification.bodyChanged, notification.urgencyChanged, notification.imageChanged, notification.expireTimeoutChanged])
+            signal.connect(() => root.replaced(key));
+        notification.actionsChanged.connect(() => {
+            root.watchActions(key);
+            root.replaced(key);
+        });
+    }
+
+    function popupAllowed(data: var): bool {
+        return !NotificationState.dnd || data.critical;
+    }
+
+    function showPopup(key: int, data: var): void {
         root.popups.insert(0, Object.assign({
             key: key,
             time: Date.now(),
             closing: false
         }, data));
-        notification.closed.connect(() => root.closedBySender(key));
-        for (const signal of [notification.appNameChanged, notification.appIconChanged, notification.summaryChanged, notification.bodyChanged, notification.urgencyChanged, notification.imageChanged, notification.expireTimeoutChanged, notification.actionsChanged])
-            signal.connect(() => root.replaced(key));
     }
 
-    // The sender replaced the notification (replaces_id): the bubble and its history entry show the new content.
+    // An action whose text alone changes emits only its own textChanged.
+    function watchActions(key: int): void {
+        const watched = root.watchedActions[key];
+        for (const action of Array.from(root.live[key].actions)) {
+            if (watched.includes(action))
+                continue;
+            watched.push(action);
+            action.textChanged.connect(() => root.replaced(key));
+        }
+    }
+
+    // The sender replaced the notification (replaces_id): its bubble, shown again if it had closed, and its history entry show the new content.
     function replaced(key: int): void {
         const notification = root.live[key];
         if (!notification)
-            return;
+            throw new Error(`notifications: #${key} changed after it was closed`);
         const data = root.fields(notification);
         const popup = root.indexOf(root.popups, key);
         if (popup >= 0)
             root.popups.set(popup, data);
+        else if (root.popupAllowed(data))
+            root.showPopup(key, data);
         const entry = root.indexOf(root.history, key);
         if (entry >= 0)
             root.history.set(entry, {
@@ -144,12 +177,13 @@ Singleton {
 
     function closedBySender(key: int): void {
         delete root.live[key];
+        delete root.watchedActions[key];
         const popup = root.indexOf(root.popups, key);
         if (popup >= 0)
             root.popups.setProperty(popup, "closing", true);
     }
 
-    // Called by a bubble once its exit animation is over; reason is "expire", "dismiss" or "none" (already closed on the bus).
+    // Called by a bubble once its exit animation is over. reason "expire" or "dismiss" closes the notification on the bus; "none" leaves it as it is: closed by its sender or by an action, or kept open by a resident one.
     function removePopup(key: int, reason: string): void {
         const popup = root.indexOf(root.popups, key);
         if (popup < 0)
@@ -158,12 +192,24 @@ Singleton {
             root.lastExpiredLifetime = Date.now() - root.popups.get(popup).time;
         root.popups.remove(popup);
         const notification = root.live[key];
-        delete root.live[key];
         if (!notification)
             return;
         if (reason === "expire")
             notification.expire();
         else if (reason === "dismiss")
+            notification.dismiss();
+        else if (root.indexOf(root.history, key) < 0)
+            notification.dismiss();
+    }
+
+    // Removes a history entry; a notification still open on the bus without a bubble (a resident one) is dismissed with it.
+    function forget(key: int): void {
+        const entry = root.indexOf(root.history, key);
+        if (entry < 0)
+            throw new Error(`notifications: no history entry #${key}`);
+        root.history.remove(entry);
+        const notification = root.live[key];
+        if (notification && root.indexOf(root.popups, key) < 0)
             notification.dismiss();
     }
 
@@ -181,17 +227,28 @@ Singleton {
     }
 
     function removeHistory(key: int): void {
-        const entry = root.indexOf(root.history, key);
-        if (entry < 0)
-            throw new Error(`notifications: no history entry #${key}`);
-        root.history.remove(entry);
-        NotificationState.unreadCount = Math.min(NotificationState.unreadCount, root.history.count);
+        root.forget(key);
+    }
+
+    // The keys of the entries a clear-all removes: those in the history when it starts.
+    function beginClear(): list<int> {
+        NotificationState.unreadCount = 0;
+        const keys = [];
+        for (let i = 0; i < root.history.count; i++)
+            keys.push(root.history.get(i).key);
+        console.info(`notifications: clearing ${keys.length} history entries`);
+        return keys;
+    }
+
+    function clear(keys: list<int>): void {
+        for (const key of keys) {
+            if (root.indexOf(root.history, key) >= 0)
+                root.forget(key);
+        }
     }
 
     function clearAll(): void {
-        console.info(`notifications: clearing ${root.history.count} history entries`);
-        root.history.clear();
-        NotificationState.unreadCount = 0;
+        root.clear(root.beginClear());
     }
 
     function checkOwner(): void {
@@ -268,7 +325,8 @@ Singleton {
     Process {
         running: true
         // dbus-monitor flushes after every message (busctl monitor buffers into a pipe); dbus-broker's monitors match no bus signal on sender='org.freedesktop.DBus'.
-        command: ["dbus-monitor", "--session", "type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.Notifications'"]
+        // setpriv ties the monitor to this process: it gets SIGTERM when the shell dies, however it dies.
+        command: ["setpriv", "--pdeathsig", "TERM", "dbus-monitor", "--session", "type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.Notifications'"]
         stdout: SplitParser {
             onRead: () => root.checkOwner()
         }
