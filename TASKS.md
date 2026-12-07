@@ -227,6 +227,7 @@
   - 依赖：T5
   - 文件：shell/modules/launcher/*, modules/nixos/ely-desktop/*, checks/test/launcher.nix
   - 第 1 轮 FAIL（1bee968）：3 阻断（代理式终端客户端先退出会被报成失败；S 在 exec 之前写出，不能证明 exec 成功；终端卡住时启动器永久占用）、1 待修（.pl 未纳入行数门禁）。已发回，lead 定方向：helper 先 fork，确认 exec 成功后才发成功回执；unit 正常结束不算失败；加具名的等待上限。
+  - 第 2 轮 FAIL（97b1e41）：代理单元正常退出后继续等回执、.pl 进行数门禁已核对；新 3 阻断（只杀 fork 出的子进程时仍收到成功回执；systemd-run 阻塞时越过启动上限；超时已报失败的应用仍可被迟到的终端启动）。lead 读 diff 后定改法发回：EOF 后以子进程 comm 是否已变作为 exec 成功的证据；一个单调时钟截止时刻管发起单元和等回执；截止时刻传给 helper，exec 前检查读者与时刻，超时即作废。
 - [!] T10 通知（dev-4，3 轮未过，最后提交存为 failed/T10 = 449f11f；由 T10b 接替）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
