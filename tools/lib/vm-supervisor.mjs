@@ -63,31 +63,39 @@ export function parseStatus(line) {
 }
 
 /**
- * Copies source to destination, pausing source while destination is full, without ending destination. Resolves once
- * source has closed and destination has taken every chunk copied to it; fails on the first write error, naming `name`.
+ * Copies source to destination, pausing source while destination is full, without ending destination. On the first
+ * write error, naming `name`, calls onFailure and from then on reads source to its end without copying it, so that its
+ * writer never blocks. Resolves once source has closed and destination has taken every chunk copied to it, or failed:
+ * with that error, or null.
  */
-function forward(source, destination, name) {
-  return new Promise((resolve, reject) => {
+function forward(source, destination, name, onFailure) {
+  return new Promise((resolve) => {
     let writing = 0;
     let closed = false;
     let failed = null;
     const settle = () => {
-      if (failed) return reject(new Error(`forwarding the VM supervisor's ${name}: ${failed.message}`));
-      if (!(closed && writing === 0)) return;
-      // Only here: a failed destination emits "error" after the write's callback, and it stays failed.
-      destination.off("error", onError);
-      resolve();
+      if (!closed || (failed === null && writing > 0)) return;
+      // Kept on failure: a failed destination emits "error" after the write's callback, and it stays failed.
+      if (failed === null) destination.off("error", onError);
+      resolve(failed);
+    };
+    const fail = (error) => {
+      if (failed !== null) return;
+      failed = new Error(`forwarding the VM supervisor's ${name}: ${error.message}`);
+      source.resume();
+      onFailure();
     };
     const onError = (error) => {
-      failed ??= error;
+      fail(error);
       settle();
     };
     destination.on("error", onError);
     source.on("data", (chunk) => {
+      if (failed !== null) return;
       writing += 1;
       const more = destination.write(chunk, (error) => {
         writing -= 1;
-        if (error) failed ??= error;
+        if (error) fail(error);
         settle();
       });
       if (!more) {
@@ -122,7 +130,11 @@ export function supervise({
     detached: true,
     stdio: ["pipe", "pipe", "pipe", "pipe"],
   });
-  const forwarded = [forward(child.stdout, output.stdout, "stdout"), forward(child.stderr, output.stderr, "stderr")];
+  const stop = () => {
+    if (!child.stdin.writableEnded) child.stdin.end();
+  };
+  // An output that fails stops the VM as stop() does; the other goes on.
+  const forwarded = [forward(child.stdout, output.stdout, "stdout", stop), forward(child.stderr, output.stderr, "stderr", stop)];
   // Promises here only resolve, so none is left rejected when its caller has stopped waiting.
   const messages = {};
   const message = (event) => {
@@ -138,26 +150,25 @@ export function supervise({
     });
     lines.on("close", resolve);
   });
-  const outputWritten = Promise.all(forwarded).then(
-    () => null,
-    (error) => error,
-  );
+  // The errors of both outputs, once each has taken what was forwarded to it or failed.
+  const outputErrors = Promise.all(forwarded).then((errors) => errors.filter((error) => error !== null));
   // Settles when the supervisor exits, or when it reports processes it cannot end: then it keeps the lock until they are gone, and this process need not wait for it.
   // Either way only once output has taken what was forwarded to it.
   const outcome = new Promise((resolve) => {
-    child.once("error", (error) => resolve({ error }));
+    child.once("error", (error) => resolve({ error, output: [] }));
     child.once("exit", async (code, signal) => {
       await statusDone;
-      const error = await outputWritten;
-      resolve(error ? { error } : { code, how: code ?? `signal ${signal}` });
+      resolve({ code, how: code ?? `signal ${signal}`, output: await outputErrors });
     });
     message("stuck").then(async (stuck) => {
       child.unref();
       for (const stream of [child.stdout, child.stderr, child.stdio[3]]) stream.destroy();
-      resolve({ stuck, error: await outputWritten });
+      resolve({ stuck, output: await outputErrors });
     });
   });
-  const failure = (end, what) => end.error ?? new Error(`the VM supervisor exited with ${end.how} ${what}; its output is above or in the VM output`);
+  const outputFailure = (end) => end.output.map((error) => error.message).join("; ");
+  const failure = (end, what) =>
+    end.error ?? new Error(`the VM supervisor exited with ${end.how} ${what}; its output is above or in the VM output${end.output.length ? `; ${outputFailure(end)}` : ""}`);
   child.stdin.on("error", (error) => {
     if (error.code !== "EPIPE") throw error;
   });
@@ -173,7 +184,8 @@ export function supervise({
      * this process's. Resolves with its pid, which is also its process group id.
      */
     async start({ argv, cwd, env, output: file = null }) {
-      child.stdin.write(`${JSON.stringify({ argv, cwd, env, output: file })}\n`);
+      // Not after a failed output has stopped the supervisor: it then exits, and that ends the wait below.
+      if (!child.stdin.writableEnded) child.stdin.write(`${JSON.stringify({ argv, cwd, env, output: file })}\n`);
       const end = await Promise.race([message("started"), outcome.then((value) => ({ end: value }))]);
       if (end.end) throw failure(end.end, `before starting ${argv[0]}`);
       return end.pid;
@@ -184,9 +196,12 @@ export function supervise({
      */
     async exited() {
       const end = await outcome;
-      if (end.stuck) throw new Error(`${end.stuck.error}; the VM supervisor (pid ${child.pid}) holds ${lock} until they are gone${end.error ? `; ${end.error.message}` : ""}`);
+      const output = outputFailure(end);
+      if (end.stuck) throw new Error(`${end.stuck.error}; the VM supervisor (pid ${child.pid}) holds ${lock} until they are gone${output ? `; ${output}` : ""}`);
       const report = messages.exited && (await messages.exited.promise);
-      if (report?.errors.length) throw new Error(`the VM exited with ${report.code}, but its supervisor failed: ${report.errors.join("; ")}`);
+      const supervisorFailed = report?.errors.length ? `, but its supervisor failed: ${report.errors.join("; ")}` : "";
+      if (output) throw new Error(`${output}; ${report ? `the VM exited with ${report.code}${supervisorFailed}` : `the VM supervisor exited with ${end.how ?? end.error.message}`}`);
+      if (supervisorFailed) throw new Error(`the VM exited with ${report.code}${supervisorFailed}`);
       if (end.code === 0 && report) return report.code;
       throw failure(end, "before reporting the exit of its command");
     },
@@ -194,9 +209,7 @@ export function supervise({
     async finished() {
       await outcome;
     },
-    stop() {
-      if (!child.stdin.writableEnded) child.stdin.end();
-    },
+    stop,
   };
 }
 

@@ -414,3 +414,33 @@ test("a failure to close the placeholder over fd 3 still ends the VM's processes
   assert.equal(groupAlive(pgid), false);
   await supervised({ lock, busy: "busy" }).locked();
 });
+
+/** A destination whose every write fails, as a pipe whose reader is gone. */
+function brokenSink() {
+  return new Writable({
+    write(_chunk, _encoding, done) {
+      done(Object.assign(new Error("injected EPIPE"), { code: "EPIPE" }));
+    },
+  });
+}
+
+test("a write error on the output while the VM runs on stops it without stop(), fails exited() with the reason and how the supervisor ended, and frees the lock", { ...linuxOnly, timeout: 60000 }, async () => {
+  const { dir, lock } = setUp("broken-running");
+  const run = supervised({ lock, busy: "busy", output: { stdout: brokenSink(), stderr: slowSink() } });
+  await run.locked();
+  const pgid = await run.start({ argv: [process.execPath, "-e", `setInterval(() => process.stdout.write(Buffer.alloc(${64 << 10}, "x")), 10);`], cwd: dir, env: {} });
+  await assert.rejects(run.exited(), /^Error: forwarding the VM supervisor's stdout: injected EPIPE; the VM exited with signal SIGTERM$/);
+  assert.equal(groupAlive(pgid), false);
+  await supervised({ lock, busy: "busy" }).locked();
+});
+
+test("when one output fails, exited() waits until the other, slow one has taken everything given to it", { ...linuxOnly, timeout: 60000 }, async () => {
+  const { dir, lock } = setUp("broken-slow");
+  const stderr = slowSink();
+  const run = supervised({ lock, busy: "busy", output: { stdout: brokenSink(), stderr } });
+  await run.locked();
+  await run.start({ argv: [process.execPath, "-e", `process.stdout.write("x"); process.stderr.write(Buffer.alloc(${64 << 10}, "y"));`], cwd: dir, env: {} });
+  await assert.rejects(run.exited(), /forwarding the VM supervisor's stdout: injected EPIPE/);
+  assert.ok(stderr.given >= 64 << 10);
+  assert.equal(Buffer.concat(stderr.chunks).length, stderr.given);
+});
