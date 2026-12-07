@@ -34,6 +34,9 @@ PanelWindow {
             exclusiveZone: exclusiveZone,
             workspaces: workspaces.snapshot(),
             title: title.shown,
+            titleLines: title.lines,
+            clockActive: clockButton.active,
+            statusActive: status.active,
             clock: clock.text,
             status: status.snapshot(),
             ai: {
@@ -44,6 +47,7 @@ PanelWindow {
             rects: {
                 ai: rect(ai),
                 workspaces: rect(workspaces),
+                title: rect(title),
                 clock: rect(clockButton),
                 status: rect(status),
                 volume: rect(status.volumeItem),
@@ -97,6 +101,8 @@ PanelWindow {
         }
 
         Row {
+            id: leftGroup
+
             anchors.left: parent.left
             anchors.leftMargin: Theme.space.sm
             anchors.verticalCenter: parent.verticalCenter
@@ -150,6 +156,7 @@ PanelWindow {
                 id: title
 
                 anchors.verticalCenter: parent.verticalCenter
+                available: clockButton.x - Theme.space.sm - leftGroup.x - x
             }
         }
 
@@ -157,6 +164,7 @@ PanelWindow {
             id: clockButton
 
             anchors.centerIn: parent
+            active: PanelState.controlCenterOpen
             tooltip: Strings.formatDate(clock.date, "common.format.date_long")
             onClicked: controlCenterCall.run()
 

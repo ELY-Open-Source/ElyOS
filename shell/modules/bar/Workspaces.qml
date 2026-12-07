@@ -6,6 +6,7 @@ import Quickshell.Hyprland
 import Ely.Generated
 import qs
 import "format.mjs" as Format
+import "wheel.mjs" as Wheel
 
 Item {
     id: workspaces
@@ -21,7 +22,8 @@ Item {
         return list.map((workspace, index) => ({
                     id: workspace.id,
                     active: index === activeIndex,
-                    occupied: workspace.toplevels.values.length > 0
+                    occupied: workspace.toplevels.values.length > 0,
+                    width: (slots.itemAt(index) as Slot)?.indicatorWidth ?? 0
                 }));
     }
 
@@ -36,70 +38,77 @@ Item {
     implicitWidth: list.length > 0 ? list.length * step - Theme.space.xs : 0
     implicitHeight: Theme.size.bar.height
 
-    Rectangle {
-        visible: workspaces.activeIndex >= 0
-        x: workspaces.activeIndex * workspaces.step
-        anchors.verticalCenter: parent.verticalCenter
-        width: workspaces.slot
-        height: Theme.size.bar.workspaceDot
-        radius: Theme.radius.full
-        color: Theme.color.fg
+    component Slot: Item {
+        id: slot
 
-        Behavior on x {
-            NumberAnimation {
-                duration: Theme.motion.duration.base
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+        required property HyprlandWorkspace modelData
+        required property int index
+        readonly property bool active: index === workspaces.activeIndex
+        readonly property real indicatorWidth: indicator.width
+
+        x: index * workspaces.step
+        width: workspaces.slot
+        height: parent.height
+
+        // The old capsule shrinks to a dot while the new dot grows into the capsule.
+        Rectangle {
+            id: indicator
+
+            anchors.centerIn: parent
+            width: slot.active ? workspaces.slot : Theme.size.bar.workspaceDot
+            height: Theme.size.bar.workspaceDot
+            radius: Theme.radius.full
+            color: slot.active ? Theme.color.fg : slot.modelData.toplevels.values.length > 0 ? Theme.color.fgMuted : Theme.color.fgDisabled
+
+            Behavior on width {
+                NumberAnimation {
+                    duration: Theme.motion.duration.base
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+                }
             }
+
+            Behavior on color {
+                ColorAnimation {
+                    duration: Theme.motion.duration.base
+                }
+            }
+        }
+
+        HoverHandler {
+            id: hover
+        }
+
+        TapHandler {
+            acceptedButtons: Qt.LeftButton
+            onTapped: {
+                console.info(`bar: switching to workspace ${slot.modelData.id}`);
+                slot.modelData.activate();
+            }
+        }
+
+        Tooltip {
+            target: slot
+            text: Format.fill(Strings.text("bar.workspace.tooltip"), {
+                index: slot.modelData.id
+            })
+            hovered: hover.hovered
         }
     }
 
     Repeater {
+        id: slots
+
         model: workspaces.list
-
-        Item {
-            id: slot
-
-            required property HyprlandWorkspace modelData
-            required property int index
-
-            x: index * workspaces.step
-            width: workspaces.slot
-            height: parent.height
-
-            Rectangle {
-                anchors.centerIn: parent
-                visible: slot.index !== workspaces.activeIndex
-                width: Theme.size.bar.workspaceDot
-                height: width
-                radius: Theme.radius.full
-                color: slot.modelData.toplevels.values.length > 0 ? Theme.color.fgMuted : Theme.color.fgDisabled
-            }
-
-            HoverHandler {
-                id: hover
-            }
-
-            TapHandler {
-                acceptedButtons: Qt.LeftButton
-                onTapped: {
-                    console.info(`bar: switching to workspace ${slot.modelData.id}`);
-                    slot.modelData.activate();
-                }
-            }
-
-            Tooltip {
-                target: slot
-                text: Format.fill(Strings.text("bar.workspace.tooltip"), {
-                    index: slot.modelData.id
-                })
-                hovered: hover.hovered
-            }
-        }
+        delegate: Slot {}
     }
 
     WheelHandler {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onWheel: event => workspaces.activateStep(event.angleDelta.y > 0 ? -1 : 1)
+        onWheel: event => {
+            const step = Wheel.wheelStep(event.angleDelta.y, event.pixelDelta.y);
+            if (step !== 0)
+                workspaces.activateStep(-step);
+        }
     }
 }

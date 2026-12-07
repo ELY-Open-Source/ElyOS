@@ -37,16 +37,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
     };
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
-      import json
       import re
       from PIL import Image, ImageChops, ImageStat
 
       ${desktop.pythonHelpers}
+      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       ROUNDER = ${toString rounder}
-      QS = "${lib.getExe' pkgs.quickshell "qs"}"
       FC_MATCH = "${lib.getExe' pkgs.fontconfig "fc-match"}"
       WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
       FOOT = "${lib.getExe pkgs.foot}"
@@ -60,34 +59,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def gradient(hex_color, alpha):
           return f"{round(alpha * 255):02x}{hex_color.lstrip('#').lower()} 0deg"
-
-      def one_line(output):
-          assert output.endswith("\n") and output.count("\n") == 1, repr(output)
-          return output[:-1]
-
-      # Quickshell 0.3.2 `qs ipc` exits 0 even for a missing target or function and reports it on stderr, so stderr is part of the checked output.
-      def ipc_command(target, *args):
-          return user_shell(" ".join([QS, "ipc", "call", target, *args]) + " 2>&1")
-
-      def ipc_void(target, *args):
-          output = machine.succeed(ipc_command(target, *args))
-          assert output == "", repr(output)
-
-      def ipc(target, *args):
-          return one_line(machine.succeed(ipc_command(target, *args)))
-
-      def wait_ipc(predicate, target, *args):
-          return one_line(wait_for_output(machine, ipc_command(target, *args), lambda output: predicate(one_line(output))))
-
-      def wait_prop(expected, target, name):
-          wait_for_output(machine, user_shell(f"{QS} ipc prop get {target} {name} 2>&1"), lambda output: one_line(output) == expected)
-
-      def wait_json(command, predicate):
-          return json.loads(wait_for_output(machine, user_shell(command), lambda output: predicate(json.loads(output))))
-
-      def dispatch(lua):
-          reply = machine.succeed(user_shell(f"hyprctl -i 0 dispatch {shlex.quote(lua)}")).strip()
-          assert reply == "ok", f"{lua}: {reply}"
 
       def volume(output):
           found = re.fullmatch(r"Volume: ([0-9]+\.[0-9]{2})( \[MUTED\])?\n", output)
@@ -183,8 +154,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
           screenshot(os.path.join(os.environ["TMPDIR"], "settle.png"))
           before = screenshot(os.path.join(os.environ["TMPDIR"], "paused.png"))
           machine.screenshot("theme")
-          picture = Image.open(os.path.join(machine.out_dir, "theme.png")).convert("RGB")
-          assert ImageChops.difference(before, picture).getbbox() is None, "the paused wallpaper still changes"
+          shot = Image.open(os.path.join(machine.out_dir, "theme.png")).convert("RGB")
+          # Only the wallpaper below the bar's surface is compared and measured: the bar's clock changes every minute.
+          bar = [layer for screen in json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers"))).values() for level in screen["levels"].values() for layer in level if layer["namespace"] == "ely-bar"]
+          assert len(bar) == 1, bar
+          scale = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))[0]["scale"]
+          wallpaper = (0, round((bar[0]["y"] + bar[0]["h"]) * scale), shot.width, shot.height)
+          picture = shot.crop(wallpaper)
+          assert ImageChops.difference(before.crop(wallpaper), picture).getbbox() is None, "the paused wallpaper still changes"
           counts = picture.getcolors(maxcolors=1 << 24)
           assert counts is not None
           colors = len(counts)

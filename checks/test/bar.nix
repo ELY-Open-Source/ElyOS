@@ -47,15 +47,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
     };
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
-      import json
       from typing import Any
       from PIL import Image
 
       ${desktop.pythonHelpers}
+      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
-      QS = "${lib.getExe' pkgs.quickshell "qs"}"
       WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
       NMCLI = "${lib.getExe' pkgs.networkmanager "nmcli"}"
       UPOWER = "${lib.getExe pkgs.upower}"
@@ -65,28 +64,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       # zh_CN weekday names for `date +%u` (1 is Monday), which common.format.weekday_short ("ddd") gives in zh_CN.
       WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
       TITLE = "ely-bar-test"
-
-      def one_line(output):
-          assert output.endswith("\n") and output.count("\n") == 1, repr(output)
-          return output[:-1]
-
-      # Quickshell 0.3.2 `qs ipc` exits 0 even for a missing target or function and reports it on stderr, so stderr is part of the checked output.
-      def ipc_command(target, *args):
-          return user_shell(" ".join([QS, "ipc", "call", target, *args]) + " 2>&1")
-
-      def ipc_void(target, *args):
-          output = machine.succeed(ipc_command(target, *args))
-          assert output == "", repr(output)
-
-      def wait_ipc(predicate, target, *args):
-          return one_line(wait_for_output(machine, ipc_command(target, *args), lambda output: predicate(one_line(output))))
-
-      def wait_json(command, predicate):
-          return json.loads(wait_for_output(machine, user_shell(command), lambda output: predicate(json.loads(output))))
-
-      def dispatch(lua):
-          reply = machine.succeed(user_shell(f"hyprctl -i 0 dispatch {shlex.quote(lua)}")).strip()
-          assert reply == "ok", f"{lua}: {reply}"
+      SLOT = TOKENS["size"]["bar"]["workspaceActive"]
+      DOT = TOKENS["size"]["bar"]["workspaceDot"]
 
       def screen_state(output):
           screens = json.loads(output)
@@ -168,15 +147,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # A shell would set its own title; sleep keeps the one given.
           dispatch(f'hl.dsp.exec_cmd("{FOOT} --title={TITLE} {SLEEP} infinity")')
           window = wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("class") == "foot" and window["title"] == TITLE)
-          wait_bar(lambda state: state["title"] == window["title"] and state["workspaces"] == [{"id": 1, "active": True, "occupied": True}])
+          wait_bar(lambda state: state["title"] == window["title"] and state["workspaces"] == [{"id": 1, "active": True, "occupied": True, "width": SLOT}])
           machine.send_key("meta_l-2")
           wait_bar(lambda state: state["title"] == STRINGS["bar.window.empty"] and active_workspace(state) == 2)
 
       with subtest("The wheel over the workspaces moves to the neighbouring workspace"):
-          state = wait_bar(lambda state: [w["id"] for w in state["workspaces"]] == [1, 2])
+          # The active workspace's indicator is the capsule, the others are dots; widths are read once their transition has ended.
+          state = wait_bar(lambda state: [(w["id"], w["width"]) for w in state["workspaces"]] == [(1, DOT), (2, SLOT)])
           pointer_to(state["rects"]["workspaces"])
           press("wheel-up")
-          wait_bar(lambda state: active_workspace(state) == 1 and state["title"] == TITLE)
+          wait_bar(lambda state: active_workspace(state) == 1 and state["title"] == TITLE and [(w["id"], w["width"]) for w in state["workspaces"]] == [(1, SLOT)])
 
       with subtest("The clock shows the VM's time as common.format.time and the zh_CN weekday"):
           assert STRINGS["common.format.time"] == "HH:mm" and STRINGS["common.format.weekday_short"] == "ddd"
@@ -230,16 +210,41 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_ipc(lambda open: open == "true", "bar", "controlCenterOpen")
           click(state["rects"]["status"])
           wait_ipc(lambda open: open == "false", "bar", "controlCenterOpen")
+          # The clock also opens the control center, and then shows the open background like the status area.
+          click(state["rects"]["clock"])
+          wait_ipc(lambda open: open == "true", "bar", "controlCenterOpen")
+          wait_bar(lambda state: state["clockActive"] is True and state["statusActive"] is True)
+          click(state["rects"]["clock"])
+          wait_ipc(lambda open: open == "false", "bar", "controlCenterOpen")
+          wait_bar(lambda state: state["clockActive"] is False and state["statusActive"] is False)
 
       with subtest("Turning DND on adds its icon to the status area"):
           wait_bar(lambda state: state["status"]["dnd"] is False)
           ipc_void("notifications", "toggleDnd")
           wait_bar(lambda state: state["status"]["dnd"] is True)
 
-      with subtest("Screenshot of the bar with a window, DND on and the wallpaper paused"):
+      with subtest("A window title is plain text, not markup"):
+          markup = "ely<br>bar"
+          machine.send_key("meta_l-5")
+          wait_bar(lambda state: active_workspace(state) == 5)
+          dispatch(f"""hl.dsp.exec_cmd("{FOOT} --title='{markup}' {SLEEP} infinity")""")
+          wait_bar(lambda state: state["title"] == markup and state["titleLines"] == 1)
+
+      with subtest("With six occupied workspaces a long title still ends before the clock"):
+          for workspace in [2, 3, 4, 6]:
+              machine.send_key(f"meta_l-{workspace}")
+              wait_bar(lambda state: active_workspace(state) == workspace)
+              title = "W" * 200 if workspace == 6 else f"{TITLE}-{workspace}"
+              dispatch(f'hl.dsp.exec_cmd("{FOOT} --title={title} {SLEEP} infinity")')
+              wait_bar(lambda state: state["title"] == title)
+          state = wait_bar(lambda state: [w["id"] for w in state["workspaces"] if w["occupied"]] == [1, 2, 3, 4, 5, 6])
+          title, clock = state["rects"]["title"], state["rects"]["clock"]
+          assert title["x"] + title["width"] <= clock["x"] - TOKENS["space"]["sm"], (title, clock)
+
+      with subtest("Screenshot of the bar with six workspaces, a long title, DND on and the wallpaper paused"):
           ipc_void("background", "toggle")
           pointer_to({"x": 0, "y": monitor()["height"] / monitor()["scale"] - 1, "width": 0, "height": 0})
-          wait_bar(lambda state: state["title"] == TITLE)
+          wait_bar(lambda state: state["title"] == "W" * 200)
           full = os.path.join(os.environ["TMPDIR"], "full.png")
           machine.screenshot(full)
           picture = Image.open(full)

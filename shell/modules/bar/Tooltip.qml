@@ -56,6 +56,7 @@ Rectangle {
 
         anchors.centerIn: parent
         text: tip.text
+        textFormat: Text.PlainText
         color: Theme.color.tooltipFg
         font.family: Theme.font.family.sans
         font.pixelSize: Theme.font.size.sm

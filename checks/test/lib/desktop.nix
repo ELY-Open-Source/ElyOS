@@ -114,4 +114,39 @@
             assert found == [USER], f"{executable} runs as {found}, expected [{USER!r}]"
         machine.wait_until_succeeds(user_shell("hyprctl -i 0 layers") + " | grep -q 'namespace: ely-background'", timeout=120)
   '';
+
+  # The shell's IPC through `qs` (its path is the argument), after pythonHelpers: ipc, ipc_void and wait_ipc call a target's function, wait_prop waits for a property, wait_json waits for a command's JSON, dispatch runs one Hyprland dispatch.
+  ipcHelpers = qs: ''
+    import json
+
+    QS = "${qs}"
+
+    def one_line(output):
+        assert output.endswith("\n") and output.count("\n") == 1, repr(output)
+        return output[:-1]
+
+    # Quickshell 0.3.2 `qs ipc` exits 0 even for a missing target or function and reports it on stderr, so stderr is part of the checked output.
+    def ipc_command(target, *args):
+        return user_shell(" ".join([QS, "ipc", "call", target, *args]) + " 2>&1")
+
+    def ipc_void(target, *args):
+        output = machine.succeed(ipc_command(target, *args))
+        assert output == "", repr(output)
+
+    def ipc(target, *args):
+        return one_line(machine.succeed(ipc_command(target, *args)))
+
+    def wait_ipc(predicate, target, *args):
+        return one_line(wait_for_output(machine, ipc_command(target, *args), lambda output: predicate(one_line(output))))
+
+    def wait_prop(expected, target, name):
+        wait_for_output(machine, user_shell(f"{QS} ipc prop get {target} {name} 2>&1"), lambda output: one_line(output) == expected)
+
+    def wait_json(command, predicate):
+        return json.loads(wait_for_output(machine, user_shell(command), lambda output: predicate(json.loads(output))))
+
+    def dispatch(lua):
+        reply = machine.succeed(user_shell(f"hyprctl -i 0 dispatch {shlex.quote(lua)}")).strip()
+        assert reply == "ok", f"{lua}: {reply}"
+  '';
 }

@@ -37,8 +37,7 @@ Item {
 
         ShapePath {
             strokeColor: Theme.color.fg
-            // Not thinner than 2 px at size.mark.bar.
-            strokeWidth: Math.max(6 * logo.unit, 2)
+            strokeWidth: Math.max(6 * logo.unit, Theme.size.mark.minStroke)
             fillColor: "transparent"
             capStyle: ShapePath.RoundCap
 

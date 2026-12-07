@@ -10,6 +10,7 @@ import Ely.Generated
 import qs
 import qs.state
 import "format.mjs" as Format
+import "wheel.mjs" as Wheel
 
 BarButton {
     id: status
@@ -120,7 +121,11 @@ BarButton {
 
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: event => status.stepVolume(event.angleDelta.y > 0 ? 1 : -1)
+            onWheel: event => {
+                const step = Wheel.wheelStep(event.angleDelta.y, event.pixelDelta.y);
+                if (step !== 0)
+                    status.stepVolume(step);
+            }
         }
     }
 

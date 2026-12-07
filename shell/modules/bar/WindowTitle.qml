@@ -13,8 +13,11 @@ Item {
     readonly property string target: full === "" ? Strings.text("bar.window.empty") : full
     // What the label shows; it takes target between the fade-out and the fade-in.
     property string shown: ""
+    readonly property int lines: label.lineCount
+    // Room up to the clock, set by BarWindow; the title never reaches past it.
+    property real available: Theme.size.bar.titleMaxWidth
 
-    implicitWidth: Math.min(label.implicitWidth, Theme.size.bar.titleMaxWidth)
+    implicitWidth: Math.max(0, Math.min(label.implicitWidth, Theme.size.bar.titleMaxWidth, available))
     implicitHeight: Theme.size.bar.height
 
     onTargetChanged: change.restart()
@@ -26,6 +29,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: parent.width
         text: title.shown
+        textFormat: Text.PlainText
         elide: Text.ElideRight
         color: title.shown === title.full ? Theme.color.fgMuted : Theme.color.fgSubtle
         font.family: Theme.font.family.sans
