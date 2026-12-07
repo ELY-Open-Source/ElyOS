@@ -82,7 +82,8 @@
   - 约定（供后续任务）：`checks/<环节>/*.nix` 在不适用的平台返回 `null`。
   - 第 3 轮 FAIL（ff9fbd9）：只剩 1 待修，无阻断。按收口规则照常合并，待修合成 T1b。
   - 登记：禁入目录守卫漏掉 Windows 上目录名大小写不同的索引条目（如 `.ENV/`）。
-- [>] T1b T1 的后续：收集测试支持含空格或中文的路径（dev-3）
+- [x] T1b T1 的后续：收集测试支持含空格或中文的路径（dev-3；第 1 轮 PASS，合并 a47a013，主分支 verify 退出 0）
+  - 登记：Git Bash 里 `node tools/verify.mjs | tail` 曾一次输出 `verify: ok` 后退出码为 139，原因未确认；不接管道时退出 0（dev-1、dev-3 各见过一次）。
   - 内容：`tools/lib/nix.test.mjs` 的 collect 测试把 checkout 的绝对路径直接拼进 Nix 表达式的 `import`，路径含空格或非 ASCII 字符时 Nix 读不成一个路径值，verify 在这种 worktree 里失败。改成不把路径拼进表达式源码的传法。
   - 完成标准：把仓库检出到一个名字含空格和中文的目录里跑 `node --test tools/lib/nix.test.mjs` 退出 0（修复前同一命令失败，输出附回报）；verify 退出 0。
   - 依赖：T1
@@ -105,16 +106,21 @@
   - 完成标准：`ely-nix eval --impure --expr 'builtins.fromJSON (builtins.readFile ./design/tokens.json)'` 成功；`docs/design.md` 对上述 11 个界面各有一节，每节含布局、状态、动效、操作、借鉴与原创说明五项；素材清单里每项的许可证可与 MIT 项目一同分发；verify 退出 0。
   - 依赖：T1
   - 文件：docs/design.md, design/tokens.json
+  - 第 1 轮 FAIL（a12a0af）：4 阻断（Hyprland 配置语法不是锁定的 0.57.2；开机动画保留帧与登录首帧不一致；流式期间云端回复可能被标成本地；启动器 Esc 与 T9 冲突）、7 待修（跨模块状态约定、登录淡出与 greetd 的先后、Wi-Fi 字形名、日期区域、“未设置”对比度、许可证说明、OSD 参考说明）。已发回。
+  - lead 决定：文案 key 和文案不变；启动器 Esc 一律关闭；日期一律按 zh_CN 区域格式化；每条 AI 回复从请求发出起就带自己的去向标识。
+  - 第 2 轮 FAIL（99978a3）：4 阻断（图层正则是整串匹配，`^ely-` 匹配不到；`plymouth quit --retain-splash` 时交接帧来不及上屏；开机与登录缩放仍可能不一致；登录顺序在可恢复错误下会卡住）、1 待修（`/share/licenses` 未加进 pathsToLink）。lead 根因：设计稿把设计阶段无法运行验证的底层机制写成了事实。改法已发回：设计稿只定结果和约束，未确证的机制写成“要求 + 由 T16/T17 验证”。
+  - 登记：dev-2 查证时在 `%TEMP%`（C 盘）写过临时脚本，已删；违反规则 6，已知会。
+  - 对后续任务的影响（lead 已改入对应条目）：锁定的 Hyprland 0.57.2 用 Lua 配置；T5 增加三个状态单例；T16 设显示器缩放；T17 调整 plymouth 退出与 greetd 的先后。
 - [x] W1 文案（writer，按 d7579e2 的 key 清单；133 个 key 齐，JSON 可解析，key 集合与清单一致；定稿存 `E:\ELYOS\.cache\w1-zh_CN.json`，随 T5 下发。T4 审查若改了 key 清单再补写）
   - 内容：按 `docs/design.md` 的 key 清单写简体中文文案，含错误和空状态。writer 只读，交回 key 到文案的 JSON 文本，由 lead 随 T5 下发。
   - 完成标准：交回的 JSON 能被 `node -e "JSON.parse(...)"` 解析，key 集合等于设计稿清单。
   - 依赖：T4
   - 文件：无（文本交付）
 - [ ] T5 Shell 骨架与主题接线
-  - 内容：Nix 在构建时从令牌生成 QML 单例 `Theme` 和 Hyprland 的边框、圆角、动画配置；字体打包；`shell/strings/zh_CN.json` 放入 W1 的文案和读取它的单例；按 D6 在 `shell/shell.qml` 实例化全部模块，每个模块目录放空壳并登记 IpcHandler；Hyprland 快捷键调 `qs ipc call <模块> toggle`；按设计稿用 QML 绘制壁纸，层名保持 `ely-background`。
+  - 内容：Nix 在构建时从令牌生成 QML 单例 `Theme` 和 Hyprland 的边框、圆角、动画配置；字体打包；`shell/strings/zh_CN.json` 放入 W1 的文案和读取它的单例；按 D6 在 `shell/shell.qml` 实例化全部模块，每个模块目录放空壳并登记 IpcHandler；Hyprland 快捷键调 `qs ipc call <模块> toggle`（配置语法以锁定的 Hyprland 版本为准，设计稿称 0.57.2 用 Lua 配置）；按设计稿 2.1 建跨模块状态单例 `AiState`、`NotificationState`、`PanelState`；按设计稿素材一节把字体许可证文本装到 `share/licenses/<包名>/`；按设计稿用 QML 绘制壁纸，层名保持 `ely-background`。
   - 完成标准：`ely-nix build .#checks.x86_64-linux.test-theme` 通过，测试断言 `hyprctl getoption` 的圆角和边框色等于令牌值、`qs ipc show` 列出全部模块目标名、`ely-background` 层仍在、截图里壁纸非纯色；test-session 仍通过；导出 `docs/screenshots/theme.png`；verify 退出 0。
   - 依赖：T2, T3, T4, W1
-  - 文件：design/default.nix, shell/shell.qml, shell/Theme.qml, shell/Strings.qml, shell/strings/zh_CN.json, shell/modules/*/（空壳）, shell/modules/background/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, docs/screenshots/theme.png
+  - 文件：design/default.nix, shell/shell.qml, shell/Theme.qml, shell/Strings.qml, shell/strings/zh_CN.json, shell/state/*.qml, shell/modules/*/（空壳）, shell/modules/background/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, docs/screenshots/theme.png
 - [ ] T6 预览：一条命令启动，QML 即时生效
   - 内容：`node tools/preview.mjs` 从 PowerShell 启动带图形窗口的虚拟机（经 WSLg）；所在 worktree 的 `shell/` 挂进虚拟机，Quickshell 热重载；虚拟机磁盘、套接字、临时文件都在所在 worktree 的 `.vm/` 下，端口取空闲端口；`--selftest`：无窗口启动同一虚拟机，在一份 `shell/` 副本里改一处 QML，量出经 IPC 读到新值的毫秒数，再关机；把 `--selftest` 接进 verify 的真实运行环节；`README.md` 写预览命令和测试账号。
   - 完成标准：`node tools/preview.mjs --selftest` 退出 0，输出的重载耗时小于 2000 ms；在两个 worktree 同时跑 `--selftest` 都退出 0，输出的磁盘路径和端口互不相同；`node tools/preview.mjs` 启动后宿主上出现 QEMU 窗口进程（回报附进程列表和一张窗口截图）；verify 退出 0 且输出含真实运行环节。
@@ -172,12 +178,12 @@
   - 依赖：T5, T14
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [ ] T16 登录界面
-  - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
+  - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录顺序按设计稿“登录顺序”一段；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
   - 依赖：T5
   - 文件：greeter/*, modules/nixos/ely-desktop/greeter.nix, checks/test/greeter.nix, 需要显式自动登录的既有 checks/test/*.nix, docs/screenshots/greeter.png
 - [ ] T17 开机动画
-  - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字；选项 `ely.desktop.boot.enable`。
+  - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
   - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从加电到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同、没有一帧是纯黑。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
   - 依赖：T5, T16
   - 文件：boot/plymouth/*, modules/nixos/ely-desktop/boot.nix, checks/test/boot.nix, docs/screenshots/boot-*.png

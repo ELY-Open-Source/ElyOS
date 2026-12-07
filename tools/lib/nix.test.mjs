@@ -54,10 +54,12 @@ test("check collection drops files that return null for a platform, keeps the re
     writeFileSync(path.join(dir, "lint", "notes.txt"), "not a check\n");
     writeFileSync(path.join(dir, "test", "only-linux.nix"), '{ pkgs, ... }: if pkgs.linux then "vm" else null\n');
     const collect = nixPath(path.join(worktreeRoot, "checks", "collect.nix"));
-    const expr = `builtins.mapAttrs (_: linux: builtins.attrNames (import ${collect} {
-      dir = /. + "${nixPath(dir)}"; stages = [ "lint" "test" "rule" ]; args = { pkgs = { inherit linux; }; };
-    })) { darwin = false; linux = true; }`;
-    const [cmd, argv] = N.nixCommand(["eval", "--impure", "--json", "--expr", expr], dir);
+    // Paths go in as --argstr values: Nix path literals cannot hold spaces or non-ASCII characters.
+    const expr = `{ collect, dir }: { result = builtins.mapAttrs (_: linux: builtins.attrNames (import (/. + collect) {
+      dir = /. + dir; stages = [ "lint" "test" "rule" ]; args = { pkgs = { inherit linux; }; };
+    })) { darwin = false; linux = true; }; }`;
+    const pathArgs = ["--argstr", "collect", collect, "--argstr", "dir", nixPath(dir)];
+    const [cmd, argv] = N.nixCommand(["eval", "--impure", "--json", ...pathArgs, "--expr", expr, "result"], dir);
     const res = spawnSync(cmd, argv, { encoding: "utf8", env: { ...process.env, WSL_UTF8: "1" } });
     assert.equal(res.status, 0, res.stderr);
     assert.deepEqual(JSON.parse(res.stdout), { darwin: ["lint-fmt"], linux: ["lint-fmt", "test-only-linux"] });
