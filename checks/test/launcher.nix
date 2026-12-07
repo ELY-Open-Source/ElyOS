@@ -108,45 +108,30 @@ if pkgs.stdenv.hostPlatform.isLinux then
       };
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
-      import json
       from typing import Any
       from PIL import Image, ImageChops
 
       ${desktop.pythonHelpers}
+      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       TOKENS = json.load(open("${../../design/tokens.json}"))
-      QS = "${lib.getExe' pkgs.quickshell "qs"}"
       WTYPE = "${lib.getExe pkgs.wtype}"
       SLEEP = "${sleep}"
       GATE = "/run/ely-test-gate"
       HINT = " · ".join(STRINGS[key] for key in ["launcher.hint.open", "launcher.hint.ask_ai", "launcher.hint.prefix", "launcher.hint.close"])
       FIXTURES = ["Ely Test Alpha", "Ely Test Beta", "Ely Test Broken"]
 
-      def one_line(output):
-          assert output.endswith("\n") and output.count("\n") == 1, repr(output)
-          return output[:-1]
-
-      # Quickshell 0.3.2 `qs ipc` exits 0 even for a missing target or function and reports it on stderr, so stderr is part of the checked output.
-      def ipc_command(*args):
-          return user_shell(" ".join([QS, "ipc", "call", *args]) + " 2>&1")
-
-      def ipc_void(*args):
-          output = machine.succeed(ipc_command(*args))
-          assert output == "", repr(output)
-
       # Every read also checks that the list view shows exactly the rows the launcher computed, and highlights the selected one.
       def wait_state(predicate):
           def check(state):
               return state["listed"] == len(state["rows"]) and state["current"] == state["selected"] and predicate(state)
-          output = wait_for_output(machine, ipc_command("launcher", "state"), lambda output: check(json.loads(one_line(output))))
-          state = json.loads(one_line(output))
+          state = json.loads(wait_ipc(lambda output: check(json.loads(output)), "launcher", "state"))
           machine.log(f"launcher state: {json.dumps(state, ensure_ascii=False)}")
           return state
 
       def wait_received(expected):
-          output = wait_for_output(machine, ipc_command("ai-panel", "received"), lambda output: json.loads(one_line(output)) == expected)
-          machine.log(f"ai-panel received: {output}")
+          machine.log(f"ai-panel received: {wait_ipc(lambda output: json.loads(output) == expected, 'ai-panel', 'received')}")
 
       def namespaces():
           found = []
@@ -230,7 +215,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       # The shell's own log: the launcher's QML must not warn. IpcHandler reports its read-only `shown` property this way, as for other modules.
       def check_log():
-          log = machine.succeed(user_shell(f"{QS} log 2>&1"))
+          log = machine.succeed(user_shell(qs_line("log")))
           machine.log(log)
           warnings = [line for line in log.splitlines() if "@modules/launcher/" in line and 'Signal detected: "shownChanged"' not in line]
           assert warnings == [], warnings
@@ -400,8 +385,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed("/run/current-system/specialisation/localAi/bin/switch-to-configuration test")
           machine.succeed(user_shell("pkill -f '^[^ ]*/bin/quickshell( |$)'"))
           machine.wait_until_fails(QUICKSHELL, timeout=60)
-          reply = machine.succeed(user_shell("hyprctl -i 0 dispatch 'hl.dsp.exec_cmd(\"/run/current-system/sw/bin/ely-shell\")'")).strip()
-          assert reply == "ok", reply
+          dispatch('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")')
           wait_state(lambda state: not state["shown"])
           wait_received([])
           open_with_keys()
