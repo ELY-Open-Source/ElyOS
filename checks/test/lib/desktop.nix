@@ -115,7 +115,7 @@
         machine.wait_until_succeeds(user_shell("hyprctl -i 0 layers") + " | grep -q 'namespace: ely-background'", timeout=120)
   '';
 
-  # The shell's IPC through `qs` (its path is the argument), after pythonHelpers: ipc, ipc_void and wait_ipc call a target's function, wait_prop waits for a property, wait_json waits for a command's JSON, dispatch runs one Hyprland dispatch.
+  # The shell's IPC through `qs` (its path is the argument), after pythonHelpers: qs_line and ipc_line build quoted command lines, ipc, ipc_void and wait_ipc call a target's function, wait_prop waits for a property, wait_json waits for a command's JSON, dispatch runs one Hyprland dispatch.
   ipcHelpers = qs: ''
     import json
 
@@ -125,9 +125,16 @@
         assert output.endswith("\n") and output.count("\n") == 1, repr(output)
         return output[:-1]
 
-    # Quickshell 0.3.2 `qs ipc` exits 0 even for a missing target or function and reports it on stderr, so stderr is part of the checked output.
+    # One `qs` command line, each argument quoted on its own; stderr joins stdout.
+    def qs_line(*args):
+        return shlex.join([QS, *args]) + " 2>&1"
+
+    # Quickshell 0.3.2 `qs ipc` exits 0 even for a missing target or function and reports it on stderr, so stderr is part of the checked output. `--` ends CLI11's options, so arguments starting with `-` arrive as they are.
+    def ipc_line(target, *args):
+        return qs_line("ipc", "call", "--", target, *args)
+
     def ipc_command(target, *args):
-        return user_shell(" ".join([QS, "ipc", "call", target, *args]) + " 2>&1")
+        return user_shell(ipc_line(target, *args))
 
     def ipc_void(target, *args):
         output = machine.succeed(ipc_command(target, *args))
@@ -140,7 +147,7 @@
         return one_line(wait_for_output(machine, ipc_command(target, *args), lambda output: predicate(one_line(output))))
 
     def wait_prop(expected, target, name):
-        wait_for_output(machine, user_shell(f"{QS} ipc prop get {target} {name} 2>&1"), lambda output: one_line(output) == expected)
+        wait_for_output(machine, user_shell(qs_line("ipc", "prop", "get", "--", target, name)), lambda output: one_line(output) == expected)
 
     def wait_json(command, predicate):
         return json.loads(wait_for_output(machine, user_shell(command), lambda output: predicate(json.loads(output))))

@@ -78,9 +78,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           return state
 
       def active_workspace(state):
-          active = [workspace["id"] for workspace in state["workspaces"] if workspace["active"]]
+          active = [dot["id"] for dot in state["workspaces"]["dots"] if dot["active"]]
           assert len(active) <= 1, state["workspaces"]
           return active[0] if active else None
+
+      # Once its transition has ended the capsule sits centred on the active workspace's slot at full width; every dot keeps its size.
+      def capsule_settled(state):
+          dots, capsule = state["workspaces"]["dots"], state["workspaces"]["capsule"]
+          assert all(dot["width"] == DOT for dot in dots), dots
+          active = [dot for dot in dots if dot["active"]]
+          return len(active) == 1 and capsule == {"visible": True, "x": active[0]["x"], "width": SLOT}
 
       def monitor():
           monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
@@ -141,22 +148,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("meta_l-2")
           wait_bar(lambda state: active_workspace(state) == 2)
           machine.send_key("meta_l-1")
-          wait_bar(lambda state: active_workspace(state) == 1 and [w["id"] for w in state["workspaces"]] == [1])
+          wait_bar(lambda state: active_workspace(state) == 1 and [dot["id"] for dot in state["workspaces"]["dots"]] == [1])
 
       with subtest("A window's title shows while it is focused; an empty workspace shows bar.window.empty"):
           # A shell would set its own title; sleep keeps the one given.
           dispatch(f'hl.dsp.exec_cmd("{FOOT} --title={TITLE} {SLEEP} infinity")')
           window = wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("class") == "foot" and window["title"] == TITLE)
-          wait_bar(lambda state: state["title"] == window["title"] and state["workspaces"] == [{"id": 1, "active": True, "occupied": True, "width": SLOT}])
+          wait_bar(lambda state: state["title"] == window["title"] and state["workspaces"]["dots"] == [{"id": 1, "active": True, "occupied": True, "x": SLOT / 2, "width": DOT}] and capsule_settled(state))
           machine.send_key("meta_l-2")
           wait_bar(lambda state: state["title"] == STRINGS["bar.window.empty"] and active_workspace(state) == 2)
 
       with subtest("The wheel over the workspaces moves to the neighbouring workspace"):
-          # The active workspace's indicator is the capsule, the others are dots; widths are read once their transition has ended.
-          state = wait_bar(lambda state: [(w["id"], w["width"]) for w in state["workspaces"]] == [(1, DOT), (2, SLOT)])
+          state = wait_bar(lambda state: active_workspace(state) == 2 and capsule_settled(state) and state["workspaces"]["capsule"]["x"] == SLOT + TOKENS["space"]["xs"] + SLOT / 2)
           pointer_to(state["rects"]["workspaces"])
           press("wheel-up")
-          wait_bar(lambda state: active_workspace(state) == 1 and state["title"] == TITLE and [(w["id"], w["width"]) for w in state["workspaces"]] == [(1, SLOT)])
+          wait_bar(lambda state: active_workspace(state) == 1 and state["title"] == TITLE and capsule_settled(state) and state["workspaces"]["capsule"]["x"] == SLOT / 2)
 
       with subtest("The clock shows the VM's time as common.format.time and the zh_CN weekday"):
           assert STRINGS["common.format.time"] == "HH:mm" and STRINGS["common.format.weekday_short"] == "ddd"
@@ -169,7 +175,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               time, weekday = before.split()
               return screen_state(state)["clock"] == f"{time} {WEEKDAYS[int(weekday) - 1]}"
 
-          output = wait_for_output(machine, user_shell(f"{date}; {QS} ipc call bar state 2>&1; {date}"), clock_matches)
+          output = wait_for_output(machine, user_shell(f"{date}; {ipc_line('bar', 'state')}; {date}"), clock_matches)
           machine.log(output)
 
       with subtest("Volume and mute changes reach the status area"):
@@ -223,6 +229,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ipc_void("notifications", "toggleDnd")
           wait_bar(lambda state: state["status"]["dnd"] is True)
 
+      with subtest("An IPC argument keeps its spaces, quotes, $ and leading dash"):
+          # Strings.text names an unknown key in its error, so the shell's log shows the key exactly as it arrived.
+          key = "-k  'q' \"$HOME\" $(id -u) end"
+          machine.log(machine.succeed(ipc_command("background", "text", key)))
+          wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: f'Strings: no zh_CN text for key "{key}"' in log)
       with subtest("A window title is plain text, not markup"):
           markup = "ely<br>bar"
           machine.send_key("meta_l-5")
@@ -237,7 +248,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               title = "W" * 200 if workspace == 6 else f"{TITLE}-{workspace}"
               dispatch(f'hl.dsp.exec_cmd("{FOOT} --title={title} {SLEEP} infinity")')
               wait_bar(lambda state: state["title"] == title)
-          state = wait_bar(lambda state: [w["id"] for w in state["workspaces"] if w["occupied"]] == [1, 2, 3, 4, 5, 6])
+          state = wait_bar(lambda state: [dot["id"] for dot in state["workspaces"]["dots"] if dot["occupied"]] == [1, 2, 3, 4, 5, 6] and capsule_settled(state))
           title, clock = state["rects"]["title"], state["rects"]["clock"]
           assert title["x"] + title["width"] <= clock["x"] - TOKENS["space"]["sm"], (title, clock)
 

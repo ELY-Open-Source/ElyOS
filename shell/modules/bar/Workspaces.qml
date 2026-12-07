@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// One dot per workspace on this screen's monitor; the active one is a capsule that slides between fixed-width slots.
+// One dot per workspace on this screen's monitor in fixed-width slots; one capsule above them marks the active one and slides between slots.
 import QtQuick
 import Quickshell.Hyprland
 import Ely.Generated
@@ -14,17 +14,26 @@ Item {
     required property HyprlandMonitor monitor
     readonly property list<HyprlandWorkspace> list: Hyprland.workspaces.values.filter(workspace => workspace.id > 0 && workspace.monitor === monitor).sort((a, b) => a.id - b.id)
     readonly property int activeIndex: list.findIndex(workspace => workspace === monitor?.activeWorkspace)
+    readonly property HyprlandWorkspace active: activeIndex >= 0 ? list[activeIndex] : null
     readonly property real slot: Theme.size.bar.workspaceActive
     readonly property real step: slot + Theme.space.xs
 
-    // Test reader: [{id, active, occupied}] in the order drawn.
+    // Test reader: the dots in the order drawn, and the capsule; x is a centre in this item's coordinates.
     function snapshot(): var {
-        return list.map((workspace, index) => ({
-                    id: workspace.id,
-                    active: index === activeIndex,
-                    occupied: workspace.toplevels.values.length > 0,
-                    width: (slots.itemAt(index) as Slot)?.indicatorWidth ?? 0
-                }));
+        return {
+            dots: list.map((workspace, index) => ({
+                        id: workspace.id,
+                        active: index === activeIndex,
+                        occupied: workspace.toplevels.values.length > 0,
+                        x: index * step + slot / 2,
+                        width: (slots.itemAt(index) as Slot)?.dotWidth ?? 0
+                    })),
+            capsule: {
+                visible: capsule.visible,
+                x: capsule.centerX,
+                width: capsule.width
+            }
+        };
     }
 
     function activateStep(direction: int): void {
@@ -35,6 +44,8 @@ Item {
         next.activate();
     }
 
+    onActiveChanged: squeeze.restart()
+
     implicitWidth: list.length > 0 ? list.length * step - Theme.space.xs : 0
     implicitHeight: Theme.size.bar.height
 
@@ -43,30 +54,20 @@ Item {
 
         required property HyprlandWorkspace modelData
         required property int index
-        readonly property bool active: index === workspaces.activeIndex
-        readonly property real indicatorWidth: indicator.width
+        readonly property real dotWidth: dot.width
 
         x: index * workspaces.step
         width: workspaces.slot
         height: parent.height
 
-        // The old capsule shrinks to a dot while the new dot grows into the capsule.
         Rectangle {
-            id: indicator
+            id: dot
 
             anchors.centerIn: parent
-            width: slot.active ? workspaces.slot : Theme.size.bar.workspaceDot
-            height: Theme.size.bar.workspaceDot
+            width: Theme.size.bar.workspaceDot
+            height: width
             radius: Theme.radius.full
-            color: slot.active ? Theme.color.fg : slot.modelData.toplevels.values.length > 0 ? Theme.color.fgMuted : Theme.color.fgDisabled
-
-            Behavior on width {
-                NumberAnimation {
-                    duration: Theme.motion.duration.base
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
-                }
-            }
+            color: slot.modelData.toplevels.values.length > 0 ? Theme.color.fgMuted : Theme.color.fgDisabled
 
             Behavior on color {
                 ColorAnimation {
@@ -101,6 +102,51 @@ Item {
 
         model: workspaces.list
         delegate: Slot {}
+    }
+
+    // While it slides, the capsule narrows to a dot and widens again, each half of the same duration.
+    Rectangle {
+        id: capsule
+
+        property real centerX: Math.max(0, workspaces.activeIndex) * workspaces.step + workspaces.slot / 2
+
+        visible: workspaces.activeIndex >= 0
+        x: centerX - width / 2
+        anchors.verticalCenter: parent.verticalCenter
+        width: Theme.size.bar.workspaceActive
+        height: Theme.size.bar.workspaceDot
+        radius: Theme.radius.full
+        color: Theme.color.fg
+
+        Behavior on centerX {
+            NumberAnimation {
+                duration: Theme.motion.duration.base
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+            }
+        }
+
+        SequentialAnimation {
+            id: squeeze
+
+            NumberAnimation {
+                target: capsule
+                property: "width"
+                to: Theme.size.bar.workspaceDot
+                duration: Theme.motion.duration.base / 2
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+            }
+
+            NumberAnimation {
+                target: capsule
+                property: "width"
+                to: Theme.size.bar.workspaceActive
+                duration: Theme.motion.duration.base / 2
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+            }
+        }
     }
 
     WheelHandler {
