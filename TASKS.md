@@ -267,6 +267,7 @@
   - 依赖：T5
   - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, tools/lib/ai-chat.test.mjs, docs/screenshots/ai-panel.png
   - 第 1 轮 FAIL（2ff7aed）：上轮 2 阻断已落实；新 3 阻断（连续两次 ask 丢掉第一条；合规的两条事件因读取分段被判超限；4 MiB 上限按 UTF-16 码元而非原始字节计）、2 登记（自动跟随缺可区分新旧的确定性用例，VM 输入驱动命不中拖动窗口；Markdown 代码块）。已发回。
+  - 第 2 轮 FAIL（de3c62f）：上轮 3 阻断已落实；新 2 阻断（事件上限对完整行与未完成行的计数口径不一，同一事件因换行到达时机被判超限；排队的两条发送同时被拒时后一条覆盖前一条的回填）。lead 读 diff 后定改法发回：事件上限只算 data 值的 UTF-8 字节，完整与未完成行同一函数，并用属性式用例保证结果与分段无关；被拒的排队发送一次性按顺序合并写回输入框。
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
