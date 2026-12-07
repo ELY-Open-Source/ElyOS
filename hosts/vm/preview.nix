@@ -28,11 +28,15 @@ in
     wantedBy = [ "multi-user.target" ];
     before = [ "greetd.service" ];
     unitConfig.RequiresMountsFor = shared;
-    path = [ pkgs.rsync ];
+    path = [
+      pkgs.rsync
+      pkgs.util-linux
+    ];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
     };
-    script = "rsync --recursive --times --delete --mkpath ${shared}/ ${local}/";
+    # The lock is GUEST_COPY_LOCK in tools/lib/preview.mjs: the tool's first copy can start while this one runs.
+    script = "flock /run/ely-preview.lock rsync --recursive --times --delete --mkpath ${shared}/ ${local}/";
   };
 }

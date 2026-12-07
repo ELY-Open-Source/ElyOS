@@ -64,6 +64,8 @@ export function vmEnv(layout, shellDir, headless) {
 /** Where hosts/vm/preview.nix mounts the shared shell/ in the guest, and the guest's copy that Quickshell loads. */
 export const GUEST_SHARED = "/mnt/ely-shell";
 export const GUEST_COPY = "/run/ely-preview/shell";
+/** Taken by every copy into GUEST_COPY, the VM's boot-time copy too, so that two never write it at once. */
+export const GUEST_COPY_LOCK = "/run/ely-preview.lock";
 
 /**
  * The path under a watched directory's prefix that an fs.watch event names, with / separators; "." when the
@@ -92,7 +94,7 @@ export function guestSyncCommand(dirs) {
       const from = `${path.posix.join(GUEST_SHARED, dir)}/`;
       const to = `${path.posix.join(GUEST_COPY, dir)}/`;
       // --checksum: a same-length edit in the same second keeps size and mtime; --inplace: Quickshell can miss a reload of a renamed-over file.
-      return `rsync --recursive --times --checksum --delete --mkpath --inplace ${shellQuote(from)} ${shellQuote(to)}`;
+      return `flock ${GUEST_COPY_LOCK} rsync --recursive --times --checksum --delete --mkpath --inplace ${shellQuote(from)} ${shellQuote(to)}`;
     })
     .join(" && ");
 }
