@@ -277,6 +277,7 @@
   - 依赖：T5, T10b
   - 文件：lock/*, shell/modules/lock/*, modules/nixos/ely-desktop/lock.nix, checks/test/lock.nix, checks/type/qmllint.nix, README.md, docs/screenshots/lock.png
   - 第 1 轮 FAIL（f172ecc）：上轮 5 条主体已落实（每实例单元、未读同步、README、非零退出出口已核对，22 个子测试通过）；新 3 阻断（PAM 清理失败也开放提交、清理无法启动时停在验证中；解锁查询无法启动时单元不退出；开启 PAM 调试日志规则后诊断仍进 journal）。lead 决定：清理失败不开放提交，保持锁定并再次清理直到成功。已发回。Process 无法启动这一类第二次导致 FAIL，查不了，加进 REVIEW.md 项目专属第 3 条。
+  - 第 2 轮 FAIL（61b9916）：上轮 3 阻断已落实（25 个子测试通过）；新 1 阻断（清理脚本读取失败或未确认进程退出时仍返回 0，随即开放提交）、1 待修（清理持续失败时无间隔重跑，日志与进程数无界）。lead 读 diff 后定改法发回：脚本只在一次完整无错的扫描确认无遗留时返回 0；重跑改为退避并合并相同日志。上一轮“事件驱动、不加间隔”是 lead 的误判。
 - [ ] T15 OSD 与会话菜单
   - 内容：音量变化的浮层（亮度在有背光设备时同样触发）；会话菜单：锁定、注销、重启、关机。
   - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。
