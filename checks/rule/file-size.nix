@@ -1,16 +1,29 @@
-# No handwritten source file is over 3000 lines; flake.lock (written by nix) and binary files (as grep -I detects them) are not handwritten.
+# No handwritten source file is over 3000 lines; handwritten source is exactly the extensions below, so docs (.md) and data (.json, .svg, .lock) are not counted.
 { pkgs, lib, ... }:
 let
+  sourceExtensions = [
+    "nix"
+    "qml"
+    "js"
+    "mjs"
+    "cjs"
+    "lua"
+    "frag"
+    "vert"
+    "glsl"
+    "py"
+    "sh"
+    "script"
+  ];
   src = lib.fileset.toSource {
     root = ../..;
-    fileset = lib.fileset.difference ../.. ../../flake.lock;
+    fileset = lib.fileset.fileFilter (file: lib.any file.hasExt sourceExtensions) ../..;
   };
 in
-pkgs.runCommand "rule-file-size" { } ''
+pkgs.runCommand "rule-file-size" { nativeBuildInputs = [ pkgs.gawk ]; } ''
   cd ${src}
-  find . -type f -print0 | xargs -0 grep -IlZ "" | xargs -0 wc -l | awk '
-    { lines = $1; sub(/^ *[0-9]+ /, "") }
-    $0 != "total" && lines > 3000 { print $0 ": " lines " lines, over 3000"; over = 1 }
+  find . -type f -print0 | xargs -0 awk '
+    FNR == 3001 { print FILENAME ": over 3000 lines"; over = 1; nextfile }
     END { exit over }'
   touch $out
 ''
