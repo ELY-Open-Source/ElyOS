@@ -27,3 +27,11 @@ node tools/preview.mjs
 - 输出：虚拟机和监管进程的 stdout/stderr 在日志文件 `<worktree>/.vm/<模式>.log` 里，不进终端；启动时打印其路径。下一次同模式运行取得锁后会清空它。失败时，命令在 stderr 写失败原因和这个路径。
 - 这些文件都在 worktree 所在的盘上（例如 E:）；在 Windows 上由 WSL 经 `/mnt/e/...` 访问。
 - 不占用 TCP 端口。宿主只通过 `.vm/<模式>/tmp/qga.sock` 与虚拟机通信。多个 worktree 可以同时运行预览和自检。
+
+## 锁屏
+
+锁屏是独立进程：`ely-lock` 把它作为用户单元 `ely-lock-<Hyprland 实例>.service` 启动（`modules/nixos/ely-desktop/lock.nix`，配置根 `lock/`），主 shell 崩溃、重启或热重载都不影响已持有的锁。
+
+锁屏进程自身崩溃时会话保持锁定，不自动恢复，需从其他 TTY 处理：Hyprland 进入 lockdead 状态，输入不会到达桌面；从其他 TTY 登录后结束该会话（例如 `loginctl terminate-session <会话>`），再重新登录。
+
+放弃的验证尝试（超时、PAM 再次要求回答或报错）若留下 PAM 模块派生的外部进程（例如 `pam_exec` 运行的程序），锁屏不逐个清理它们：它们留在锁屏单元的 cgroup 里，解锁时锁屏单元结束，由 systemd 一并清理。
