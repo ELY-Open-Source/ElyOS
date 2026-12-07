@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the OSD (docs/design.md section 12) and the session menu (section 13) as the session user: volume changes show the ely-osd capsule with the new value and it leaves again, mute and more than 100%, no brightness OSD without a backlight, the last of several brightness requests read, none while the control center is open; the menu opened by mouse and by its shortcuts over the whole screen with the keyboard, its focus keys, an action in flight across closing and reopening that fails, a lock that cannot start, then lock, log out, reboot and power off from it.
+# Boots ely.desktop and checks the OSD (docs/design.md section 12) and the session menu (section 13) as the session user: volume changes show the ely-osd capsule with the new value and it leaves again, mute and more than 100%, no brightness OSD without a backlight, the last of several brightness requests read, none while the control center is open; the menu opened by mouse and by its shortcuts over the whole screen with the keyboard, its focus keys, an action in flight across closing and reopening that fails, a lock that cannot start and one that never locks, then lock, log out, reboot and power off from it.
 {
   pkgs,
   lib,
@@ -295,7 +295,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("esc")
           wait_session(closed)
 
-      with subtest("Lock fails with session.error.action_failed when the lock screen cannot start, and the menu stays"):
+      with subtest("Lock fails with session.error.action_failed and the check's reason when the lock screen cannot start, and the menu stays"):
           [signature] = machine.succeed(user_shell("ls $XDG_RUNTIME_DIR/hypr")).split()
           unit = f"ely-lock-{signature}.service"
           # systemd refuses to start a masked unit, so ely-lock fails.
@@ -303,9 +303,28 @@ if pkgs.stdenv.hostPlatform.isLinux then
           open_menu()
           machine.send_key("l")
           state = wait_session(lambda state: state["error"])
-          assert ready(state) and state["busy"] == "" and state["hint"] == fill("session.error.action_failed", action=STRINGS["session.lock"], detail=""), state
+          reason = f"the lock screen unit {unit} is inactive and the session is not locked"
+          assert ready(state) and state["busy"] == "" and state["hint"] == fill("session.error.action_failed", action=STRINGS["session.lock"], detail=reason), state
           assert machine.succeed(user_shell("hyprctl -i 0 locked")) == "false\n"
           machine.succeed(user_shell(f"systemctl --user unmask --runtime {unit}"))
+          machine.send_key("esc")
+          wait_session(closed)
+
+      with subtest("Lock fails with session.error.action_failed at its deadline when the lock screen unit runs but the session never locks, and the other actions work again"):
+          # A stand-in that only sleeps holds the lock screen's unit name: ely-lock cannot start its own, and nothing locks.
+          machine.succeed(user_shell(f"systemd-run --user --unit={unit} {SLEEP} infinity"))
+          open_menu()
+          machine.send_key("l")
+          wait_session(lambda state: state["busy"] == "lock")
+          state = wait_session(lambda state: state["error"])
+          assert ready(state) and state["busy"] == "" and state["hint"] == fill("session.error.action_failed", action=STRINGS["session.lock"], detail=""), state
+          assert all(not item["waiting"] for item in state["buttons"]), state
+          assert machine.succeed(user_shell(f"systemctl --user is-active {unit}")) == "active\n"
+          assert machine.succeed(user_shell("hyprctl -i 0 locked")) == "false\n"
+          machine.succeed(user_shell(f"systemctl --user stop {unit}"))
+          # Keys move the focus again, which they do only with no action in flight.
+          machine.send_key("right")
+          wait_session(lambda state: state["focused"] == "logout" and state["busy"] == "")
           machine.send_key("esc")
           wait_session(closed)
 

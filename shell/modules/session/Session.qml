@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 
 // The session menu on the focused screen (docs/design.md section 13): lock, log out, reboot and power off, by click, arrows and Enter, or L/O/R/P.
-// Lock goes through the shell's own lock lock and succeeds once Hyprland reports the session locked; logging out ends this logind session, reboot and power off ask systemd, which asks logind.
+// Lock goes through the shell's own lock lock and succeeds once Hyprland reports the session locked within lockConfirmSeconds; logging out ends this logind session, reboot and power off ask systemd, which asks logind.
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -58,6 +58,10 @@ Scope {
         action: Strings.text(actions[menu.error.action].key),
         detail: menu.error.detail
     })
+    // The wait for Hyprland to report the session locked after lock lock: its deadline, the time a stuck check gets after it, and the pause between checks.
+    readonly property int lockConfirmSeconds: 15
+    readonly property int lockConfirmGraceSeconds: 1
+    readonly property real lockConfirmIntervalSeconds: 0.2
     readonly property var keyCodes: ({
             escape: Qt.Key_Escape,
             left: Qt.Key_Left,
@@ -118,8 +122,8 @@ Scope {
             console.error(`session: ${name} failed: ${why}`);
             errorHold.error = menu.error;
             errorHold.restart();
-        } else if (result.effect === "confirm" || result.effect === "ask") {
-            lockCheck.ask(action);
+        } else if (result.effect === "confirm") {
+            lockCheck.confirm(action);
         } else if (result.effect === "close") {
             console.info(`session: ${name} done: ${why}`);
             close();
@@ -229,38 +233,40 @@ Scope {
         }
     }
 
-    // Whether lock lock has locked the session: false while the shell still starts the lock screen or its unit runs without Hyprland reporting the session locked, ended once neither and unlocked.
-    // Hyprland has no event for its session lock, so each false answer asks again; /proc/$PPID/exe is this shell's own qs.
+    // Confirms lock lock once: confirm-lock.sh checks every lockConfirmIntervalSeconds, and timeout ends it with 124 at the deadline, a stuck check included.
     Process {
         id: lockCheck
 
         property int action: -1
-        property string answer: ""
+        // Quickshell reports a process that cannot be started only by running turning false without started.
         property bool began: false
 
-        function ask(of: int): void {
+        function confirm(of: int): void {
             action = of;
-            answer = "";
             began = false;
             running = true;
         }
 
-        command: ["/bin/sh", "-c", "state=$(\"/proc/$PPID/exe\" ipc call -- lock state) || exit 1; case $state in *'\"starting\":true'*) echo false; exit 0 ;; esac; locked=$(hyprctl locked) || exit 1; if [ \"$locked\" = true ]; then echo true; exit 0; fi; if systemctl --user is-active --quiet \"ely-lock-$HYPRLAND_INSTANCE_SIGNATURE.service\"; then echo false; else echo ended; fi"]
-        stdout: StdioCollector {
-            onStreamFinished: lockCheck.answer = text.trim()
-        }
+        command: ["timeout", `--kill-after=${root.lockConfirmGraceSeconds}`, String(root.lockConfirmSeconds), Quickshell.shellPath("modules/session/confirm-lock.sh"), `/proc/${Quickshell.processId}/exe`, String(root.lockConfirmIntervalSeconds)]
         stderr: StdioCollector {
             id: lockCheckErrors
         }
         onStarted: began = true
         onRunningChanged: {
             if (!running && !began)
-                root.apply(action, Menu.confirmed(root.menu, action, "error"), "cannot start sh to confirm the lock");
+                root.apply(action, Menu.confirmed(root.menu, action, {
+                    began: false,
+                    code: 0,
+                    errors: ""
+                }), `cannot start ${command[0]} to confirm the lock`);
         }
         onExited: (code, status) => {
             const errors = lockCheckErrors.text.trim();
-            const answer = code === 0 && errors === "" ? lockCheck.answer : "error";
-            root.apply(action, Menu.confirmed(root.menu, action, answer), answer === "true" ? "Hyprland reports the session locked" : `the lock check answered "${lockCheck.answer}", exit ${code} (${status})${errors !== "" ? `: ${errors}` : ""}`);
+            root.apply(action, Menu.confirmed(root.menu, action, {
+                began: true,
+                code: code,
+                errors: errors
+            }), code === 0 ? "Hyprland reports the session locked" : `${command.join(" ")} exited with ${code} (${status})${errors !== "" ? `: ${errors}` : ""}`);
         }
     }
 

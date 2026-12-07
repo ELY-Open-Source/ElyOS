@@ -23,17 +23,19 @@ function fail(state, action, detail) {
   return { state: Object.assign({}, state, { busy: -1, error: { action, detail } }), effect: "fail" };
 }
 
-// The command of action has ended: outcome {began, code, errors}. A confirmed action then waits for its confirmation, the others for the session to end.
+// The command of action has ended: outcome {began, code, errors}. A confirmed action then runs its one confirmation, the others wait for the session to end.
 export function exited(state, action, outcome, confirm) {
   if (!outcome.began || outcome.code !== 0 || outcome.errors !== "") return fail(state, action, outcome.errors);
   return { state, effect: confirm ? "confirm" : "wait" };
 }
 
-// One confirmation answer for action: "true" succeeded, "false" not yet, anything else failed.
-export function confirmed(state, action, answer) {
-  if (answer === "true") return { state: Object.assign({}, state, { busy: -1, error: null }), effect: "close" };
-  if (answer === "false") return { state, effect: "ask" };
-  return fail(state, action, "");
+// timeout's exit code once the confirmation's deadline has passed.
+const DEADLINE_EXIT = 124;
+
+// The one confirmation of action has ended: outcome {began, code, errors}. Exit 0 succeeded; any other end failed, with its stderr as the detail except at the deadline.
+export function confirmed(state, action, outcome) {
+  if (outcome.began && outcome.code === 0) return { state: Object.assign({}, state, { busy: -1, error: null }), effect: "close" };
+  return fail(state, action, outcome.began && outcome.code !== DEADLINE_EXIT ? outcome.errors : "");
 }
 
 // The error's display time is over; a newer error stays.
