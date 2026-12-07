@@ -55,7 +55,7 @@ const libDir = path.join(toolsDir, "lib");
 const nodeTests = readdirSync(libDir).filter((f) => f.endsWith(".test.mjs")).map((f) => path.join(libDir, f));
 const previewRun = planPreviewRun({ system, features });
 // Tests of real Linux processes, which node-test skips on Windows; there they run in the WSL distro instead.
-const linuxTests = ["vm-supervisor.test.mjs"];
+const linuxTests = ["preview-run.test.mjs", "vm-supervisor.test.mjs"];
 const nodeTestWsl = {
   name: "node-test-wsl",
   run: () => {

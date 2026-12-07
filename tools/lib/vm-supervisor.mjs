@@ -11,7 +11,7 @@ const SUPERVISOR = fileURLToPath(import.meta.url);
 export const LOCK_BUSY = 75;
 /** How long the VM's processes get to exit after SIGTERM before they get SIGKILL: QEMU and virtiofsd exit within a second. */
 export const GROUP_TERM_TIMEOUT_MS = 30000;
-/** How long the VM's processes get to disappear after SIGKILL before the supervisor fails. */
+/** How long the VM's processes get to disappear after SIGKILL before the supervisor reports them; it keeps the lock until they are gone. */
 export const GROUP_KILL_TIMEOUT_MS = 10000;
 
 /** Whether process group pgid has a process left; kill is process.kill or a stand-in. */
@@ -26,42 +26,50 @@ export function groupAlive(pgid, kill = process.kill) {
 }
 
 /**
- * Sends SIGTERM to process group pgid and waits until it has no process, sending SIGKILL after termTimeoutMs;
- * throws when processes are left killTimeoutMs after that. Returns the signal that ended the group, or null when it was empty.
+ * Sends SIGTERM to process group pgid and waits until it has no process, sending SIGKILL after termTimeoutMs. When
+ * processes are left killTimeoutMs after that, calls onStuck with the timeout and waits on without limit. A signal
+ * that cannot be sent goes to onError and the waiting goes on. Returns the signal that ended the group, or null when it was empty.
  */
-export async function stopGroup(pgid, { termTimeoutMs, killTimeoutMs, intervalMs = 20, kill = process.kill, now, delay, log = () => {} }) {
-  const poll = (timeoutMs, what) => pollUntil(() => !groupAlive(pgid, kill), { timeoutMs, intervalMs, what, now, delay });
-  for (const [signal, timeoutMs] of [["SIGTERM", termTimeoutMs], ["SIGKILL", killTimeoutMs]]) {
-    if (!groupAlive(pgid, kill)) return signal === "SIGTERM" ? null : "SIGTERM";
+export async function stopGroup(pgid, { termTimeoutMs, killTimeoutMs, intervalMs = 20, kill = process.kill, now, delay, log = () => {}, onError, onStuck }) {
+  const gone = () => !groupAlive(pgid, kill);
+  const poll = (timeoutMs, what) => pollUntil(gone, { timeoutMs, intervalMs, what, now, delay });
+  for (const [signal, timeoutMs] of [
+    ["SIGTERM", termTimeoutMs],
+    ["SIGKILL", killTimeoutMs],
+  ]) {
     try {
+      if (gone()) return signal === "SIGTERM" ? null : "SIGTERM";
       kill(-pgid, signal);
     } catch (error) {
-      if (error.code !== "ESRCH") throw error;
+      if (error.code !== "ESRCH") onError(new Error(`sending ${signal} to process group ${pgid}: ${error.message}`));
     }
     try {
       await poll(timeoutMs, `process group ${pgid} to exit after ${signal}`);
       return signal;
     } catch (error) {
-      if (signal === "SIGKILL") throw error;
-      log(error.message);
+      if (signal === "SIGTERM") log(error.message);
+      else onStuck(error);
     }
   }
+  await poll(Number.POSITIVE_INFINITY, `process group ${pgid} to exit`);
+  return "SIGKILL";
 }
 
 /** Parses one status line the supervisor writes to its fd 3. */
 export function parseStatus(line) {
   const message = JSON.parse(line);
-  if (!["locked", "started", "exited"].includes(message.event)) throw new Error(`unknown supervisor status ${line}`);
+  if (!["locked", "started", "stuck", "exited"].includes(message.event)) throw new Error(`unknown supervisor status ${line}`);
   return message;
 }
 
 /**
  * Starts a supervisor that takes an exclusive flock on `lock` (`busy` is the error when another holds it) and then
  * runs one command on start(). It lives in its own session, so killing this process does not kill it; stop(), or this
- * process ending in any way, closes its stdin, on which it ends the command's process group.
+ * process ending in any way, closes its stdin, on which it ends the command's process group. entry is the supervisor's
+ * script, which tests replace.
  */
-export function supervise({ lock, busy, output = "inherit", termTimeoutMs = GROUP_TERM_TIMEOUT_MS, killTimeoutMs = GROUP_KILL_TIMEOUT_MS }) {
-  const child = spawn(process.execPath, [SUPERVISOR, JSON.stringify({ lock, termTimeoutMs, killTimeoutMs })], {
+export function supervise({ lock, busy, output = "inherit", termTimeoutMs = GROUP_TERM_TIMEOUT_MS, killTimeoutMs = GROUP_KILL_TIMEOUT_MS, entry = SUPERVISOR }) {
+  const child = spawn(process.execPath, [entry, JSON.stringify({ lock, termTimeoutMs, killTimeoutMs })], {
     detached: true,
     stdio: ["pipe", output, output, "pipe"],
   });
@@ -80,11 +88,17 @@ export function supervise({ lock, busy, output = "inherit", termTimeoutMs = GROU
     });
     lines.on("close", resolve);
   });
+  // Settles when the supervisor exits, or when it reports processes it cannot end: then it keeps the lock until they are gone, and this process need not wait for it.
   const outcome = new Promise((resolve) => {
     child.once("error", (error) => resolve({ error }));
     child.once("exit", async (code, signal) => {
       await statusDone;
       resolve({ code, how: code ?? `signal ${signal}` });
+    });
+    message("stuck").then((stuck) => {
+      child.unref();
+      child.stdio[3].destroy();
+      resolve({ stuck });
     });
   });
   const failure = (end, what) => end.error ?? new Error(`the VM supervisor exited with ${end.how} ${what}; its output is above or in the VM output`);
@@ -103,17 +117,26 @@ export function supervise({ lock, busy, output = "inherit", termTimeoutMs = GROU
      * this process's. Resolves with its pid, which is also its process group id.
      */
     async start({ argv, cwd, env, output: file = null }) {
-      child.stdin.write(`${JSON.stringify({ argv, cwd, env, output: file })}
-`);
+      child.stdin.write(`${JSON.stringify({ argv, cwd, env, output: file })}\n`);
       const end = await Promise.race([message("started"), outcome.then((value) => ({ end: value }))]);
       if (end.end) throw failure(end.end, `before starting ${argv[0]}`);
       return end.pid;
     },
-    /** Resolves with the command's exit code or "signal NAME" once none of its processes is left. */
+    /**
+     * Resolves with the command's exit code or "signal NAME" once none of its processes is left. Fails when the
+     * supervisor failed, also after the processes are gone, and at once when processes are left after SIGKILL.
+     */
     async exited() {
       const end = await outcome;
-      if (end.code === 0 && messages.exited) return (await messages.exited.promise).code;
+      if (end.stuck) throw new Error(`${end.stuck.error}; the VM supervisor (pid ${child.pid}) holds ${lock} until they are gone`);
+      const report = messages.exited && (await messages.exited.promise);
+      if (report?.errors.length) throw new Error(`the VM exited with ${report.code}, but its supervisor failed: ${report.errors.join("; ")}`);
+      if (end.code === 0 && report) return report.code;
       throw failure(end, "before reporting the exit of its command");
+    },
+    /** Resolves once the supervisor has exited, or reported processes it cannot end. */
+    async finished() {
+      await outcome;
     },
     stop() {
       if (!child.stdin.writableEnded) child.stdin.end();
@@ -121,20 +144,31 @@ export function supervise({ lock, busy, output = "inherit", termTimeoutMs = GROU
   };
 }
 
-/** The supervisor process: see supervise(). */
-async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }) {
+/**
+ * The supervisor process: see supervise(); kill stands in for process.kill in tests. Once the VM runs, nothing may keep
+ * it from ending the VM's process group: failures to write the log or the status are collected and reported after that.
+ */
+export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { kill = process.kill } = {}) {
+  const errors = [];
   let logFd = 2;
-  // The tool that started this may be gone: then nobody reads these, and they must not stop the cleanup.
-  const quietly = (write) => {
+  const attempt = (what, action) => {
     try {
-      write();
+      return action();
     } catch (error) {
-      if (error.code !== "EPIPE") throw error;
+      errors.push(`${what}: ${error.message}`);
+      return undefined;
     }
   };
-  const log = (message) => quietly(() => writeSync(logFd, `[vm-supervisor] ${message}\n`));
-  const status = (message) => quietly(() => writeSync(3, `${JSON.stringify(message)}\n`));
+  const log = (message) => attempt("writing the log", () => writeSync(logFd, `[vm-supervisor] ${message}\n`));
+  const status = (message) => attempt("reporting to the tool", () => writeSync(3, `${JSON.stringify(message)}\n`));
+  const finish = (code) => {
+    if (errors.length) log(`failed: ${errors.join("; ")}`);
+    status({ event: "exited", code, errors });
+    if (logFd !== 2) attempt("closing the log", () => closeSync(logFd));
+    process.exit(errors.length ? 1 : 0);
+  };
 
+  // Until the lock is held there is no VM to end, so failures here end the supervisor at once.
   mkdirSync(path.dirname(lock), { recursive: true });
   const fd = openSync(lock, "w");
   const flock = spawnSync("flock", ["--nonblock", "--conflict-exit-code", String(LOCK_BUSY), "3"], { stdio: ["ignore", "inherit", "inherit", fd] });
@@ -148,38 +182,52 @@ async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }) {
     requestStop = resolve;
   });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => requestStop(signal));
+  process.stdin.on("error", (error) => {
+    errors.push(`reading stdin: ${error.message}`);
+    requestStop("an error on stdin");
+  });
   const lines = readline.createInterface({ input: process.stdin });
   const request = new Promise((resolve) => {
-    lines.once("line", (line) => resolve(JSON.parse(line)));
+    lines.once("line", (line) => resolve(attempt("reading the start request", () => JSON.parse(line)) ?? null));
     lines.once("close", () => resolve(null));
   });
   lines.on("close", () => requestStop("the end of stdin"));
   const start = await Promise.race([request, stopRequested.then(() => null)]);
-  if (start === null) process.exit(0);
+  if (start === null) return finish(null);
 
-  if (start.output !== null) logFd = openSync(start.output, "w");
-  const vm = spawn(start.argv[0], start.argv.slice(1), {
-    cwd: start.cwd,
-    detached: true,
-    env: { ...process.env, ...start.env },
+  const vm = attempt(`starting ${start.argv[0]}`, () => {
+    if (start.output !== null) logFd = openSync(start.output, "w");
+    const out = logFd === 2 ? "inherit" : logFd;
     // /dev/null over fd 3, which the VM would otherwise inherit: the status pipe must close when this process exits.
-    stdio: ["ignore", logFd === 2 ? "inherit" : logFd, logFd === 2 ? "inherit" : logFd, openSync("/dev/null", "r")],
+    return spawn(start.argv[0], start.argv.slice(1), { cwd: start.cwd, detached: true, env: { ...process.env, ...start.env }, stdio: ["ignore", out, out, openSync("/dev/null", "r")] });
   });
+  if (vm === undefined) return finish(null);
   if (vm.pid === undefined) {
     const error = await new Promise((resolve) => vm.once("error", resolve));
     log(`cannot start ${start.argv[0]}: ${error.message}`);
     process.exit(1);
   }
+
+  // From here on every step either cannot fail or is attempted, so the group is always ended.
   status({ event: "started", pid: vm.pid });
   const vmExited = new Promise((resolve) => vm.once("exit", (code, signal) => resolve(code ?? `signal ${signal}`)));
   const reason = await Promise.race([vmExited.then((code) => `the VM exited with ${code}`), stopRequested]);
   log(`stopping process group ${vm.pid}: ${reason}`);
-  const ended = await stopGroup(vm.pid, { termTimeoutMs, killTimeoutMs, log });
+  const ended = await stopGroup(vm.pid, {
+    termTimeoutMs,
+    killTimeoutMs,
+    kill,
+    log,
+    onError: (error) => errors.push(error.message),
+    onStuck: (error) => {
+      errors.push(error.message);
+      log(`${error.message}; holding ${lock} until they are gone`);
+      status({ event: "stuck", error: error.message });
+    },
+  });
   const code = await vmExited;
   log(`process group ${vm.pid} is gone${ended ? ` after ${ended}` : ""}; releasing ${lock}`);
-  status({ event: "exited", code });
-  if (logFd !== 2) closeSync(logFd);
-  process.exit(0);
+  finish(code);
 }
 
 if (process.argv[1] === SUPERVISOR) await runSupervisor(JSON.parse(process.argv[2]));
