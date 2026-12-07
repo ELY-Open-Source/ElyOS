@@ -13,6 +13,10 @@ Scope {
 
     // text() reads the file on first use (blockLoading), so the config is there for every component at creation.
     readonly property var config: configFile.text() !== "" ? JSON.parse(configFile.text()) : null
+    // Tells shell instances apart across reloads (test reader).
+    readonly property string instance: Math.random().toString(36).slice(2)
+    // True while Hyprland's misc:allow_session_lock_restore is on for this shell to take a dead shell's lock over.
+    property bool restoring: false
 
     function lock(): void {
         if (config === null) {
@@ -23,7 +27,20 @@ Scope {
             return;
         console.info("lock: locking the session");
         pam.reset();
-        session.locked = true;
+        persist.locked = true;
+    }
+
+    function setRestore(process: Process, on: bool): void {
+        process.command = ["hyprctl", "-i", "0", "eval", `hl.config({ misc = { allow_session_lock_restore = ${on} } })`];
+        process.running = true;
+    }
+
+    function endRestore(why: string): void {
+        if (!restoring)
+            return;
+        restoring = false;
+        console.info(`lock: ${why}, closing the lock restore window`);
+        setRestore(restoreOff, false);
     }
 
     IpcHandler {
@@ -33,10 +50,16 @@ Scope {
             root.lock();
         }
 
+        // Test hook: reload the shell's config as an edit to it would, after this call has returned.
+        function reloadShell(): void {
+            Qt.callLater(() => Quickshell.reload(false));
+        }
+
         // Test reader: the lock's state as the shell sees it, and what the focused screen's card shows.
         function state(): string {
             const surface = root.surfaces.find(item => item.focused) ?? null;
             return JSON.stringify({
+                instance: root.instance,
                 locked: session.locked,
                 secure: session.secure,
                 phase: pam.phase,
@@ -60,13 +83,18 @@ Scope {
         path: "/etc/ely/lock.json"
         blockLoading: true
         printErrors: true
-        onLoaded: console.info(`lock: PAM service ${root.config.pamService}, idle lock after ${root.config.idleSeconds ?? "never"} s`)
+        // Fires inside root.config's first evaluation, so it reads the text itself.
+        onLoaded: {
+            const loaded = JSON.parse(text());
+            console.info(`lock: PAM service ${loaded.pamService}, idle lock after ${loaded.idleSeconds ?? "never"} s, attempts abandoned after ${loaded.authTimeoutSeconds} s`);
+        }
     }
 
     Auth {
         id: pam
 
         pamService: root.config?.pamService ?? ""
+        timeoutSeconds: root.config?.authTimeoutSeconds ?? 0
         onAccepted: release.restart()
     }
 
@@ -77,15 +105,39 @@ Scope {
         interval: Theme.motion.duration.handoff
         onTriggered: {
             console.info("lock: unlocking the session");
-            session.locked = false;
+            persist.locked = false;
             pam.reset();
         }
+    }
+
+    // Carried over a config reload before the lock below takes the old one over, so a reload never unlocks.
+    PersistentProperties {
+        id: persist
+
+        reloadableId: "ely-lock-state"
+
+        property bool locked: false
     }
 
     WlSessionLock {
         id: session
 
-        onSecureChanged: console.info(`lock: compositor lock ${secure ? "confirmed" : "released"}`)
+        reloadableId: "ely-lock-session"
+        locked: persist.locked
+        onSecureChanged: {
+            console.info(`lock: compositor lock ${secure ? "confirmed" : "released"}`);
+            if (secure)
+                root.endRestore("the compositor confirmed the lock");
+        }
+        onLockedChanged: {
+            if (locked)
+                return;
+            root.endRestore("the lock was not taken");
+            if (persist.locked) {
+                console.error("lock: the compositor ended the session lock");
+                persist.locked = false;
+            }
+        }
 
         LockSurface {
             auth: pam
@@ -109,20 +161,62 @@ Scope {
     }
 
     // A shell started while the compositor is still locked (the previous shell died while locked) takes the lock over again.
+    // Hyprland refuses a second lock unless misc:allow_session_lock_restore is on, so it is on only from here until the new lock is confirmed or fails.
     Process {
         running: true
-        command: ["hyprctl", "locked"]
+        command: ["hyprctl", "-i", "0", "locked"]
         stdout: StdioCollector {
             onStreamFinished: {
-                if (text.trim() === "true") {
-                    console.warn("lock: the session is still locked from a previous shell, locking again");
+                if (text.trim() !== "true" || session.locked)
+                    return;
+                if (root.config === null) {
                     root.lock();
+                    return;
                 }
+                console.warn("lock: the session is still locked from a previous shell, opening the lock restore window");
+                root.restoring = true;
+                root.setRestore(restoreOn, true);
             }
         }
         onExited: (code, status) => {
             if (code !== 0)
                 console.error(`lock: hyprctl locked exited with ${code} (${status})`);
+        }
+    }
+
+    Process {
+        id: restoreOn
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (text.trim() === "ok") {
+                    root.lock();
+                    return;
+                }
+                console.error(`lock: enabling misc:allow_session_lock_restore answered: ${text.trim()}`);
+                root.endRestore("enabling failed");
+            }
+        }
+        onExited: (code, status) => {
+            if (code !== 0)
+                console.error(`lock: enabling misc:allow_session_lock_restore exited with ${code} (${status})`);
+        }
+    }
+
+    Process {
+        id: restoreOff
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (text.trim() === "ok")
+                    console.info("lock: lock restore window closed");
+                else
+                    console.error(`lock: disabling misc:allow_session_lock_restore answered: ${text.trim()}`);
+            }
+        }
+        onExited: (code, status) => {
+            if (code !== 0)
+                console.error(`lock: disabling misc:allow_session_lock_restore exited with ${code} (${status})`);
         }
     }
 }

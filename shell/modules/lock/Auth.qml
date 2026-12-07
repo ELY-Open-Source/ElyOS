@@ -1,4 +1,4 @@
-// Password checking for the lock screen (docs/design.md section 5): one PAM conversation per submit, and the caps lock state.
+// Password checking for the lock screen (docs/design.md section 5): one PAM conversation per submit answering one password prompt, and the caps lock state.
 // The password lives only in the field and, between submit and PAM's prompt, in `pending`; it is never logged or put on a command line.
 import QtQuick
 import Quickshell
@@ -9,6 +9,8 @@ Scope {
     id: auth
 
     required property string pamService
+    // An attempt without PAM's result after this long is abandoned.
+    required property int timeoutSeconds
     // "ready" (can submit), "verifying", or "unlocking" (accepted, fading out before the lock is released).
     property string phase: "ready"
     // A lock.* key shown on the hint line, or "" for none.
@@ -35,16 +37,24 @@ Scope {
         pending = password;
         if (!pam.active && !pam.start()) {
             pending = null;
-            fail("lock.error.pam_unavailable", "PAM could not start");
+            fail("lock.error.pam_unavailable", "", `PAM service ${pamService} could not start`);
         }
     }
 
-    function fail(key: string, why: string): void {
+    // pamDetail is PAM's own diagnostic for the error bar; why goes only to the log.
+    function fail(key: string, pamDetail: string, why: string): void {
         console.warn(`lock: authentication ended: ${key}${why !== "" ? `, ${why}` : ""}`);
         messageKey = key;
-        detail = key === "lock.error.pam_unavailable" ? why : "";
+        detail = pamDetail;
         phase = "ready";
         rejected();
+    }
+
+    function giveUp(why: string): void {
+        pending = null;
+        if (pam.active)
+            pam.abort();
+        fail("lock.error.pam_unavailable", "", why);
     }
 
     function dismiss(): void {
@@ -71,10 +81,14 @@ Scope {
 
         config: auth.pamService
         onResponseRequiredChanged: {
-            if (responseRequired && auth.pending !== null) {
+            if (!responseRequired)
+                return;
+            if (auth.pending !== null) {
                 const password = auth.pending;
                 auth.pending = null;
                 respond(password);
+            } else if (auth.phase === "verifying") {
+                auth.giveUp("PAM asked for a second response");
             }
         }
         onError: error => {
@@ -83,18 +97,26 @@ Scope {
         }
         onCompleted: result => {
             auth.pending = null;
+            if (auth.phase !== "verifying")
+                return;
             if (result === PamResult.Success) {
                 console.info("lock: authentication succeeded");
                 auth.phase = "unlocking";
                 auth.accepted();
             } else if (result === PamResult.Failed) {
-                auth.fail("lock.error.auth_failed", "");
+                auth.fail("lock.error.auth_failed", "", "");
             } else if (result === PamResult.MaxTries) {
-                auth.fail("lock.error.too_many", "");
+                auth.fail("lock.error.too_many", "", "");
             } else {
-                auth.fail("lock.error.pam_unavailable", auth.pamError !== "" ? auth.pamError : pam.message);
+                auth.fail("lock.error.pam_unavailable", pam.messageIsError ? pam.message : "", `PAM result ${result}${auth.pamError !== "" ? `, ${auth.pamError}` : ""}`);
             }
         }
+    }
+
+    Timer {
+        interval: auth.timeoutSeconds * 1000
+        running: auth.phase === "verifying"
+        onTriggered: auth.giveUp(`no result from PAM within ${auth.timeoutSeconds} s`)
     }
 
     // Hyprland reports each keyboard's caps lock; the main keyboard is the one typed on.

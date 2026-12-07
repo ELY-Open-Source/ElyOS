@@ -15,6 +15,11 @@ in
       example = 600;
       description = "Seconds without input after which the session locks itself; null never locks on idle.";
     };
+    authTimeoutSeconds = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 30;
+      description = "Seconds an unlock attempt may wait for PAM's result before it is abandoned and the password can be entered again.";
+    };
   };
 
   config = lib.mkIf (config.ely.desktop.enable && cfg.enable) {
@@ -22,7 +27,7 @@ in
     security.pam.services.${pamService} = { };
     environment.etc."ely/lock.json".text = builtins.toJSON {
       inherit pamService;
-      inherit (cfg) idleSeconds;
+      inherit (cfg) idleSeconds authTimeoutSeconds;
     };
   };
 }

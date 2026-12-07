@@ -29,6 +29,8 @@ Item {
             awake: awake,
             settled: opacity === 1 && fader.opacity === 1,
             focused: field.activeFocus,
+            // Whether the compositor has given this surface the keyboard.
+            windowActive: Window.active,
             readOnly: field.readOnly,
             length: field.length,
             hint: hint,
@@ -48,9 +50,10 @@ Item {
     transform: Translate {
         x: card.shake
     }
-    // While PAM is unavailable the error bar stands in for the field; the next key brings the field back with that key in it.
+    // While PAM is unavailable the error bar stands in for the field; the next typed character brings the field back with it.
+    // Other keys (the Enter that submitted the failed attempt among them) leave the error up.
     Keys.onPressed: event => {
-        if (!card.unavailable)
+        if (!card.unavailable || !/^[^\x00-\x1f\x7f]+$/.test(event.text))
             return;
         card.auth.dismiss();
         field.forceActiveFocus();

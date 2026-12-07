@@ -12,6 +12,8 @@
   users.users.ely = {
     isNormalUser = true;
     extraGroups = [ "wheel" ];
+    # Only for this local test VM: the login when auto-login is off, and sudo.
+    initialPassword = "ely";
   };
   ely.desktop = {
     enable = true;
