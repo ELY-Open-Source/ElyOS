@@ -157,7 +157,7 @@
   - 完成标准：给出修复前能复现失败的办法（例如测试里主动往控制台打一条内核消息）和输出；修复后同一办法下 test-session 通过；连续构建 test-session 5 次（`--rebuild`）全部通过；verify 退出 0。
   - 依赖：T5（改同一批测试辅助文件）
   - 文件：checks/test/lib/desktop.nix, checks/test/session.nix
-- [>] T6（dev-1）预览：一条命令启动，QML 即时生效
+- [!] T6 预览（dev-1，3 轮未过，最后提交存为 failed/T6 = 6e2822c；由 T6b 接替）
   - 内容：`node tools/preview.mjs` 从 PowerShell 启动带图形窗口的虚拟机（经 WSLg）；所在 worktree 的 `shell/` 挂进虚拟机，Quickshell 热重载；虚拟机磁盘、套接字、临时文件都在所在 worktree 的 `.vm/` 下，端口取空闲端口；`--selftest`：无窗口启动同一虚拟机，在一份 `shell/` 副本里改一处 QML，量出经 IPC 读到新值的毫秒数，再关机；把 `--selftest` 接进 verify 的真实运行环节；给 `hosts/vm` 的测试用户 `ely` 设初始密码 `ely`（仅用于本机虚拟机，T2 时该用户没有密码，注销后登录不进去）；`README.md` 写预览命令和测试账号。
   - 完成标准：`node tools/preview.mjs --selftest` 退出 0，输出的重载耗时小于 2000 ms；在两个 worktree 同时跑 `--selftest` 都退出 0，输出的磁盘路径和端口互不相同；`node tools/preview.mjs` 启动后宿主上出现 QEMU 窗口进程（回报附进程列表和一张窗口截图）；verify 退出 0 且输出含真实运行环节。
   - 依赖：T5
@@ -165,10 +165,18 @@
   - 记录：dev-1 回报 BLOCKED（重载耗时 < 2000 ms 达不到：非首次 1.7–2.1 s，主机有负载时 6–10 s，首次 5–8 s；原因是 Quickshell 重建全部 QML 且 VM 内软件渲染、/nix/store 经 virtiofs）。lead 决定：该上限是 lead 自己写的完成标准，改为 selftest 热身一次后再测一次、两次耗时都打印、只判定“在轮询超时内读到新值”，不设硬上限；README 如实写生效时间。实测结论：guest 的 inotify 看不到宿主写入，改为宿主监视 + 经 guest agent 同步到 guest 的 tmpfs 副本。
   - 第 1 轮 FAIL（f4e93ef）：4 阻断（同一秒内等长修改不同步；含空格路径的 worktree 启动不了；同一 worktree 重复启动会删掉运行中实例的文件；启动阶段退出残留 virtiofsd）、2 待修（同步通道失效后仍报成功；pollUntil 接受截止后才读到的值）。已发回。
   - 登记：首次重载时 Quickshell 主线程约 3 万次 access()（Qt 为重载提示框探测 hicolor 图标，VM 内 /nix/store 经 virtiofs），所以每次启动后的第一次重载要 5–20 s；之后约 2 s。
+  - 第 2 轮 FAIL（541c0e2）：上轮 6 条已落实；新 1 阻断（启动阶段预览进程被强杀时残留 virtiofsd 且锁被释放）、1 待修（启动命令无法执行时清理再抛一个错误）。lead 定改法发回：加独立监督进程持锁，控制端管道关闭即清理整个 VM 进程组，确认无残留再释放锁。
+  - 第 3 轮 FAIL（6e2822c）：上轮 2 条已落实；新 3 阻断，都在监督进程的失败路径（发出 start 前出错时不关 stdin，一直等并占锁；写停止日志失败会跳过进程组清理；清理超时后进程仍在就释放锁）。
+  - 重拆理由：预览、自检、热同步、并发、路径、重复启动、强杀清理都已成立并有证据；剩余是新加的监督进程的三条失败路径，拆成 T6b 在 6e2822c 之上收尾。
+- [>] T6b 预览收尾（dev-1，接替 T6，基于 failed/T6）
+  - 内容：主入口任何在 start 之前的失败都先让监督方停止再等它退出；监督方的清理不受日志写入失败影响；清理超时后继续持锁并继续轮询，直到确认进程组清空。
+  - 完成标准：三条各有先失败后通过的用例（启动前失败不挂住且锁被释放；日志写失败时组仍被清空并报错；SIGKILL 后仍存活的组期间同模式启动被拒，组清空后可启动）；原有单测与 selftest 不减且通过；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：tools/preview.mjs, tools/lib/*, tools/verify.mjs, hosts/vm/*, flake.nix, README.md
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
-  - 依赖：T6
+  - 依赖：T6b
   - 文件：tools/preview.mjs, hosts/vm/preview.nix, README.md
 
 ### 阶段 C 桌面组件
@@ -182,31 +190,47 @@
   - 第 1 轮 FAIL（0a2eb6b）：2 阻断（长标题盖到居中时钟；标题和 tooltip 按 AutoText 解释应用文本）、6 待修（零位移滚轮事件被当作向下；test-theme 的壁纸比较混入顶栏；活动胶囊缺宽度过渡；时钟按钮缺打开态底色；Logo 最小描边写死 2 px；bar 与 theme 重复 IPC 辅助）。已发回，允许把共用 IPC 辅助移进 desktop.nix。
   - 第 2 轮 FAIL（edee73e）：上轮 7 条已落实；剩 2 待修（工作区胶囊两轮各只做了位置或宽度的一半；共用 IPC 辅助用空格拼命令，不保持参数边界）。lead 读 diff 后定改法发回：唯一活动胶囊按中心移动并在同一时长内收放宽度，点恒定；辅助逐参数引用。
   - 登记：三个入口经 `/proc/self/exe ipc call` 调其他模块，待 ai-panel、control-center、session 落地后改为同进程接口；会话按钮的 active 底色待 T15 后补；Logo 的点在 18 px 下约 2.25 px 看不清；PopupAnchor 在 qmltypes 里是 opaque 类型，qmllint 报 missing-property，tooltip 改画在顶栏自己的层里。
-- [>] T9 启动器（dev-3）
+- [!] T9 启动器（dev-3，3 轮未过，最后提交存为 failed/T9 = 28d3e8d；由 T9b 接替）
   - 内容：快捷键唤起；搜索已安装应用并启动；输入以设计稿约定的前缀开头时，把文本交给 ai-panel 的 IPC。
   - 完成标准：`test-launcher` 通过，断言：真实按键唤起后 `ely-launcher` 层出现；键入应用名回车后该应用进程出现、启动器关闭；无匹配时显示空状态文案；Esc 关闭。导出 `docs/screenshots/launcher.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/launcher/*, checks/test/launcher.nix, docs/screenshots/launcher.png
   - 第 1 轮 FAIL（e9213fd）：4 阻断（Terminal=true 的应用不开终端；systemd-run 二次展开实参；AI 文本可被 qs 当成选项；用户输入按富文本解释）、5 待修（排序不是 zh_CN；短屏结果落到屏外；旧启动回调影响新一次打开；首次移入不选中；两处像素未用令牌）。已发回。lead 允许：改 ely-shell 启动环境固定排序区域；tokens.json 加两个尺寸。
   - 自进化：“外部文本按 AutoText 解释”在 T8、T9 各出现一次，机器查不了，已加进 REVIEW.md「项目专属」第 1 条；独占区与命令行传参加为第 2 条。
-- [>] T10 通知（dev-4）
+  - 第 2 轮 FAIL（d447526）：上轮 9 条已落实；新 1 阻断（Terminal=true 的应用启动失败时仍按成功关闭）、1 待修（会话有 LC_ALL 时排序不保证 zh_CN）。lead 定改法发回：终端路径先在同一环境里预检程序与终端可解析；包装脚本处理 LC_ALL。另：lead 让 T9 在 services.nix 开启 xdg.terminal-exec、默认终端 foot 并装进系统（交付系统原本没有终端）。
+  - 第 3 轮 FAIL（28d3e8d）：LC_ALL 已修好；剩 1 阻断（终端应用的实际执行失败仍判为成功：预检只确认路径可查找和终端可选出，解释器不存在等情况 exec 仍会失败）。lead 第 2 轮定的“预检”改法不够，这是 lead 的误判。
+  - 重拆理由：功能主体和其余断言已成立，只剩终端启动回执一项，拆成 T9b 在 28d3e8d 之上收尾。
+- [>] T9b 启动器收尾（dev-3，接替 T9，基于 failed/T9）
+  - 内容：Terminal=true 的应用以目标程序的实际 exec 结果为回执（终端里最后一步的 exec 成功或失败传回启动器），据此关闭或显示 launch_failed；终端本身没起来也算失败。
+  - 完成标准：Terminal=true 且 Exec 为“有执行权限但解释器不存在”的夹具 → launch_failed、启动器仍打开（先在 28d3e8d 上失败）；程序不存在、选不出终端、成功三种用例照常通过；test-launcher 原有断言不减；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：shell/modules/launcher/*, modules/nixos/ely-desktop/*, checks/test/launcher.nix
+- [!] T10 通知（dev-4，3 轮未过，最后提交存为 failed/T10 = 449f11f；由 T10b 接替）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
   - 第 1 轮 FAIL（c764c30）：4 阻断（清除全部会清掉动画期间新到的通知；拖动关闭的位移取自移动中的 MouseArea；app_icon 可让 Shell 请求远程 URL；resident 通知的动作后本地记录与服务端不一致）、5 待修（动作文案更新未订阅；unreadCount 不合 2.1 定义；错误条与历史组件未在运行时验收；缺关闭 tooltip 和键盘操作；Shell 被杀后残留 dbus-monitor）。已发回。
   - 第 2 轮 FAIL（0ccce2a）：上轮 9 条已落实；新 1 阻断（resident 通知在气泡退场期间被更新，新气泡被旧动画删掉）、3 待修（清除的提交依赖视图存活；拒绝远程图标时把 URL 写进日志；动作记录只增不减）。lead 读 diff 后定改法发回：气泡行用独立编号与通知 key 分开；清除由存储层提交。
+  - 第 3 轮 FAIL（449f11f）：上轮 4 条已落实；新 1 阻断（退场中的旧气泡仍可点击，按通知 key 触发到替换后的动作）、1 待修（为两个竞态用例把动画令牌拉长到 10 s/20 s，整套测试约 15 分钟）。
+  - 重拆理由：功能主体和 19 个子测试已成立；剩余是退场窗口内的输入与测试耗时，范围明确，拆成 T10b 在 449f11f 之上收尾。
+- [>] T10b 通知收尾（dev-4，接替 T10，基于 failed/T10）
+  - 内容：气泡开始退场即不再接收输入；动作与默认动作按气泡编号校验，过期的拒绝；长动画的令牌覆盖只用于两个竞态用例（专用节点或特化），其余用例用交付令牌。
+  - 完成标准：退场窗口内点击旧气泡的动作按钮和正文，总线上没有新的 ActionInvoked、无异常日志（先在 449f11f 上失败）；test-notifications 原有断言不减且通过，给出耗时（目标与改长动画前同量级）；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
+  - 第 1 轮 FAIL（b86883c）：实现已核对；1 阻断在测试——夹具没有 default 动作，点正文的反证没有命中默认动作路径。已发回。
 - [ ] T11 控制中心：开关与滑块
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
-  - 依赖：T5, T10
+  - 依赖：T5, T10b
   - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
 - [ ] T12 控制中心：媒体、日历、通知历史
   - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
   - 完成标准：`test-control-center` 增加断言：起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
   - 依赖：T11
   - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
-- [>] T13 AI 面板（dev-5）
+- [!] T13 AI 面板（dev-5，3 轮未过，最后提交存为 failed/T13 = f38d282；由 T13b 接替）
   - 内容：侧边对话面板，流式显示；按 D5 实现 `modules/nixos/ely-desktop/ai.nix` 的选项、密钥环取密钥、本地/云端标识、“只用本地”开关；请求失败显示错误文案。
   - 完成标准：`test-ai-panel` 通过（VM 内起两个桩：local 和要求 Bearer 的 cloud），断言：发消息后桩只送出首段时，经 IPC 已读到首段；送完后全文等于桩输出；选 cloud 时桩收到的 Authorization 等于存进密钥环的值，界面标识读到“云端”对应 key 的文案；打开“只用本地”后 cloud 桩收不到请求；桩中途断开时界面读到错误文案；`journalctl` 里搜不到密钥。导出 `docs/screenshots/ai-panel.png`；verify 退出 0。
   - 依赖：T5
@@ -214,6 +238,13 @@
   - 第 1 轮 FAIL（4f01d24）：5 阻断（curl 会读用户 curlrc；上游错误原样进日志可带出密钥或对话；云端连接未确认关闭就切到只用本地；密钥环查找无超时；抽屉占独占区）、7 待修（[DONE] 后依赖 curl 退出；多行 SSE data；流式时把上滚的用户拉回底部；切本地时选了默认而非第一个本地；Markdown 代码块样式；阴影与进场动效；只用本地的验收只驱动了 ask）。已发回。
   - 第 2 轮 FAIL（9dfd2bb）：上轮各条多已落实；新 4 阻断（CRLF 的 SSE 不能实时分帧；结束标记可绕过 HTTP 错误分类；进程未退出就丢掉请求追踪；待发的 ask 先于本地切换执行）、3 待修（残缺的 [DONE] 当成功；非法事件形状抛异常；自动跟随缺能区分新旧的用例）。lead 读 diff 后定改法发回：分帧做成纯状态机并加单测；先得 HTTP 状态再收正文；收尾只留一条路，进程确认退出后才发唯一的结束信号；结束后先切模式再处理待发输入。
   - 登记：Markdown 代码块的底色、圆角、内边距 Qt 6.12 原生渲染做不到（qtextmarkdownimporter 只设等宽字体），不自写解析器，设计稿此处未实现。
+  - 第 3 轮 FAIL（f38d282）：上轮 4 阻断已落实；新 2 阻断（收尾时先排队 ask 再点新对话，留下无消息行的在途请求；SSE 正文开头的 BOM 使首段丢失）、2 待修（StdioCollector 无上限累积原始输出；自动跟随缺可区分新旧的用例）、1 登记（Markdown 代码块）。
+  - 重拆理由：三轮的阻断各不相同，都出在请求生命周期与流解析的边界情况；功能主体和 20 余项 VM 断言已成立。剩余问题范围明确，拆成 T13b 在 f38d282 之上收尾。
+- [>] T13b AI 面板收尾（dev-5，接替 T13，基于 failed/T13）
+  - 内容：排队操作改为显式的有序队列，“新对话”丢弃此前排队的发送并保证清空后没有在途请求；进入 SSE 正文时移除一个开头 BOM；原始接收缓冲有上限，只保留未完成的行和事件；自动跟随补一条能区分新旧实现的用例（做不成确定的就在回报里写明并保留登记）。
+  - 完成标准：curlGated 夹具下“ask 后新对话”“新对话后 ask”两种顺序的断言通过（无孤立请求、对话行与在途请求一致）；带 BOM 的整段与分段 node 用例和 VM 用例通过；持续保活注释的桩下读到的缓冲长度有界；test-ai-panel 原有断言不减且通过；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, tools/lib/ai-chat.test.mjs, docs/screenshots/ai-panel.png
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
@@ -249,12 +280,12 @@
 - [ ] T19 CI：三个系统各跑 verify
   - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑 `node tools/verify.mjs`。Linux 任务有 KVM，设 `ELY_VERIFY_NO_SKIP=1`，一项都不许跳。Windows 任务用同一个 `tools/setup-env.mjs` 建 `elyos`。macOS 上 x86_64-linux 的构建和 VM 检查属不适用，日志逐项列出。Windows runner 若没有嵌套虚拟化，VM 环节同样逐项列出并注明是资源缺失。
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
-  - 依赖：T3, T6
+  - 依赖：T3, T6b
   - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
-  - 依赖：T8, T9, T10, T12, T13, T15
+  - 依赖：T8, T9b, T10b, T12, T13b, T15
   - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [ ] T22 Shell 受监督运行
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）；锁定期间崩溃后重启的 shell 接回锁屏。来源：T14 回报，shell 崩溃后停在 Hyprland 的 lockdead 画面，需从别处重启。
@@ -264,5 +295,5 @@
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7, T8, T9, T10, T12, T13, T15, T16, T17, T18, T19, T21, T22
+  - 依赖：T3, T7, T8, T9b, T10b, T12, T13b, T15, T16, T17, T18, T19, T21, T22
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
