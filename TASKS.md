@@ -183,7 +183,7 @@
   - 第 1 轮 FAIL（0a2eb6b）：2 阻断（长标题盖到居中时钟；标题和 tooltip 按 AutoText 解释应用文本）、6 待修（零位移滚轮事件被当作向下；test-theme 的壁纸比较混入顶栏；活动胶囊缺宽度过渡；时钟按钮缺打开态底色；Logo 最小描边写死 2 px；bar 与 theme 重复 IPC 辅助）。已发回，允许把共用 IPC 辅助移进 desktop.nix。
   - 第 2 轮 FAIL（edee73e）：上轮 7 条已落实；剩 2 待修（工作区胶囊两轮各只做了位置或宽度的一半；共用 IPC 辅助用空格拼命令，不保持参数边界）。lead 读 diff 后定改法发回：唯一活动胶囊按中心移动并在同一时长内收放宽度，点恒定；辅助逐参数引用。
   - 登记：三个入口经 `/proc/self/exe ipc call` 调其他模块，待 ai-panel、control-center、session 落地后改为同进程接口；会话按钮的 active 底色待 T15 后补；Logo 的点在 18 px 下约 2.25 px 看不清；PopupAnchor 在 qmltypes 里是 opaque 类型，qmllint 报 missing-property，tooltip 改画在顶栏自己的层里。
-- [>] T9 启动器（dev-3）
+- [!] T9 启动器（dev-3，3 轮未过，最后提交存为 failed/T9 = 28d3e8d；由 T9b 接替）
   - 内容：快捷键唤起；搜索已安装应用并启动；输入以设计稿约定的前缀开头时，把文本交给 ai-panel 的 IPC。
   - 完成标准：`test-launcher` 通过，断言：真实按键唤起后 `ely-launcher` 层出现；键入应用名回车后该应用进程出现、启动器关闭；无匹配时显示空状态文案；Esc 关闭。导出 `docs/screenshots/launcher.png`；verify 退出 0。
   - 依赖：T5
@@ -191,6 +191,13 @@
   - 第 1 轮 FAIL（e9213fd）：4 阻断（Terminal=true 的应用不开终端；systemd-run 二次展开实参；AI 文本可被 qs 当成选项；用户输入按富文本解释）、5 待修（排序不是 zh_CN；短屏结果落到屏外；旧启动回调影响新一次打开；首次移入不选中；两处像素未用令牌）。已发回。lead 允许：改 ely-shell 启动环境固定排序区域；tokens.json 加两个尺寸。
   - 自进化：“外部文本按 AutoText 解释”在 T8、T9 各出现一次，机器查不了，已加进 REVIEW.md「项目专属」第 1 条；独占区与命令行传参加为第 2 条。
   - 第 2 轮 FAIL（d447526）：上轮 9 条已落实；新 1 阻断（Terminal=true 的应用启动失败时仍按成功关闭）、1 待修（会话有 LC_ALL 时排序不保证 zh_CN）。lead 定改法发回：终端路径先在同一环境里预检程序与终端可解析；包装脚本处理 LC_ALL。另：lead 让 T9 在 services.nix 开启 xdg.terminal-exec、默认终端 foot 并装进系统（交付系统原本没有终端）。
+  - 第 3 轮 FAIL（28d3e8d）：LC_ALL 已修好；剩 1 阻断（终端应用的实际执行失败仍判为成功：预检只确认路径可查找和终端可选出，解释器不存在等情况 exec 仍会失败）。lead 第 2 轮定的“预检”改法不够，这是 lead 的误判。
+  - 重拆理由：功能主体和其余断言已成立，只剩终端启动回执一项，拆成 T9b 在 28d3e8d 之上收尾。
+- [>] T9b 启动器收尾（dev-3，接替 T9，基于 failed/T9）
+  - 内容：Terminal=true 的应用以目标程序的实际 exec 结果为回执（终端里最后一步的 exec 成功或失败传回启动器），据此关闭或显示 launch_failed；终端本身没起来也算失败。
+  - 完成标准：Terminal=true 且 Exec 为“有执行权限但解释器不存在”的夹具 → launch_failed、启动器仍打开（先在 28d3e8d 上失败）；程序不存在、选不出终端、成功三种用例照常通过；test-launcher 原有断言不减；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：shell/modules/launcher/*, modules/nixos/ely-desktop/*, checks/test/launcher.nix
 - [!] T10 通知（dev-4，3 轮未过，最后提交存为 failed/T10 = 449f11f；由 T10b 接替）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
@@ -270,7 +277,7 @@
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
-  - 依赖：T8, T9, T10b, T12, T13b, T15
+  - 依赖：T8, T9b, T10b, T12, T13b, T15
   - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [ ] T22 Shell 受监督运行
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）；锁定期间崩溃后重启的 shell 接回锁屏。来源：T14 回报，shell 崩溃后停在 Hyprland 的 lockdead 画面，需从别处重启。
@@ -280,5 +287,5 @@
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7, T8, T9, T10b, T12, T13b, T15, T16, T17, T18, T19, T21, T22
+  - 依赖：T3, T7, T8, T9b, T10b, T12, T13b, T15, T16, T17, T18, T19, T21, T22
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
