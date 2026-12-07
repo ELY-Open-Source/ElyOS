@@ -1,25 +1,23 @@
-// Placeholder shell: one background layer per screen; layer namespaces are ely-<module>.
-import QtQuick
+// The desktop shell: the nine modules of docs/design.md section 2.1 in one Quickshell process.
 import Quickshell
-import Quickshell.Wayland
+import "modules/background"
+import "modules/bar"
+import "modules/launcher"
+import "modules/notifications"
+import "modules/control-center"
+import "modules/ai-panel"
+import "modules/osd"
+import "modules/session"
+import "modules/lock"
 
-Variants {
-    model: Quickshell.screens
-
-    PanelWindow {
-        required property var modelData
-
-        screen: modelData
-        WlrLayershell.layer: WlrLayer.Background
-        WlrLayershell.namespace: "ely-background"
-        exclusionMode: ExclusionMode.Ignore
-        color: "#1e2a3a"
-
-        anchors {
-            top: true
-            bottom: true
-            left: true
-            right: true
-        }
-    }
+ShellRoot {
+    Background {}
+    Bar {}
+    Launcher {}
+    Notifications {}
+    ControlCenter {}
+    AiPanel {}
+    Osd {}
+    Session {}
+    Lock {}
 }

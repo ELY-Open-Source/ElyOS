@@ -1,4 +1,4 @@
-# ely.desktop: boots through greetd into a Hyprland session that starts the Quickshell shell from shell/.
+# ely.desktop: boots through greetd into a Hyprland session (hyprland.nix) that starts the Quickshell shell from shell/.
 {
   config,
   lib,
@@ -8,16 +8,9 @@
 let
   cfg = config.ely.desktop;
   hyprland = config.programs.hyprland.package;
-  # ely-* layers appear without a fade, so they are fully drawn as soon as they are mapped.
-  hyprlandConfig = pkgs.writeText "hyprland.lua" ''
-    hl.layer_rule({ name = "ely-no-anim", match = { namespace = "^ely-.+$" }, no_anim = true })
-    hl.on("hyprland.start", function()
-      hl.exec_cmd("${lib.getExe pkgs.quickshell} --path ${../../../shell}")
-    end)
-  '';
   # The session always loads the module's config; a user's ~/.config/hypr/hyprland.lua is not used in it.
   session = pkgs.writeShellScript "ely-session" ''
-    exec ${lib.getExe' hyprland "start-hyprland"} -- --config ${hyprlandConfig}
+    exec ${lib.getExe' hyprland "start-hyprland"} -- --config ${config.ely.desktop.hyprland.configFile}
   '';
 in
 {
@@ -28,6 +21,7 @@ in
     ./boot.nix
     ./apps-theme.nix
     ./hyprland.nix
+    ./fonts.nix
   ];
 
   options.ely.desktop = {

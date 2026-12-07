@@ -4,6 +4,8 @@ let
   inherit (pkgs) quickshell;
   qtQml = "${pkgs.qt6.qtdeclarative}/lib/qt-6/qml";
   roots = import ../lib/qml-roots.nix lib;
+  # Ely.Generated (Theme, compiled shaders) reaches the shell through QML_IMPORT_PATH at run time (modules/nixos/ely-desktop/hyprland.nix).
+  generatedQml = (import ../../design { inherit pkgs lib; }).qmlModule;
   src = lib.fileset.toSource {
     root = ../..;
     fileset = ../..;
@@ -50,7 +52,7 @@ if lib.meta.availableOn pkgs.stdenv.hostPlatform quickshell then
       lint() {
         report=$1
         shift
-        qmllint -I ${qtQml} -I ${quickshellQml} "$@" --json "reports/$report.json" || status=1
+        qmllint -I ${qtQml} -I ${quickshellQml} -I ${generatedQml} "$@" --json "reports/$report.json" || status=1
       }
       status=0
       n=0
