@@ -1,10 +1,8 @@
 // Prints where the dev environment stores its data and fails unless every location is on drive E:.
-import { existsSync, readFileSync } from "node:fs";
-import os from "node:os";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { cacheDir, DEV_USER, DISTRO } from "./lib/paths.mjs";
-import { findDistro, wslExec } from "./lib/wsl.mjs";
-import { decodeWslPath, getIniValue } from "./lib/wslconfig.mjs";
+import { assertSwapInUse, configuredSwapFile, findDistro, wslExec } from "./lib/wsl.mjs";
 
 const REQUIRED_DRIVE = "E:\\";
 
@@ -19,13 +17,9 @@ function registeredDistro() {
 }
 
 function swapFilePath() {
-  const configPath = path.join(os.homedir(), ".wslconfig");
-  const value = existsSync(configPath) ? getIniValue(readFileSync(configPath, "utf8"), "wsl2", "swapFile") : undefined;
-  if (value === undefined) throw new Error(`${configPath} has no [wsl2] swapFile; WSL would use its default under %TEMP%`);
-  const file = path.resolve(decodeWslPath(value));
-  // Starting the distro boots the WSL VM, which creates the swap file if it is missing.
-  wslExec(DEV_USER, ["true"]);
-  if (!existsSync(file)) throw new Error(`swap file ${file} does not exist although WSL is running`);
+  const file = configuredSwapFile();
+  if (file === undefined) throw new Error(".wslconfig has no [wsl2] swapFile; WSL would use its default under %TEMP%");
+  assertSwapInUse(file, DEV_USER);
   return file;
 }
 

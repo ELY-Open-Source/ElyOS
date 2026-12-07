@@ -1,5 +1,10 @@
-import { run } from "./run.mjs";
+import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isFileBusy, swapProblem } from "./env.mjs";
 import { DISTRO } from "./paths.mjs";
+import { run } from "./run.mjs";
+import { decodeWslPath, getIniValue } from "./wslconfig.mjs";
 
 const LXSS = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss";
 
@@ -32,6 +37,35 @@ export function wslExec(user, argv, opts = {}) {
   const env = ["/run/current-system/sw/bin/env", "PATH=/run/wrappers/bin:/run/current-system/sw/bin"];
   const as = user === null ? [] : ["-u", user];
   return run("wsl.exe", ["-d", DISTRO, ...as, "-e", ...env, ...argv], opts);
+}
+
+/** Names of the WSL distros that are currently running. */
+export function runningDistros() {
+  const rows = run("wsl.exe", ["--list", "--verbose"], { capture: true }).split(/\r?\n/).slice(1);
+  return rows
+    .map((r) => r.replace(/^\s*\*?\s*/, "").split(/\s+/))
+    .filter(([name, state]) => name && state === "Running")
+    .map(([name]) => name);
+}
+
+/** Number of swap devices active in the WSL VM (starts the distro, and with it the VM, if needed). */
+export function activeSwapCount(user) {
+  return wslExec(user, ["cat", "/proc/swaps"], { capture: true }).trim().split("\n").length - 1;
+}
+
+/** Path of [wsl2] swapFile in %USERPROFILE%\.wslconfig, or undefined when unset. */
+export function configuredSwapFile() {
+  const configPath = path.join(os.homedir(), ".wslconfig");
+  if (!existsSync(configPath)) return undefined;
+  const value = getIniValue(readFileSync(configPath, "utf8"), "wsl2", "swapFile");
+  return value === undefined ? undefined : path.resolve(decodeWslPath(value));
+}
+
+/** Throws unless the running WSL VM swaps to file. Starts the distro as user to make sure the VM is up. */
+export function assertSwapInUse(file, user) {
+  const activeSwaps = activeSwapCount(user);
+  const problem = swapProblem({ fileExists: existsSync(file), activeSwaps, fileBusy: isFileBusy(file) });
+  if (problem) throw new Error(`swap file ${file}: ${problem}`);
 }
 
 export function wslTerminate() {

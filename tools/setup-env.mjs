@@ -1,11 +1,13 @@
 // Creates or updates the shared `elyos` WSL2 distro (NixOS-WSL) for development. Safe to re-run.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { downloadVerified } from "./lib/download.mjs";
-import { cacheDir, DEV_USER, DISTRO, distroDir, envDir, swapFile } from "./lib/paths.mjs";
+import { applyConfiguration, ensureSwapActive, isFileBusy, withLock, writeFileAtomic } from "./lib/env.mjs";
+import { cacheDir, DEV_USER, DISTRO, distroDir, envDir, mainRepoRoot, swapFile } from "./lib/paths.mjs";
 import { log, run } from "./lib/run.mjs";
-import { findDistro, wslExec, wslTerminate } from "./lib/wsl.mjs";
+import { assertSwapInUse, findDistro, runningDistros, wslExec, wslTerminate } from "./lib/wsl.mjs";
 import { encodeWslPath, setIniValue } from "./lib/wslconfig.mjs";
 
 const NIXOS_WSL_RELEASE = "2611.7.3";
@@ -25,6 +27,9 @@ const CONFIGURATION = `{ ... }:
     extraGroups = [ "kvm" ];
   };
 
+  # /dev/kvm is shared by all distros in the WSL VM; another distro's udev may chgrp/chmod it, ACLs survive that.
+  systemd.tmpfiles.rules = [ "a+ /dev/kvm - - - - group:kvm:rw,group:nixbld:rw" ];
+
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
   system.stateVersion = "${STATE_VERSION}";
@@ -41,11 +46,19 @@ function ensureSwapFile() {
   const after = setIniValue(before, "wsl2", "swapFile", encodeWslPath(swapFile));
   if (after === before) {
     log(`${configPath}: swapFile already ${swapFile}`);
-    return false;
+    return;
   }
-  writeFileSync(configPath, after);
+  writeFileAtomic(configPath, after);
   log(`${configPath}: set [wsl2] swapFile=${swapFile}`);
-  return true;
+}
+
+function ensureSwapRestart() {
+  const restarted = ensureSwapActive({
+    inUse: () => isFileBusy(swapFile),
+    running: runningDistros,
+    shutdown: () => run("wsl.exe", ["--shutdown"]),
+  });
+  log(restarted ? "no distro running; ran wsl --shutdown so WSL starts with the new swapFile" : `WSL already swaps to ${swapFile}`);
 }
 
 async function ensureDistro() {
@@ -63,13 +76,8 @@ async function ensureDistro() {
 }
 
 function ensureConfiguration() {
-  const target = "/etc/nixos/configuration.nix";
-  if (wslExec("root", ["cat", target], { capture: true }) !== CONFIGURATION) {
-    log(`writing ${target}`);
-    wslExec("root", ["sh", "-c", `cat > ${target}`], { input: CONFIGURATION });
-  }
-  log("nixos-rebuild boot");
-  wslExec("root", ["bash", "-lc", "nixos-rebuild boot"]);
+  log("nixos-rebuild boot (configuration.nix is replaced only if the build succeeds)");
+  applyConfiguration(wslExec, "/etc/nixos/configuration.nix", CONFIGURATION);
   const current = wslExec("root", ["readlink", "-f", "/run/current-system"], { capture: true }).trim();
   const next = wslExec("root", ["readlink", "-f", "/nix/var/nix/profiles/system"], { capture: true }).trim();
   if (current === next) {
@@ -89,6 +97,7 @@ function verify() {
   const user = wslExec(null, ["id", "-un"], { capture: true }).trim();
   if (user !== DEV_USER) throw new Error(`default user of ${DISTRO} is ${user}, expected ${DEV_USER}`);
   wslExec(DEV_USER, ["test", "-r", "/dev/kvm", "-a", "-w", "/dev/kvm"]);
+  wslExec("root", ["sudo", "-u", "nixbld1", "test", "-r", "/dev/kvm", "-a", "-w", "/dev/kvm"]);
   const features = wslExec(DEV_USER, ["nix", "config", "show", "experimental-features"], {
     capture: true,
   }).trim();
@@ -96,14 +105,16 @@ function verify() {
     if (!features.split(/\s+/).includes(f)) throw new Error(`nix experimental feature ${f} not enabled: ${features}`);
   }
   const version = wslExec(DEV_USER, ["nix", "--version"], { capture: true }).trim();
-  log(`ok: default user ${user}, /dev/kvm read/write, experimental-features = ${features}, ${version}`);
+  assertSwapInUse(swapFile, DEV_USER);
+  log(`ok: default user ${user}, /dev/kvm read/write for ${DEV_USER} and nixbld1, experimental-features = ${features}, ${version}, swap in use ${swapFile}`);
 }
 
 mkdirSync(envDir, { recursive: true });
-if (ensureSwapFile()) {
-  log("wsl --shutdown so the new swapFile takes effect (stops every running WSL distro)");
-  run("wsl.exe", ["--shutdown"]);
-}
-await ensureDistro();
-ensureConfiguration();
-verify();
+const lockName = `elyos-setup-${createHash("sha256").update(mainRepoRoot.toLowerCase()).digest("hex").slice(0, 16)}`;
+await withLock(lockName, async () => {
+  ensureSwapFile();
+  ensureSwapRestart();
+  await ensureDistro();
+  ensureConfiguration();
+  verify();
+});
