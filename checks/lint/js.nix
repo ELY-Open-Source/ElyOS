@@ -1,21 +1,18 @@
-# Every .js, .mjs and .cjs file passes biome's recommended lints plus the unused-code rules in biome.json; warnings fail too. QML's .js files under Quickshell config roots are type-qmllint's.
+# Every .js, .mjs and .cjs file passes biome's recommended lints plus the unused-code rules in biome.json; warnings fail too. Scripts for QML are standard ES modules (.mjs with export, no .pragma/.import), so biome checks them as well.
 { pkgs, lib, ... }:
 let
-  qmlJs = map (root: lib.fileset.fileFilter (file: file.hasExt "js") (../.. + "/${root}")) (
-    import ../lib/qml-roots.nix lib
-  );
   src = lib.fileset.toSource {
     root = ../..;
     fileset = lib.fileset.unions [
       ../../biome.json
-      (lib.fileset.difference (lib.fileset.fileFilter (
+      (lib.fileset.fileFilter (
         file:
         lib.any file.hasExt [
           "js"
           "mjs"
           "cjs"
         ]
-      ) ../..) (lib.fileset.unions qmlJs))
+      ) ../..)
     ];
   };
 in

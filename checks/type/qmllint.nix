@@ -1,4 +1,4 @@
-# Type-checks .qml files, and the .js/.mjs under Quickshell config roots, against Qt's, Quickshell's and the roots' own types; .qmllint.ini makes every category an error.
+# Type-checks every .qml file, and the .js/.mjs under Quickshell config roots, against Qt's, Quickshell's and the repository's own types, with the whole source as input; .qmllint.ini makes every category an error.
 { pkgs, lib, ... }:
 let
   inherit (pkgs) quickshell;
@@ -6,13 +6,7 @@ let
   roots = import ../lib/qml-roots.nix lib;
   src = lib.fileset.toSource {
     root = ../..;
-    fileset = lib.fileset.unions (
-      [
-        ../../.qmllint.ini
-        (lib.fileset.fileFilter (file: file.hasExt "qml") ../..)
-      ]
-      ++ map (root: ../.. + "/${root}") roots
-    );
+    fileset = ../..;
   };
   # Mirrors Quickshell's runtime Wayland registration of a creatable PanelWindow (src/wayland/init.cpp), which its static qmltypes lack.
   overlayQmldir = pkgs.writeText "qmldir" ''
