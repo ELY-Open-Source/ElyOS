@@ -94,6 +94,7 @@
   - 依赖：T1
   - 文件：modules/nixos/ely-desktop/*.nix, hosts/vm/default.nix, shell/shell.qml, checks/test/session.nix, checks/test/lib/*, tools/screenshots.mjs, flake.nix, docs/screenshots/session.png
   - 第 1 轮 FAIL（d0ec2d2）：1 阻断（用户自己的 Hyprland 配置优先时 Shell 不启动）、3 待修（会话退出后 greetd 再次免密进桌面；`autoLogin.user = ""` 绕过断言；test-session 的就绪条件写死了占位色）。已发回。
+  - 第 2 轮 FAIL（877b106）：上轮四项通过；新 1 阻断（agreety 连续五次失败后退出，greetd 服务随之结束且不重启，登录入口消失）。lead 根因：登录入口的存活依赖 greeter 进程不退出。改法已发回：greetd 退出后重新拉起，且重启后不再执行免密的 `initial_session`；VM 里验证超过失败上限后仍能登录。
   - lead 决定：T16 之前，退出后的登录入口用 greetd 自带的文本登录 agreety，开机免密走 `initial_session`；`autoLogin.user` 为空时开机停在 agreety。ElyOS 会话显式加载模块的 Hyprland 配置，用户自己的 Hyprland 配置在该会话里不生效。
 - [ ] T3 verify 补全：lint、类型检查、机械规则
   - 内容：新增检查：`lint-statix`、`lint-qmlformat`、`lint-js`、`type-qmllint`（带 Quickshell 类型路径，未使用的 import 等设为报错）、`rule-deadnix`（未使用的 Nix 代码）、`rule-file-size`（手写源码单文件不超过 3000 行，用现成工具，不自己写解析器）；都不扫 `.cindy-worktrees/` 和 `.env/`。
