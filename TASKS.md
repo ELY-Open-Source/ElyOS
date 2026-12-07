@@ -141,7 +141,7 @@
   - 完成标准：交回的 JSON 能被 `node -e "JSON.parse(...)"` 解析，key 集合等于设计稿清单。
   - 依赖：T4
   - 文件：无（文本交付）
-- [>] T5 Shell 骨架与主题接线（dev-1）
+- [x] T5 Shell 骨架与主题接线（dev-1；第 3 轮 PASS，合并 5b58673，主分支 verify 退出 0）
   - 内容：Nix 在构建时从令牌生成 QML 单例 `Theme` 和 Hyprland 的边框、圆角、动画配置；字体打包；`shell/strings/zh_CN.json` 放入 W1 的文案和读取它的单例；按 D6 在 `shell/shell.qml` 实例化全部模块，每个模块目录放空壳并登记 IpcHandler；Hyprland 快捷键调 `qs ipc call <模块> toggle`（配置语法以锁定的 Hyprland 版本为准，设计稿称 0.57.2 用 Lua 配置）；按设计稿 2.1 建跨模块状态单例 `AiState`、`NotificationState`、`PanelState`；按设计稿素材一节把字体许可证文本装到 `share/licenses/<包名>/`；按设计稿用 QML 绘制壁纸，层名保持 `ely-background`。
   - 完成标准：`ely-nix build .#checks.x86_64-linux.test-theme` 通过，测试断言 `hyprctl getoption` 的圆角和边框色等于令牌值、`qs ipc show` 列出全部模块目标名、`ely-background` 层仍在、截图里壁纸非纯色；test-session 仍通过；导出 `docs/screenshots/theme.png`；verify 退出 0。
   - 依赖：T2b, T3, T4b, W1
@@ -150,12 +150,14 @@
   - lead 决定：接受设计稿 2.2 之外的基本窗口管理键（关窗、浮动、移焦点、切换工作区、鼠标拖动缩放）；接受 background 上只读的 `text`、`formatDate` 测试入口；接受新文件 fonts.nix；改令牌需重建系统并重启 quickshell。
   - 登记：令牌名形如 `onXxx` 且同组有 `xxx` 时，生成的 QML 会被当成信号处理器（已在生成器里修）；qmllint 查不出，test-theme 能抓到。dev 提案在构建时加载一次生成的 Theme 作为检查，暂不做。
   - 第 2 轮 FAIL（1156a91）：实现部分通过；3 待修，都是 test-theme 的断言不严（IPC 失败被当成空结果；音量连发断言依赖中间读数；圆角只匹配数字前缀）。lead 根因：断言写成 shell 一行，命令失败与输出不符混在一个退出码里。改法已发回：等待与比较分开，比较放进测试脚本的 Python，做成公共辅助，theme.nix 里同类断言全部替换。
-- [ ] T5b 修 test-session 的不稳定：等登录提示时按行尾匹配 tty，内核消息插进来就匹配不上
+  - 登记：Quickshell 0.3.2 的 `qs ipc` 出错时也退出 0，错误只在 stderr。测试一律经 checks/test/lib/desktop.nix 的 ipc 辅助调用；后续复用时应区分 stdout 和 stderr。
+  - lead 看过 docs/screenshots/theme.png：深色底，左上青绿光团，右侧雪青光团，右下细环，与设计稿第 6 节相符；指针仍是 Hyprland 默认（T18 处理）。
+- [>] T5b（dev-3）修 test-session 的不稳定：等登录提示时按行尾匹配 tty，内核消息插进来就匹配不上
   - 内容：T5 第 2 轮 dev 报告 test-session 在 verify 里失败过一次：nouser 节点等 `login: ` 出现在 tty1 行尾时，提示符后紧跟了一条内核消息。让登录提示的等待不受内核消息打到控制台的影响（从根因解决，例如不让内核消息写到该 tty，或换一种不依赖屏幕末尾的就绪信号），不加 sleep，不加重试，不放宽断言。
   - 完成标准：给出修复前能复现失败的办法（例如测试里主动往控制台打一条内核消息）和输出；修复后同一办法下 test-session 通过；连续构建 test-session 5 次（`--rebuild`）全部通过；verify 退出 0。
   - 依赖：T5（改同一批测试辅助文件）
   - 文件：checks/test/lib/desktop.nix, checks/test/session.nix
-- [ ] T6 预览：一条命令启动，QML 即时生效
+- [>] T6（dev-1）预览：一条命令启动，QML 即时生效
   - 内容：`node tools/preview.mjs` 从 PowerShell 启动带图形窗口的虚拟机（经 WSLg）；所在 worktree 的 `shell/` 挂进虚拟机，Quickshell 热重载；虚拟机磁盘、套接字、临时文件都在所在 worktree 的 `.vm/` 下，端口取空闲端口；`--selftest`：无窗口启动同一虚拟机，在一份 `shell/` 副本里改一处 QML，量出经 IPC 读到新值的毫秒数，再关机；把 `--selftest` 接进 verify 的真实运行环节；给 `hosts/vm` 的测试用户 `ely` 设初始密码 `ely`（仅用于本机虚拟机，T2 时该用户没有密码，注销后登录不进去）；`README.md` 写预览命令和测试账号。
   - 完成标准：`node tools/preview.mjs --selftest` 退出 0，输出的重载耗时小于 2000 ms；在两个 worktree 同时跑 `--selftest` 都退出 0，输出的磁盘路径和端口互不相同；`node tools/preview.mjs` 启动后宿主上出现 QEMU 窗口进程（回报附进程列表和一张窗口截图）；verify 退出 0 且输出含真实运行环节。
   - 依赖：T5
@@ -168,7 +170,7 @@
 
 ### 阶段 C 桌面组件
 
-- [ ] T8 顶栏
+- [>] T8 顶栏（dev-2）
   - 内容：工作区指示、当前窗口标题、时钟、状态区（网络、音量、电量）、AI 入口、控制中心入口（两个入口调对应模块的 IPC）。
   - 完成标准：`test-bar` 通过，断言：`ely-bar` 层存在；切工作区后经 IPC 读到的当前工作区变化；开一个窗口后读到的标题等于该窗口标题；时钟文本等于虚拟机当前时间的格式化结果；改音量、断开网络后状态区读数随之变化；无电池时电量项不显示。导出 `docs/screenshots/bar.png`；verify 退出 0。
   - 依赖：T5
@@ -178,7 +180,7 @@
   - 完成标准：`test-launcher` 通过，断言：真实按键唤起后 `ely-launcher` 层出现；键入应用名回车后该应用进程出现、启动器关闭；无匹配时显示空状态文案；Esc 关闭。导出 `docs/screenshots/launcher.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/launcher/*, checks/test/launcher.nix, docs/screenshots/launcher.png
-- [ ] T10 通知
+- [>] T10 通知（dev-4）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
   - 依赖：T5
@@ -193,7 +195,7 @@
   - 完成标准：`test-control-center` 增加断言：起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
   - 依赖：T11
   - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
-- [ ] T13 AI 面板
+- [>] T13 AI 面板（dev-5）
   - 内容：侧边对话面板，流式显示；按 D5 实现 `modules/nixos/ely-desktop/ai.nix` 的选项、密钥环取密钥、本地/云端标识、“只用本地”开关；请求失败显示错误文案。
   - 完成标准：`test-ai-panel` 通过（VM 内起两个桩：local 和要求 Bearer 的 cloud），断言：发消息后桩只送出首段时，经 IPC 已读到首段；送完后全文等于桩输出；选 cloud 时桩收到的 Authorization 等于存进密钥环的值，界面标识读到“云端”对应 key 的文案；打开“只用本地”后 cloud 桩收不到请求；桩中途断开时界面读到错误文案；`journalctl` 里搜不到密钥。导出 `docs/screenshots/ai-panel.png`；verify 退出 0。
   - 依赖：T5
