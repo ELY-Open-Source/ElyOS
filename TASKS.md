@@ -8,22 +8,25 @@
 
 - 基线（2026-12-07）：仓库无 flake，verify 不存在，VM 检查 0 项。
 - 目标值：
-  1. 主分支 verify 退出码 0。
-  2. `nix flake check` 里的 VM 检查全部通过：session、preview、bar、launcher、notifications、control-center、ai-panel、osd-session、lock、greeter、boot、theme、apps-theme、e2e，共 14 项。
-  3. 预览命令一条启动虚拟机；改 QML 后 2 秒内虚拟机里生效（preview 检查断言）。
-  4. `docs/screenshots/` 下每个界面一张虚拟机截图。
-  5. WSL 发行版、Nix store、虚拟机磁盘都在 E 盘（`wsl -l -v` 加注册表 BasePath 为证）。
+  1. 主分支 verify 退出码 0，且同一提交在 CI 的 Windows、macOS、Linux 三个任务都成功。
+  2. 13 项 VM 检查全部通过：test-session、test-theme、test-bar、test-launcher、test-notifications、test-control-center、test-ai-panel、test-lock、test-osd-session、test-greeter、test-boot、test-apps-theme、test-e2e。
+  3. `node tools/preview.mjs` 一条命令启动虚拟机；`--selftest` 量得改 QML 后生效时间小于 2000 ms，改 Nix 配置后虚拟机切到新 generation。
+  4. `docs/screenshots/` 下每个界面有本次运行导出的虚拟机截图。
+  5. WSL 发行版、Nix store、交换文件、虚拟机磁盘、下载和临时文件都在 E 盘（T0 的核对命令输出为证）。
 
 ## lead 的决定（取推荐选项）
 
 - D1 PRD 4.2 写 nixos-unstable、4.5 写 GPUI 自研外壳；用户本次要求最新稳定版 NixOS 和 Quickshell。以用户要求为准。稳定版版本号由 T1 查官方频道确定，不猜。
-- D2 现有 WSL Ubuntu 在 C 盘，不用。新建专用 WSL 发行版 `elyos`，放 `E:\ElyOS-env\wsl`；Nix store 在其内。属工具链，按 AGENTS 规则 6 的例外放项目目录外。仓库仍在 `E:\ELYOS`，WSL 内经 `/mnt/e/ELYOS` 访问。
-- D3 verify 和预览入口用 Node 写（Windows 已装 node 26）：Windows 上转进 WSL `elyos` 调 nix，Linux/macOS 上直接调 nix。检查本体全部是 flake checks，`checks/` 与 `tests/` 目录按文件自动收集，新增检查不改入口文件。
-- D4 界面语言只做简体中文。文案由 writer 一次按 key 写齐，T4 落到 `shell/strings/zh_CN.json`，后续任务只读；缺 key 回报 BLOCKED。
-- D5 AI 面板对接 OpenAI 兼容接口，地址由模块选项给出，默认指向本机；界面标明本地或云端。elyd 不在本次范围。VM 测试用本地桩服务。
-- D6 T4 一次建好 `shell/shell.qml`、各模块的空壳文件、IPC 约定和 Hyprland 快捷键；后续组件任务只改自己目录，可并行。
-- D7 远端：用户 2026-12-07 指定在 ELY-Open-Source 组织下建私有仓库，已建 `ELY-Open-Source/ElyOS`（PRIVATE）并 push main。合并后 push；CI 由 T15 建立后生效。
-- D8 每条组件任务把虚拟机截图存 `docs/screenshots/<名字>.png` 并提交，算阶段截图。
+- D2 现有 WSL Ubuntu 在 C 盘，不用。新建专用 WSL 发行版 `elyos`，根盘放项目目录内 `E:\ELYOS\.env\wsl`（已忽略，不入库）；Nix store 在其内。WSL 交换文件默认落在 C 盘临时目录，T0 在 `%USERPROFILE%\.wslconfig` 只写 `swapFile` 一项指到 `E:\ELYOS\.env\swap.vhdx`，保留其余内容。这是项目目录外唯一的改动，原因是用户要求不写 C 盘；该文件本身只有几十字节。Node 脚本的下载和临时文件放所在 worktree 的 `.cache/`。
+- D3 verify 入口是 `node tools/verify.mjs`：Windows 上转进 WSL `elyos`，Linux/macOS 上直接调 nix；工作目录从调用者当前路径换算。它按序跑各环节，前一环节失败就退出非 0：lint → type → build → test → 真实运行 → rule。前五类和 rule 是 flake checks，名字以环节为前缀（`lint-*`、`type-*`、`build-*`、`test-*`、`rule-*`），按 `checks/<环节>/*.nix` 自动收集，新增检查不改入口。真实运行是 `node tools/preview.mjs --selftest`（T6 接入）：每次真的启动交付的虚拟机、走主流程、关机，不走 Nix 缓存。环节跑不了时打印 `SKIP(不适用)` 和原因；设了 `ELY_VERIFY_NO_SKIP=1` 时任何跳过都算失败。
+- D4 界面语言只做简体中文。文案由 writer 按 key 写（任务 W1），含错误和空状态，随 T5 落到 `shell/strings/zh_CN.json`。后续任务发现缺 key 就回报 BLOCKED，由 lead 找 writer 补写后随任务说明下发，dev 把新 key 加进该文件。
+- D5 AI 面板对接 OpenAI 兼容接口。本地或云端由模块选项 `ely.desktop.ai.providers.<名>.kind = "local" | "cloud"` 明确给出，不按地址猜。云端密钥运行时从系统密钥环读，不进 Nix store 和日志。界面始终标明本次用的是本地还是云端；提供“只用本地”开关，打开后不向 cloud 发请求。elyd 不在本次范围。VM 测试用本地桩服务。
+- D6 共享入口一次建好，组件任务只改自己的文件：T2 在 `modules/nixos/ely-desktop/default.nix` 里 import 全部同级文件（ai、lock、greeter、boot、apps-theme、hyprland），各文件先只声明选项；T5 在 `shell/shell.qml` 里实例化全部模块空壳、定 IPC 目标名和快捷键。层命名约定：layer-shell namespace 为 `ely-<模块名>`，IPC 目标名等于模块名。
+- D7 远端：用户 2026-12-07 指定在 ELY-Open-Source 组织下建私有仓库，已建 `ELY-Open-Source/ElyOS`（PRIVATE）并 push main。每次合并后 push。CI 由 T19 建立。
+- D8 阶段与截图。阶段：A 基座（T0–T3），B 设计与骨架（T4–T7），C 桌面组件（T8–T13），D 锁屏、会话、登录、开机、应用主题（T14–T18），E 集成（T19–T20）。从 T2 起每条有界面的任务：用 `node tools/screenshots.mjs <检查名>` 从本次运行导出截图到 `docs/screenshots/`，dev 打开图片看过并在回报里写看到了什么，再在自己的 worktree 提交。每阶段最后一条合并后，lead 在主分支导出一次截图核对。
+- D9 本次范围对照 PRD 4.5。纳入：开机动画、登录、锁屏、顶栏、启动器、通知中心、AI 面板、控制中心（快捷设置）、窗口动效、GTK/Qt 配色、光标、字体。延期，不做：完整设置中心（`ely.*` 选项映射）、自研图标主题 ely-icons（先用开源主题）、声音主题、引导菜单主题、安装器、首次开机向导、elyd 及其后端。
+- D10 登录默认值：T16 合并后模块默认启用登录界面；`ely.desktop.autoLogin.user` 默认空。交付主机 `hosts/vm` 和预览都走登录界面，测试账号写在 README。只测某个组件的 VM 检查设自动登录。
+- D11 虚拟机没有背光和蓝牙设备。亮度、蓝牙在 VM 里只验“无设备时的呈现”，实机行为列入交付核对表的“未验证”。
 
 ## 需要你本人提供
 
@@ -33,6 +36,10 @@
 
 - 无重复或冲突内容，未删改。「门禁」命令由 T1 填入。
 
+## 计划审查
+
+- reviewer 2026-12-07 提出 28 条，全部采纳并改入本版：环境放进项目目录并核对实际落盘位置；verify 按序分环节并加真实运行；文案设为前置任务；AI 的本地/云端和密钥契约；共享入口接线归属；CI 要三平台实跑；截图与阶段衔接；T1、T3、T4、T9 拆分；各组件完成标准补上行为断言和缺失的依赖。
+
 ## 提案（只记不做）
 
 - 暂无。
@@ -40,89 +47,129 @@
 ## 任务
 
 状态：[ ] 待做，[>] 进行中，[x] 完成，[!] 未过，[~] 因依赖未过而跳过。
+下文“验收命令”都从 Windows PowerShell 在所在 worktree 根目录执行。`ely-nix <参数>` 是 `node tools/nix.mjs <参数>` 的简写：在 `elyos` 里、对应当前目录执行 `nix <参数>`。
 
-- [ ] T1 环境、flake 骨架、最小 verify
-  - 内容：在 E 盘建 WSL 发行版 `elyos`（装好 Nix、开 flakes、能用 KVM）；安装步骤写成 `tools/` 下可重跑的 Node 脚本；`flake.nix` 锁最新稳定版 nixpkgs；`tools/verify.mjs` 跑 `nix flake check`；自动收集 `checks/*.nix` 和 `tests/*.nix`；首个检查为 nix 格式检查；加 MIT `LICENSE`；把 verify 命令填进 AGENTS.md「门禁」。
-  - 完成标准：`node tools/verify.mjs` 退出码 0；`wsl -l -v` 有 `elyos`，其注册表 BasePath 以 `E:\` 开头；`wsl -d elyos -- nix flake metadata /mnt/e/ELYOS` 显示的 nixpkgs 分支是官方当前稳定版。
+### 阶段 A 基座
+
+- [>] T0 开发环境（dev-1）
+  - 内容：`tools/setup-env.mjs` 可重跑：建 WSL2 发行版 `elyos`（根盘 `E:\ELYOS\.env\wsl`）、普通开发用户、Nix（开 flakes）、KVM 可用；按 D2 写 `.wslconfig` 的 `swapFile`；`tools/nix.mjs` 把当前 Windows 路径换算成 WSL 路径后调 nix；`tools/check-env.mjs` 打印并断言各项落盘位置。
+  - 完成标准：`node tools/setup-env.mjs` 连跑两次都退出 0；`node tools/check-env.mjs` 退出 0，输出含：发行版 BasePath、交换文件路径、Nix store 所在盘、脚本缓存目录，全部以 `E:\` 开头；`ely-nix build nixpkgs#nixosTests.simple`（或等价的一个最小 NixOS VM 测试）以开发用户通过，证明 KVM 和 QEMU 可用。
   - 依赖：无
-  - 文件：flake.nix, flake.lock, tools/verify.mjs, tools/setup-env.mjs, tools/lib/*, checks/format.nix, LICENSE, AGENTS.md, .gitignore, .worktreeinclude
-- [ ] T2 NixOS module 与虚拟机主机，开机直进 Hyprland + Quickshell
-  - 内容：`modules/nixos/ely-desktop`，选项 `ely.desktop.enable`；启用后开机经 greetd 自动进入 Hyprland 会话并拉起 Quickshell（占位 `shell/shell.qml`，只画一个带 objectName 的层）；`hosts/vm`；`nixosModules.default` 导出；VM 测试 `tests/session.nix`。
-  - 完成标准：`nix build .#checks.x86_64-linux.session` 通过，测试断言 Hyprland 与 quickshell 进程存活、`hyprctl layers` 含 Shell 的层，并产出截图；verify 退出码 0。
+  - 文件：tools/setup-env.mjs, tools/check-env.mjs, tools/nix.mjs, tools/lib/*, .gitignore
+- [ ] T1 flake 骨架与最小 verify
+  - 内容：`flake.nix` 锁官方当前稳定版 nixpkgs；按 D3 收集 `checks/<环节>/*.nix`；首个检查 `lint-format`（nix 格式）；`tools/verify.mjs` 按 D3 顺序跑各环节；MIT `LICENSE`；把 verify 命令填进 AGENTS.md「门禁」。
+  - 完成标准：`node tools/verify.mjs` 退出 0，输出按序列出各环节及其检查或 `SKIP(不适用)`；故意弄乱一个 nix 文件格式时它退出非 0（输出附回报，违规不入库）；回报附官方稳定频道页面的版本号和 `ely-nix flake metadata` 里锁定的分支与 revision，两者一致。
+  - 依赖：T0
+  - 文件：flake.nix, flake.lock, tools/verify.mjs, checks/lint/format.nix, LICENSE, AGENTS.md
+- [ ] T2 NixOS module、虚拟机主机、会话检查、截图导出
+  - 内容：`nixosModules.default` = `modules/nixos/ely-desktop`，选项 `ely.desktop.enable`、`ely.desktop.autoLogin.user`；按 D6 import 全部同级文件并声明其选项；启用后开机经 greetd 进入 Hyprland 会话并拉起 Quickshell；占位 `shell/shell.qml` 画一个 namespace 为 `ely-background` 的层（此名长期保留）；`nixosConfigurations.vm`（交付主机）和 `nixosConfigurations.preview`（预览入口，先等于 vm）；`checks/test/session.nix`；`tools/screenshots.mjs <检查名>` 构建该检查并把它的截图拷到 `docs/screenshots/`。
+  - 完成标准：`ely-nix build .#checks.x86_64-linux.test-session` 通过，测试只经 `nixosModules.default` 冷启动，断言 Hyprland 与 quickshell 以目标用户运行、`hyprctl layers` 含 `ely-background`；`node tools/screenshots.mjs test-session` 产出 `docs/screenshots/session.png`；verify 退出 0。
   - 依赖：T1
-  - 文件：modules/nixos/ely-desktop/default.nix, hosts/vm/default.nix, shell/shell.qml, tests/session.nix, tests/lib/*, flake.nix
-- [ ] T3 一条命令的虚拟机实时预览
-  - 内容：`node tools/preview.mjs` 启动图形窗口的 NixOS 虚拟机；`shell/` 以共享目录挂进虚拟机，Quickshell 热重载；改 Nix 配置后自动重建并在虚拟机里切换；虚拟机磁盘放 `E:\ELYOS\.vm/`（各 worktree 各自一份，端口不写死）；`README.md` 写预览命令和目录结构。
-  - 完成标准：`nix build .#checks.x86_64-linux.preview` 通过，测试在共享目录里改一处 QML，2 秒内经 IPC 读到新值；`node tools/preview.mjs --headless --screenshot docs/screenshots/preview.png --exit` 退出码 0 且截图非空；verify 退出码 0。
+  - 文件：modules/nixos/ely-desktop/*.nix, hosts/vm/default.nix, shell/shell.qml, checks/test/session.nix, checks/test/lib/*, tools/screenshots.mjs, flake.nix, docs/screenshots/session.png
+- [ ] T3 verify 补全：lint、类型检查、机械规则
+  - 内容：新增检查：`lint-statix`、`lint-qmlformat`、`lint-js`、`type-qmllint`（带 Quickshell 类型路径，未使用的 import 等设为报错）、`rule-deadnix`（未使用的 Nix 代码）、`rule-file-size`（手写源码单文件不超过 3000 行，用现成工具，不自己写解析器）；都不扫 `.cindy-worktrees/` 和 `.env/`。
+  - 完成标准：verify 退出 0；回报里每项检查各给两段输出：合规的 Quickshell 样例通过、故意违规时该检查失败（违规不入库）。
   - 依赖：T2
-  - 文件：tools/preview.mjs, hosts/vm/preview.nix, tests/preview.nix, README.md, docs/screenshots/preview.png
-- [ ] T4 设计令牌、Shell 骨架、文案、快捷键
-  - 内容：`design/tokens.json`（颜色、字体、圆角、间距、动效时长与曲线）；Nix 在构建时生成 QML 单例 `Theme` 和 Hyprland 的边框、圆角、动画配置；字体打包；`shell/strings/zh_CN.json` 放入随任务下发的全部文案和读取它的单例；`shell/shell.qml` 实例化全部模块；每个模块目录放空壳组件并登记 IpcHandler 目标名；Hyprland 快捷键调 `qs ipc call <模块> toggle`；桌面壁纸用 QML 绘制，不放外部图片。
-  - 完成标准：`nix build .#checks.x86_64-linux.theme` 通过，测试断言 `hyprctl getoption` 的圆角和边框色等于令牌值、`qs ipc show` 列出全部模块目标名、截图里壁纸非纯黑；verify 退出码 0。
-  - 依赖：T2
-  - 文件：design/tokens.json, design/default.nix, shell/shell.qml, shell/Theme.qml, shell/Strings.qml, shell/strings/zh_CN.json, shell/modules/*/（空壳）, shell/modules/background/*, modules/nixos/ely-desktop/hyprland.nix, modules/nixos/ely-desktop/default.nix, tests/theme.nix, docs/screenshots/theme.png
-- [ ] T5 verify 补全：lint、类型检查、机械规则
-  - 内容：新增 flake checks：statix、deadnix（未使用的 Nix 代码）、qmlformat、qmllint（类型与未使用项）、JS 工具脚本的 lint；手写源码单文件不超过 3000 行，用现成工具查，不自己写解析器；检查不扫 `.cindy-worktrees/`。
-  - 完成标准：verify 退出码 0；回报里对每项检查各给一次“故意违规时该检查失败”的命令输出（违规不入库）。
+  - 文件：checks/lint/*.nix, checks/type/*.nix, checks/rule/*.nix, 工具配置文件, 被新检查指出问题的既有文件
+
+### 阶段 B 设计与骨架
+
+- [ ] T4 设计稿与设计令牌
+  - 内容：`docs/design.md`：ElyOS 设计语言；逐界面（开机动画、登录、锁屏、壁纸、顶栏、启动器、通知、控制中心、AI 面板、OSD、会话菜单）写布局、状态、动效、键盘与鼠标操作；每个界面注明借鉴了 caelestia 的哪种交互思路、ElyOS 自己的布局和动效是什么；列出全部要用的字体和素材及其许可证；列出各界面需要的文案 key 清单（只列 key 和用途，不写文案）。`design/tokens.json`：颜色、字体、圆角、间距、动效时长与曲线。只读 caelestia 的 README 和演示，不读其源码。
+  - 完成标准：`ely-nix eval --impure --expr 'builtins.fromJSON (builtins.readFile ./design/tokens.json)'` 成功；`docs/design.md` 对上述 11 个界面各有一节，每节含布局、状态、动效、操作、借鉴与原创说明五项；素材清单里每项的许可证可与 MIT 项目一同分发；verify 退出 0。
   - 依赖：T1
-  - 文件：checks/lint-nix.nix, checks/lint-qml.nix, checks/lint-js.nix, checks/file-size.nix, 配置文件（.qmllint.ini 等）
-- [ ] T6 顶栏
-  - 内容：工作区指示、当前窗口标题、时钟、状态区（网络、音量、电量）、AI 入口按钮（调 ai-panel 的 IPC）、控制中心入口。
-  - 完成标准：`nix build .#checks.x86_64-linux.bar` 通过，测试断言顶栏层存在、切换工作区后经 IPC 读到的当前工作区变化，并截图；verify 退出码 0。
+  - 文件：docs/design.md, design/tokens.json
+- [ ] W1 文案（writer）
+  - 内容：按 `docs/design.md` 的 key 清单写简体中文文案，含错误和空状态。writer 只读，交回 key 到文案的 JSON 文本，由 lead 随 T5 下发。
+  - 完成标准：交回的 JSON 能被 `node -e "JSON.parse(...)"` 解析，key 集合等于设计稿清单。
   - 依赖：T4
-  - 文件：shell/modules/bar/*, tests/bar.nix, docs/screenshots/bar.png
-- [ ] T7 启动器
-  - 内容：快捷键唤起；搜索已安装应用（desktop entries）并启动；输入以约定前缀开头时转给 AI 面板。
-  - 完成标准：`nix build .#checks.x86_64-linux.launcher` 通过，测试经 IPC 打开、输入应用名、回车后断言该应用进程出现，并截图；verify 退出码 0。
-  - 依赖：T4
-  - 文件：shell/modules/launcher/*, tests/launcher.nix, docs/screenshots/launcher.png
-- [ ] T8 通知
-  - 内容：实现 freedesktop 通知服务；弹出气泡；通知历史列表（供控制中心嵌入的组件放本目录）；清除与勿扰。
-  - 完成标准：`nix build .#checks.x86_64-linux.notifications` 通过，测试用 `notify-send` 发通知，经 IPC 读到条数为 1，清除后为 0，并截图；verify 退出码 0。
-  - 依赖：T4
-  - 文件：shell/modules/notifications/*, tests/notifications.nix, docs/screenshots/notifications.png
-- [ ] T9 控制中心
-  - 内容：快捷开关（Wi-Fi、蓝牙、勿扰）、音量与亮度滑块、媒体控制、日历、嵌入通知历史。
-  - 完成标准：`nix build .#checks.x86_64-linux.control-center` 通过，测试经 IPC 打开、调音量后 `wpctl get-volume` 的值随之变化，并截图；verify 退出码 0。
-  - 依赖：T4, T8
-  - 文件：shell/modules/control-center/*, tests/control-center.nix, docs/screenshots/control-center.png
-- [ ] T10 AI 面板
-  - 内容：侧边对话面板；流式显示回复；对接 OpenAI 兼容接口，模块选项 `ely.desktop.ai.endpoint`、`ely.desktop.ai.model`；按地址是否本机标明本地或云端；请求失败时显示错误，不吞。
-  - 完成标准：`nix build .#checks.x86_64-linux.ai-panel` 通过，测试在虚拟机里起桩服务，经 IPC 发一条消息，读回的回复等于桩的输出；桩关掉时读到错误状态；并截图；verify 退出码 0。
-  - 依赖：T4
-  - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, tests/ai-panel.nix, docs/screenshots/ai-panel.png
-- [ ] T11 OSD 与会话菜单
-  - 内容：音量、亮度变化时的浮层；会话菜单（锁定、注销、重启、关机）。
-  - 完成标准：`nix build .#checks.x86_64-linux.osd-session` 通过，测试改音量后 OSD 层出现；经 IPC 触发关机后虚拟机关机；并截图；verify 退出码 0。
-  - 依赖：T4
-  - 文件：shell/modules/osd/*, shell/modules/session/*, tests/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session.png
-- [ ] T12 锁屏与空闲
-  - 内容：用 Wayland session-lock 协议的锁屏，PAM 验证；空闲超时自动锁屏；解锁失败有提示。
-  - 完成标准：`nix build .#checks.x86_64-linux.lock` 通过，测试经 IPC 锁屏后断言会话已锁，输错密码仍锁，输对后解锁，并截图；verify 退出码 0。
-  - 依赖：T4
-  - 文件：shell/modules/lock/*, modules/nixos/ely-desktop/lock.nix, tests/lock.nix, docs/screenshots/lock.png
-- [ ] T13 登录界面
-  - 内容：greetd + Quickshell 写的登录界面，复用 Theme 和 Strings；选项 `ely.desktop.greeter.enable`，启用后取代 T2 的自动登录（虚拟机预览主机保留自动登录的开关）。
-  - 完成标准：`nix build .#checks.x86_64-linux.greeter` 通过，测试断言开机停在登录界面，输错密码不进会话，输对后 Hyprland 以该用户运行，并截图；verify 退出码 0。
-  - 依赖：T4
-  - 文件：greeter/*, modules/nixos/ely-desktop/greeter.nix, tests/greeter.nix, docs/screenshots/greeter.png
-- [ ] T14 开机动画
-  - 内容：自制 Plymouth 主题（颜色取令牌，图形为原创）；安静启动（无内核滚屏）；到登录界面的过渡不闪黑；选项 `ely.desktop.boot.enable`。
-  - 完成标准：`nix build .#checks.x86_64-linux.boot` 通过，测试断言 `plymouth --ping` 在启动早期成功、主题名为 ely、启动期截图非纯黑，并保存截图；verify 退出码 0。
-  - 依赖：T4
-  - 文件：boot/plymouth/*, modules/nixos/ely-desktop/boot.nix, tests/boot.nix, docs/screenshots/boot.png
-- [ ] T15 CI 配置
-  - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑一遍 verify；runner 上跑不了的环节（如无 KVM 的 VM 测试）按“不适用”跳过，并在日志里写明跳过了什么。
-  - 完成标准：`nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出码 0；verify 退出码 0。
+  - 文件：无（文本交付）
+- [ ] T5 Shell 骨架与主题接线
+  - 内容：Nix 在构建时从令牌生成 QML 单例 `Theme` 和 Hyprland 的边框、圆角、动画配置；字体打包；`shell/strings/zh_CN.json` 放入 W1 的文案和读取它的单例；按 D6 在 `shell/shell.qml` 实例化全部模块，每个模块目录放空壳并登记 IpcHandler；Hyprland 快捷键调 `qs ipc call <模块> toggle`；按设计稿用 QML 绘制壁纸，层名保持 `ely-background`。
+  - 完成标准：`ely-nix build .#checks.x86_64-linux.test-theme` 通过，测试断言 `hyprctl getoption` 的圆角和边框色等于令牌值、`qs ipc show` 列出全部模块目标名、`ely-background` 层仍在、截图里壁纸非纯色；test-session 仍通过；导出 `docs/screenshots/theme.png`；verify 退出 0。
+  - 依赖：T2, T3, T4, W1
+  - 文件：design/default.nix, shell/shell.qml, shell/Theme.qml, shell/Strings.qml, shell/strings/zh_CN.json, shell/modules/*/（空壳）, shell/modules/background/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, docs/screenshots/theme.png
+- [ ] T6 预览：一条命令启动，QML 即时生效
+  - 内容：`node tools/preview.mjs` 从 PowerShell 启动带图形窗口的虚拟机（经 WSLg）；所在 worktree 的 `shell/` 挂进虚拟机，Quickshell 热重载；虚拟机磁盘、套接字、临时文件都在所在 worktree 的 `.vm/` 下，端口取空闲端口；`--selftest`：无窗口启动同一虚拟机，在一份 `shell/` 副本里改一处 QML，量出经 IPC 读到新值的毫秒数，再关机；把 `--selftest` 接进 verify 的真实运行环节；`README.md` 写预览命令和测试账号。
+  - 完成标准：`node tools/preview.mjs --selftest` 退出 0，输出的重载耗时小于 2000 ms；在两个 worktree 同时跑 `--selftest` 都退出 0，输出的磁盘路径和端口互不相同；`node tools/preview.mjs` 启动后宿主上出现 QEMU 窗口进程（回报附进程列表和一张窗口截图）；verify 退出 0 且输出含真实运行环节。
   - 依赖：T5
-  - 文件：.github/workflows/verify.yml, tools/verify.mjs
-- [ ] T16 GTK/Qt 配色、光标、图标主题跟随令牌
-  - 内容：从令牌生成 GTK3/GTK4 配色和 Qt 配色；设定光标主题和图标主题（用 nixpkgs 现成开源主题，许可证与 MIT 分发相容）。
-  - 完成标准：`nix build .#checks.x86_64-linux.apps-theme` 通过，测试断言会话内 `gsettings get org.gnome.desktop.interface color-scheme`、光标主题、图标主题等于模块设定值，并截图一个 GTK 应用；verify 退出码 0。
-  - 依赖：T4
-  - 文件：modules/nixos/ely-desktop/apps-theme.nix, design/gtk.nix, tests/apps-theme.nix, docs/screenshots/apps-theme.png
-- [ ] T17 全流程测试与交付文档
-  - 内容：一条 VM 测试走完：开机动画 → 登录 → 桌面 → 依次打开顶栏各入口、启动器、通知、控制中心、AI 面板、会话菜单 → 锁屏 → 解锁，每步截图；README 补全“做了什么、没做什么”。
-  - 完成标准：`nix build .#checks.x86_64-linux.e2e` 通过；verify 退出码 0；`docs/screenshots/e2e-*.png` 每步一张。
-  - 依赖：T3, T6, T7, T8, T9, T10, T11, T12, T13, T14, T16
-  - 文件：tests/e2e.nix, README.md, docs/screenshots/e2e-*.png
+  - 文件：tools/preview.mjs, tools/verify.mjs, hosts/vm/preview.nix, flake.nix, README.md, docs/screenshots/preview.png
+- [ ] T7 预览：Nix 配置改动后自动切换
+  - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
+  - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
+  - 依赖：T6
+  - 文件：tools/preview.mjs, hosts/vm/preview.nix, README.md
+
+### 阶段 C 桌面组件
+
+- [ ] T8 顶栏
+  - 内容：工作区指示、当前窗口标题、时钟、状态区（网络、音量、电量）、AI 入口、控制中心入口（两个入口调对应模块的 IPC）。
+  - 完成标准：`test-bar` 通过，断言：`ely-bar` 层存在；切工作区后经 IPC 读到的当前工作区变化；开一个窗口后读到的标题等于该窗口标题；时钟文本等于虚拟机当前时间的格式化结果；改音量、断开网络后状态区读数随之变化；无电池时电量项不显示。导出 `docs/screenshots/bar.png`；verify 退出 0。
+  - 依赖：T5
+  - 文件：shell/modules/bar/*, checks/test/bar.nix, docs/screenshots/bar.png
+- [ ] T9 启动器
+  - 内容：快捷键唤起；搜索已安装应用并启动；输入以设计稿约定的前缀开头时，把文本交给 ai-panel 的 IPC。
+  - 完成标准：`test-launcher` 通过，断言：真实按键唤起后 `ely-launcher` 层出现；键入应用名回车后该应用进程出现、启动器关闭；无匹配时显示空状态文案；Esc 关闭。导出 `docs/screenshots/launcher.png`；verify 退出 0。
+  - 依赖：T5
+  - 文件：shell/modules/launcher/*, checks/test/launcher.nix, docs/screenshots/launcher.png
+- [ ] T10 通知
+  - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
+  - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
+  - 依赖：T5
+  - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
+- [ ] T11 控制中心：开关与滑块
+  - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
+  - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
+  - 依赖：T5, T10
+  - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
+- [ ] T12 控制中心：媒体、日历、通知历史
+  - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
+  - 完成标准：`test-control-center` 增加断言：起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
+  - 依赖：T11
+  - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
+- [ ] T13 AI 面板
+  - 内容：侧边对话面板，流式显示；按 D5 实现 `modules/nixos/ely-desktop/ai.nix` 的选项、密钥环取密钥、本地/云端标识、“只用本地”开关；请求失败显示错误文案。
+  - 完成标准：`test-ai-panel` 通过（VM 内起两个桩：local 和要求 Bearer 的 cloud），断言：发消息后桩只送出首段时，经 IPC 已读到首段；送完后全文等于桩输出；选 cloud 时桩收到的 Authorization 等于存进密钥环的值，界面标识读到“云端”对应 key 的文案；打开“只用本地”后 cloud 桩收不到请求；桩中途断开时界面读到错误文案；`journalctl` 里搜不到密钥。导出 `docs/screenshots/ai-panel.png`；verify 退出 0。
+  - 依赖：T5
+  - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
+
+### 阶段 D 锁屏、会话、登录、开机、应用主题
+
+- [ ] T14 锁屏与空闲
+  - 内容：session-lock 协议锁屏，PAM 验证；选项 `ely.desktop.lock.idleSeconds`，空闲超时自动锁；解锁失败显示文案。
+  - 完成标准：`test-lock` 通过，断言：经 IPC 锁屏后会话已锁；输错密码后读到失败文案、仍锁、此时发给桌面的按键没有启动任何应用；输对后解锁；把超时设为数秒并停止输入后会话自动锁上。导出 `docs/screenshots/lock.png`；verify 退出 0。
+  - 依赖：T5
+  - 文件：shell/modules/lock/*, modules/nixos/ely-desktop/lock.nix, checks/test/lock.nix, docs/screenshots/lock.png
+- [ ] T15 OSD 与会话菜单
+  - 内容：音量变化的浮层（亮度在有背光设备时同样触发）；会话菜单：锁定、注销、重启、关机。
+  - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。
+  - 依赖：T5, T14
+  - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
+- [ ] T16 登录界面
+  - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
+  - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
+  - 依赖：T5
+  - 文件：greeter/*, modules/nixos/ely-desktop/greeter.nix, checks/test/greeter.nix, 需要显式自动登录的既有 checks/test/*.nix, docs/screenshots/greeter.png
+- [ ] T17 开机动画
+  - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字；选项 `ely.desktop.boot.enable`。
+  - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从加电到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同、没有一帧是纯黑。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
+  - 依赖：T5, T16
+  - 文件：boot/plymouth/*, modules/nixos/ely-desktop/boot.nix, checks/test/boot.nix, docs/screenshots/boot-*.png
+- [ ] T18 GTK/Qt 配色、光标、图标主题
+  - 内容：从令牌生成 GTK3、GTK4、Qt 配色；光标和图标用 nixpkgs 里许可证可随 MIT 项目分发的开源主题。
+  - 完成标准：`test-apps-theme` 通过，会话里各开一个 GTK3、GTK4、Qt 测试窗口，断言三张窗口截图的背景取样色等于令牌背景色（给定容差）；光标主题和图标主题的生效值等于模块设定值。导出 `docs/screenshots/apps-gtk3.png`、`apps-gtk4.png`、`apps-qt.png`；verify 退出 0。
+  - 依赖：T5
+  - 文件：modules/nixos/ely-desktop/apps-theme.nix, design/gtk.nix, checks/test/apps-theme.nix, docs/screenshots/apps-*.png
+
+### 阶段 E 集成
+
+- [ ] T19 CI：三个系统各跑 verify
+  - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑 `node tools/verify.mjs`。Linux 任务有 KVM，设 `ELY_VERIFY_NO_SKIP=1`，一项都不许跳。Windows 任务用同一个 `tools/setup-env.mjs` 建 `elyos`。macOS 上 x86_64-linux 的构建和 VM 检查属不适用，日志逐项列出。Windows runner 若没有嵌套虚拟化，VM 环节同样逐项列出并注明是资源缺失。
+  - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
+  - 依赖：T3, T6
+  - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
+- [ ] T20 全流程检查与交付文档
+  - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
+  - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
+  - 依赖：T3, T7, T8, T9, T10, T12, T13, T15, T16, T17, T18, T19
+  - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
