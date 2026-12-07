@@ -24,6 +24,8 @@ let
       unset LC_ALL
     fi
     export LC_COLLATE=zh_CN.UTF-8
+    # The launcher runs its terminal receipt helper (modules/launcher/terminal.pl) with this perl.
+    export ELY_PERL=${lib.getExe pkgs.perl}
     export QML_IMPORT_PATH=${design.qmlModule}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
     exec ${lib.getExe pkgs.quickshell} "$@"
   '';

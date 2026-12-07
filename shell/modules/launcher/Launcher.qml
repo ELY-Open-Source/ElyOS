@@ -164,7 +164,7 @@ Scope {
     }
 
     function launch(app: DesktopEntry): void {
-        if (launchCall.running || terminalCheck.running) {
+        if (launchCall.running) {
             console.warn(`launcher: still launching ${launchCall.appName}, ${app.name} ignored`);
             return;
         }
@@ -173,19 +173,23 @@ Scope {
         launchCall.opening = opening;
         launchApp = app.name;
         launchDone = false;
-        // A transient user service of Type=exec: systemd-run exits non-zero when the program cannot be executed, and the app outlives the shell.
-        const directory = app.workingDirectory === "" ? [] : [`--working-directory=${app.workingDirectory}`];
-        const program = app.runInTerminal ? ["xdg-terminal-exec", "--", ...app.command] : app.command;
-        launchCall.command = ["systemd-run", "--user", "--collect", "--quiet", "--service-type=exec", "--expand-environment=no", ...directory, "--", ...program];
-        console.info(`launcher: launching ${app.id}: ${JSON.stringify(launchCall.command)}`);
-        if (!app.runInTerminal) {
-            launchCall.start();
-            return;
+        if (app.runInTerminal) {
+            // Type=exec would only confirm the terminal: terminal.pl exits 0 once the app's own program was executed inside it.
+            const perl = Quickshell.env("ELY_PERL");
+            if (!perl) {
+                root.launchDone = true;
+                launchCall.fail("ELY_PERL is not set; ely-shell sets it");
+                return;
+            }
+            launchCall.command = [perl, Quickshell.shellPath("modules/launcher/terminal.pl"), "launch", app.workingDirectory, ...app.command];
+        } else {
+            // A transient user service of Type=exec: systemd-run exits non-zero when the program cannot be executed, and the app outlives the shell.
+            const directory = app.workingDirectory === "" ? [] : [`--working-directory=${app.workingDirectory}`];
+            launchCall.command = ["systemd-run", "--user", "--collect", "--quiet", "--service-type=exec", "--expand-environment=no", ...directory, "--", ...app.command];
         }
-        // Type=exec only sees xdg-terminal-exec start, so first check, in the same user manager environment, that the app's program and a terminal can be found.
-        terminalCheck.command = ["systemd-run", "--user", "--collect", "--quiet", "--wait", "--pipe", "--expand-environment=no", "--", "sh", "-c", terminalCheck.script, "sh", app.command[0] ?? ""];
-        terminalCheck.exitSeen = false;
-        terminalCheck.running = true;
+        console.info(`launcher: launching ${app.id}: ${JSON.stringify(launchCall.command)}`);
+        launchCall.exitSeen = false;
+        launchCall.running = true;
     }
 
     // Hovering selects a row only when the pointer moves: rows changing under a resting pointer keep the selection.
@@ -228,11 +232,6 @@ Scope {
 
         readonly property bool current: opening === root.opening && root.shown
 
-        function start(): void {
-            exitSeen = false;
-            running = true;
-        }
-
         function fail(reason: string): void {
             console.error(`launcher: launching ${appName} failed: ${reason}`);
             if (!current)
@@ -252,39 +251,13 @@ Scope {
                 if (current)
                     root.close();
             } else {
-                fail(`systemd-run exited with ${code}: ${launchStderr.text}`);
+                fail(`${command[0]} exited with ${code}: ${launchStderr.text}`);
             }
         }
         onRunningChanged: {
             if (!running && !exitSeen) {
                 root.launchDone = true;
-                fail("systemd-run could not be started");
-            }
-        }
-    }
-
-    Process {
-        id: terminalCheck
-
-        readonly property string script: 'command -v -- "$1" > /dev/null || { echo "program $1 not found" >&2; exit 1; }; xdg-terminal-exec --print-id > /dev/null || { echo "xdg-terminal-exec found no terminal" >&2; exit 1; }'
-        property bool exitSeen: false
-
-        stderr: StdioCollector {
-            id: checkStderr
-        }
-        onExited: (code, status) => {
-            exitSeen = true;
-            if (code === 0 && status === 0) {
-                launchCall.start();
-            } else {
-                root.launchDone = true;
-                launchCall.fail(`terminal check exited with ${code}: ${checkStderr.text}`);
-            }
-        }
-        onRunningChanged: {
-            if (!running && !exitSeen) {
-                root.launchDone = true;
-                launchCall.fail("the terminal check could not be started");
+                fail(`${command[0]} could not be started`);
             }
         }
     }
@@ -341,7 +314,7 @@ Scope {
             root.close();
         }
 
-        // Test reader: the launcher as JSON: query, selected row index and the row the view highlights, rows (kind, title, enabled), hint line and whether it shows an error, last ask-AI call.
+        // Test reader: the launcher as JSON: query, selected row index and the row the view highlights, whether the input has the keyboard, rows (kind, title, enabled), hint line and whether it shows an error, last ask-AI call.
         function state(): string {
             return JSON.stringify({
                 shown: root.shown,
@@ -349,6 +322,7 @@ Scope {
                 query: root.query,
                 selected: root.selected,
                 current: list.currentIndex,
+                focused: input.activeFocus && input.Window.active,
                 listed: list.count,
                 rows: root.rows.map(row => ({
                             kind: root.kindOf(row),

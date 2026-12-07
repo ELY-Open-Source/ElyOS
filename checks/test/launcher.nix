@@ -15,6 +15,12 @@ let
     printf '%s\0' "$@" > "/tmp/ely-test-argv-$1"
     exec ${sleep} infinity
   '';
+  # Executable, but its interpreter does not exist: exec fails with ENOENT after every path lookup succeeds.
+  badInterpreter = pkgs.writeTextFile {
+    name = "ely-test-bad-interpreter";
+    executable = true;
+    text = "#!/run/ely-test-missing-interpreter\n";
+  };
   entry =
     id: desktopName: exec: extra:
     pkgs.makeDesktopItem (
@@ -86,8 +92,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           (app "Broken" "/run/ely-test-missing-program")
           # A quoted "$" is written "\$" in a desktop file (Desktop Entry spec, "The Exec key").
           (entry "argv" "Argv Probe" ''${recorder} argv "\$HOME" "\''${PATH}" "two words"'' { })
-          (entry "terminal" "Terminal Probe" "${recorder} terminal" { terminal = true; })
+          (entry "terminal" "Terminal Probe" ''${recorder} terminal "\$HOME" "\''${PATH}" "two words"'' {
+            terminal = true;
+          })
           (entry "terminal-missing" "Terminal Missing" "/run/ely-test-missing-program" { terminal = true; })
+          (entry "terminal-interpreter" "Terminal Interpreter" "${badInterpreter}" { terminal = true; })
           (sortApp "ci" "次")
           (sortApp "a" "啊")
           (sortApp "bo" "波")
@@ -172,7 +181,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def open_with_keys():
           machine.send_key("meta_l-spc")
           wait_layer(True)
-          return wait_state(lambda state: state["shown"] and state["query"] == "")
+          # Keys sent before the compositor gives the launcher keyboard focus would reach another window.
+          return wait_state(lambda state: state["shown"] and state["focused"] and state["query"] == "")
 
       def type_query(text):
           machine.send_chars(text)
@@ -225,6 +235,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           warnings = [line for line in log.splitlines() if "@modules/launcher/" in line and 'Signal detected: "shownChanged"' not in line]
           assert warnings == [], warnings
 
+      # Terminal launches wait for their receipt on a FIFO in the runtime directory; none may be left behind.
+      def assert_no_receipts():
+          left = [name for name in machine.succeed(user_shell("ls -A $XDG_RUNTIME_DIR")).split() if name.startswith("ely-launcher-receipt-")]
+          assert left == [], left
+
       def client_classes(output):
           return [client["class"] for client in json.loads(output)]
 
@@ -238,7 +253,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           state = wait_state(lambda state: state["error"] and state["launch"] == {"app": app, "done": True})
           assert state["shown"] and state["hint"] == STRINGS["launcher.error.launch_failed"].replace("{app}", app), state
           assert "ely-launcher" in namespaces()
-          assert client_classes(machine.succeed(user_shell("hyprctl -i 0 -j clients"))) == before
+          # A terminal that did open closes again once its command failed.
+          wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: client_classes(output) == before)
+          assert_no_receipts()
           close_with_esc()
 
       def screenshot(path):
@@ -247,6 +264,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       start_all()
       wait_for_shell(machine)
+      # Under load a QEMU key release can arrive after the default 600 ms repeat delay (2000 ms is the maximum); queries must not gain repeated characters.
+      machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote('hl.config({ input = { repeat_delay = 2000 } })')}"))
+      assert json.loads(machine.succeed(user_shell("hyprctl -i 0 -j getoption input:repeat_delay")))["int"] == 2000
       foot_name = next(line[len("Name="):] for line in machine.succeed("cat /run/current-system/sw/share/applications/foot.desktop").splitlines() if line.startswith("Name="))
 
       with subtest("SUPER + Space opens the ely-launcher layer and the typed characters reach its query"):
@@ -301,15 +321,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
           type_query("terminal probe")
           machine.send_key("ret")
           wait_layer(False)
-          assert recorded("terminal") == ["terminal"]
+          assert recorded("terminal") == ["terminal", "$HOME", "''${PATH}", "two words"]
           # Both probes end in `sleep infinity`; only the terminal probe's runs under foot.
           table = [line.split(None, 1) for line in machine.succeed("ps -eo ppid=,args=").splitlines()]
           parents = [machine.succeed(f"cat /proc/{ppid}/comm").strip() for ppid, args in table if args == f"{SLEEP} infinity"]
           assert parents.count("foot") == 1, parents
           wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: client_classes(output) == ["foot", "foot"])
+          assert_no_receipts()
 
       with subtest("A Terminal=true entry whose program is missing keeps the launcher open with the launch error, and no terminal opens"):
           launch_fails("terminal missing", "Terminal Missing")
+
+      with subtest("A Terminal=true entry whose program exists but cannot be executed keeps the launcher open with the launch error, and no terminal stays"):
+          launch_fails("terminal interpreter", "Terminal Interpreter")
 
       with subtest("Without a terminal to choose, a Terminal=true entry keeps the launcher open with the launch error"):
           machine.succeed("/run/current-system/specialisation/noTerminal/bin/switch-to-configuration test")
@@ -354,7 +378,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A launch still running when the launcher is closed and reopened does not touch the new opening"):
           machine.succeed(f"mkfifo -m 666 {GATE}")
-          for app, query in [("Ely Test Alpha", "ely test alpha"), ("Ely Test Broken", "ely test broken")]:
+          for app, query in [("Ely Test Alpha", "ely test alpha"), ("Ely Test Broken", "ely test broken"), ("Terminal Missing", "terminal missing")]:
               open_with_keys()
               type_query(query)
               machine.send_key("ret")
@@ -368,6 +392,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               assert state["hint"] == HINT, state
               close_with_esc()
           machine.succeed(f"rm {GATE}")
+          assert_no_receipts()
 
       with subtest("A real pointer: moving onto a row selects it, a pointer resting over the list does not, clicks launch and the scrim closes"):
           pointer_to(4, monitor()["height"] / monitor()["scale"] - 4)
