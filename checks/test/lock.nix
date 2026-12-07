@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the lock screen (docs/design.md section 5), a process of its own: locking over IPC as Hyprland sees it with one lock process however often it is asked, no other lock client while locked, a wrong then a right password typed on the keyboard, input kept from the desktop while locked, PAM that asks twice, hangs, explains itself or is missing, the shell killed or reloaded while locked, the lock process killed, idle locking, the delivery host, and that the password is never logged or on a command line.
+# Boots ely.desktop and checks the lock screen (docs/design.md section 5), a process of its own: locking over IPC as Hyprland sees it with one lock process however often it is asked, no other lock client while locked, a wrong then a right password typed on the keyboard, input kept from the desktop while locked, PAM that asks twice, hangs (also with a password typed during the cleanup), explains itself or is missing, the unread count, the shell killed or reloaded while locked, two Hyprland instances locked at once, an unlock hyprctl cannot confirm, the lock process killed, idle locking, the delivery host, and that neither the password nor PAM's diagnostic is logged or on a command line.
 {
   pkgs,
   lib,
@@ -9,18 +9,35 @@ let
   desktop = import ./lib/desktop.nix { inherit self user; };
   # Spaces, capitals and punctuation, so a password split or echoed anywhere would show.
   password = "Ely lock-4471";
-  node = idleSeconds: {
-    imports = [ desktop.node ];
-    environment.systemPackages = [
-      pkgs.foot
-      pkgs.swaylock
-    ];
-    users.users.${user}.password = lib.mkForce password;
-    ely.desktop.lock = {
-      inherit idleSeconds;
-      authTimeoutSeconds = 5;
+  node =
+    idleSeconds:
+    { options, ... }:
+    {
+      imports = [ desktop.node ];
+      environment.systemPackages = [
+        pkgs.foot
+        pkgs.swaylock
+        pkgs.libnotify
+      ];
+      users.users.${user}.password = lib.mkForce password;
+      ely.desktop.lock = {
+        inherit idleSeconds;
+        authTimeoutSeconds = 5;
+        # While the test has made the FIFO /tmp/ely-reap-gate, the cleanup of an abandoned attempt waits for a line on it.
+        reapCommand = "${pkgs.writeShellScript "ely-lock-reap-gated" ''
+          if [ -p /tmp/ely-reap-gate ]; then read -r _ < /tmp/ely-reap-gate; fi
+          exec ${options.ely.desktop.lock.reapCommand.default} "$@"
+        ''}";
+      };
     };
-  };
+  # hyprctl that fails `hyprctl locked` and passes everything else on, for a lock started with it first on PATH.
+  failingHyprctl = pkgs.writeShellScriptBin "hyprctl" ''
+    if [ "$1" = locked ]; then
+      echo "test: hyprctl locked fails" >&2
+      exit 1
+    fi
+    exec ${lib.getExe' pkgs.hyprland "hyprctl"} "$@"
+  '';
   pamModule = name: "${pkgs.pam}/lib/security/${name}.so";
   # A PAM module that asks one more question after the password (pam_unix stacked twice would reuse the cached password), or with the argument diagnose fails with an error message of its own.
   testModule =
@@ -86,7 +103,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       UNAVAILABLE = STRINGS["lock.error.pam_unavailable"].replace("{detail}", "")
       # The main shell runs bare; the lock screen is the unit's quickshell with its own config root.
       SHELL = "pgrep -f '^[^ ]*/bin/quickshell$'"
-      LOCK = "pgrep -f '^[^ ]*/bin/quickshell --path /etc/ely/lock$'"
+      LOCK = "pgrep -f '^[^ ]*/bin/quickshell --no-detailed-logs --path /etc/ely/lock$'"
       SLEEP = "pgrep -f '^[^ ]*/bin/sleep 600$'"
       # Two password prompts in one conversation; the lock answers only the first.
       TWO_PROMPTS = "auth required ${pamModule "pam_unix"}\nauth required ${testPam}\naccount required ${pamModule "pam_unix"}\n"
@@ -94,6 +111,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
       HANGS = "auth required ${pamModule "pam_exec"} ${lib.getExe' pkgs.coreutils "sleep"} 600\naccount required ${pamModule "pam_unix"}\n"
       # A module that fails with a diagnostic of its own.
       DIAGNOSES = "auth required ${testPam} diagnose\naccount required ${pamModule "pam_unix"}\n"
+      DIAGNOSTIC = "ely-test diagnostic"
+      NOTIFY_SEND = "${lib.getExe' pkgs.libnotify "notify-send"}"
+      FAILING_HYPRCTL = "${failingHyprctl}/bin"
+      REAP_GATE = "/tmp/ely-reap-gate"
+      ENDED = "left by an abandoned PAM attempt"
 
       def wait_locked(node, locked):
           """Wait until Hyprland itself reports the session lock as locked or not."""
@@ -124,8 +146,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
           status, output = node.execute(LOCK)
           return output.split() if status == 0 else []
 
-      def unit_state(node):
-          return node.succeed(user_shell("systemctl --user show -p ActiveState --value ely-lock.service")).strip()
+      def lock_units(node):
+          """The lock units systemd runs for this user, one per locked Hyprland instance."""
+          output = node.succeed(user_shell("systemctl --user list-units --state=active --plain --no-legend 'ely-lock*'"))
+          return [line.split()[0] for line in output.splitlines() if line.strip()]
+
+      def notify(summary):
+          machine.succeed(user_shell(shlex.join([NOTIFY_SEND, "--app-name", "Ely Test", summary, ""])))
+
+      def ended_count():
+          return machine.succeed("journalctl --no-pager -o cat").count(ENDED)
+
+      def outer_signature():
+          return next(item["instance"] for item in json.loads(machine.succeed(user_shell("hyprctl -j instances"))) if item["wl_socket"] == "wayland-1")
 
       def restore_option(value):
           wait_json("hyprctl -i 0 -j getoption misc:allow_session_lock_restore", lambda option: option["bool"] is value)
@@ -162,7 +195,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_locked(node, False)
           # The lock process quits once Hyprland reports the unlock, and its unit is gone with it.
           node.wait_until_fails(LOCK, timeout=60)
-          wait_for_output(node, user_shell("systemctl --user show -p ActiveState --value ely-lock.service"), lambda output: output == "inactive\n")
+          assert lock_units(node) == [], lock_units(node)
 
       start_all()
       wait_for_shell(machine)
@@ -187,7 +220,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           shell_state(machine, lambda state: not state["starting"])
           pids = lock_pids(machine)
           assert len(pids) == 1, pids
-          assert unit_state(machine) == "active"
+          assert len(lock_units(machine)) == 1, lock_units(machine)
 
       with subtest("lock lock while locked starts no second lock process"):
           ipc_void("lock", "lock")
@@ -233,16 +266,42 @@ if pkgs.stdenv.hostPlatform.isLinux then
           submit(machine, RIGHT, lambda state: state["phase"] == "verifying")
           machine.wait_until_succeeds(SLEEP, timeout=30)
           # The password is on no command line while PAM has it.
-          cmdlines = machine.succeed("for file in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $file 2>/dev/null; echo; done")
+          # A process that ends during the scan has no command line left to read.
+          cmdlines = machine.succeed("for file in /proc/[0-9]*/cmdline; do { tr '\\0' ' ' < $file; } 2>/dev/null || [ ! -e $file ]; echo; done")
           assert RIGHT not in cmdlines, "the password is on a command line"
           lock_state(machine, unavailable("timeout"))
           machine.wait_until_fails(SLEEP, timeout=30)
           wait_locked(machine, True)
           pam_restore()
 
+      with subtest("A password typed while an abandoned attempt is being cleaned up starts no attempt for the cleanup to end"):
+          pam_replace(HANGS)
+          submit(machine, RIGHT, lambda state: state["phase"] == "verifying")
+          machine.wait_until_succeeds(SLEEP, timeout=30)
+          machine.succeed(f"mkfifo -m 666 {REAP_GATE}")
+          ended = ended_count()
+          # authTimeoutSeconds later the attempt is abandoned and its cleanup waits at the gate.
+          machine.wait_until_succeeds("pgrep -f ely-lock-reap-gate[d]", timeout=30)
+          machine.send_chars(RIGHT + "\n")
+          # A round trip to the lock after the keys: had they started an attempt, its pam_exec would be running now.
+          lock_state(machine, lambda state: True)
+          status, output = machine.execute(SLEEP.replace("pgrep", "pgrep -c", 1))
+          assert output.strip() == "1", output
+          machine.succeed(f"echo go > {REAP_GATE} && rm {REAP_GATE}")
+          lock_state(machine, unavailable("timeout"))
+          machine.wait_until_fails(SLEEP, timeout=30)
+          assert ended_count() == ended + 1, ended_count() - ended
+          # Right after the cleanup a new attempt runs until its own timeout.
+          submit(machine, RIGHT, lambda state: state["phase"] == "verifying")
+          machine.wait_until_succeeds(SLEEP, timeout=30)
+          lock_state(machine, unavailable("timeout"))
+          assert ended_count() == ended + 2, ended_count() - ended
+          wait_locked(machine, True)
+          pam_restore()
+
       with subtest("PAM failing with a diagnostic of its own shows it as lock.error.pam_unavailable's detail"):
           pam_replace(DIAGNOSES)
-          submit(machine, RIGHT, unavailable("pam-error", "ely-test diagnostic"))
+          submit(machine, RIGHT, unavailable("pam-error", DIAGNOSTIC))
           wait_locked(machine, True)
           pam_restore()
 
@@ -257,6 +316,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_json("hyprctl -i 0 -j layers", lambda layers: {"ely-background", "ely-bar"} <= {layer["namespace"] for screen in layers.values() for level in screen["levels"].values() for layer in level})
           wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("class") == "foot")
           typed_nothing()
+
+      with subtest("The lock shows the unread count from before it started and follows notifications that arrive while locked"):
+          notify("Ely test before 1")
+          notify("Ely test before 2")
+          ipc_void("lock", "lock")
+          wait_locked(machine, True)
+          lock_state(machine, lambda state: shown(state) and state["unread"] == 2)
+          notify("Ely test while locked")
+          lock_state(machine, lambda state: state["unread"] == 3)
+          unlock(machine)
 
       with subtest("Killing the shell while locked leaves the lock as it is, and the password still unlocks"):
           ipc_void("lock", "lock")
@@ -294,6 +363,62 @@ if pkgs.stdenv.hostPlatform.isLinux then
           unlock(machine)
           typed_nothing()
 
+      with subtest("Two Hyprland instances of the same user each lock on their own: unlocking one leaves the other locked"):
+          outer = outer_signature()
+          shells = machine.succeed(SHELL).split()
+          # A nested Hyprland in a window of this one, with the session's config.
+          dispatch('hl.dsp.exec_cmd("env HYPRLAND_CONFIG=/etc/ely/hyprland.lua Hyprland")')
+          output = wait_for_output(machine, user_shell("hyprctl -j instances"), lambda output: len(json.loads(output)) == 2, timeout=120)
+          nested = next(item for item in json.loads(output) if item["instance"] != outer)
+          # This VM cannot allocate the nested window's buffers, so its output never starts and hyprland.start never fires: its shell is started through it.
+          reply = machine.succeed(user_shell(f"hyprctl -i {nested['instance']} dispatch " + shlex.quote('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")'))).strip()
+          assert reply == "ok", reply
+          try:
+              machine.wait_until_succeeds(f"test $({SHELL.replace('pgrep', 'pgrep -c', 1)}) = 2", timeout=120)
+          except Exception:
+              # What the nested Hyprland came up with: its outputs, the processes, and its own log.
+              machine.log(machine.execute(user_shell(f"hyprctl -i {nested['instance']} -j monitors"))[1])
+              machine.log(machine.execute("ps -eo pid,ppid,args | grep -E 'Hyprland|quickshell|ely-shell' | grep -v grep")[1])
+              machine.log(machine.execute(f"tail -n 60 /run/user/$(id -u {USER})/hypr/{nested['instance']}/hyprland.log")[1])
+              raise
+          nested_shell = next(pid for pid in machine.succeed(SHELL).split() if pid not in shells)
+
+          def locked(signature, value):
+              wait_for_output(machine, user_shell(f"hyprctl -i {signature} locked"), lambda output: output == ("true\n" if value else "false\n"))
+
+          machine.succeed(user_shell("env -u QS_CONFIG_PATH " + qs_line("ipc", "--pid", nested_shell, "call", "--", "lock", "lock")))
+          locked(nested["instance"], True)
+          machine.succeed(user_shell("env -u QS_CONFIG_PATH " + qs_line("ipc", "--pid", shells[0], "call", "--", "lock", "lock")))
+          locked(outer, True)
+          locked(nested["instance"], True)
+          assert sorted(lock_units(machine)) == sorted(f"ely-lock-{signature}.service" for signature in [outer, nested["instance"]]), lock_units(machine)
+          assert len(lock_pids(machine)) == 2, lock_pids(machine)
+          # The outer lock has the keyboard and goes alone; the nested one stays until its Hyprland ends, which ends it too.
+          machine.send_chars(RIGHT + "\n")
+          locked(outer, False)
+          locked(nested["instance"], True)
+          wait_for_output(machine, user_shell("systemctl --user list-units --state=active --plain --no-legend 'ely-lock*'"), lambda output: [line.split()[0] for line in output.splitlines()] == [f"ely-lock-{nested['instance']}.service"])
+          assert len(lock_pids(machine)) == 1, lock_pids(machine)
+          machine.succeed(f"kill {nested['pid']}")
+          wait_for_output(machine, user_shell("hyprctl -j instances"), lambda output: len(json.loads(output)) == 1)
+          machine.wait_until_fails(LOCK, timeout=60)
+          assert lock_units(machine) == [], lock_units(machine)
+          machine.wait_until_succeeds(f"test $({SHELL.replace('pgrep', 'pgrep -c', 1)}) = 1", timeout=60)
+
+      with subtest("A lock that cannot confirm its unlock through hyprctl exits with an error, and the session locks again after it"):
+          machine.succeed(user_shell(f"export HYPRLAND_INSTANCE_SIGNATURE={outer_signature()} PATH={FAILING_HYPRCTL}:$PATH; ely-lock"))
+          wait_locked(machine, True)
+          lock_state(machine, shown)
+          machine.send_chars(RIGHT + "\n")
+          wait_locked(machine, False)
+          machine.wait_until_fails(LOCK, timeout=60)
+          assert lock_units(machine) == [], lock_units(machine)
+          assert "lock: cannot confirm the unlock" in machine.succeed("journalctl --no-pager -o cat")
+          ipc_void("lock", "lock")
+          wait_locked(machine, True)
+          lock_state(machine, shown)
+          unlock(machine)
+
       with subtest("With idleSeconds set, the session locks itself once input stops, also after an unlock"):
           wait_locked(idle, True)
           state = lock_state(idle, shown)
@@ -329,10 +454,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
               texts = [node.succeed(user_shell("env -u QS_CONFIG_PATH " + qs_line("log", "--no-color", path))) for path in logs]
               # The logs are read for real: some lock process logged an unlock.
               assert any("lock: authentication succeeded" in text for text in texts), logs
+              # PAM's own diagnostic is for the card only.
               for path, text in zip(logs, texts):
-                  for secret in [RIGHT, WRONG]:
+                  for secret in [RIGHT, WRONG, DIAGNOSTIC]:
                       assert secret not in text, (path, secret)
-              for secret in [RIGHT, WRONG]:
+              for secret in [RIGHT, WRONG, DIAGNOSTIC]:
                   assert secret not in journal, secret
 
       with subtest("Killing the lock process leaves the session locked for good (Hyprland's lockdead): nothing typed reaches the desktop"):

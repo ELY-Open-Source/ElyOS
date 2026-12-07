@@ -1,4 +1,4 @@
-# The lock screen (docs/design.md section 5): its PAM service and timeouts in /etc/ely/lock.json, and the lock screen itself, a Quickshell config of its own (lock/) at /etc/ely/lock that `ely-lock` starts as the user unit ely-lock.service.
+# The lock screen (docs/design.md section 5): its PAM service and timeouts in /etc/ely/lock.json, and the lock screen itself, a Quickshell config of its own (lock/) at /etc/ely/lock that `ely-lock` starts as the user unit ely-lock-<Hyprland instance>.service.
 {
   config,
   lib,
@@ -25,14 +25,19 @@ let
       cp ${../../../shell + "/${path}"} $out/${path}
     '') (import ../../../lock/shared.nix)}
   '';
+  # --no-detailed-logs keeps Quickshell's PAM debug output, which quotes PAM's messages, out of the journal and the log file.
   run = pkgs.writeShellScript "ely-lock-run" ''
     export QML_IMPORT_PATH=${design.qmlModule}
-    exec ${lib.getExe pkgs.quickshell} --path /etc/ely/lock
+    exec ${lib.getExe pkgs.quickshell} --no-detailed-logs --path /etc/ely/lock
   '';
-  # The unit is transient so each start carries the session's Wayland and Hyprland environment and the unread count ($1); systemd refuses a second ely-lock.service while one exists, and stopping it ends its whole cgroup.
+  # The unit is transient so each start carries the session's Wayland and Hyprland environment; named after the Hyprland instance, so systemd refuses a second lock of the same instance while one exists, and stopping it ends its whole cgroup.
   start = pkgs.writeShellScriptBin "ely-lock" ''
-    exec ${lib.getExe' pkgs.systemd "systemd-run"} --user --unit=ely-lock --collect --quiet --service-type=exec \
-      --setenv=WAYLAND_DISPLAY --setenv=HYPRLAND_INSTANCE_SIGNATURE --setenv=PATH --setenv=ELY_LOCK_UNREAD="''${1:-0}" \
+    if [ -z "''${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+      echo "ely-lock: HYPRLAND_INSTANCE_SIGNATURE is not set, no Hyprland session to lock" >&2
+      exit 1
+    fi
+    exec ${lib.getExe' pkgs.systemd "systemd-run"} --user --unit="ely-lock-$HYPRLAND_INSTANCE_SIGNATURE" --collect --quiet --service-type=exec \
+      --setenv=WAYLAND_DISPLAY --setenv=HYPRLAND_INSTANCE_SIGNATURE --setenv=PATH \
       ${run}
   '';
   # Ends every process in the lock's cgroup except the lock ($1) and its direct children: what an abandoned PAM attempt left behind (pam_exec starts its program in a session of its own).
@@ -65,6 +70,12 @@ in
       example = 600;
       description = "Seconds without input after which the session locks itself; null never locks on idle.";
     };
+    reapCommand = lib.mkOption {
+      type = lib.types.str;
+      internal = true;
+      default = "${reap}";
+      description = "Run with the lock's pid when an attempt is abandoned, to end what it left in the lock's cgroup; tests wrap it to hold the cleanup.";
+    };
     authTimeoutSeconds = lib.mkOption {
       type = lib.types.ints.positive;
       default = 30;
@@ -78,8 +89,7 @@ in
     environment = {
       etc."ely/lock.json".text = builtins.toJSON {
         inherit pamService;
-        inherit (cfg) idleSeconds authTimeoutSeconds;
-        reapCommand = "${reap}";
+        inherit (cfg) idleSeconds authTimeoutSeconds reapCommand;
       };
       etc."ely/lock".source = configRoot;
       systemPackages = [ start ];

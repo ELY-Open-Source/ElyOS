@@ -25,6 +25,8 @@ Scope {
     property string diagnostic: ""
     // Why the last attempt did not unlock (test reader): failed, max-tries, start-failed, second-prompt, timeout or pam-error.
     property string failure: ""
+    // An abandoned attempt being cleaned up: the phase stays "verifying" until the cleanup has ended, so no new attempt starts beside it.
+    property var ending: null
 
     signal rejected
     signal accepted
@@ -57,10 +59,13 @@ Scope {
 
     function giveUp(reason: string, why: string): void {
         pending = null;
+        ending = {
+            reason: reason,
+            why: why
+        };
         if (pam.active)
             pam.abort();
         reap.running = true;
-        fail("lock.error.pam_unavailable", "", reason, why);
     }
 
     function dismiss(): void {
@@ -79,9 +84,12 @@ Scope {
         config: auth.pamService
         // Every message of the conversation: the first required response gets the password, any later one ends the attempt.
         onPamMessage: {
+            if (auth.ending !== null)
+                return;
+            // The text is for the card only.
             if (messageIsError) {
                 auth.diagnostic = message;
-                console.warn(`lock: PAM says: ${message}`);
+                console.warn("lock: PAM sent an error message");
             }
             if (!responseRequired || auth.phase !== "verifying")
                 return;
@@ -97,7 +105,7 @@ Scope {
         onError: error => console.error(`lock: PAM error: ${PamError.toString(error)}`)
         onCompleted: result => {
             auth.pending = null;
-            if (auth.phase !== "verifying")
+            if (auth.phase !== "verifying" || auth.ending !== null)
                 return;
             if (result === PamResult.Success) {
                 console.info("lock: authentication succeeded");
@@ -115,7 +123,7 @@ Scope {
 
     Timer {
         interval: auth.timeoutSeconds * 1000
-        running: auth.phase === "verifying"
+        running: auth.phase === "verifying" && auth.ending === null
         onTriggered: auth.giveUp("timeout", `no result from PAM within ${auth.timeoutSeconds} s`)
     }
 
@@ -133,6 +141,9 @@ Scope {
         onExited: (code, status) => {
             if (code !== 0)
                 console.error(`lock: ${auth.reapCommand} exited with ${code} (${status})`);
+            const ended = auth.ending;
+            auth.ending = null;
+            auth.fail("lock.error.pam_unavailable", "", ended.reason, ended.why);
         }
     }
 

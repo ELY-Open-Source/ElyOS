@@ -1,5 +1,6 @@
 // The shell's side of the lock screen (docs/design.md section 5): lock lock over IPC (SUPER+L) and the idle timeout start it.
-// The lock screen is a process of its own (lock/, the user unit ely-lock.service started by `ely-lock`), so a shell crash, restart or reload never touches the lock.
+// The lock screen is a process of its own (lock/, the user unit ely-lock-<instance>.service started by `ely-lock`), so a shell crash, restart or reload never touches the lock.
+// The unread count goes to $XDG_RUNTIME_DIR/ely-lock-<instance>.unread, which the lock follows while it runs.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -13,6 +14,10 @@ Scope {
     readonly property var config: configFile.text() !== "" ? JSON.parse(configFile.text()) : null
     // Tells shell instances apart across reloads (test reader).
     readonly property string instance: Math.random().toString(36).slice(2)
+    readonly property int unread: NotificationState.unreadCount
+
+    onUnreadChanged: unreadFile.setText(String(unread))
+    Component.onCompleted: unreadFile.setText(String(unread))
 
     function lock(): void {
         if (config === null) {
@@ -24,7 +29,6 @@ Scope {
             return;
         }
         console.info("lock: starting the lock screen");
-        starter.command = ["ely-lock", String(NotificationState.unreadCount)];
         starter.running = true;
     }
 
@@ -63,9 +67,20 @@ Scope {
         printErrors: true
     }
 
-    // ely-lock asks systemd for the unit, which exists at most once: while the lock screen runs, starting it again fails and is logged.
+    FileView {
+        id: unreadFile
+
+        path: `${Quickshell.env("XDG_RUNTIME_DIR")}/ely-lock-${Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")}.unread`
+        preload: false
+        printErrors: true
+        onSaveFailed: error => console.error(`lock: cannot write ${path}: ${FileViewError.toString(error)}`)
+    }
+
+    // ely-lock asks systemd for this Hyprland instance's unit, which exists at most once: while the lock screen runs, starting it again fails and is logged.
     Process {
         id: starter
+
+        command: ["ely-lock"]
 
         stderr: StdioCollector {
             onStreamFinished: {

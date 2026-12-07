@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 
 // Holds the session lock, with a surface on every screen, from start until PAM accepts a password; then releases it and quits.
-// /etc/ely/lock.json (modules/nixos/ely-desktop/lock.nix) names the PAM service and the attempt timeout; ELY_LOCK_UNREAD is the shell's unread count when it started the lock.
+// /etc/ely/lock.json (modules/nixos/ely-desktop/lock.nix) names the PAM service and the attempt timeout; the shell keeps its unread count in $XDG_RUNTIME_DIR/ely-lock-<instance>.unread.
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -14,7 +14,7 @@ Scope {
 
     // text() reads the file on first use (blockLoading), so the config is there for every component at creation.
     readonly property var config: configFile.text() !== "" ? JSON.parse(configFile.text()) : null
-    readonly property int unread: Number(Quickshell.env("ELY_LOCK_UNREAD") ?? "0")
+    readonly property int unread: Number.parseInt(unreadFile.text()) || 0
     // True once this process released the lock itself after PAM accepted a password.
     property bool releasing: false
     property list<LockSurface> surfaces: []
@@ -51,6 +51,17 @@ Scope {
                 card: surface === null ? null : surface.authCard.snapshot()
             });
         }
+    }
+
+    FileView {
+        id: unreadFile
+
+        path: `${Quickshell.env("XDG_RUNTIME_DIR")}/ely-lock-${Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")}.unread`
+        blockLoading: true
+        watchChanges: true
+        printErrors: true
+        onFileChanged: reload()
+        onLoadFailed: error => console.error(`lock: cannot read the unread count from ${path}: ${FileViewError.toString(error)}`)
     }
 
     FileView {
@@ -128,26 +139,30 @@ Scope {
     }
 
     // Quits only once Hyprland reports the session unlocked: a lock client that exits before its unlock reaches the compositor leaves the session locked for good.
+    // "true" (not yet confirmed) is asked again; a failed query or any other answer exits with an error.
     Process {
         id: unlocked
 
         property string answer: ""
 
+        function giveUp(why: string): void {
+            console.error(`lock: cannot confirm the unlock: ${why}`);
+            Qt.exit(1);
+        }
+
         command: ["hyprctl", "locked"]
         stdout: StdioCollector {
-            onStreamFinished: {
-                unlocked.answer = text.trim();
-                if (unlocked.answer === "false") {
-                    console.info("lock: the session is unlocked, exiting");
-                    Qt.quit();
-                }
-            }
+            onStreamFinished: unlocked.answer = text.trim()
         }
         onExited: (code, status) => {
-            if (code !== 0)
-                console.error(`lock: hyprctl locked exited with ${code} (${status})`);
-            if (answer !== "false") {
-                console.warn(`lock: hyprctl locked answered "${answer}" after the unlock, asking again`);
+            if (code !== 0) {
+                giveUp(`hyprctl locked exited with ${code} (${status})`);
+            } else if (answer === "false") {
+                console.info("lock: the session is unlocked, exiting");
+                Qt.quit();
+            } else if (answer !== "true") {
+                giveUp(`hyprctl locked answered "${answer}"`);
+            } else {
                 running = true;
             }
         }
