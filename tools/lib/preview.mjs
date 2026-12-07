@@ -1,5 +1,6 @@
 // Pure parts of tools/preview.mjs: arguments, where a VM's files go, guest commands and reading their output.
 import path from "node:path";
+import { KEPT_OUT } from "./kept-out.mjs";
 
 /** Nix attribute paths built before a run: the VM's run script, and the Node that runs this tool inside WSL. */
 export const VM_ATTR = ".#nixosConfigurations.preview.config.system.build.vm";
@@ -26,10 +27,145 @@ export function parseArgs(argv) {
 }
 
 /**
+ * Top-level entries of the worktree that a rebuild's snapshot leaves out, and whose changes rebuild nothing: KEPT_OUT,
+ * which holds the VM's own files, and git's. Everything else, untracked files too, is what Nix may read.
+ */
+export const SNAPSHOT_EXCLUDED = [...KEPT_OUT, ".git"];
+/** Attribute of the system a rebuild builds, in the snapshot. */
+export const TOPLEVEL_ATTR = "nixosConfigurations.preview.config.system.build.toplevel";
+
+/**
+ * What a change at rel, a / path relative to the worktree, means: under shell/ an edit for the guest's copy of it (rel
+ * then relative to shell/); elsewhere one the system may be built from, as Nix reads any file of the worktree that it
+ * is pointed at; under SNAPSHOT_EXCLUDED nothing. "." is an event that names no file, which may be either.
+ */
+export function changesOf(rel) {
+  if (rel === ".") {
+    return [
+      { kind: "shell", rel: "." },
+      { kind: "config", rel: "." },
+    ];
+  }
+  const [top, ...rest] = rel.split("/");
+  if (SNAPSHOT_EXCLUDED.includes(top)) return [];
+  if (top === "shell") return [{ kind: "shell", rel: rest.length ? rest.join("/") : "." }];
+  return [{ kind: "config", rel }];
+}
+
+/** One stdin line of --changes-on-stdin: kind is "shell" for a path under shell/, "config" for any other that changesOf keeps. */
+export function changeLine(kind, rel) {
+  return `${kind} ${rel}\n`;
+}
+
+/**
+ * Writes changes as change lines to the stdin of the side in WSL until end(), which ends that stdin; changes after it
+ * are dropped. A broken pipe means that side has exited, which its exit reports.
+ */
+export function forwardChanges(stdin) {
+  let open = true;
+  stdin.on("error", (error) => {
+    if (error.code !== "EPIPE") throw error;
+  });
+  return {
+    send(kind, rel) {
+      if (open) stdin.write(changeLine(kind, rel));
+    },
+    end() {
+      if (!open) return;
+      open = false;
+      stdin.end();
+    },
+  };
+}
+
+/** Parses a stdin line of --changes-on-stdin into {kind, rel}. */
+export function parseChangeLine(line) {
+  const space = line.indexOf(" ");
+  const kind = line.slice(0, space);
+  if (space < 0 || !["shell", "config"].includes(kind)) throw new Error(`not a change line: ${JSON.stringify(line)}`);
+  return { kind, rel: line.slice(space + 1) };
+}
+
+/**
+ * Keeps the end of a stream's output within maxBytes; lines() returns its last maxLines whole lines, so what is shown
+ * of output of any size stays bounded.
+ */
+export class OutputTail {
+  #maxBytes;
+  #maxLines;
+  // One byte more than shown: whether the byte before the shown part ends a line tells whether its first line is whole.
+  #kept = Buffer.alloc(0);
+
+  constructor(maxBytes, maxLines) {
+    this.#maxBytes = maxBytes;
+    this.#maxLines = maxLines;
+  }
+
+  push(chunk) {
+    const all = Buffer.concat([this.#kept, Buffer.from(chunk)]);
+    this.#kept = all.subarray(Math.max(0, all.length - this.#maxBytes - 1));
+  }
+
+  lines() {
+    let shown = this.#kept;
+    if (shown.length > this.#maxBytes) {
+      const cutLineEnd = shown[0] === 0x0a ? 0 : shown.indexOf(0x0a);
+      shown = cutLineEnd < 0 ? Buffer.alloc(0) : shown.subarray(cutLineEnd + 1);
+    }
+    const lines = shown.toString("utf8").split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    return lines.slice(-this.#maxLines);
+  }
+}
+
+/**
+ * Runs build() on changed(), one build at a time: a change during a build outdates it, and another build follows. Only a
+ * build that no change outdated reaches onResult. build() returns {result, cancel}; result resolves, never rejects, with
+ * {ok: true, path} or {ok: false, lines}, and cancel() resolves once the build has ended. close() takes no more changes,
+ * cancels a running build and drops its result; it resolves once that build has ended.
+ */
+export class Rebuilds {
+  #build;
+  #onResult;
+  #running = null;
+  #outdated = false;
+  #closed = null;
+
+  constructor(build, onResult) {
+    this.#build = build;
+    this.#onResult = onResult;
+  }
+
+  changed() {
+    if (this.#closed) return;
+    if (this.#running) this.#outdated = true;
+    else this.#start();
+  }
+
+  #start() {
+    this.#outdated = false;
+    const running = this.#build();
+    this.#running = running;
+    running.result.then((result) => {
+      this.#running = null;
+      if (this.#closed) return;
+      if (this.#outdated) this.#start();
+      else this.#onResult(result);
+    });
+  }
+
+  close() {
+    this.#closed ??= this.#running ? this.#running.cancel().then(() => {}) : Promise.resolve();
+    return this.#closed;
+  }
+}
+
+/**
  * Where one VM keeps its files: <worktree>/.vm/<mode>/, with mode "preview" or "selftest" so a self-test can run
  * while the preview of the same worktree is open; <worktree>/.vm/<mode>.lock lets one run of a mode at a time
  * clear and use that directory; <worktree>/.vm/<mode>.log, which outlives that directory, holds the output of the VM
- * and its supervisor. Paths are POSIX paths on the machine that runs QEMU.
+ * and its supervisor; rebuild.stdout and rebuild.stderr in that directory hold the output of the last rebuild. Paths
+ * are POSIX paths on the machine that runs QEMU.
  */
 export function vmLayout(worktree, mode) {
   const dir = path.posix.join(worktree, ".vm", mode);
@@ -41,6 +177,9 @@ export function vmLayout(worktree, mode) {
     agentSocket: path.posix.join(tmp, "qga.sock"),
     log: path.posix.join(worktree, ".vm", `${mode}.log`),
     shellCopy: path.posix.join(dir, "shell"),
+    flakeCopy: path.posix.join(dir, "flake"),
+    rebuildStdout: path.posix.join(dir, "rebuild.stdout"),
+    rebuildStderr: path.posix.join(dir, "rebuild.stderr"),
     lock: path.posix.join(worktree, ".vm", `${mode}.lock`),
   };
   return layout;
@@ -116,6 +255,68 @@ export function guestUser(user, command) {
 
 export function shellQuote(text) {
   return `'${text.replaceAll("'", `'\\''`)}'`;
+}
+
+/** Config root of the main shell: hosts/vm/preview.nix and modules/nixos/ely-desktop/hyprland.nix put the shell there and set QS_CONFIG_PATH to it. */
+export const MAIN_SHELL_ROOT = "/etc/ely/shell";
+
+/**
+ * Guest shell command, run as root, that lists the Quickshell processes of user: one line each of pid, executable, and
+ * base64 of the NUL-separated command line and environment, tab-separated. A process that ends while it is read is left out.
+ */
+export function quickshellProcessesCommand(user) {
+  return `uid=$(id -u ${user}) && for d in /proc/[0-9]*; do [ "$(stat -c %u "$d" 2>/dev/null)" = "$uid" ] || continue; exe=$(readlink "$d/exe" 2>/dev/null) || continue; case "\${exe##*/}" in .quickshell-wrapped|quickshell) ;; *) continue ;; esac; argv=$(base64 -w0 < "$d/cmdline" 2>/dev/null) || continue; env=$(base64 -w0 < "$d/environ" 2>/dev/null) || continue; printf '%s\\t%s\\t%s\\t%s\\n' "\${d#/proc/}" "$exe" "$argv" "$env"; done`;
+}
+
+/** The processes in the output of quickshellProcessesCommand, as {pid, argv, env}. */
+export function parseProcesses(output) {
+  const strings = (b64) => Buffer.from(b64, "base64").toString("utf8").split("\0").slice(0, -1);
+  return output
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const fields = line.split("\t");
+      if (fields.length !== 4 || !/^\d+$/.test(fields[0])) throw new Error(`not a process record: ${JSON.stringify(line)}`);
+      const env = Object.fromEntries(strings(fields[3]).map((entry) => [entry.slice(0, entry.indexOf("=")), entry.slice(entry.indexOf("=") + 1)]));
+      return { pid: Number(fields[0]), argv: strings(fields[2]), env };
+    });
+}
+
+/** Quickshell options that take a value (quickshell --help of 0.3.2). */
+const QUICKSHELL_VALUE_OPTIONS = ["-p", "--path", "-c", "--config", "-m", "--manifest", "--log-rules", "--debug"];
+
+/** The config path a Quickshell process runs: --path, else QS_CONFIG_PATH; null for a named config (-c, -m) or a subcommand (ipc, log, …), which is no running shell. */
+function configRoot({ argv, env }) {
+  let root = env.QS_CONFIG_PATH ?? null;
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("-")) return null;
+    const equals = arg.startsWith("--") ? arg.indexOf("=") : -1;
+    const [name, inline] = equals > 0 ? [arg.slice(0, equals), arg.slice(equals + 1)] : /^-[pcm]./.test(arg) ? [arg.slice(0, 2), arg.slice(2)] : [arg, null];
+    if (!QUICKSHELL_VALUE_OPTIONS.includes(name)) continue;
+    const value = inline ?? argv[++i];
+    if (name === "-p" || name === "--path") root = value ?? null;
+    else if (["-c", "--config", "-m", "--manifest"].includes(name)) return null;
+  }
+  return root;
+}
+
+/** The main shells among Quickshell processes: those of the Hyprland instance with signature that run MAIN_SHELL_ROOT; a lock screen with its own root is not one. */
+export function mainShells(processes, signature) {
+  return processes.filter((process) => configRoot(process) === MAIN_SHELL_ROOT && process.env.HYPRLAND_INSTANCE_SIGNATURE === signature);
+}
+
+/** What the ely-shell script of modules/nixos/ely-desktop/hyprland.nix starts: its QML module, put first on the import path, and its Quickshell. */
+export function elyShellLaunch(script) {
+  const qmlImport = /^export QML_IMPORT_PATH=(\/nix\/store\/[^$\s]+)\$\{QML_IMPORT_PATH/m.exec(script)?.[1];
+  const quickshell = /^exec (\/nix\/store\/\S+) "\$@"$/m.exec(script)?.[1];
+  if (!qmlImport || !quickshell) throw new Error(`not the ely-shell script of hyprland.nix: ${JSON.stringify(script.slice(0, 400))}`);
+  return { qmlImport, quickshell };
+}
+
+/** Whether a Quickshell process was started by launch: from its Quickshell, with its QML module first on the import path. */
+export function runsLaunch(process, launch) {
+  return process.argv[0] === launch.quickshell && (process.env.QML_IMPORT_PATH ?? "").split(":")[0] === launch.qmlImport;
 }
 
 /** The single line of a command's output, or null when the output is not exactly one newline-terminated line. */

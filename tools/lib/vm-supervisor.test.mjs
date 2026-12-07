@@ -6,7 +6,7 @@ import readline from "node:readline";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { pollUntil } from "./poll.mjs";
-import { groupAlive, parseStatus, STATUS_LINE_MAX_BYTES, statusLine, stopGroup, supervise } from "./vm-supervisor.mjs";
+import { conclusion, groupAlive, LOCK_BUSY, parseStatus, STATUS_LINE_MAX_BYTES, statusLine, stopGroup, supervise } from "./vm-supervisor.mjs";
 
 /** A process group of `members` processes, of which `stubborn` ignore SIGTERM; kill acts on it like process.kill. */
 function fakeGroup(members, stubborn) {
@@ -67,6 +67,48 @@ test("processes left after SIGKILL are reported through onStuck, and stopGroup w
   assert.deepEqual(sent, ["SIGTERM", "SIGKILL"]);
   assert.deepEqual(stuck, ["timed out after 50 ms waiting for process group 7 to exit after SIGKILL; last result: false"]);
   assert.equal(probesAfterKill, 11);
+});
+
+test("the conclusion of what a supervisor reported is a failure when any message reports one, in whatever order they came, and success only when none does", () => {
+  let seed = 11;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return seed / 2 ** 31;
+  };
+  const pick = (items) => items[Math.floor(random() * items.length)];
+  // Each with whether it reports a failure: nix's own failure, a cancelled rebuild, one refused while stopping and the VM's exit code are not the supervisor's.
+  const kinds = [
+    () => [{ event: "locked" }, false],
+    () => [{ event: "started", pid: 4242 }, false],
+    () => [{ event: "rebuilt", code: pick([0, 1, "signal SIGKILL"]) }, false],
+    () => [{ event: "rebuilt", code: null, error: pick(["starting nix: spawn nix ENOENT", "starting nix: EISDIR: illegal operation on a directory, open '/w/.vm/preview/rebuild.stderr'"]) }, true],
+    () => [{ event: "rebuilt", code: null, refused: "the VM supervisor is stopping" }, false],
+    () => [{ event: "exited", code: pick([0, 7, null, "signal SIGTERM"]), errors: [] }, false],
+    () => [{ event: "exited", code: pick([0, "signal SIGTERM"]), errors: ["writing the log: ENOSPC"] }, true],
+    () => [{ event: "stuck", error: "timed out after 10000 ms waiting for process group 4243 to exit after SIGKILL" }, true],
+    () => [{ event: "released", errors: [] }, false],
+    () => [{ event: "released", errors: ["sending SIGTERM to process group 4243: EPERM"] }, true],
+    () => [{ event: "ended", how: 0 }, false],
+    () => [{ event: "ended", how: pick([1, "signal SIGKILL"]) }, true],
+    () => [{ event: "spawn-error", error: "spawn EMFILE" }, true],
+  ];
+  for (let i = 0; i < 2000; i++) {
+    const drawn = Array.from({ length: Math.floor(random() * 7) }, () => pick(kinds)());
+    const failed = drawn.some(([, fails]) => fails);
+    const messages = drawn.map(([message]) => message);
+    for (let order = 0; order < 3; order++) {
+      const reasons = conclusion(messages);
+      assert.equal(reasons.length > 0, failed, JSON.stringify(messages));
+      assert.ok(reasons.every((reason) => typeof reason === "string" && reason.length > 0), JSON.stringify(reasons));
+      messages.sort(() => random() - 0.5);
+    }
+  }
+  // A supervisor that found the lock taken ends with LOCK_BUSY, which locked() reports; one that held it may not.
+  assert.deepEqual(conclusion([{ event: "ended", how: LOCK_BUSY }]), []);
+  assert.equal(conclusion([{ event: "locked" }, { event: "ended", how: LOCK_BUSY }]).length, 1);
+  // Without released, what failed after the VM exited is not known: the exit code is reported beside the other reasons.
+  const unreleased = [{ event: "locked" }, { event: "started", pid: 4242 }, { event: "exited", code: 0, errors: ["writing the log: ENOSPC"] }, { event: "ended", how: 1 }];
+  assert.deepEqual(conclusion(unreleased), ["the VM exited with 0, but its supervisor failed: writing the log: ENOSPC", "the VM supervisor exited with 1"]);
 });
 
 test("parseStatus rejects events it does not know", () => {
@@ -153,6 +195,18 @@ test("when the VM exits, the processes it left behind are ended before exited() 
   assert.equal(groupAlive(pgid), false);
 });
 
+test("after the VM exits by itself, the supervisor keeps the lock until stop(), so that what the tool still runs, as a rebuild, stays under it", linuxOnly, async () => {
+  const { dir, lock } = setUp("held");
+  const run = supervised({ lock, busy: "busy" });
+  await run.locked();
+  await run.start({ argv: [process.execPath, "-e", ""], cwd: dir, env: {} });
+  assert.equal(await run.exited(), 0);
+  await assert.rejects(supervised({ lock, busy: "busy" }).locked(), { message: "busy" });
+  run.stop();
+  await run.finished();
+  await lockFree(lock);
+});
+
 test("stop() ends the VM's processes, with SIGKILL for those that ignore SIGTERM", linuxOnly, async () => {
   const { dir, lock } = setUp("stopped");
   const run = supervised({ lock, busy: "busy", termTimeoutMs: 300 });
@@ -207,7 +261,7 @@ await runSupervisor(JSON.parse(process.argv[2]), { kill });
   await helperStarted(dir);
   writeFileSync(stuckFile, "");
   run.stop();
-  await assert.rejects(run.exited(), new RegExp(`timed out after 200 ms waiting for process group ${pgid} to exit after SIGKILL.*holds .*stuck\\.lock until they are gone`));
+  await assert.rejects(run.exited(), new RegExp(`timed out after 200 ms waiting for process group ${pgid} to exit after SIGKILL.*; the VM supervisor holds its lock until they are gone$`));
   await assert.rejects(supervised({ lock, busy: "busy" }).locked(), { message: "busy" });
 
   rmSync(stuckFile);
@@ -261,7 +315,7 @@ process.exit(1);
   ]).then(() => (ended = true));
   await pollUntil(() => ended, { timeoutMs: 10000, intervalMs: 20, what: `the controller's stdout and stderr to end; output so far: ${output}` });
   assert.equal(controller.exitCode, 1);
-  assert.match(output, /holds .*eof\.lock until they are gone/);
+  assert.match(output, /holds its lock until they are gone/);
   assert.equal(existsSync(stuckFile), true);
   await assert.rejects(supervised({ lock, busy: "busy" }).locked(), { message: "busy" });
 
@@ -273,6 +327,23 @@ process.exit(1);
     },
     { timeoutMs: 20000, intervalMs: 100, what: "the lock to be free once the group is gone" },
   );
+});
+
+test("a failure to write the supervisor's last log line, where it releases the lock, reaches the tool with its reason", linuxOnly, async () => {
+  const { dir, lock } = setUp("last-log");
+  const entry = supervisorEntry(
+    dir,
+    "last-log-fails",
+    `{ writeLog: (text) => { if (text.includes("releasing")) throw Object.assign(new Error("injected ENOSPC"), { code: "ENOSPC" }); process.stderr.write(text); } }`,
+  );
+  const run = supervised({ lock, busy: "busy", entry });
+  await run.locked();
+  await run.start({ argv: [process.execPath, "-e", ""], cwd: dir, env: {} });
+  assert.equal(await run.exited(), 0);
+  run.stop();
+  const reasons = conclusion(await run.finished());
+  assert.deepEqual(reasons, ["after the VM exited, its supervisor failed: writing the log: injected ENOSPC"]);
+  await lockFree(lock);
 });
 
 test("a failure to close the placeholder over fd 3 still ends the VM's processes, reaches the tool with its reason and frees the lock", { ...linuxOnly, timeout: 60000 }, async () => {
@@ -312,9 +383,11 @@ test("the VM's output and the supervisor's own go to the log, all of it, in the 
   await run.locked();
   await run.start({ argv: [process.execPath, "-e", `process.stdout.write(Buffer.alloc(${1 << 20}, "x")); process.stderr.write("done\\n");`], cwd: dir, env: {} });
   assert.equal(await run.exited(), 0);
+  run.stop();
+  await run.finished();
   const text = readFileSync(`${lock}.log`, "utf8");
   assert.equal(text.slice(0, 1 << 20), "x".repeat(1 << 20));
-  assert.match(text.slice(1 << 20), /^done\n\[vm-supervisor\] stopping process group \d+: the VM exited with 0\n\[vm-supervisor\] process group \d+ is gone; releasing .*logged\.lock\n$/);
+  assert.match(text.slice(1 << 20), /^done\n\[vm-supervisor\] stopping process group \d+: the VM exited with 0\n\[vm-supervisor\] process group \d+ is gone, and no rebuild runs; releasing .*logged\.lock\n$/);
 });
 
 test("the log is emptied by the run that takes the lock, and left alone by one that finds it taken", linuxOnly, async () => {
@@ -416,7 +489,7 @@ test("a failure to close the log once the supervisor runs fails locked() with it
   await lockFree(lock);
 });
 
-test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its error texts, and the four lines a run writes stay far below a socket's smallest send buffer", () => {
+test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its error texts, and the seven lines unread at most stay far below a socket's smallest send buffer", () => {
   // Deterministic pseudo-random texts: empty to long, with control characters, which JSON writes as six bytes, and non-ASCII.
   let seed = 7;
   const random = () => {
@@ -432,6 +505,9 @@ test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its e
       { event: "started", pid: 4194304 },
       { event: "stuck", error: stuckError },
       { event: "exited", code: i % 2 ? "signal SIGKILL" : 255, errors },
+      { event: "rebuilt", code: i % 2 ? "signal SIGKILL" : 1 },
+      { event: "rebuilt", code: null, error: stuckError },
+      { event: "released", errors },
     ];
     for (const message of messages) {
       const line = statusLine(message);
@@ -442,7 +518,7 @@ test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its e
       // A line that fits is the message itself; else each error text is the start of its own, cut with "…", and dropped errors are counted.
       const cutFrom = (got, text) => got === text || (got.endsWith("…") && text.startsWith(got.slice(0, -1)));
       if (Buffer.byteLength(JSON.stringify(message)) < STATUS_LINE_MAX_BYTES) assert.deepEqual(parsed, message);
-      else if (message.event === "stuck") assert.ok(cutFrom(parsed.error, stuckError), parsed.error);
+      else if (message.error !== undefined) assert.ok(cutFrom(parsed.error, stuckError), parsed.error);
       else {
         const kept = parsed.errors.length > errors.length || /^\d+ more$/.test(parsed.errors.at(-1)) ? parsed.errors.slice(0, -1) : parsed.errors;
         assert.ok(kept.length > 0 && kept.every((got, j) => cutFrom(got, errors[j])), JSON.stringify(parsed.errors));
@@ -450,8 +526,8 @@ test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its e
       }
     }
   }
-  // Linux never lets a socket's send buffer go below SOCK_MIN_SNDBUF, 4608 bytes on 64-bit: locked, started, stuck and exited take at most a quarter of it.
-  assert.ok(4 * STATUS_LINE_MAX_BYTES <= 4608 / 4);
+  // Linux never lets a socket's send buffer go below SOCK_MIN_SNDBUF, 4608 bytes on 64-bit: locked, started, exited, two stuck, one rebuilt and released take at most half of it.
+  assert.ok(7 * STATUS_LINE_MAX_BYTES <= 4608 / 2);
 });
 
 test("a supervisor that cannot be spawned for want of file descriptors fails locked() and finished() with that reason, and leaves nothing unhandled", linuxOnly, () => {

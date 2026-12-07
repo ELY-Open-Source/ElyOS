@@ -1,9 +1,9 @@
-// Usage: node tools/preview.mjs [--selftest]. Starts this worktree's preview VM (nixosConfigurations.preview) in a window with its shell/ as Quickshell's config root; --selftest boots it headless on a copy of shell/, times one QML hot reload and shuts down.
+// Usage: node tools/preview.mjs [--selftest]. Starts this worktree's preview VM (nixosConfigurations.preview) in a window with its shell/ as Quickshell's config root and, on changes elsewhere in the worktree, switches it to a system rebuilt from a snapshot of it; --selftest boots it headless on copies of shell/ and the worktree, times QML hot reloads and a system switch, and shuts down.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, watch } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { changedPath, exitAfterOutput, keepOutputErrors, NODE_ATTR, parseArgs, VM_ATTR } from "./lib/preview.mjs";
+import { changedPath, changesOf, exitAfterOutput, forwardChanges, keepOutputErrors, NODE_ATTR, parseArgs, VM_ATTR } from "./lib/preview.mjs";
 
 const worktree = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 keepOutputErrors();
@@ -20,7 +20,10 @@ async function build(attr) {
   return res.stdout.trim();
 }
 
-/** Runs the tool inside WSL; inotify there does not see changes to Windows drives, so this side watches shell/ and passes changed paths on stdin. */
+/**
+ * Runs the tool inside WSL; inotify there does not see changes to Windows drives, so this side watches the worktree
+ * (the self-test: its copy of shell/) and passes changes on stdin, sorted by changesOf.
+ */
 async function runInWsl() {
   const { DEV_USER, DISTRO, toWslPath } = await import("./lib/paths.mjs");
   const vm = await build(VM_ATTR);
@@ -30,24 +33,37 @@ async function runInWsl() {
     "/run/current-system/sw/bin/env", "PATH=/run/wrappers/bin:/run/current-system/sw/bin",
     `${node}/bin/node`, "tools/preview.mjs", "--vm", vm, "--changes-on-stdin", ...(options.selftest ? ["--selftest"] : []),
   ];
-  // The self-test recreates .vm/selftest/, so it is watched through .vm/, which stays.
-  const [root, prefix] = options.selftest ? [path.join(worktree, ".vm"), "selftest/shell"] : [path.join(worktree, "shell"), ""];
+  // The self-test recreates .vm/selftest/, so it is watched through .vm/, which stays; it edits and rebuilds its own snapshot.
+  const root = options.selftest ? path.join(worktree, ".vm") : worktree;
   mkdirSync(root, { recursive: true });
   const child = spawn("wsl.exe", argv, { stdio: ["pipe", "inherit", "inherit"] });
-  let running = true;
+  const forward = forwardChanges(child.stdin);
+  let watchFailed = false;
   const watcher = watch(root, { recursive: true }, (_event, name) => {
-    const rel = changedPath(name, prefix);
-    if (rel !== null && running) child.stdin.write(`${rel}\n`);
+    if (options.selftest) {
+      const rel = changedPath(name, "selftest/shell");
+      if (rel !== null) forward.send("shell", rel);
+    } else {
+      for (const change of changesOf(changedPath(name, ""))) forward.send(change.kind, change.rel);
+    }
   });
-  // Ctrl+C ends stdin, on which the side in WSL stops the VM; this side waits for it.
-  process.on("SIGINT", () => running && child.stdin.end());
+  // Stops forwarding, then ends stdin, on which the side in WSL stops the VM; this side waits for it.
+  const stopForwarding = () => {
+    watcher.close();
+    forward.end();
+  };
+  watcher.on("error", (error) => {
+    watchFailed = true;
+    console.error(`[preview] watching ${root} failed, so the preview stops: ${error.message}`);
+    stopForwarding();
+  });
+  process.on("SIGINT", stopForwarding);
   const code = await new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", (status, signal) => resolve(status ?? `signal ${signal}`));
   });
-  running = false;
-  watcher.close();
-  return code === 0 ? 0 : 1;
+  stopForwarding();
+  return code === 0 && !watchFailed ? 0 : 1;
 }
 
 if (process.platform === "win32") {

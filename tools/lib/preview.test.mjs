@@ -27,6 +27,9 @@ test("each mode of each worktree keeps its files under its own .vm/<mode>/", () 
     agentSocket: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/tmp/qga.sock",
     log: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest.log",
     shellCopy: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/shell",
+    flakeCopy: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/flake",
+    rebuildStdout: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/rebuild.stdout",
+    rebuildStderr: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/rebuild.stderr",
     lock: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest.lock",
   });
   for (const key of Object.keys(a)) {
@@ -163,4 +166,210 @@ await exitAfterOutput(3);`;
   assert.equal(out.every((byte) => byte === 120), true);
   assert.equal(err.length, 1 << 20, err.subarray(0, 200).toString());
   assert.equal(status, 3);
+});
+
+test("change lines carry their kind and the path as is, spaces included; other lines are rejected", () => {
+  for (const [kind, rel] of [
+    ["shell", "modules/bar/Bar.qml"],
+    ["config", "design/tokens.json"],
+    ["shell", "a b/c d.qml"],
+    ["config", "."],
+  ]) {
+    const line = P.changeLine(kind, rel);
+    assert.equal(line.endsWith("\n"), true);
+    assert.deepEqual(P.parseChangeLine(line.slice(0, -1)), { kind, rel });
+  }
+  assert.throws(() => P.parseChangeLine("modules/bar/Bar.qml"), /not a change line/);
+  assert.throws(() => P.parseChangeLine("nix design/tokens.json"), /not a change line/);
+});
+
+test("an output tail keeps at most maxBytes and gives the last whole lines of what was pushed, however it arrives", () => {
+  // Deterministic pseudo-random output in random chunks: lines of any length, some longer than everything kept.
+  let seed = 11;
+  const random = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return Math.floor((seed / 2 ** 31) * n);
+  };
+  for (let round = 0; round < 200; round++) {
+    const [maxBytes, maxLines] = [1 + random(300), 1 + random(12)];
+    const lines = Array.from({ length: random(40) }, (_, i) => `${i}:${"x".repeat(random(i % 7 === 0 ? 600 : 40))}`);
+    const text = lines.map((line) => `${line}\n`).join("");
+    const tail = new P.OutputTail(maxBytes, maxLines);
+    for (let at = 0; at < text.length; ) {
+      const next = at + 1 + random(80);
+      tail.push(text.slice(at, next));
+      at = next;
+    }
+    const got = tail.lines();
+    assert.ok(got.length <= maxLines, JSON.stringify({ maxLines, got }));
+    assert.ok(Buffer.byteLength(got.join("\n")) <= maxBytes, JSON.stringify({ maxBytes, got }));
+    // Whole lines, the last ones, in order: what fits of the end.
+    assert.deepEqual(got, lines.slice(lines.length - got.length));
+    const fit = [];
+    for (const line of [...lines].reverse()) {
+      if (fit.length === maxLines || Buffer.byteLength([line, ...fit].join("\n")) + 1 > maxBytes) break;
+      fit.unshift(line);
+    }
+    assert.ok(got.length >= fit.length, JSON.stringify({ maxBytes, maxLines, got, fit }));
+  }
+});
+
+/** A build that test code finishes with finish(result); cancelled tells whether it was cancelled, and a cancelled one ends once test code calls gone(). */
+function fakeBuild() {
+  const done = Promise.withResolvers();
+  const build = { result: done.promise, cancelled: false, finish: done.resolve };
+  build.cancel = () => {
+    build.cancelled = true;
+    build.gone = () => done.resolve({ ok: false, lines: ["cancelled"] });
+    return done.promise;
+  };
+  return build;
+}
+
+test("closing rebuilds resolves only once the running build has ended, every time it is asked", async () => {
+  const builds = [];
+  const rebuilds = new P.Rebuilds(
+    () => {
+      builds.push(fakeBuild());
+      return builds.at(-1);
+    },
+    () => assert.fail("a closed rebuild reports nothing"),
+  );
+  rebuilds.changed();
+  let closed = false;
+  const closing = rebuilds.close().then(() => {
+    closed = true;
+  });
+  await Promise.resolve();
+  assert.equal(closed, false);
+  builds[0].gone();
+  await closing;
+  await rebuilds.close();
+  assert.equal(builds.length, 1);
+  await new P.Rebuilds(() => assert.fail("nothing changed"), () => {}).close();
+});
+
+test("a change is a shell/ change, a change the system may be built from, or neither under .git and KEPT_OUT", () => {
+  assert.deepEqual(P.changesOf("shell/modules/bar/Bar.qml"), [{ kind: "shell", rel: "modules/bar/Bar.qml" }]);
+  assert.deepEqual(P.changesOf("shell"), [{ kind: "shell", rel: "." }]);
+  assert.deepEqual(P.changesOf("design/tokens.json"), [{ kind: "config", rel: "design/tokens.json" }]);
+  assert.deepEqual(P.changesOf("lock/lock.nix"), [{ kind: "config", rel: "lock/lock.nix" }]);
+  assert.deepEqual(P.changesOf("flake.nix"), [{ kind: "config", rel: "flake.nix" }]);
+  assert.deepEqual(P.changesOf("shellfish/x"), [{ kind: "config", rel: "shellfish/x" }]);
+  for (const rel of [".git/index", ".vm/preview.log", ".vm", ".cache/x", ".env/wsl/disk", ".cindy-worktrees/a/flake.nix"]) assert.deepEqual(P.changesOf(rel), [], rel);
+  assert.deepEqual(P.changesOf("."), [
+    { kind: "shell", rel: "." },
+    { kind: "config", rel: "." },
+  ]);
+  assert.deepEqual(P.SNAPSHOT_EXCLUDED, [".cindy-worktrees", ".env", ".vm", ".cache", ".git"]);
+});
+
+test("forwarding changes to a child's stdin stops at end(): later changes are dropped, not written to the ended pipe", async () => {
+  const child = spawn(process.execPath, ["-e", "let got = ''; process.stdin.on('data', (d) => (got += d)); process.stdin.on('end', () => process.stdout.write(got));"], { stdio: ["pipe", "pipe", "inherit"] });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  const errors = [];
+  child.stdin.on("error", (error) => errors.push(error.code));
+  const forward = P.forwardChanges(child.stdin);
+  forward.send("config", "design/tokens.json");
+  forward.end();
+  forward.send("shell", "modules/bar/Bar.qml");
+  forward.end();
+  await new Promise((resolve) => child.once("close", resolve));
+  assert.equal(output, "config design/tokens.json\n");
+  assert.deepEqual(errors, []);
+});
+
+/** A Quickshell process with argv after its executable and env. */
+const quickshell = (args, env = {}) => ({ pid: 1, argv: ["/nix/store/q-quickshell/bin/quickshell", ...args], env: { QS_CONFIG_PATH: "/etc/ely/shell", HYPRLAND_INSTANCE_SIGNATURE: "sig-0", ...env } });
+
+test("the main shell is the Quickshell of this Hyprland instance that runs /etc/ely/shell: by --path, else QS_CONFIG_PATH; clients and other configs are not", () => {
+  const main = (process) => P.mainShells([process], "sig-0").length === 1;
+  assert.equal(main(quickshell([])), true);
+  assert.equal(main(quickshell(["--path", "/etc/ely/shell"], { QS_CONFIG_PATH: "/elsewhere" })), true);
+  assert.equal(main(quickshell(["-p/etc/ely/shell", "-d"], { QS_CONFIG_PATH: undefined })), true);
+  assert.equal(main(quickshell(["--log-rules", "ipc", "-v"])), true, "an option's value is not a subcommand");
+  for (const args of [["--path", "/etc/ely/lock"], ["--path=/etc/ely/lock"], ["-p", "/etc/ely/lock", "-n"], ["-c", "lock"], ["--config=lock"], ["ipc", "call", "lock", "lock"], ["-p", "/etc/ely/shell", "ipc", "show"], ["log"]]) {
+    assert.equal(main(quickshell(args)), false, args.join(" "));
+  }
+  assert.equal(main(quickshell([], { QS_CONFIG_PATH: "/etc/ely/lock" })), false);
+  assert.equal(main(quickshell([], { QS_CONFIG_PATH: undefined })), false);
+  assert.equal(main(quickshell([], { HYPRLAND_INSTANCE_SIGNATURE: "sig-1" })), false);
+});
+
+test("the guest's Quickshell processes are read from pid, executable, and base64 of their NUL-separated command line and environment", () => {
+  const b64 = (text) => Buffer.from(text).toString("base64");
+  const output = `920\t/nix/store/q/bin/.quickshell-wrapped\t${b64("/nix/store/q/bin/quickshell\0")}\t${b64("QS_CONFIG_PATH=/etc/ely/shell\0A=b=c\0")}\n1118\t/nix/store/q/bin/.quickshell-wrapped\t${b64("/nix/store/q/bin/quickshell\0--path\0/tmp/x y\0")}\t\n`;
+  assert.deepEqual(P.parseProcesses(output), [
+    { pid: 920, argv: ["/nix/store/q/bin/quickshell"], env: { QS_CONFIG_PATH: "/etc/ely/shell", A: "b=c" } },
+    { pid: 1118, argv: ["/nix/store/q/bin/quickshell", "--path", "/tmp/x y"], env: {} },
+  ]);
+  assert.deepEqual(P.parseProcesses(""), []);
+  assert.throws(() => P.parseProcesses("920 not a record\n"), /not a process record/);
+});
+
+test("ely-shell's launch is its QML module and Quickshell; a shell runs it when started from that Quickshell with that module first on its import path", () => {
+  const script = `#!/nix/store/b-bash/bin/bash\nexport QML_IMPORT_PATH=/nix/store/m-ely-generated-qml\${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}\nexec /nix/store/q-quickshell-0.3.2/bin/quickshell "$@"\n`;
+  const launch = P.elyShellLaunch(script);
+  assert.deepEqual(launch, { qmlImport: "/nix/store/m-ely-generated-qml", quickshell: "/nix/store/q-quickshell-0.3.2/bin/quickshell" });
+  const shell = (argv0, qml) => ({ argv: [argv0], env: { QML_IMPORT_PATH: qml } });
+  assert.equal(P.runsLaunch(shell("/nix/store/q-quickshell-0.3.2/bin/quickshell", "/nix/store/m-ely-generated-qml"), launch), true);
+  assert.equal(P.runsLaunch(shell("/nix/store/q-quickshell-0.3.2/bin/quickshell", "/nix/store/m-ely-generated-qml:/other"), launch), true);
+  assert.equal(P.runsLaunch(shell("/nix/store/q-quickshell-0.3.2/bin/quickshell", "/nix/store/old-ely-generated-qml"), launch), false);
+  assert.equal(P.runsLaunch(shell("/nix/store/old-quickshell/bin/quickshell", "/nix/store/m-ely-generated-qml"), launch), false);
+  assert.equal(P.runsLaunch({ argv: ["/nix/store/q-quickshell-0.3.2/bin/quickshell"], env: {} }, launch), false);
+  assert.throws(() => P.elyShellLaunch("#!/bin/sh\nexec qs\n"), /ely-shell/);
+});
+
+test("rebuilds run one build at a time; a change during a build outdates it, and only the build after it reports", async () => {
+  const builds = [];
+  const results = [];
+  const rebuilds = new P.Rebuilds(
+    () => {
+      builds.push(fakeBuild());
+      return builds.at(-1);
+    },
+    (result) => results.push(result),
+  );
+  rebuilds.changed();
+  rebuilds.changed();
+  rebuilds.changed();
+  assert.equal(builds.length, 1, "one build at a time");
+  builds[0].finish({ ok: true, path: "/nix/store/old" });
+  await builds[0].result;
+  await Promise.resolve();
+  assert.equal(builds.length, 2, "the changes during the first build start another");
+  assert.deepEqual(results, [], "the outdated build does not report");
+  builds[1].finish({ ok: false, lines: ["error: syntax error"] });
+  await builds[1].result;
+  await Promise.resolve();
+  assert.deepEqual(results, [{ ok: false, lines: ["error: syntax error"] }]);
+  rebuilds.changed();
+  builds[2].finish({ ok: true, path: "/nix/store/new" });
+  await builds[2].result;
+  await Promise.resolve();
+  assert.deepEqual(results.at(-1), { ok: true, path: "/nix/store/new" });
+  assert.equal(builds.length, 3);
+});
+
+test("closing rebuilds cancels the running build, drops its result and starts no other", async () => {
+  const builds = [];
+  const results = [];
+  const rebuilds = new P.Rebuilds(
+    () => {
+      builds.push(fakeBuild());
+      return builds.at(-1);
+    },
+    (result) => results.push(result),
+  );
+  rebuilds.changed();
+  rebuilds.changed();
+  rebuilds.close();
+  assert.equal(builds[0].cancelled, true);
+  builds[0].gone();
+  await builds[0].result;
+  await Promise.resolve();
+  rebuilds.changed();
+  assert.equal(builds.length, 1);
+  assert.deepEqual(results, []);
 });
