@@ -191,6 +191,7 @@
   - 完成标准：用例覆盖：调用方的输出读端被卡住或关闭时，stop 后进程组清空且锁释放（含 VM 持续小块写出的情形）；清理超时（stuck）时管道式调用立即读到 EOF、锁仍被持有；失败时 stderr 含原因与日志末尾；监督方与 VM 不持有调用方描述符（沿用已有的描述符核对）；被删转发的用例随之删除并在回报里逐条列出，其余原有单测与 selftest 不减且通过；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：tools/lib/vm-supervisor.mjs, tools/lib/preview*.mjs, tools/lib/*.test.mjs, tools/preview.mjs, README.md
+  - 第 1 轮 FAIL（159c1eb）：新结构成立（控制者暂停、stuck EOF、读端卡住或关闭的回归已核对）；3 阻断（图形预览的 VM 非零退出时没有失败诊断；失败报告可能读到下一次运行的日志；启动后关闭日志 fd 失败时监督方继续持锁）、1 待修（未持有调用方描述符的判据应加到运行中的 VM 上）。已发回。
   - [!] 环境事故（2026-12-07 约 13:40）：dev-1 回报 BLOCKED，WSL 的全部发行版注册消失（elyos 与用户原有的 Ubuntu），E:ELYOS.envwsl 的磁盘文件被删，~/.wslconfig 不存在；原因未定位。lead 已让各 dev 停止 nix/VM 操作并只读自查，在主仓库用 tools/setup-env.mjs 重建 elyos；Ubuntu 不由本项目重建，已报告用户。
   - 事故后续：elyos 已重建（check-env 全 ok，nix store 为空），各 dev 已恢复。五个 dev 自查均无动 WSL 注册的操作。系统事件日志：13:44:49 WSL 虚拟机被拆除；13:45:06 应用部署服务对商店版 Ubuntu 26.04 包执行了 Remove（卸载）；同一时间窗有本团队之外的 PowerShell 会话在跑（另一套代理工具 herdr 的 Claude 集成钩子，13:45:00 与 13:45:41）。结论：由本团队之外的操作引起，具体发起者未确认。
 - [ ] T7 预览：Nix 配置改动后自动切换
