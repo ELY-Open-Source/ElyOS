@@ -33,3 +33,10 @@ export function planChecks({ names, system, required, features }) {
     return { name, stage };
   });
 }
+
+/** The run stage's preview self-test: the preview VM is x86_64-linux and needs KVM. Returns {skip} with the reason when it cannot run here. */
+export function planPreviewRun({ system, features }) {
+  if (system !== "x86_64-linux") return { skip: `the preview VM is x86_64-linux, this machine is ${system}` };
+  if (!features.includes("kvm")) return { skip: "the preview VM needs KVM, which this machine lacks" };
+  return {};
+}
