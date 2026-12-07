@@ -1,4 +1,4 @@
-# Python helpers shared by the control-center VM tests, after desktop.nix's pythonHelpers and ipcHelpers: the control center's state, real pointer input through QMP, the shell's log, and commands made unable to start.
+# Python helpers shared by the control-center VM tests, after desktop.nix's pythonHelpers and ipcHelpers: the control center's state, real pointer input through QMP, the shell's log, and commands replaced or made unable to start.
 {
   pythonHelpers = ''
     from typing import Any
@@ -82,11 +82,16 @@
     def log_lines(text):
         return [line for line in machine.succeed(user_shell(qs_line("log", "--no-color"))).splitlines() if text in line]
 
+    # Mounts replacement over the executable the session finds as name, until restore_command.
+    def replace_command(name, replacement):
+        target = machine.succeed(user_shell(f"readlink -f \"$(command -v {name})\"")).strip()
+        machine.succeed(f"mount --bind {replacement} {target}")
+        return target
+
     # Makes the executable the session finds as name unable to start (no execute bit), until restore_command.
     def break_command(name):
-        target = machine.succeed(user_shell(f"readlink -f \"$(command -v {name})\"")).strip()
-        machine.succeed(f"install -m 644 /dev/null /run/ely-test-unstartable && mount --bind /run/ely-test-unstartable {target}")
-        return target
+        machine.succeed("install -m 644 /dev/null /run/ely-test-unstartable")
+        return replace_command(name, "/run/ely-test-unstartable")
 
     def restore_command(target):
         machine.succeed(f"umount {target}")

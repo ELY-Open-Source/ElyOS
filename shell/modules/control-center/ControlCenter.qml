@@ -157,6 +157,7 @@ Scope {
                 focused: drawer.Window.activeFocusItem?.objectName ?? "",
                 error: root.error,
                 wifiSwitching: wifi.switching,
+                brightnessWrites: brightness.writes,
                 tiles: {
                     wifi: tile(wifiTile),
                     bluetooth: tile(bluetoothTile),

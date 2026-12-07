@@ -13,6 +13,13 @@ let
   tokens = lib.importJSON ../../design/tokens.json;
   # The drawer's exit lasts motion.duration.base; a long one keeps it leaving while the test clicks beside it.
   base = 20000;
+  busctlLog = "/run/ely-test-busctl.log";
+  busctlGate = "/run/ely-test-busctl-gate";
+  # Stands in for busctl: records its arguments, then waits for a line on the gate, so a write stays running until the test lets it end.
+  gatedBusctl = pkgs.writeShellScript "ely-test-busctl" ''
+    echo "$*" >> ${busctlLog}
+    read -r _ < ${busctlGate}
+  '';
 in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
@@ -23,7 +30,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         lib.recursiveUpdate tokens { motion.duration = { inherit base; }; }
       );
       environment.systemPackages = [ pkgs.wev ];
-      # The VM has no backlight: a tmpfs over /sys/class/backlight holds one device directory, at 5 of 10, before the session starts.
+      # The VM has no backlight: a tmpfs over /sys/class/backlight holds one device directory, at 50 of 100, before the session starts.
       systemd.services.ely-test-backlight = {
         wantedBy = [ "multi-user.target" ];
         before = [ "greetd.service" ];
@@ -35,8 +42,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
         script = ''
           mount -t tmpfs ely-test-backlight /sys/class/backlight
           mkdir /sys/class/backlight/ely-test
-          echo 10 > /sys/class/backlight/ely-test/max_brightness
-          echo 5 > /sys/class/backlight/ely-test/brightness
+          echo 100 > /sys/class/backlight/ely-test/max_brightness
+          echo 50 > /sys/class/backlight/ely-test/brightness
         '';
       };
     };
@@ -46,6 +53,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${controlCenter.pythonHelpers}
 
       BASE = ${toString base}
+      BUSCTL_LOG = "${busctlLog}"
+      BUSCTL_GATE = "${busctlGate}"
+      GATED_BUSCTL = "${gatedBusctl}"
       SH = "${lib.getExe' pkgs.bash "sh"}"
       STDBUF = "${lib.getExe' pkgs.coreutils "stdbuf"}"
       WEV = "${lib.getExe pkgs.wev}"
@@ -79,7 +89,55 @@ if pkgs.stdenv.hostPlatform.isLinux then
               wait_for_output(machine, "true", lambda _: len(log_lines("control-center: busctl did not start")) == presses)
           restore_command(busctl)
           found = wait_state(lambda found: found["brightness"]["percent"] == 50)
-          assert machine.succeed("cat /sys/class/backlight/ely-test/brightness") == "5\n"
+          assert machine.succeed("cat /sys/class/backlight/ely-test/brightness") == "50\n"
+
+      # The stand-in busctl's calls, as [device, level].
+      def busctl_calls():
+          return [line.split()[-2:] for line in machine.succeed(f"cat {BUSCTL_LOG}").splitlines()]
+
+      def wait_busctl_calls(count):
+          wait_for_output(machine, f"cat {BUSCTL_LOG}", lambda output: len(output.splitlines()) == count)
+
+      # Lets the running stand-in busctl end.
+      def release_busctl():
+          machine.succeed(f"echo go > {BUSCTL_GATE}")
+
+      # Replaces every backlight with one device at level of maximum; like a kernel device, it appears with its files already there.
+      def set_backlight(name, maximum, level):
+          staging = "/sys/class/backlight/.ely-test-staging"
+          machine.succeed(f"mkdir {staging} && echo {maximum} > {staging}/max_brightness && echo {level} > {staging}/brightness && rm -r /sys/class/backlight/* && mv {staging} /sys/class/backlight/{name}")
+
+      with subtest("A backlight replaced while a write runs, under the same name or another, drops the waiting write; writes for the new one stay within its maximum"):
+          machine.succeed(f"install -m 666 /dev/null {BUSCTL_LOG} && mkfifo -m 666 {BUSCTL_GATE}")
+          busctl = replace_command("busctl", GATED_BUSCTL)
+          wait_state(lambda found: found["open"] and found["brightness"]["available"] and found["brightness"]["percent"] == 50)
+          tab_to("brightness")
+          machine.send_key("right")
+          wait_busctl_calls(1)
+          # Unlike the running write, so only dropping it keeps it from the new backlight.
+          machine.send_key("left")
+          wait_state(lambda found: found["brightnessWrites"]["waiting"] is not None)
+          set_backlight("ely-test", 10, 3)
+          wait_state(lambda found: found["brightness"]["available"] and found["brightness"]["percent"] == 30)
+          release_busctl()
+          wait_state(lambda found: found["brightnessWrites"]["running"] is None)
+          assert busctl_calls() == [["ely-test", "55"]], busctl_calls()
+          tab_to("brightness")
+          machine.send_key("right")
+          wait_busctl_calls(2)
+          machine.send_key("right")
+          wait_state(lambda found: found["brightnessWrites"]["waiting"] is not None)
+          set_backlight("ely-test-b", 10, 2)
+          wait_state(lambda found: found["brightness"]["available"] and found["brightness"]["percent"] == 20)
+          tab_to("brightness")
+          machine.send_key("right")
+          wait_state(lambda found: (found["brightnessWrites"]["waiting"] or {}).get("percent") == 25)
+          release_busctl()
+          wait_busctl_calls(3)
+          release_busctl()
+          wait_state(lambda found: found["brightnessWrites"]["running"] is None)
+          assert busctl_calls() == [["ely-test", "55"], ["ely-test", "4"], ["ely-test-b", "3"]], busctl_calls()
+          restore_command(busctl)
     '';
   }
 else

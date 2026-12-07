@@ -1,4 +1,5 @@
-// The backlight for the control center's brightness row (docs/design.md section 10): the first device in /sys/class/backlight, set through logind so no root is needed; none means the row shows as unavailable.
+// The backlight for the control center's brightness row (docs/design.md section 10): the first device in /sys/class/backlight, set through logind so no root is needed.
+// The backlight is in use only once its max_brightness is read; until then, and with no device, the row shows as unavailable.
 import QtQuick
 import Qt.labs.folderlistmodel
 import Quickshell.Io
@@ -7,26 +8,36 @@ import "brightness.mjs" as Writes
 Item {
     id: root
 
-    readonly property string device: devices.status === FolderListModel.Ready && devices.count > 0 ? devices.get(0, "fileName") : ""
-    readonly property int maximum: device === "" ? 0 : parseInt(maximumFile.text())
-    readonly property bool available: maximum > 0
-    readonly property real percent: available ? parseInt(currentFile.text()) / maximum * 100 : 0
-    // A drag sets faster than logind answers: one call runs, the latest write waits, each bound to its backlight (brightness.mjs).
+    // Rises with every change of the device list; FolderListModel reports a same-name replacement as dataChanged.
+    property int generation: 0
+    // The first device of this generation, whose maximum is being read; "" for none.
+    property string candidate: ""
+    // { generation, device, maximum } once the candidate's maximum is read, else null (brightness.mjs).
+    property var backlight: null
+    readonly property bool available: backlight !== null
+    readonly property real percent: available ? parseInt(currentFile.text()) / backlight.maximum * 100 : 0
+    // A drag sets faster than logind answers: one call runs and the latest write waits (brightness.mjs).
     property var writes: Writes.idle
 
     // Reads the level again: the brightness keys change it without sysfs telling anyone.
     function reload(): void {
-        if (device !== "")
+        if (available)
             currentFile.reload();
     }
 
+    // The device list changed: a new generation, with no backlight until the first device's maximum is read again.
+    function rescan(): void {
+        generation++;
+        backlight = null;
+        candidate = devices.status === FolderListModel.Ready && devices.count > 0 ? devices.get(0, "fileName") : "";
+        console.info(`control-center: backlight generation ${generation}: ${candidate === "" ? "no device" : candidate}`);
+        // Clearing the path drops a read in flight, so the next one starts after the change.
+        maximumFile.path = "";
+        maximumFile.path = candidate === "" ? "" : `/sys/class/backlight/${candidate}/max_brightness`;
+    }
+
     function set(percent: real): void {
-        if (!available)
-            throw new Error("control-center: no backlight to set");
-        const asked = Writes.request(writes, {
-            device: device,
-            level: Math.round(percent / 100 * maximum)
-        });
+        const asked = Writes.request(writes, backlight, percent);
         writes = asked.queue;
         if (asked.start !== null)
             setter.send(asked.start);
@@ -34,7 +45,7 @@ Item {
 
     // The running call ended; a call that did not start drops what waits, and the row shows the level the backlight has.
     function settle(started: bool): void {
-        const settled = Writes.settle(writes, device, started);
+        const settled = Writes.settle(writes, backlight, started);
         writes = settled.queue;
         if (settled.start !== null)
             setter.send(settled.start);
@@ -49,19 +60,36 @@ Item {
         showFiles: false
         showDotAndDotDot: false
         sortField: FolderListModel.Name
+        onStatusChanged: root.rescan()
+        onCountChanged: root.rescan()
+        onDataChanged: root.rescan()
     }
 
     FileView {
         id: maximumFile
 
-        path: root.device === "" ? "" : `/sys/class/backlight/${root.device}/max_brightness`
-        blockLoading: true
+        onLoaded: {
+            // Only the read of this generation's candidate counts.
+            if (root.candidate === "" || maximumFile.__path !== `/sys/class/backlight/${root.candidate}/max_brightness`)
+                return;
+            const maximum = parseInt(maximumFile.text());
+            if (!(maximum > 0)) {
+                console.error(`control-center: ${maximumFile.__path} holds no positive maximum: ${maximumFile.text().trim()}`);
+                return;
+            }
+            root.backlight = {
+                generation: root.generation,
+                device: root.candidate,
+                maximum: maximum
+            };
+        }
+        onLoadFailed: error => console.error(`control-center: reading ${maximumFile.__path} failed: ${FileViewError.toString(error)}`)
     }
 
     FileView {
         id: currentFile
 
-        path: root.device === "" ? "" : `/sys/class/backlight/${root.device}/brightness`
+        path: root.backlight === null ? "" : `/sys/class/backlight/${root.backlight.device}/brightness`
         blockLoading: true
     }
 
