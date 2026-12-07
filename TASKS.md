@@ -120,6 +120,7 @@
   - 完成标准：同 T4（tokens.json 的 nix 求值成功；11 个界面各一节且各含五项；素材许可证可与 MIT 项目一同分发；verify 退出 0）；另：文案 key 集合与 `failed/T4` 相同；`git diff failed/T4 -- docs/design.md` 只涉及登录界面一节和 2.x 中引用登录流程的行。
   - 依赖：T1
   - 文件：docs/design.md
+  - 第 1 轮 FAIL（c8cffcc）：1 阻断（长时间无响应且取消得不到确认时仍没有出口）、1 待修（“给 T16 的线索”一段仍是源码推导的信号级结论；这是 lead 上次允许保留造成的，已收回）。已发回。T16 必测场景加一项：后端对取消也无响应。
 - [x] W1 文案（writer，按 d7579e2 的 key 清单；133 个 key 齐，JSON 可解析，key 集合与清单一致；定稿存 `E:\ELYOS\.cache\w1-zh_CN.json`，随 T5 下发。T4 审查若改了 key 清单再补写）
   - 内容：按 `docs/design.md` 的 key 清单写简体中文文案，含错误和空状态。writer 只读，交回 key 到文案的 JSON 文本，由 lead 随 T5 下发。
   - 完成标准：交回的 JSON 能被 `node -e "JSON.parse(...)"` 解析，key 集合等于设计稿清单。
