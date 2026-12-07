@@ -162,6 +162,9 @@
   - 完成标准：`node tools/preview.mjs --selftest` 退出 0，输出的重载耗时小于 2000 ms；在两个 worktree 同时跑 `--selftest` 都退出 0，输出的磁盘路径和端口互不相同；`node tools/preview.mjs` 启动后宿主上出现 QEMU 窗口进程（回报附进程列表和一张窗口截图）；verify 退出 0 且输出含真实运行环节。
   - 依赖：T5
   - 文件：tools/preview.mjs, tools/verify.mjs, hosts/vm/preview.nix, hosts/vm/default.nix, flake.nix, README.md, docs/screenshots/preview.png
+  - 记录：dev-1 回报 BLOCKED（重载耗时 < 2000 ms 达不到：非首次 1.7–2.1 s，主机有负载时 6–10 s，首次 5–8 s；原因是 Quickshell 重建全部 QML 且 VM 内软件渲染、/nix/store 经 virtiofs）。lead 决定：该上限是 lead 自己写的完成标准，改为 selftest 热身一次后再测一次、两次耗时都打印、只判定“在轮询超时内读到新值”，不设硬上限；README 如实写生效时间。实测结论：guest 的 inotify 看不到宿主写入，改为宿主监视 + 经 guest agent 同步到 guest 的 tmpfs 副本。
+  - 第 1 轮 FAIL（f4e93ef）：4 阻断（同一秒内等长修改不同步；含空格路径的 worktree 启动不了；同一 worktree 重复启动会删掉运行中实例的文件；启动阶段退出残留 virtiofsd）、2 待修（同步通道失效后仍报成功；pollUntil 接受截止后才读到的值）。已发回。
+  - 登记：首次重载时 Quickshell 主线程约 3 万次 access()（Qt 为重载提示框探测 hicolor 图标，VM 内 /nix/store 经 virtiofs），所以每次启动后的第一次重载要 5–20 s；之后约 2 s。
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
@@ -192,6 +195,7 @@
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
   - 第 1 轮 FAIL（c764c30）：4 阻断（清除全部会清掉动画期间新到的通知；拖动关闭的位移取自移动中的 MouseArea；app_icon 可让 Shell 请求远程 URL；resident 通知的动作后本地记录与服务端不一致）、5 待修（动作文案更新未订阅；unreadCount 不合 2.1 定义；错误条与历史组件未在运行时验收；缺关闭 tooltip 和键盘操作；Shell 被杀后残留 dbus-monitor）。已发回。
+  - 第 2 轮 FAIL（0ccce2a）：上轮 9 条已落实；新 1 阻断（resident 通知在气泡退场期间被更新，新气泡被旧动画删掉）、3 待修（清除的提交依赖视图存活；拒绝远程图标时把 URL 写进日志；动作记录只增不减）。lead 读 diff 后定改法发回：气泡行用独立编号与通知 key 分开；清除由存储层提交。
 - [ ] T11 控制中心：开关与滑块
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
@@ -208,6 +212,8 @@
   - 依赖：T5
   - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
   - 第 1 轮 FAIL（4f01d24）：5 阻断（curl 会读用户 curlrc；上游错误原样进日志可带出密钥或对话；云端连接未确认关闭就切到只用本地；密钥环查找无超时；抽屉占独占区）、7 待修（[DONE] 后依赖 curl 退出；多行 SSE data；流式时把上滚的用户拉回底部；切本地时选了默认而非第一个本地；Markdown 代码块样式；阴影与进场动效；只用本地的验收只驱动了 ask）。已发回。
+  - 第 2 轮 FAIL（9dfd2bb）：上轮各条多已落实；新 4 阻断（CRLF 的 SSE 不能实时分帧；结束标记可绕过 HTTP 错误分类；进程未退出就丢掉请求追踪；待发的 ask 先于本地切换执行）、3 待修（残缺的 [DONE] 当成功；非法事件形状抛异常；自动跟随缺能区分新旧的用例）。lead 读 diff 后定改法发回：分帧做成纯状态机并加单测；先得 HTTP 状态再收正文；收尾只留一条路，进程确认退出后才发唯一的结束信号；结束后先切模式再处理待发输入。
+  - 登记：Markdown 代码块的底色、圆角、内边距 Qt 6.12 原生渲染做不到（qtextmarkdownimporter 只设等宽字体），不自写解析器，设计稿此处未实现。
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
@@ -216,6 +222,7 @@
   - 完成标准：`test-lock` 通过，断言：经 IPC 锁屏后会话已锁；输错密码后读到失败文案、仍锁、此时发给桌面的按键没有启动任何应用；输对后解锁；把超时设为数秒并停止输入后会话自动锁上。导出 `docs/screenshots/lock.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/lock/*, modules/nixos/ely-desktop/lock.nix, checks/test/lock.nix, docs/screenshots/lock.png
+  - 第 1 轮 FAIL（83289c5）：4 阻断（常开 allow_session_lock_restore 让其他客户端可接管锁；QML 热重载会释放锁；交付 VM 默认会自动锁而 ely 尚无密码；PAM 第二个提示或无响应时卡在验证中）、1 待修（PAM 启动失败时界面出现自写英文）。已发回。lead 的方向：恢复选项默认关，仅崩溃恢复时由 shell 临时打开再关回；锁定状态跨重载保留；T6 先于 T14 合并。lead 先前接受常开该选项是误判。
 - [ ] T15 OSD 与会话菜单
   - 内容：音量变化的浮层（亮度在有背光设备时同样触发）；会话菜单：锁定、注销、重启、关机。
   - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。
@@ -249,8 +256,13 @@
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
   - 依赖：T8, T9, T10, T12, T13, T15
   - 文件：shell/components/*, shell/modules/*, checks/test/*
+- [ ] T22 Shell 受监督运行
+  - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）；锁定期间崩溃后重启的 shell 接回锁屏。来源：T14 回报，shell 崩溃后停在 Hyprland 的 lockdead 画面，需从别处重启。
+  - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉后自动回到锁屏并能解锁；注销时不残留。verify 退出 0。
+  - 依赖：T14
+  - 文件：modules/nixos/ely-desktop/hyprland.nix, checks/test/*
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7, T8, T9, T10, T12, T13, T15, T16, T17, T18, T19, T21
+  - 依赖：T3, T7, T8, T9, T10, T12, T13, T15, T16, T17, T18, T19, T21, T22
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
