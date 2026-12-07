@@ -267,6 +267,7 @@
   - 完成标准：test-lock 新增并通过：同一用户两个 Hyprland 实例分别上锁、互不阻塞；门控清理下紧接着再次提交不被误杀；锁前未读非零与锁中新增通知后读到的计数正确；hyprctl 持续失败时锁屏进程按定义的出口结束且可再次上锁；界面诊断文本不出现在 journal 与 qslog；原有 15 个子测试不减；verify 退出 0；flake check 通过。
   - 依赖：T5, T10b
   - 文件：lock/*, shell/modules/lock/*, modules/nixos/ely-desktop/lock.nix, checks/test/lock.nix, checks/type/qmllint.nix, README.md, docs/screenshots/lock.png
+  - 第 1 轮 FAIL（f172ecc）：上轮 5 条主体已落实（每实例单元、未读同步、README、非零退出出口已核对，22 个子测试通过）；新 3 阻断（PAM 清理失败也开放提交、清理无法启动时停在验证中；解锁查询无法启动时单元不退出；开启 PAM 调试日志规则后诊断仍进 journal）。lead 决定：清理失败不开放提交，保持锁定并再次清理直到成功。已发回。Process 无法启动这一类第二次导致 FAIL，查不了，加进 REVIEW.md 项目专属第 3 条。
 - [ ] T15 OSD 与会话菜单
   - 内容：音量变化的浮层（亮度在有背光设备时同样触发）；会话菜单：锁定、注销、重启、关机。
   - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。

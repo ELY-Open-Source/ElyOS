@@ -45,3 +45,4 @@
 
 1. 新增或改动显示外部文本（窗口标题、通知、应用名、用户输入、模型回复）的 QML Text → 查是否设了 `Text.PlainText`（或有意选定的格式），不让 AutoText 把内容当标记解释。来源：T8、T9 第 1 轮。
 2. 新增 PanelWindow → 查独占区是否符合设计稿（浮层不占位）；新增把外部字符串传给命令行的调用 → 查是否有选项结束标记、是否会被二次展开。来源：T13、T9 第 1 轮。
+3. 新增或改动 Quickshell `Process` → 查“无法启动”路径：0.3.2 遇 FailedToStart 只发 runningChanged、不发 exited，只接 onExited 的流程会停住。来源：T9（启动结果被丢弃）、T14b 第 1 轮。
