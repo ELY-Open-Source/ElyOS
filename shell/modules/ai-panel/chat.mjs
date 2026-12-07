@@ -58,9 +58,9 @@ const LF = 0x0a;
 const CR = 0x0d;
 const BOM = "\xef\xbb\xbf";
 
-/** A reader of one transfer's stdout, for readStream: byte offsets into it, and the data values (as bytes) of the event not yet dispatched. Limits are in bytes. */
+/** A reader of one transfer's stdout, for readStream: byte offsets into it, and the data values of the event not yet dispatched with their bytes. Limits are in bytes. */
 export function newStream(receiveLimit, eventLimit) {
-  return { receiveLimit, eventLimit, consumed: 0, scanned: 0, skipLF: false, phase: "head", status: 0, bom: false, data: [], size: 0 };
+  return { receiveLimit, eventLimit, consumed: 0, scanned: 0, skipLF: false, phase: "head", status: 0, bom: false, data: [], size: 0, ended: false };
 }
 
 /** Whether bytes start with prefix, a string of characters below 256 compared byte for byte. */
@@ -98,14 +98,16 @@ function dataBytes(line) {
  * Reads what curl has written so far (all of it, each time, as an ArrayBuffer or Uint8Array) and returns what it completes, in order:
  * { status } once the final response's headers have ended (after any 1xx blocks), then, when that status is 2xx, one decoded event per server-sent event.
  * Lines end in CR, LF or CRLF; an event is dispatched only at the blank line that ends it, so an event cut off by the end of the stream is never read.
- * Only data values are decoded, as UTF-8, once their event ends; headers and comments may hold any bytes. The body of a response that is not 2xx is not read.
- * One byte order mark (EF BB BF) at the start of the body is dropped. Fields other than data (event, id, retry, comments) are ignored.
- * The list ends with { overflow } when the bytes received pass receiveLimit, or the bytes of the event in progress's data values, those of its unfinished line included,
- * pass eventLimit; and with { invalid } when an event's data is not UTF-8. Every count is of bytes received, so how the reads are cut changes nothing.
+ * Only data values are decoded, as UTF-8, each as its line ends; headers and comments may hold any bytes. One byte order mark (EF BB BF) at the start of the body is dropped.
+ * Fields other than data (event, id, retry, comments) are ignored.
+ * Reading ends, and later calls return nothing, at the first of: a status that is not 2xx; { done }; { invalid } when a data line is not UTF-8; { overflow } when the bytes of
+ * the event in progress's data values, those of its unfinished line included, pass eventLimit, or, after everything within receiveLimit bytes has been read, more bytes arrived.
+ * So what is read depends only on the bytes received, never on how the reads were cut.
  */
 export function readStream(stream, received) {
-  const bytes = received instanceof Uint8Array ? received : new Uint8Array(received);
-  if (bytes.length > stream.receiveLimit) return [{ overflow: true }];
+  if (stream.ended) return [];
+  const all = received instanceof Uint8Array ? received : new Uint8Array(received);
+  const bytes = all.length > stream.receiveLimit ? all.subarray(0, stream.receiveLimit) : all;
   const found = [];
   let start = stream.consumed;
   if (stream.skipLF && start < bytes.length) {
@@ -120,18 +122,23 @@ export function readStream(stream, received) {
       else if (bytes[i + 1] === LF) i++;
     }
     start = i + 1;
-    if (!readLine(stream, line, found)) return found;
+    if (!readLine(stream, line, found)) {
+      stream.ended = true;
+      return found;
+    }
   }
   stream.consumed = start;
   stream.scanned = bytes.length;
-  if (stream.phase === "body") {
-    const line = bytes.subarray(start);
-    if (stream.size + dataBytes(stream.bom && startsWith(line, BOM) ? line.subarray(3) : line) > stream.eventLimit) found.push({ overflow: true });
+  const line = bytes.subarray(start);
+  const over = stream.phase === "body" && stream.size + dataBytes(stream.bom && startsWith(line, BOM) ? line.subarray(3) : line) > stream.eventLimit;
+  if (over || all.length > stream.receiveLimit) {
+    found.push({ overflow: true });
+    stream.ended = true;
   }
   return found;
 }
 
-/** Reads one complete line into found; false once the list has ended (overflow, or data that is not UTF-8). */
+/** Reads one complete line into found; false once reading has ended. */
 function readLine(stream, complete, found) {
   let line = complete;
   if (stream.bom) {
@@ -145,16 +152,14 @@ function readLine(stream, complete, found) {
       stream.phase = stream.status >= 200 && stream.status < 300 ? "body" : "rejected";
       stream.bom = stream.phase === "body";
       found.push({ status: stream.status });
+      if (stream.phase === "rejected") return false;
     }
   } else if (stream.phase === "body") {
     if (line.length === 0) {
       if (stream.data.length > 0) {
-        const values = stream.data.map(utf8);
-        if (values.includes(null)) {
-          found.push({ invalid: true });
-          return false;
-        }
-        found.push(decode(values.join("\n")));
+        const event = decode(stream.data.join("\n"));
+        found.push(event);
+        if (event.done) return false;
       }
       stream.data = [];
       stream.size = 0;
@@ -167,7 +172,12 @@ function readLine(stream, complete, found) {
           return false;
         }
         const value = colon === -1 ? line.subarray(4) : line.subarray(colon + 1);
-        stream.data.push((value[0] === 0x20 ? value.subarray(1) : value).slice());
+        const text = utf8(value[0] === 0x20 ? value.subarray(1) : value);
+        if (text === null) {
+          found.push({ invalid: true });
+          return false;
+        }
+        stream.data.push(text);
       }
     }
   }

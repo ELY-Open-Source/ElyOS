@@ -139,7 +139,7 @@ test("an event past the event limit overflows, whether in complete data lines or
 test("comments count against the receive limit only", () => {
   const bytes = bytesOf(`${ok("\n")}${": ping\n".repeat(30000)}data: ${chunk("x")}\n\n`);
   assert.deepEqual(readCuts(bytes, [], bytes.length, 128), [{ status: 200 }, { content: "x", finished: false }]);
-  assert.deepEqual(readCuts(bytes, [], bytes.length - 1, 128), [{ overflow: true }]);
+  assert.deepEqual(readCuts(bytes, [], bytes.length - 1, 128), [{ status: 200 }, { overflow: true }]);
 });
 
 test("an event that has ended does not count toward the next one, however the reads are cut", () => {
@@ -154,7 +154,7 @@ test("an event that has ended does not count toward the next one, however the re
 test("the receive limit counts every byte received", () => {
   const bytes = bytesOf(`${ok("\n")}${": 保活\n".repeat(1000)}data: ${chunk("x")}\n\n`);
   assert.deepEqual(readCuts(bytes, [], bytes.length, 128), [{ status: 200 }, { content: "x", finished: false }]);
-  assert.deepEqual(readCuts(bytes, [], bytes.length - 1, 128), [{ overflow: true }]);
+  assert.deepEqual(readCuts(bytes, [], bytes.length - 1, 128), [{ status: 200 }, { overflow: true }]);
 });
 
 test("an unfinished line counts toward the event limit only once it is known to be a data line", () => {
@@ -204,5 +204,89 @@ test("a header that is not UTF-8, then an unfinished data value one byte past th
     const first = head.length + Buffer.byteLength(`data: ${chunk("第一段")}\n\ndata: `);
     assert.deepEqual(readCuts(bytes, [first, first + LIMIT], 4 * LIMIT, LIMIT), [{ status: 200 }, { content: "第一段", finished: false }, { overflow: true }]);
     assert.deepEqual(readCuts(bytes.subarray(0, bytes.length - 1), [first], 4 * LIMIT, LIMIT), [{ status: 200 }, { content: "第一段", finished: false }]);
+  }
+});
+
+// A fixed-seed generator: next(n) is an integer in [0, n).
+function generator(seed) {
+  let state = seed;
+  return (n) => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return Math.floor((state / 2147483648) * n);
+  };
+}
+
+// A response of random shape: any line end, a header that may not be UTF-8, 1xx and error statuses, a byte order mark, comments that are not UTF-8,
+// events of one or more data lines (some not UTF-8), [DONE], finish reasons, other fields, and maybe an unfinished last line.
+function randomResponse(next) {
+  const eol = ["\n", "\r\n", "\r"][next(3)];
+  const pick = (list) => list[next(list.length)];
+  const parts = [];
+  if (next(4) === 0) parts.push(`HTTP/1.1 100 Continue${eol}${eol}`);
+  parts.push(pick([`HTTP/1.1 200 OK${eol}`, `HTTP/1.1 500 Oops${eol}`, `HTTP/2 401${eol}`, `HTTP/1.1 200 OK${eol}`]));
+  if (next(2) === 0) parts.push("X-Server: caf", [0xe9], eol);
+  parts.push(`Content-Type: text/event-stream${eol}${eol}`);
+  if (next(3) === 0) parts.push(BOM);
+  for (let i = 0, count = 1 + next(5); i < count; i++) {
+    const kind = next(7);
+    if (kind === 0) parts.push(": keep", [0xff, 0xe9], eol);
+    else if (kind === 1) parts.push(`event: message${eol}id: ${i}${eol}`);
+    else if (kind === 2) parts.push(`data: [DONE]${eol}${eol}`);
+    else if (kind === 3) parts.push(`data: {"choices":[{"delta":{"content":"坏`, pick([[0xff], [0xe4, 0xb8], [0xed, 0xa0, 0x80]]), `"}}]}${eol}${eol}`);
+    else if (kind === 4) parts.push(`data: ${chunk("末", "stop")}${eol}${eol}`);
+    else {
+      const lines = JSON.stringify(JSON.parse(chunk(pick(["第一段", "x", "多字节字符，和更长的一段"]))), null, next(2)).split("\n");
+      parts.push(lines.map((line) => `data: ${line}${eol}`).join(""), eol);
+    }
+  }
+  if (next(3) === 0) parts.push(`data: ${chunk("未完")}`);
+  return bytesOf(...parts);
+}
+
+// Reads bytes cut at each offset without stopping early and checks, after every read, that everything read so far is what reading the bytes received so far
+// in one go reads, and a prefix of what the whole stream reads; returns everything read.
+function checkPrefixes(bytes, cuts, receiveLimit, eventLimit, label) {
+  const once = (end) => readStream(newStream(receiveLimit, eventLimit), bytes.subarray(0, end));
+  const whole = once(bytes.length);
+  const stream = newStream(receiveLimit, eventLimit);
+  const found = [];
+  for (const end of [...cuts, bytes.length]) {
+    found.push(...readStream(stream, bytes.subarray(0, end)));
+    assert.deepEqual(found, once(end), `${label}: after ${end} bytes`);
+    assert.deepEqual(found, whole.slice(0, found.length), `${label}: after ${end} bytes, not a prefix of the whole read`);
+  }
+  return found;
+}
+
+test("what is read depends only on the bytes received, never on how the reads are cut, whatever ends it", () => {
+  const ends = { overflow: 0, invalid: 0, done: 0, status: 0, open: 0 };
+  for (let seed = 1; seed <= 240; seed++) {
+    const next = generator(seed);
+    const bytes = randomResponse(next);
+    const receiveLimit = [bytes.length, bytes.length - 1 - next(8), 40 + next(bytes.length)][next(3)];
+    const eventLimit = [LIMIT, 10 + next(120)][next(2)];
+    const label = `seed ${seed}, ${bytes.length} bytes, limits ${receiveLimit}/${eventLimit}`;
+    const found = checkPrefixes(bytes, everyByte(bytes), receiveLimit, eventLimit, `${label}, one byte at a time`);
+    for (let cut = 1; cut <= 5; cut++) checkPrefixes(bytes, randomCuts(bytes.length, seed * 10 + cut), receiveLimit, eventLimit, `${label}, cut ${cut}`);
+    const last = found.at(-1) ?? {};
+    ends[last.overflow ? "overflow" : last.invalid ? "invalid" : last.done ? "done" : last.status !== undefined && (last.status < 200 || last.status >= 300) ? "status" : "open"]++;
+  }
+  for (const [end, count] of Object.entries(ends)) assert.ok(count > 0, `no stream ended by ${end}: ${JSON.stringify(ends)}`);
+});
+
+test("past the receive limit, what lies within it is read before the overflow, however the reads are cut", () => {
+  const first = `${ok("\n")}data: ${chunk("first")}\n\n`;
+  const bytes = bytesOf(first, ": over\n");
+  const limit = bytes.length - 1;
+  const expected = [{ status: 200 }, { content: "first", finished: false }, { overflow: true }];
+  assert.deepEqual(checkPrefixes(bytes, [], limit, LIMIT, "whole"), expected);
+  assert.deepEqual(checkPrefixes(bytes, [Buffer.byteLength(first)], limit, LIMIT, "after the first event"), expected);
+  assert.deepEqual(checkPrefixes(bytes, everyByte(bytes), limit, LIMIT, "one byte at a time"), expected);
+});
+
+test("a complete data line that is not UTF-8 ends the read at its line end, before any blank line", () => {
+  for (const eol of ["\n", "\r\n", "\r"]) {
+    const bytes = bytesOf(`${ok(eol)}data: ${chunk("first")}${eol}${eol}data: `, [0xff], eol);
+    assert.deepEqual(checkPrefixes(bytes, everyByte(bytes), LIMIT, LIMIT, JSON.stringify(eol)), [{ status: 200 }, { content: "first", finished: false }, { invalid: true }]);
   }
 });

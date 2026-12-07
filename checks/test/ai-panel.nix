@@ -25,7 +25,8 @@ let
   # cut-done (first chunk, then "data: [DONE]" with no line end, then reset); null (an event whose data is null, then wait for the client to hang up);
   # bom-hold (as hold, the body starting with a byte order mark); pings (fifty thousand ": ping" comment lines, then as linger);
   # wide-pings (as pings, with 560000 ": 保活" lines: 5040000 bytes, 2800000 characters);
-  # latin1-long (a header value with the ISO-8859-1 byte E9, the first chunk, then a data value of 1048577 bytes that never ends, until the client hangs up).
+  # latin1-long (a header value with the ISO-8859-1 byte E9, the first chunk, then a data value of 1048577 bytes that never ends, until the client hangs up);
+  # bad-line (the first chunk, then a data line whose value is the byte FF, with no blank line after it, until the client hangs up).
   stub = pkgs.writers.writePython3 "ai-stub" { flakeIgnore = [ "E501" ]; } ''
     import json
     import os
@@ -107,6 +108,12 @@ let
             if mode == "latin1-long":
                 self.send_header("X-Server", "caf\u00e9")
             self.end_headers()
+            if mode == "bad-line":
+                self.event(FIRST)
+                self.wfile.write(b"data: \xff\n")
+                self.wfile.flush()
+                self.wait_for_hangup()
+                return
             if mode == "latin1-long":
                 self.event(FIRST)
                 self.send("data: " + "a" * 1048577)
@@ -464,6 +471,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("A header that is not UTF-8, then an unfinished data value one byte past the event limit, ends in ai.error.interrupted"):
           answer_next("local", "latin1-long")
           ipc_void("ask", "latin1 header")
+          found = wait_state(lambda found: not found["busy"] and last(found)["phase"] in ("done", "error"))
+          assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"] and last(found)["body"] == FIRST, last(found)
+
+      with subtest("A data line that is not UTF-8 ends in ai.error.interrupted at its line end, while the server holds the stream open"):
+          answer_next("local", "bad-line")
+          ipc_void("ask", "bad line")
           found = wait_state(lambda found: not found["busy"] and last(found)["phase"] in ("done", "error"))
           assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"] and last(found)["body"] == FIRST, last(found)
 
