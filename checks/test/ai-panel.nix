@@ -22,7 +22,8 @@ let
   # multiline (the first event's JSON over one data line per JSON line); long-hold (sixty paragraphs, then as hold, then sixty more);
   # 401, leak-error and leak-bad (an HTTP 401 body, an error event, a data line that is not JSON, each echoing the Authorization header and the last user message);
   # crlf-hold (as hold, every line ending in CRLF); auth-sse (HTTP 401 with an event-stream body: an error event, then [DONE]); http-done (HTTP 500 whose body is [DONE]);
-  # cut-done (first chunk, then "data: [DONE]" with no line end, then reset); null (an event whose data is null, then wait for the client to hang up).
+  # cut-done (first chunk, then "data: [DONE]" with no line end, then reset); null (an event whose data is null, then wait for the client to hang up);
+  # bom-hold (as hold, the body starting with a byte order mark); pings (fifty thousand ": ping" comment lines, then as linger).
   stub = pkgs.writers.writePython3 "ai-stub" { flakeIgnore = [ "E501" ]; } ''
     import json
     import os
@@ -120,6 +121,10 @@ let
                 self.send(f"data: {echo}\n\n")
                 self.wait_for_hangup()
                 return
+            if mode == "pings":
+                self.send(": ping\n" * 50000)
+            if mode == "bom-hold":
+                self.send("\ufeff")
             if mode == "multiline":
                 lines = json.dumps(self.chunk(FIRST), ensure_ascii=False, indent=1).split("\n")
                 self.send("".join(f"data: {line}\n" for line in lines) + "\n")
@@ -132,7 +137,7 @@ let
                     self.send("data: [DONE]")
                 self.reset()
                 return
-            if mode in ("hold", "hold-drop", "long-hold", "crlf-hold"):
+            if mode in ("hold", "hold-drop", "long-hold", "crlf-hold", "bom-hold"):
                 if not self.wait_for_release():
                     return
                 if mode == "hold-drop":
@@ -141,7 +146,7 @@ let
             for part in LONG_REST if mode == "long-hold" else REST:
                 self.event(part)
             self.send(f"data: [DONE]{self.eol}{self.eol}")
-            if mode == "linger":
+            if mode in ("linger", "pings"):
                 self.wait_for_hangup()
 
         def chunk(self, text):
@@ -217,6 +222,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           "${pkgs.writeShellScript "secret-tool-hangs" "exec sleep 600"}";
         keyringMissing.configuration.ely.desktop.ai.secretTool = "/nonexistent/secret-tool";
         # A curl that is slow to exit: on SIGTERM it stops the real curl, then holds its own exit until a line is written to /tmp/ely-curl-gate.
+        # Its receive limit is small too: replies here are a few hundred characters, the pings mode is far more.
+        curlGated.configuration.ely.desktop.ai.receiveLimit = 4096;
         curlGated.configuration.ely.desktop.ai.curl = "${pkgs.writeShellScript "curl-gated" ''
           trap 'kill -TERM "$pid"; wait "$pid"; read -r _ < /tmp/ely-curl-gate; exit 143' TERM
           ${lib.getExe pkgs.curl} "$@" 0<&0 &
@@ -406,6 +413,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_state(lambda found: last(found)["body"] == FIRST)
           assert last(found)["phase"] == "streaming" and found["busy"] is True, found
           stub("local", "POST", "/control/release")
+          found = wait_state(lambda found: last(found)["phase"] in ("done", "error"))
+          assert last(found)["phase"] == "done" and last(found)["body"] == FULL, last(found)
+
+      with subtest("A body that starts with a byte order mark shows its first chunk while the server holds the rest"):
+          answer_next("local", "bom-hold")
+          ipc_void("ask", "bom")
+          found = wait_state(lambda found: last(found)["body"] == FIRST)
+          assert last(found)["phase"] == "streaming" and found["busy"] is True, found
+          stub("local", "POST", "/control/release")
+          found = wait_state(lambda found: last(found)["phase"] in ("done", "error"))
+          assert last(found)["phase"] == "done" and last(found)["body"] == FULL, last(found)
+
+      with subtest("Fifty thousand keep-alive comments under the receive limit, then the reply shows in full"):
+          answer_next("local", "pings")
+          ipc_void("ask", "pings")
           found = wait_state(lambda found: last(found)["phase"] in ("done", "error"))
           assert last(found)["phase"] == "done" and last(found)["body"] == FULL, last(found)
 
@@ -619,6 +641,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: last(found)["body"] == FIRST)
           cloud_requests = stub_state("remote")["requests"]
           local_requests = stub_state("local")["requests"]
+          answer_next("local", "linger")
           ipc_void("ask", "after the switch")
           machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
           found = state()
@@ -627,7 +650,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_state(lambda found: found["localOnly"])
           assert found["selected"] == "remote" and found["busy"] is True, found
           open_gate()
-          # The local reply goes through the same gated curl, so it too ends only once the gate opens.
+          # The local reply lingers after [DONE] and goes through the same gated curl, so it too ends only once the gate opens.
           wait_state(lambda found: found["messages"][-2]["body"] == "after the switch" and last(found)["body"] == FULL)
           open_gate()
           found = wait_state(lambda found: not found["busy"] and found["messages"][-2]["body"] == "after the switch" and last(found)["phase"] in ("done", "error"))
@@ -637,6 +660,50 @@ if pkgs.stdenv.hostPlatform.isLinux then
           seen = stub_state("local")
           assert seen["requests"] == local_requests + 1 and seen["messages"][-1][-1] == {"role": "user", "content": "after the switch"}, seen
           assert stub_state("remote")["requests"] == cloud_requests
+
+      with subtest("ask, then a new chat, while a reply streams: once it finishes the conversation is empty and the question is never sent"):
+          answer_next("local", "hold")
+          ipc_void("ask", "in progress")
+          wait_state(lambda found: last(found)["body"] == FIRST)
+          requests = stub_state("local")["requests"]
+          ipc_void("ask", "queued ask")
+          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          click("newChat")
+          found = wait_state(lambda found: found["queued"][-1:] == ["clear"])
+          assert found["busy"] is True and len(found["messages"]) > 0, found
+          open_gate()
+          found = wait_state(lambda found: not found["busy"])
+          assert found["messages"] == [], found
+          seen = stub_state("local")
+          assert seen["requests"] == requests and all(message["content"] != "queued ask" for messages in seen["messages"] for message in messages), seen
+
+      with subtest("A new chat, then ask, while a reply streams: once it finishes the conversation holds that question and its answer only"):
+          answer_next("local", "hold")
+          ipc_void("ask", "in progress")
+          wait_state(lambda found: last(found)["body"] == FIRST)
+          requests = stub_state("local")["requests"]
+          answer_next("local", "linger")
+          click("newChat")
+          wait_state(lambda found: found["queued"] == ["clear"])
+          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          ipc_void("ask", "fresh question")
+          wait_state(lambda found: found["queued"] == ["clear", "send"])
+          open_gate()
+          # The new reply lingers after [DONE] and goes through the same gated curl, so it too ends only once the gate opens.
+          wait_state(lambda found: len(found["messages"]) == 2 and last(found)["body"] == FULL)
+          open_gate()
+          found = wait_state(lambda found: not found["busy"])
+          assert [(message["author"], message["body"], message["phase"]) for message in found["messages"]] == [("user", "fresh question", "done"), ("assistant", FULL, "done")], found
+          seen = stub_state("local")
+          assert seen["requests"] == requests + 1 and seen["messages"][-1] == [{"role": "user", "content": "fresh question"}], seen
+
+      with subtest("A reply past the receive limit ends in ai.error.interrupted and the panel is no longer busy"):
+          answer_next("local", "pings")
+          ipc_void("ask", "too much")
+          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          open_gate()
+          found = wait_state(lambda found: not found["busy"])
+          assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"], last(found)
 
       with subtest("A keyring that never answers ends the wait with ai.error.timeout and secret-tool is stopped"):
           restart_shell("keyringHangs")

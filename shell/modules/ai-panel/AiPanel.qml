@@ -85,11 +85,9 @@ Scope {
             PanelState.aiPanelOpen = true;
             if (conversation.busy)
                 console.info("ai-panel: ask stops the reply in progress");
-            conversation.stop(() => {
-                if (!conversation.send(text)) {
-                    console.warn(`ai-panel: ask could not send (${conversation.unavailable === "" ? "empty text" : conversation.unavailable}); the text stays in the input`);
-                    composer.input.text = text;
-                }
+            conversation.ask(text, () => {
+                console.warn(`ai-panel: ask could not send (${conversation.unavailable === "" ? "empty text" : conversation.unavailable}); the text stays in the input`);
+                composer.input.text = text;
             });
         }
 
@@ -122,6 +120,7 @@ Scope {
                 inputFocused: composer.input.activeFocus,
                 follow: list.follow,
                 moving: list.moving,
+                queued: conversation.queue.map(item => item.kind),
                 atEnd: list.atYEnd,
                 trace: conversation.trace,
                 input: composer.input.text,

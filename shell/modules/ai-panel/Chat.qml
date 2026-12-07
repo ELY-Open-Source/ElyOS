@@ -21,8 +21,8 @@ Scope {
     readonly property alias messages: conversation
     // Test reader: provider changes and finished requests, in order.
     property var trace: []
-    // Called in order once the request in progress has finished.
-    property var pending: []
+    // Waiting for the request in progress to finish, in order: { kind: "send", text, refused } or { kind: "clear" }.
+    property var queue: []
 
     // A reply ended with an error.
     signal failed
@@ -112,11 +112,13 @@ Scope {
         request.begin();
     }
 
-    // The fixed order once a request has finished (its processes have exited): the reply's last state, then a pending switch to "local only", then waiting input.
+    // The fixed order once a request has finished (its processes have exited): the reply's last state, then a pending switch to "local only", then the queue in order.
     function finish(request: Request, result: var): void {
         const index = request.row;
         trace.push(`finished:${request.provider.kind}`);
-        if (result.done) {
+        if (index >= conversation.count) {
+            console.error(`ai-panel: the row of the request to provider "${request.provider.name}" is gone`);
+        } else if (result.done) {
             conversation.setProperty(index, "phase", "done");
         } else if (result.stopped) {
             conversation.setProperty(index, "phase", "stopped");
@@ -129,23 +131,59 @@ Scope {
         current = null;
         request.destroy();
         applyLocalOnly();
-        const waiting = pending;
-        pending = [];
-        for (const after of waiting)
-            after();
+        const waiting = queue;
+        queue = [];
+        for (const item of waiting) {
+            if (item.kind === "clear")
+                conversation.clear();
+            else if (!send(item.text))
+                item.refused();
+        }
     }
 
-    // Stops the reply in progress, then calls after (or nothing when null). The reply stays busy until secret-tool and curl have exited;
-    // then it keeps what arrived and ends with ai.stopped.
-    function stop(after: var): void {
+    // Stops the reply in progress; it stays busy until secret-tool and curl have exited, then keeps what arrived and ends with ai.stopped.
+    function stop(): void {
+        if (current !== null)
+            current.stop();
+    }
+
+    // Sends text once nothing is in progress (a reply in progress is stopped, an earlier queued send dropped); refused() runs when send() refuses it.
+    function ask(text: string, refused: var): void {
         if (current === null) {
-            if (after !== null)
-                after();
+            if (!send(text))
+                refused();
             return;
         }
-        if (after !== null)
-            pending.push(after);
+        queue = queue.filter(item => item.kind !== "send").concat([
+            {
+                kind: "send",
+                text,
+                refused
+            }
+        ]);
         current.stop();
+    }
+
+    // Empties the conversation once nothing is in progress; sends queued before it are dropped, sends asked after it follow it.
+    function newChat(): void {
+        if (current === null) {
+            conversation.clear();
+            return;
+        }
+        queue = queue.filter(item => item.kind !== "send").concat([
+            {
+                kind: "clear"
+            }
+        ]);
+        current.stop();
+    }
+
+    // The one check of the rule that a request in progress always has its reply row in the conversation; a request without one is stopped.
+    function checkCurrentRow(): void {
+        if (current !== null && (current.row >= conversation.count || conversation.get(current.row).author !== "assistant")) {
+            console.error(`ai-panel: the request to provider "${current.provider.name}" has no reply row; stopping it`);
+            current.stop();
+        }
     }
 
     // Drops the last reply or error block and asks again with the same user message.
@@ -154,10 +192,6 @@ Scope {
             return;
         conversation.remove(conversation.count - 1);
         start();
-    }
-
-    function newChat(): void {
-        stop(() => conversation.clear());
     }
 
     function select(name: string): void {
@@ -197,6 +231,8 @@ Scope {
 
     ListModel {
         id: conversation
+
+        onCountChanged: chat.checkCurrentRow()
     }
 
     Component {

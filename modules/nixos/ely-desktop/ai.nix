@@ -21,8 +21,16 @@ let
     inherit (cfg) localOnly;
     # docs/design.md section 11: a reply with no first chunk within 60 seconds ends as ai.error.timeout.
     firstChunkTimeoutMs = 60000;
-    inherit (cfg) curl secretTool;
+    inherit (cfg)
+      curl
+      secretTool
+      receiveLimit
+      eventLimit
+      ;
   };
+  # Quickshell 0.3.2 keeps all curl output of a request, so past these characters it ends as interrupted; a long reply is well under a megabyte of events.
+  receiveLimit = 4 * 1024 * 1024;
+  eventLimit = 1024 * 1024;
 in
 {
   options.ely.desktop.ai = {
@@ -81,6 +89,18 @@ in
       defaultText = lib.literalExpression "lib.getExe pkgs.curl";
       internal = true;
       description = "The curl the shell runs for each request; tests replace it to simulate a transfer that is slow to exit.";
+    };
+    receiveLimit = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = receiveLimit;
+      internal = true;
+      description = "Characters of curl output one request may receive in all before it ends as interrupted; tests lower it.";
+    };
+    eventLimit = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = eventLimit;
+      internal = true;
+      description = "Characters one server-sent event may carry before the request ends as interrupted; tests lower it.";
     };
   };
 

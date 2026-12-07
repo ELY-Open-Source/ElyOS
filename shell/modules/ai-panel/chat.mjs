@@ -54,20 +54,23 @@ function decode(data) {
   return { content, finished: reason !== null };
 }
 
-/** A reader of one transfer's stdout, for readStream. */
-export function newStream() {
-  return { consumed: 0, skipLF: false, phase: "head", status: 0, data: [] };
+/** A reader of one transfer's stdout, for readStream: it keeps no text but the data lines of the event not yet dispatched. Limits are in characters. */
+export function newStream(receiveLimit, eventLimit) {
+  return { receiveLimit, eventLimit, consumed: 0, skipLF: false, phase: "head", status: 0, bom: false, data: [], size: 0 };
 }
 
 /**
  * Reads what curl has written so far (all of it, each time; only complete lines are read, so a character split between reads is never decoded) and returns what it completes, in order:
  * { status } once the final response's headers have ended (after any 1xx blocks), then, when that status is 2xx, one decoded event per server-sent event.
  * Lines end in CR, LF or CRLF; an event is dispatched only at the blank line that ends it, so an event cut off by the end of the stream is never read.
- * The body of a response that is not 2xx is not read. Fields other than data (event, id, retry, comments) are ignored.
+ * The body of a response that is not 2xx is not read. One byte order mark at the start of the body is dropped. Fields other than data (event, id, retry, comments) are ignored.
+ * { overflow } ends the list when everything received passes receiveLimit, or one event's data and unfinished line pass eventLimit.
  */
 export function readStream(stream, received) {
+  if (received.length > stream.receiveLimit) return [{ overflow: true }];
   const end = Math.max(received.lastIndexOf("\n"), received.lastIndexOf("\r")) + 1;
   const found = [];
+  if (stream.size + received.length - Math.max(end, stream.consumed) > stream.eventLimit) return [{ overflow: true }];
   if (end <= stream.consumed) return found;
   let text = received.slice(stream.consumed, end);
   stream.consumed = end;
@@ -75,22 +78,36 @@ export function readStream(stream, received) {
   stream.skipLF = text.endsWith("\r");
   const lines = text.split(/\r\n|\r|\n/);
   lines.pop();
-  for (const line of lines) {
+  for (let line of lines) {
+    if (stream.bom) {
+      stream.bom = false;
+      line = line.replace(/^﻿/, "");
+    }
     if (stream.phase === "head") {
       if (line.startsWith("HTTP/")) {
         stream.status = Number(line.split(" ")[1]) || 0;
       } else if (line === "" && stream.status !== 0 && (stream.status < 100 || stream.status >= 200)) {
         stream.phase = stream.status >= 200 && stream.status < 300 ? "body" : "rejected";
+        stream.bom = stream.phase === "body";
         found.push({ status: stream.status });
       }
     } else if (stream.phase === "body") {
       if (line === "") {
         if (stream.data.length > 0) found.push(decode(stream.data.join("\n")));
         stream.data = [];
+        stream.size = 0;
       } else if (!line.startsWith(":")) {
         const colon = line.indexOf(":");
         const name = colon === -1 ? line : line.slice(0, colon);
-        if (name === "data") stream.data.push(colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, ""));
+        if (name === "data") {
+          const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
+          stream.size += value.length + 1;
+          if (stream.size > stream.eventLimit) {
+            found.push({ overflow: true });
+            return found;
+          }
+          stream.data.push(value);
+        }
       }
     }
   }
