@@ -184,6 +184,13 @@ function readLine(stream, complete, found) {
   return true;
 }
 
+/** Why a request ends at event, one of readStream's: "status" (not 2xx), "overflow", "invalid", "malformed", "error", "done" or "finished"; null when it goes on. */
+export function ending(event) {
+  if (event.status !== undefined) return event.status >= 200 && event.status < 300 ? null : "status";
+  for (const reason of ["overflow", "invalid", "malformed", "error", "done", "finished"]) if (event[reason]) return reason;
+  return null;
+}
+
 /** How a transfer ends that has no stream result: { error: <strings key>, args }. status is 0 when no response arrived. */
 export function outcome(status, detail, provider) {
   if (status >= 200 && status < 300) return { error: "ai.error.interrupted", args: {} };

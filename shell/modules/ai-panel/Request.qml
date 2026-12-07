@@ -73,25 +73,31 @@ Scope {
         for (const event of Chat.readStream(stream, received)) {
             if (result !== null)
                 return;
+            const end = Chat.ending(event);
             if (event.status !== undefined) {
                 console.info(`ai-panel: provider "${provider.name}" answered HTTP ${event.status}`);
-                if (event.status < 200 || event.status >= 300)
-                    finish(Chat.outcome(event.status, "", provider.name));
-            } else if (event.overflow || event.invalid || event.malformed || event.error) {
-                console.warn(`ai-panel: provider "${provider.name}" sent ${event.overflow ? "more than the receive or event limit" : event.invalid ? "data that is not UTF-8" : event.malformed ? "data that is not a chat completion chunk" : "an error event"}`);
+            } else if ((end === null || end === "finished") && event.content !== "") {
+                firstChunk.stop();
+                chunk(event.content);
+            }
+            if (end === "status") {
+                finish(Chat.outcome(event.status, "", provider.name));
+            } else if (end === "done" || end === "finished") {
+                finish({
+                    done: true
+                });
+            } else if (end !== null) {
+                const sent = {
+                    overflow: "more than the receive or event limit",
+                    invalid: "data that is not UTF-8",
+                    malformed: "data that is not a chat completion chunk",
+                    error: "an error event"
+                };
+                console.warn(`ai-panel: provider "${provider.name}" sent ${sent[end]}`);
                 finish({
                     error: "ai.error.interrupted",
                     args: {}
                 });
-            } else {
-                if (!event.done && event.content !== "") {
-                    firstChunk.stop();
-                    chunk(event.content);
-                }
-                if (event.done || event.finished)
-                    finish({
-                        done: true
-                    });
             }
         }
     }

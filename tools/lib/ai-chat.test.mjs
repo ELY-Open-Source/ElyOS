@@ -1,7 +1,7 @@
 // How the ai-panel reads curl's output (shell/modules/ai-panel/chat.mjs): checked here because verify's node-test runs tools/lib/*.test.mjs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newStream, readStream } from "../../shell/modules/ai-panel/chat.mjs";
+import { ending, newStream, readStream } from "../../shell/modules/ai-panel/chat.mjs";
 
 const LIMIT = 1 << 20;
 const chunk = (content, reason = null) => JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: reason }] });
@@ -217,7 +217,7 @@ function generator(seed) {
 }
 
 // A response of random shape: any line end, a header that may not be UTF-8, 1xx and error statuses, a byte order mark, comments that are not UTF-8,
-// events of one or more data lines (some not UTF-8), [DONE], finish reasons, other fields, and maybe an unfinished last line.
+// events of one or more data lines (some not UTF-8), [DONE], finish reasons, error events, data that is not a chunk, other fields, and maybe an unfinished last line.
 function randomResponse(next) {
   const eol = ["\n", "\r\n", "\r"][next(3)];
   const pick = (list) => list[next(list.length)];
@@ -228,12 +228,14 @@ function randomResponse(next) {
   parts.push(`Content-Type: text/event-stream${eol}${eol}`);
   if (next(3) === 0) parts.push(BOM);
   for (let i = 0, count = 1 + next(5); i < count; i++) {
-    const kind = next(7);
+    const kind = next(9);
     if (kind === 0) parts.push(": keep", [0xff, 0xe9], eol);
     else if (kind === 1) parts.push(`event: message${eol}id: ${i}${eol}`);
     else if (kind === 2) parts.push(`data: [DONE]${eol}${eol}`);
     else if (kind === 3) parts.push(`data: {"choices":[{"delta":{"content":"坏`, pick([[0xff], [0xe4, 0xb8], [0xed, 0xa0, 0x80]]), `"}}]}${eol}${eol}`);
     else if (kind === 4) parts.push(`data: ${chunk("末", "stop")}${eol}${eol}`);
+    else if (kind === 5) parts.push(`data: {"error":{"message":"错误"}}${eol}${eol}`);
+    else if (kind === 6) parts.push(pick([`data: {"choices":null}${eol}${eol}`, `data: not json${eol}${eol}`]));
     else {
       const lines = JSON.stringify(JSON.parse(chunk(pick(["第一段", "x", "多字节字符，和更长的一段"]))), null, next(2)).split("\n");
       parts.push(lines.map((line) => `data: ${line}${eol}`).join(""), eol);
@@ -243,8 +245,14 @@ function randomResponse(next) {
   return bytesOf(...parts);
 }
 
+// What a request reads: everything up to and including the first event it ends at (chat.mjs's ending, as Request.qml uses it).
+function untilEnd(events) {
+  const at = events.findIndex((event) => ending(event) !== null);
+  return at === -1 ? events : events.slice(0, at + 1);
+}
+
 // Reads bytes cut at each offset without stopping early and checks, after every read, that everything read so far is what reading the bytes received so far
-// in one go reads, and a prefix of what the whole stream reads; returns everything read.
+// in one go reads, and a prefix of what the whole stream reads, both in full and up to the request's end; returns everything read.
 function checkPrefixes(bytes, cuts, receiveLimit, eventLimit, label) {
   const once = (end) => readStream(newStream(receiveLimit, eventLimit), bytes.subarray(0, end));
   const whole = once(bytes.length);
@@ -254,12 +262,14 @@ function checkPrefixes(bytes, cuts, receiveLimit, eventLimit, label) {
     found.push(...readStream(stream, bytes.subarray(0, end)));
     assert.deepEqual(found, once(end), `${label}: after ${end} bytes`);
     assert.deepEqual(found, whole.slice(0, found.length), `${label}: after ${end} bytes, not a prefix of the whole read`);
+    assert.deepEqual(untilEnd(found), untilEnd(whole).slice(0, untilEnd(found).length), `${label}: after ${end} bytes, up to the request's end`);
   }
+  assert.deepEqual(untilEnd(found), untilEnd(whole), `${label}: up to the request's end`);
   return found;
 }
 
 test("what is read depends only on the bytes received, never on how the reads are cut, whatever ends it", () => {
-  const ends = { overflow: 0, invalid: 0, done: 0, status: 0, open: 0 };
+  const ends = { status: 0, overflow: 0, invalid: 0, malformed: 0, error: 0, done: 0, finished: 0, open: 0 };
   for (let seed = 1; seed <= 240; seed++) {
     const next = generator(seed);
     const bytes = randomResponse(next);
@@ -268,10 +278,10 @@ test("what is read depends only on the bytes received, never on how the reads ar
     const label = `seed ${seed}, ${bytes.length} bytes, limits ${receiveLimit}/${eventLimit}`;
     const found = checkPrefixes(bytes, everyByte(bytes), receiveLimit, eventLimit, `${label}, one byte at a time`);
     for (let cut = 1; cut <= 5; cut++) checkPrefixes(bytes, randomCuts(bytes.length, seed * 10 + cut), receiveLimit, eventLimit, `${label}, cut ${cut}`);
-    const last = found.at(-1) ?? {};
-    ends[last.overflow ? "overflow" : last.invalid ? "invalid" : last.done ? "done" : last.status !== undefined && (last.status < 200 || last.status >= 300) ? "status" : "open"]++;
+    const read = untilEnd(found);
+    ends[ending(read.at(-1) ?? {}) ?? "open"]++;
   }
-  for (const [end, count] of Object.entries(ends)) assert.ok(count > 0, `no stream ended by ${end}: ${JSON.stringify(ends)}`);
+  for (const [end, count] of Object.entries(ends)) assert.ok(count > 0, `no request ended by ${end}: ${JSON.stringify(ends)}`);
 });
 
 test("past the receive limit, what lies within it is read before the overflow, however the reads are cut", () => {
