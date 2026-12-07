@@ -29,6 +29,8 @@ let
   mediaKey = "{ locked = true, repeating = true }";
   hyprlandConfig = pkgs.writeText "hyprland.lua" ''
     ${design.hyprlandLua}
+    -- A shell restarted after dying while locked may take the session lock over again (shell/modules/lock).
+    hl.config({ misc = { allow_session_lock_restore = true } })
     ${bind "SUPER + Space" (ipc "launcher" "toggle") ""}${
       bind "SUPER + A" (ipc "ai-panel" "toggle") ""
     }${bind "SUPER + N" (ipc "control-center" "toggle") ""}${
