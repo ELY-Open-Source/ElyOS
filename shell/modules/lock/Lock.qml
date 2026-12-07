@@ -29,6 +29,7 @@ Scope {
             return;
         }
         console.info("lock: starting the lock screen");
+        starter.began = false;
         starter.running = true;
     }
 
@@ -80,6 +81,9 @@ Scope {
     Process {
         id: starter
 
+        // Quickshell reports a process that cannot be started only by running turning false without started.
+        property bool began: false
+
         command: ["ely-lock"]
 
         stderr: StdioCollector {
@@ -87,6 +91,11 @@ Scope {
                 if (text.trim() !== "")
                     console.warn(`lock: ely-lock: ${text.trim()}`);
             }
+        }
+        onStarted: began = true
+        onRunningChanged: {
+            if (!running && !began)
+                console.error("lock: cannot start ely-lock, the session is not locked");
         }
         onExited: (code, status) => {
             if (code === 0)

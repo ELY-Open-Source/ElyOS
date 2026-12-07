@@ -25,10 +25,10 @@ let
       cp ${../../../shell + "/${path}"} $out/${path}
     '') (import ../../../lock/shared.nix)}
   '';
-  # --no-detailed-logs keeps Quickshell's PAM debug output, which quotes PAM's messages, out of the journal and the log file.
+  # Quickshell's PAM debug output quotes PAM's messages: --no-detailed-logs makes it follow the log rules, and the last rule switches it off whatever QT_LOGGING_RULES says.
   run = pkgs.writeShellScript "ely-lock-run" ''
     export QML_IMPORT_PATH=${design.qmlModule}
-    exec ${lib.getExe pkgs.quickshell} --no-detailed-logs --path /etc/ely/lock
+    exec ${lib.getExe pkgs.quickshell} --no-detailed-logs --log-rules quickshell.service.pam.debug=false --path /etc/ely/lock
   '';
   # The unit is transient so each start carries the session's Wayland and Hyprland environment; named after the Hyprland instance, so systemd refuses a second lock of the same instance while one exists, and stopping it ends its whole cgroup.
   start = pkgs.writeShellScriptBin "ely-lock" ''

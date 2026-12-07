@@ -101,7 +101,7 @@ Scope {
             if (secure)
                 return;
             if (root.releasing) {
-                unlocked.running = true;
+                unlocked.ask();
                 return;
             }
             console.error("lock: the compositor ended the session lock");
@@ -124,6 +124,8 @@ Scope {
     }
 
     Process {
+        property bool began: false
+
         running: true
         command: ["hyprctl", "-j", "monitors"]
         stdout: StdioCollector {
@@ -131,6 +133,11 @@ Scope {
                 root.startScreen = JSON.parse(text).find(monitor => monitor.focused)?.name ?? "";
                 console.info(`lock: the card goes on ${root.startScreen}`);
             }
+        }
+        onStarted: began = true
+        onRunningChanged: {
+            if (!running && !began)
+                console.error("lock: cannot start hyprctl monitors");
         }
         onExited: (code, status) => {
             if (code !== 0)
@@ -144,6 +151,12 @@ Scope {
         id: unlocked
 
         property string answer: ""
+        property bool began: false
+
+        function ask(): void {
+            began = false;
+            running = true;
+        }
 
         function giveUp(why: string): void {
             console.error(`lock: cannot confirm the unlock: ${why}`);
@@ -154,6 +167,11 @@ Scope {
         stdout: StdioCollector {
             onStreamFinished: unlocked.answer = text.trim()
         }
+        onStarted: began = true
+        onRunningChanged: {
+            if (!running && !began)
+                giveUp("cannot start hyprctl locked");
+        }
         onExited: (code, status) => {
             if (code !== 0) {
                 giveUp(`hyprctl locked exited with ${code} (${status})`);
@@ -163,7 +181,7 @@ Scope {
             } else if (answer !== "true") {
                 giveUp(`hyprctl locked answered "${answer}"`);
             } else {
-                running = true;
+                ask();
             }
         }
     }

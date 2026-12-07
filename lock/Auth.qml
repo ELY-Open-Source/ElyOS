@@ -65,6 +65,12 @@ Scope {
         };
         if (pam.active)
             pam.abort();
+        startReap();
+    }
+
+    // Quickshell reports a process that cannot be started only by running turning false without started.
+    function startReap(): void {
+        reap.began = false;
         reap.running = true;
     }
 
@@ -74,8 +80,10 @@ Scope {
     }
 
     function checkCapsLock(): void {
-        if (!devices.running)
-            devices.running = true;
+        if (devices.running)
+            return;
+        devices.began = false;
+        devices.running = true;
     }
 
     PamContext {
@@ -128,8 +136,11 @@ Scope {
     }
 
     // pam_exec runs its program in a session of its own, which aborting the conversation leaves running.
+    // Until one run succeeds the attempt stays abandoned-but-verifying, and each failure starts the next run.
     Process {
         id: reap
+
+        property bool began: false
 
         command: [auth.reapCommand, String(Quickshell.processId)]
         stdout: StdioCollector {
@@ -138,9 +149,19 @@ Scope {
                     console.warn(`lock: ${text.trim()}`);
             }
         }
+        onStarted: began = true
+        onRunningChanged: {
+            if (running || began)
+                return;
+            console.error(`lock: cannot start ${auth.reapCommand}, starting it again`);
+            Qt.callLater(auth.startReap);
+        }
         onExited: (code, status) => {
-            if (code !== 0)
-                console.error(`lock: ${auth.reapCommand} exited with ${code} (${status})`);
+            if (code !== 0) {
+                console.error(`lock: ${auth.reapCommand} exited with ${code} (${status}), running it again`);
+                Qt.callLater(auth.startReap);
+                return;
+            }
             const ended = auth.ending;
             auth.ending = null;
             auth.fail("lock.error.pam_unavailable", "", ended.reason, ended.why);
@@ -151,12 +172,19 @@ Scope {
     Process {
         id: devices
 
+        property bool began: false
+
         command: ["hyprctl", "-j", "devices"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const main = JSON.parse(text).keyboards.find(keyboard => keyboard.main);
                 auth.capsLock = main?.capsLock ?? false;
             }
+        }
+        onStarted: began = true
+        onRunningChanged: {
+            if (!running && !began)
+                console.error("lock: cannot start hyprctl devices");
         }
         onExited: (code, status) => {
             if (code !== 0)
