@@ -88,7 +88,7 @@
   - 完成标准：把仓库检出到一个名字含空格和中文的目录里跑 `node --test tools/lib/nix.test.mjs` 退出 0（修复前同一命令失败，输出附回报）；verify 退出 0。
   - 依赖：T1
   - 文件：tools/lib/nix.test.mjs
-- [>] T2 NixOS module、虚拟机主机、会话检查、截图导出（dev-1）
+- [!] T2 NixOS module、虚拟机主机、会话检查、截图导出（dev-1，3 轮未过，最后提交存为分支 `failed/T2` = a8b3488；由 T2b 接替）
   - 内容：`nixosModules.default` = `modules/nixos/ely-desktop`，选项 `ely.desktop.enable`、`ely.desktop.autoLogin.user`；按 D6 import 全部同级文件并声明其选项；启用后开机经 greetd 进入 Hyprland 会话并拉起 Quickshell；占位 `shell/shell.qml` 画一个 namespace 为 `ely-background` 的层（此名长期保留）；`nixosConfigurations.vm`（交付主机）和 `nixosConfigurations.preview`（预览入口，先等于 vm）；`checks/test/session.nix`；`tools/screenshots.mjs <检查名>` 构建该检查并把它的截图拷到 `docs/screenshots/`。
   - 完成标准：`ely-nix build .#checks.x86_64-linux.test-session` 通过，测试只经 `nixosModules.default` 冷启动，断言 Hyprland 与 quickshell 以目标用户运行、`hyprctl layers` 含 `ely-background`；`node tools/screenshots.mjs test-session` 产出 `docs/screenshots/session.png`；verify 退出 0。
   - 依赖：T1
@@ -96,10 +96,17 @@
   - 第 1 轮 FAIL（d0ec2d2）：1 阻断（用户自己的 Hyprland 配置优先时 Shell 不启动）、3 待修（会话退出后 greetd 再次免密进桌面；`autoLogin.user = ""` 绕过断言；test-session 的就绪条件写死了占位色）。已发回。
   - 第 2 轮 FAIL（877b106）：上轮四项通过；新 1 阻断（agreety 连续五次失败后退出，greetd 服务随之结束且不重启，登录入口消失）。lead 根因：登录入口的存活依赖 greeter 进程不退出。改法已发回：greetd 退出后重新拉起，且重启后不再执行免密的 `initial_session`；VM 里验证超过失败上限后仍能登录。
   - lead 决定：T16 之前，退出后的登录入口用 greetd 自带的文本登录 agreety，开机免密走 `initial_session`；`autoLogin.user` 为空时开机停在 agreety。ElyOS 会话显式加载模块的 Hyprland 配置，用户自己的 Hyprland 配置在该会话里不生效。
+  - 第 3 轮 FAIL（a8b3488）：上轮问题已修复；剩 1 阻断：`autoLogin.user = null` 的节点只验了登录提示恢复，没有验超过失败上限后输对密码能进会话。
+- [>] T2b NixOS module、虚拟机主机、会话检查、截图导出（重拆，接替 T2；dev-1）
+  - 重拆理由（lead）：T2 的实现三轮后 reviewer 已全部核对通过，剩下的阻断只是一处缺失的验收步骤；lead 上轮发回时对该节点只写了“登录提示仍会回来”，没写要登录成功。这里补上。
+  - 内容：在 `failed/T2` 上，`checks/test/session.nix` 的 `nouser` 节点在超过失败上限、登录提示恢复之后，再输对用户名和密码，断言 Hyprland 与 quickshell 以该用户运行、`ely-background` 层出现。模块代码不改。
+  - 完成标准：同 T2；另 test-session 日志里 `nouser` 节点有登录成功后的进程用户和图层断言输出；`git diff failed/T2 --stat` 只有 checks/test/ 下的文件。
+  - 依赖：T1
+  - 文件：checks/test/session.nix, checks/test/lib/desktop.nix
 - [ ] T3 verify 补全：lint、类型检查、机械规则
   - 内容：新增检查：`lint-statix`、`lint-qmlformat`、`lint-js`、`type-qmllint`（带 Quickshell 类型路径，未使用的 import 等设为报错）、`rule-deadnix`（未使用的 Nix 代码）、`rule-file-size`（手写源码单文件不超过 3000 行，用现成工具，不自己写解析器）；都不扫 `.cindy-worktrees/` 和 `.env/`。
   - 完成标准：verify 退出 0；回报里每项检查各给两段输出：合规的 Quickshell 样例通过、故意违规时该检查失败（违规不入库）。
-  - 依赖：T2
+  - 依赖：T2b
   - 文件：checks/lint/*.nix, checks/type/*.nix, checks/rule/*.nix, 工具配置文件, 被新检查指出问题的既有文件
 
 ### 阶段 B 设计与骨架
@@ -131,7 +138,7 @@
 - [ ] T5 Shell 骨架与主题接线
   - 内容：Nix 在构建时从令牌生成 QML 单例 `Theme` 和 Hyprland 的边框、圆角、动画配置；字体打包；`shell/strings/zh_CN.json` 放入 W1 的文案和读取它的单例；按 D6 在 `shell/shell.qml` 实例化全部模块，每个模块目录放空壳并登记 IpcHandler；Hyprland 快捷键调 `qs ipc call <模块> toggle`（配置语法以锁定的 Hyprland 版本为准，设计稿称 0.57.2 用 Lua 配置）；按设计稿 2.1 建跨模块状态单例 `AiState`、`NotificationState`、`PanelState`；按设计稿素材一节把字体许可证文本装到 `share/licenses/<包名>/`；按设计稿用 QML 绘制壁纸，层名保持 `ely-background`。
   - 完成标准：`ely-nix build .#checks.x86_64-linux.test-theme` 通过，测试断言 `hyprctl getoption` 的圆角和边框色等于令牌值、`qs ipc show` 列出全部模块目标名、`ely-background` 层仍在、截图里壁纸非纯色；test-session 仍通过；导出 `docs/screenshots/theme.png`；verify 退出 0。
-  - 依赖：T2, T3, T4b, W1
+  - 依赖：T2b, T3, T4b, W1
   - 文件：design/default.nix, shell/shell.qml, shell/Theme.qml, shell/Strings.qml, shell/strings/zh_CN.json, shell/state/*.qml, shell/modules/*/（空壳）, shell/modules/background/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, docs/screenshots/theme.png
 - [ ] T6 预览：一条命令启动，QML 即时生效
   - 内容：`node tools/preview.mjs` 从 PowerShell 启动带图形窗口的虚拟机（经 WSLg）；所在 worktree 的 `shell/` 挂进虚拟机，Quickshell 热重载；虚拟机磁盘、套接字、临时文件都在所在 worktree 的 `.vm/` 下，端口取空闲端口；`--selftest`：无窗口启动同一虚拟机，在一份 `shell/` 副本里改一处 QML，量出经 IPC 读到新值的毫秒数，再关机；把 `--selftest` 接进 verify 的真实运行环节；给 `hosts/vm` 的测试用户 `ely` 设初始密码 `ely`（仅用于本机虚拟机，T2 时该用户没有密码，注销后登录不进去）；`README.md` 写预览命令和测试账号。
