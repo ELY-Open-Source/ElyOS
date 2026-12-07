@@ -380,37 +380,49 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | 电源操作失败 | 右下角按钮上方出现一行 `greeter.power.error`，`{detail}` 为 `systemctl` 的错误输出 |
 | 登录成功 | 按下面“登录流程”：先淡出到 `color.wallpaper.base`，再启动会话 |
 
-**登录流程**（Quickshell 0.3.2 的 `Greetd` 单例）。
+**登录流程**（本段只定看得见的结果；怎么用 Quickshell 的 `Greetd` 接口做到，由 T16 实现并以测试验证）。
 
-行为依据——以下每条都能在 quickshell v0.3.2 的 `src/services/greetd/connection.cpp` 里直接读到：
+界面状态：
 
-- `createSession()` 只在 `Greetd.state` 为 `GreetdState.Inactive` 时发起新会话；状态不是 `Inactive` 时调用不发请求（`setActive(true)` 在已活动时直接返回）。
-- greetd 回 `auth_error`：库先发 `authFailure(描述)`，再发 `cancel_session` 并把状态置为 `Inactive`。greetd 回通用 `error`：库先发 `error(描述)`，再把状态置为 `Inactive`（不发 `cancel_session`）。两种情况都是信号发出时状态尚未变为 `Inactive`（见 `onSocketReady`）。
-- `authMessage` 的 `error` 为真时 `responseRequired` 必为假，库自动回一个空应答，会话继续，状态仍为 `Authenticating`。
-- 收到无法识别的应答时，库把状态置为 `Inactive`，不发任何信号。
-- `respond()` 只在当前要求回应时有效；`launch()` 只在 `ReadyToLaunch` 时有效，调用后状态为 `Launching`；greetd 应答成功后状态为 `Launched`，发 `launched`，`quit` 为默认值时随后退出 Quickshell。
-- 套接字出错时 `Greetd.available` 变为假，状态置为 `Inactive`。
-
-**回到可提交的总规则**：任何时候 `Greetd.state` 变为 `Inactive`，而界面处于“验证中”“淡出中”“启动会话”之一，界面就回到“可提交”：淡出中或启动会话中先用 `motion.duration.base` + `motion.curve.decelerate` 淡回；密码框清空、可编辑、保持焦点；提示行按此前收到的信号决定：`authFailure` → `greeter.error.auth_failed`（并抖动），`error` → `greeter.error.session_failed`（`{detail}` = 信号的描述），没有收到信号 → `greeter.error.session_failed`（`{detail}` 为空字符串）。因为只看状态变化，不会出现“信号来了但状态未变时就去 `createSession()`”的情况。
-
-| 界面状态 | 进入条件 | 密码框 | 能否提交 | 提示行 |
+| 界面状态 | 含义 | 密码框 | 能否提交 | 提示行（现有文案 key） |
 | --- | --- | --- | --- | --- |
-| 可提交 | 初始，且 `Greetd.available` 为真、`Greetd.state` 为 `Inactive`；或按上面的总规则回到这里 | 可编辑 | 能：调用 `createSession(<用户名>)`，记住已输入的密码，进入“验证中” | 保留上一次的错误提示，提交时清除 |
-| 验证中 | 从“可提交”提交 | 只读、`opacity.disabled` | 否 | `greeter.verifying` |
-| 验证中·要求回应 | 收到 `authMessage` 且 `responseRequired` 为真 | 本次会话第一次：立即用记住的密码调用 `respond()`，界面不变；第二次及以后：清空并变为可编辑 | 第一次：否；第二次及以后：能，提交时调用 `respond(<文本>)` 并回到“验证中” | 第一次：`greeter.verifying`；第二次及以后：不显示提示 |
-| 验证中·可恢复消息 | 收到 `authMessage` 且 `error` 为真，或其他不要求回应的消息 | 不变 | 不变 | 不变；消息原文只写日志，不上屏（没有对应文案 key） |
-| 淡出中 | 收到 `readyToLaunch` | 只读 | 否 | 不变 |
-| 启动会话 | 淡出动画（`motion.duration.handoff` + `motion.curve.accelerate`，整个界面淡到 `color.wallpaper.base`）结束：调用 `Greetd.launch(<会话命令>)`，`quit` 用默认值；会话命令由 T16 定 | 只读（已不可见） | 否 | — |
-| 已退出 | 收到 `launched` | — | — | 不再绘制 |
-| 连不上 greetd | `Greetd.available` 为假 | 不显示 | 否 | 错误条 `greeter.error.greetd_unavailable` |
+| 可提交 | 没有进行中的认证，可以开始新的一次 | 可编辑、有焦点 | 能 | 无；或上一次失败留下的 `greeter.error.auth_failed` / `greeter.error.session_failed`，下次提交时清除 |
+| 验证中 | 已提交，等待认证结果 | 只读、`opacity.disabled` | 否 | `greeter.verifying` |
+| 要求回应 | 同一次认证里又需要用户输入（例如第二次要求密码） | 清空后可编辑、有焦点 | 能：提交的内容交给进行中的这次认证，不开始新的认证；提交后回到“验证中” | 无 |
+| 淡出中 | 认证成功，界面正在淡出 | 只读 | 否 | 不变 |
+| 启动会话 | 淡出完成，已请求启动用户会话 | 只读（界面已不可见） | 否 | — |
+| 连不上 | 与 greetd 无法建立或保持连接 | 不显示 | 否 | 错误条 `greeter.error.greetd_unavailable` |
 
-这张表里每个状态都有出口：验证中、淡出中、启动会话都由 greetd 的应答或状态变为 `Inactive` 结束；可提交和要求回应由用户提交结束。
+要求：
 
-源码确认不了、由 T16 以测试确认的行为：
+1. **每个等待状态都有出口。** “验证中”“要求回应”之后的等待、“淡出中”“启动会话”都必须在下列情况退出等待，不得停留：
+   - 认证失败 → 回到“可提交”：密码框清空，输入卡抖动，提示行 `greeter.error.auth_failed`。
+   - 会话启动失败 → 若界面已淡出，先以 `motion.duration.base` + `motion.curve.decelerate` 淡回；然后回到“可提交”，提示行 `greeter.error.session_failed`（`{detail}` 填能取得的失败描述，取不到时为空字符串）。
+   - 与 greetd 的连接失败（启动时连不上，或提交时才发现连不上）或中途断开 → 若界面已淡出先淡回；然后进入“连不上”。连接恢复后回到“可提交”；是否自动重连、怎样重连由 T16 定。
+   - 长时间无响应（“验证中”或“启动会话”超过超时仍无结果）→ 按会话启动失败处理，提示行 `greeter.error.session_failed`（`{detail}` 为空字符串）。超时时长由 T16 定并写进测试，本稿不设令牌（合适的时长取决于 PAM 的失败延迟配置）。
+2. **界面状态与实际认证状态一致。**
+   - 后台仍有进行中的认证时，界面不得处于“可提交”；只有确认上一次认证已结束（成功、失败或已取消）后才开放提交。
+   - 不得清空用户正在输入的内容后又继续旧的认证；“要求回应”状态下用户输入的内容只交给当前这次认证。
+   - 认证在后台被自动重建时（例如 greetd 返回“a session is already being configured”的情形），界面保持“验证中”，不经过“可提交”，也不清空密码框。
+   - 因超时退出等待时，先确保旧的认证已取消，再开放提交。
+3. **只输一次密码。** 用户在“可提交”状态输入并提交的密码，就是这次认证第一次要求的密码，不需要再输入一次。认证过程中不要求回应的消息（含可恢复的错误消息）不改变界面状态，原文只写日志，不上屏（没有对应文案 key）。
+4. **淡出在启动会话之前完成。** 淡出（`motion.duration.handoff` + `motion.curve.accelerate`，整个界面淡到 `color.wallpaper.base`）结束后才请求启动用户会话。依据：Quickshell 0.3.2 `Greetd` 文档（https://quickshell.org/docs/v0.3.2/types/Quickshell.Services.Greetd/Greetd/）写明 “Performing animations and such should be done before calling launch”。会话启动成功后登录界面不再绘制，衔接见 2.6 第 5 条。
 
-- 输错密码时锁定的 greetd 与 PAM 发出的是 `authFailure`（T16 的“输错密码读到失败文案”断言即覆盖）。
-- 同一次会话里会不会出现第二次要求回应（例如密码过期），以及第二次回应的文本应当是什么；若测试中出现，按表里“第二次及以后”处理。
-- `launch()` 之后 greetd 返回错误时，登录界面能按总规则回到可提交并再次登录成功。
+T16 必须以测试覆盖的场景：
+
+- 输错密码：读到 `greeter.error.auth_failed`，之后输对能登录。
+- 连接失败（greetd 套接字连不上）：进入“连不上”，不停在“验证中”。
+- 认证中途断开：退出“验证中”，进入“连不上”。
+- 启动会话失败后再次登录成功。
+- 认证在后台被自动重建（greetd 返回“a session is already being configured”）：界面始终是“验证中”，结束后状态正确。
+- 长时间无响应：超时后退出等待，旧认证已取消，可再次提交。
+
+给 T16 的线索（读 quickshell v0.3.2 源码与审查意见所得，未验证，不作为设计依据）：
+
+- `authFailure`、`error` 信号发出时，`Greetd.state` 可能还没变为 `Inactive`。
+- `authMessage` 且 `error` 为真的消息是可恢复的，库会自动应答，认证继续。
+- 收到 “a session is already being configured” 时，库会先取消再重建会话，中间会出现一次 `Inactive`，所以不能把每次进入 `Inactive` 都当成认证结束。
+- 审查指出：0.3.2 没有把套接字的 `errorOccurred` 接到出错处理，QML 的 `Greetd.available` 是常量；`GREETD_SOCK` 非空但连不上时，`createSession()` 可能不发请求、状态也不变。所以“连不上”不能只靠 `available` 或状态变化判断，超时是兜底出口之一。
 
 ### 动效
 
