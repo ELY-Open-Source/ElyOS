@@ -56,8 +56,10 @@
   - 完成标准：`node tools/setup-env.mjs` 连跑两次都退出 0；`node tools/check-env.mjs` 退出 0，输出含：发行版 BasePath、交换文件路径、Nix store 所在盘、脚本缓存目录，全部以 `E:\` 开头；`ely-nix build nixpkgs#nixosTests.simple`（或等价的一个最小 NixOS VM 测试）以开发用户通过，证明 KVM 和 QEMU 可用。
   - 依赖：无
   - 文件：tools/setup-env.mjs, tools/check-env.mjs, tools/nix.mjs, tools/lib/*, .gitignore
+  - 第 1 轮 FAIL（c71b320）：4 阻断 1 待修，已发回 dev-1。类别：重跑覆盖配置不可恢复；非原子写全局 `.wslconfig`；擅自 `wsl --shutdown`；交换盘核对不看实际在用；并发初始化争用。
+  - 登记：WSL 里的 Nix 读不了 Windows git 建的 worktree（`.git` 里是 `E:/` 绝对路径），本地 flake 在 worktree 里不可用。归 T1 解决。
 - [ ] T1 flake 骨架与最小 verify
-  - 内容：`flake.nix` 锁官方当前稳定版 nixpkgs；按 D3 收集 `checks/<环节>/*.nix`；首个检查 `lint-format`（nix 格式）；`tools/verify.mjs` 按 D3 顺序跑各环节；MIT `LICENSE`；把 verify 命令填进 AGENTS.md「门禁」。
+  - 内容：让 `tools/nix.mjs` 在 Windows git 建的 worktree 里也能把当前目录当本地 flake 用（T0 登记的问题），并发两个 worktree 互不影响；`flake.nix` 锁官方当前稳定版 nixpkgs；按 D3 收集 `checks/<环节>/*.nix`；首个检查 `lint-format`（nix 格式）；`tools/verify.mjs` 按 D3 顺序跑各环节；MIT `LICENSE`；把 verify 命令填进 AGENTS.md「门禁」。
   - 完成标准：`node tools/verify.mjs` 退出 0，输出按序列出各环节及其检查或 `SKIP(不适用)`；故意弄乱一个 nix 文件格式时它退出非 0（输出附回报，违规不入库）；回报附官方稳定频道页面的版本号和 `ely-nix flake metadata` 里锁定的分支与 revision，两者一致。
   - 依赖：T0
   - 文件：flake.nix, flake.lock, tools/verify.mjs, checks/lint/format.nix, LICENSE, AGENTS.md
