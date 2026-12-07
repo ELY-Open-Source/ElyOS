@@ -61,34 +61,42 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def gradient(hex_color, alpha):
           return f"{round(alpha * 255):02x}{hex_color.lstrip('#').lower()} 0deg"
 
+      def one_line(output):
+          assert output.endswith("\n") and output.count("\n") == 1, repr(output)
+          return output[:-1]
+
+      # Quickshell 0.3.2 `qs ipc` exits 0 even for a missing target or function and reports it on stderr, so stderr is part of the checked output.
       def ipc_command(target, *args):
-          return user_shell(" ".join([QS, "ipc", "call", target, *args]))
+          return user_shell(" ".join([QS, "ipc", "call", target, *args]) + " 2>&1")
+
+      def ipc_void(target, *args):
+          output = machine.succeed(ipc_command(target, *args))
+          assert output == "", repr(output)
 
       def ipc(target, *args):
-          return machine.succeed(ipc_command(target, *args)).strip()
+          return one_line(machine.succeed(ipc_command(target, *args)))
 
-      def wait_ipc(expected, target, *args):
-          machine.wait_until_succeeds(f"test \"$({ipc_command(target, *args)})\" = {shlex.quote(expected)}", timeout=60)
-
-      def prop_command(target, name):
-          return user_shell(f"{QS} ipc prop get {target} {name}")
+      def wait_ipc(predicate, target, *args):
+          return one_line(wait_for_output(machine, ipc_command(target, *args), lambda output: predicate(one_line(output))))
 
       def wait_prop(expected, target, name):
-          machine.wait_until_succeeds(f"test \"$({prop_command(target, name)})\" = {expected}", timeout=60)
+          wait_for_output(machine, user_shell(f"{QS} ipc prop get {target} {name} 2>&1"), lambda output: one_line(output) == expected)
+
+      def wait_json(command, predicate):
+          return json.loads(wait_for_output(machine, user_shell(command), lambda output: predicate(json.loads(output))))
 
       def dispatch(lua):
           reply = machine.succeed(user_shell(f"hyprctl -i 0 dispatch {shlex.quote(lua)}")).strip()
           assert reply == "ok", f"{lua}: {reply}"
 
-      def volume():
-          reply = machine.succeed(user_shell(f"{WPCTL} get-volume @DEFAULT_AUDIO_SINK@"))
-          machine.log(reply)
-          found = re.search(r"Volume: ([0-9.]+)", reply)
-          assert found is not None, reply
-          return float(found.group(1))
+      def volume(output):
+          found = re.fullmatch(r"Volume: ([0-9]+\.[0-9]{2})( \[MUTED\])?\n", output)
+          assert found is not None, repr(output)
+          return round(float(found.group(1)) * 100), found.group(2) is not None
 
-      def wait_volume(condition):
-          machine.wait_until_succeeds(user_shell(f"{WPCTL} get-volume @DEFAULT_AUDIO_SINK@") + f" | awk '{{exit !($2 {condition})}}'", timeout=60)
+      def wait_volume(predicate):
+          output = wait_for_output(machine, user_shell(f"{WPCTL} get-volume @DEFAULT_AUDIO_SINK@"), lambda output: predicate(*volume(output)))
+          machine.log(output)
 
       def screenshot(path):
           machine.screenshot(path)
@@ -131,17 +139,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("The volume keys step the default sink by 5% and repeat while held"):
           machine.wait_until_succeeds(user_shell(f"{WPCTL} inspect @DEFAULT_AUDIO_SINK@"), timeout=60)
           machine.succeed(user_shell(f"{WPCTL} set-volume @DEFAULT_AUDIO_SINK@ 1"))
-          wait_volume("== 1.00")
+          wait_volume(lambda percent, muted: (percent, muted) == (100, False))
           machine.send_key("volumedown")
-          wait_volume("== 0.95")
-          machine.send_monitor_command("sendkey volumedown 1500")
-          # Two or more steps from one press can only come from Hyprland's key repeat.
-          wait_volume("<= 0.85")
-          held = volume()
+          wait_volume(lambda percent, muted: (percent, muted) == (95, False))
           machine.send_key("volumeup")
-          wait_volume(f"> {held + 0.04:.2f}")
+          wait_volume(lambda percent, muted: (percent, muted) == (100, False))
           machine.send_key("audiomute")
-          machine.wait_until_succeeds(user_shell(f"{WPCTL} get-volume @DEFAULT_AUDIO_SINK@") + " | grep -q MUTED", timeout=60)
+          wait_volume(lambda percent, muted: (percent, muted) == (100, True))
+          machine.send_key("audiomute")
+          wait_volume(lambda percent, muted: (percent, muted) == (100, False))
+          # Last, so no later step depends on when the held key is released: one press is one step, so two or more mean key repeat.
+          machine.send_monitor_command("sendkey volumedown 1500")
+          wait_volume(lambda percent, muted: percent <= 90 and not muted)
 
       with subtest("The brightness keys are bound, locked and repeating (no backlight in the VM, D11)"):
           binds = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j binds")))
@@ -159,7 +168,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("Setting DND through the notifications IPC sets NotificationState.dnd"):
           wait_prop("false", "notifications", "dnd")
-          ipc("notifications", "toggleDnd")
+          ipc_void("notifications", "toggleDnd")
           wait_prop("true", "notifications", "dnd")
 
       with subtest("Strings reads zh_CN.json and dates come out in Chinese"):
@@ -169,7 +178,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert formatted == "12月7日 星期一", formatted
 
       with subtest("With the drift paused the wallpaper is a still, non-flat picture and the only ely-* layer"):
-          ipc("background", "toggle")
+          ipc_void("background", "toggle")
           # A frame rendered before the pause may still be on screen; the next two must then be identical.
           screenshot(os.path.join(os.environ["TMPDIR"], "settle.png"))
           before = screenshot(os.path.join(os.environ["TMPDIR"], "paused.png"))
@@ -185,25 +194,27 @@ if pkgs.stdenv.hostPlatform.isLinux then
           layers = machine.succeed(user_shell("hyprctl -i 0 layers"))
           machine.log(layers)
           assert set(re.findall(r"namespace: (ely-[^,\s]+)", layers)) == {"ely-background"}
-          ipc("background", "toggle")
+          ipc_void("background", "toggle")
 
       with subtest("A fullscreen window pauses the drift on its screen; it and the manual pause do not override each other"):
-          wait_ipc("", "background", "pausedScreens")
+          screens = [monitor["name"] for monitor in json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))]
+          assert len(screens) == 1, screens
+          screen = screens[0]
+          wait_ipc(lambda paused: paused == "", "background", "pausedScreens")
           dispatch(f'hl.dsp.exec_cmd("{FOOT}")')
-          machine.wait_until_succeeds(user_shell("hyprctl -i 0 -j clients") + " | grep -q '\"class\": \"foot\"'", timeout=60)
+          wait_json("hyprctl -i 0 -j clients", lambda clients: [client["class"] for client in clients] == ["foot"])
           dispatch('hl.dsp.window.fullscreen({ action = "set" })')
-          machine.wait_until_succeeds(ipc_command("background", "pausedScreens") + " | grep -q .", timeout=60)
-          screen = ipc("background", "pausedScreens")
+          wait_ipc(lambda paused: paused == screen, "background", "pausedScreens")
           machine.log(f"paused screens with a fullscreen window: {screen}")
-          ipc("background", "toggle")
-          ipc("background", "toggle")
-          wait_ipc(screen, "background", "pausedScreens")
-          ipc("background", "toggle")
+          ipc_void("background", "toggle")
+          ipc_void("background", "toggle")
+          wait_ipc(lambda paused: paused == screen, "background", "pausedScreens")
+          ipc_void("background", "toggle")
           dispatch('hl.dsp.window.fullscreen({ action = "unset" })')
-          machine.wait_until_succeeds(user_shell("hyprctl -i 0 -j activewindow") + " | grep -q '\"fullscreen\": 0'", timeout=60)
-          wait_ipc(screen, "background", "pausedScreens")
-          ipc("background", "toggle")
-          wait_ipc("", "background", "pausedScreens")
+          wait_json("hyprctl -i 0 -j activewindow", lambda window: window["class"] == "foot" and window["fullscreen"] == 0)
+          wait_ipc(lambda paused: paused == screen, "background", "pausedScreens")
+          ipc_void("background", "toggle")
+          wait_ipc(lambda paused: paused == "", "background", "pausedScreens")
 
       with subtest("Fonts resolve to the design's families and ship their licenses"):
           family = TOKENS["font"]["family"]
@@ -219,13 +230,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert ipc("background", "token", "radius.xl") == str(TOKENS["radius"]["xl"])
           machine.succeed("/run/current-system/specialisation/rounder/bin/switch-to-configuration test")
           machine.succeed(user_shell("hyprctl -i 0 reload"))
-          machine.wait_until_succeeds(user_shell("hyprctl -i 0 -j getoption decoration:rounding") + f" | grep -q '\"int\": {ROUNDER}'", timeout=60)
+          rounding = wait_json("hyprctl -i 0 -j getoption decoration:rounding", lambda option: option["int"] == ROUNDER)
+          machine.log(f"decoration:rounding after the switch and reload: {rounding}")
           errors = machine.succeed(user_shell("hyprctl -i 0 configerrors")).strip()
           assert errors == "", f"Hyprland config errors: {errors}"
           machine.succeed(user_shell("pkill -f '^[^ ]*/bin/quickshell( |$)'"))
           machine.wait_until_fails(QUICKSHELL, timeout=60)
           dispatch('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")')
-          wait_ipc(str(ROUNDER), "background", "token", "radius.xl")
+          wait_ipc(lambda value: value == str(ROUNDER), "background", "token", "radius.xl")
     '';
   }
 else
