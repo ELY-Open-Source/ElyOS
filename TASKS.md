@@ -175,6 +175,8 @@
   - 完成标准：`test-bar` 通过，断言：`ely-bar` 层存在；切工作区后经 IPC 读到的当前工作区变化；开一个窗口后读到的标题等于该窗口标题；时钟文本等于虚拟机当前时间的格式化结果；改音量、断开网络后状态区读数随之变化；无电池时电量项不显示。导出 `docs/screenshots/bar.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/bar/*, checks/test/bar.nix, docs/screenshots/bar.png
+  - 记录：dev-2 回报 BLOCKED（test-theme 断言“只有 ely-background 一层”与顶栏冲突）。lead 决定：批准 dev-2 把期望改为 {ely-background, ely-bar}；由 T8 在模块里新增 services.nix 开启 NetworkManager 和 UPower（default.nix 加一行 import）。
+  - 登记：三个入口经 `/proc/self/exe ipc call` 调其他模块，待 ai-panel、control-center、session 落地后改为同进程接口；会话按钮的 active 底色待 T15 后补；Logo 的点在 18 px 下约 2.25 px 看不清；PopupAnchor 在 qmltypes 里是 opaque 类型，qmllint 报 missing-property，tooltip 改画在顶栏自己的层里。
 - [ ] T9 启动器
   - 内容：快捷键唤起；搜索已安装应用并启动；输入以设计稿约定的前缀开头时，把文本交给 ai-panel 的 IPC。
   - 完成标准：`test-launcher` 通过，断言：真实按键唤起后 `ely-launcher` 层出现；键入应用名回车后该应用进程出现、启动器关闭；无匹配时显示空状态文案；Esc 关闭。导出 `docs/screenshots/launcher.png`；verify 退出 0。
