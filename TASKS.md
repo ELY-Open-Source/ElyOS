@@ -216,13 +216,13 @@
   - 第 2 轮 FAIL（0ccce2a）：上轮 9 条已落实；新 1 阻断（resident 通知在气泡退场期间被更新，新气泡被旧动画删掉）、3 待修（清除的提交依赖视图存活；拒绝远程图标时把 URL 写进日志；动作记录只增不减）。lead 读 diff 后定改法发回：气泡行用独立编号与通知 key 分开；清除由存储层提交。
   - 第 3 轮 FAIL（449f11f）：上轮 4 条已落实；新 1 阻断（退场中的旧气泡仍可点击，按通知 key 触发到替换后的动作）、1 待修（为两个竞态用例把动画令牌拉长到 10 s/20 s，整套测试约 15 分钟）。
   - 重拆理由：功能主体和 19 个子测试已成立；剩余是退场窗口内的输入与测试耗时，范围明确，拆成 T10b 在 449f11f 之上收尾。
-- [>] T10b 通知收尾（dev-4，接替 T10，基于 failed/T10）
+- [x] T10b 通知收尾（dev-4，接替 T10；bd0bf2f，第 2 轮 PASS，已合并）
   - 内容：气泡开始退场即不再接收输入；动作与默认动作按气泡编号校验，过期的拒绝；长动画的令牌覆盖只用于两个竞态用例（专用节点或特化），其余用例用交付令牌。
   - 完成标准：退场窗口内点击旧气泡的动作按钮和正文，总线上没有新的 ActionInvoked、无异常日志（先在 449f11f 上失败）；test-notifications 原有断言不减且通过，给出耗时（目标与改长动画前同量级）；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
   - 第 1 轮 FAIL（b86883c）：实现已核对；1 阻断在测试——夹具没有 default 动作，点正文的反证没有命中默认动作路径。已发回。
-- [ ] T11 控制中心：开关与滑块
+- [>] T11 控制中心：开关与滑块（dev-4）
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
   - 依赖：T5, T10b
