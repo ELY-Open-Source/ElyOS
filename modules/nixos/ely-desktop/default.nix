@@ -45,6 +45,8 @@ in
 
     services.greetd = {
       enable = true;
+      # greetd exits 0 when the greeter quits without a session; restart it. It skips initial_session once /run/greetd.run exists.
+      restart = true;
       settings = {
         # Text login after the session ends, or at boot without autoLogin.user; T16 replaces it with the ElyOS greeter.
         default_session.command = "${lib.getExe' config.services.greetd.package "agreety"} --cmd ${session}";
