@@ -51,18 +51,27 @@
 
 ### 阶段 A 基座
 
-- [>] T0 开发环境（dev-1）
+- [!] T0 开发环境（dev-1，3 轮未过，最后提交存为分支 `failed/T0` = cdf4d67；由 T0b 接替）
   - 内容：`tools/setup-env.mjs` 可重跑：建 WSL2 发行版 `elyos`（根盘 `E:\ELYOS\.env\wsl`）、普通开发用户、Nix（开 flakes）、KVM 可用；按 D2 写 `.wslconfig` 的 `swapFile`；`tools/nix.mjs` 把当前 Windows 路径换算成 WSL 路径后调 nix；`tools/check-env.mjs` 打印并断言各项落盘位置。
   - 完成标准：`node tools/setup-env.mjs` 连跑两次都退出 0；`node tools/check-env.mjs` 退出 0，输出含：发行版 BasePath、交换文件路径、Nix store 所在盘、脚本缓存目录，全部以 `E:\` 开头；`ely-nix build nixpkgs#nixosTests.simple`（或等价的一个最小 NixOS VM 测试）以开发用户通过，证明 KVM 和 QEMU 可用。
   - 依赖：无
   - 文件：tools/setup-env.mjs, tools/check-env.mjs, tools/nix.mjs, tools/lib/*, .gitignore
   - 第 1 轮 FAIL（c71b320）：4 阻断 1 待修，已发回 dev-1。类别：重跑覆盖配置不可恢复；非原子写全局 `.wslconfig`；擅自 `wsl --shutdown`；交换盘核对不看实际在用；并发初始化争用。
   - 第 2 轮 FAIL（e6fa2e7）：4 阻断 1 待修。lead 读 diff 的根因：脚本自动操作全机共享的 WSL 状态。改法已定并发回：脚本不再 `wsl --shutdown`；脚本专有配置与用户配置分文件；`.wslconfig` 备份在 E 盘后就地写；交换盘核对加默认位置未被占用。
+  - 第 3 轮 FAIL（cdf4d67）：4 阻断。暂存目录固定路径被 `rm -rf`；暂存构建改变用户配置里的相对路径；`wsl --import` 后写入口前中断则无法重跑；`.wslconfig` 备份写到一半会卡住后续运行。
+  - 登记：交换盘检查漏掉“此前已激活的非默认自定义交换盘”加“E 盘文件被无关进程占用”的组合。
   - 登记：WSL 里的 Nix 读不了 Windows git 建的 worktree（`.git` 里是 `E:/` 绝对路径），本地 flake 在 worktree 里不可用。归 T1 解决。
+- [>] T0b 开发环境（重拆，接替 T0；dev-1）
+  - 重拆理由（lead）：T0 三轮的阻断都出在“保留用户在 `elyos` 里手改的配置”和“写到一半怎么恢复”上，而条目没写明这个发行版归谁。这里写明契约，去掉暂存和迁移逻辑。
+  - 契约：`elyos` 发行版由 `tools/setup-env.mjs` 专有，可随时 `wsl --unregister elyos` 后重建；不支持在其内手改系统配置，README 级说明写在脚本文件头。脚本每次运行都把 `/etc/nixos/configuration.nix` 整份写成脚本内的固定内容再 `nixos-rebuild boot`（收敛到同一状态，不暂存、不合并、不探测旧内容）；rebuild 失败时报错退出，正在运行的系统代不变，修好后重跑即可。脚本不执行 `wsl --shutdown`。
+  - 内容：在 `failed/T0` 的代码上按契约简化。`.wslconfig`：先在 `E:\ELYOS\.env\` 下写备份的临时文件再同盘 rename 成备份（存在的备份一定完整），然后就地写、读回比对、失败用备份恢复并报错、成功删备份；启动时有残留备份先恢复；C 盘不产生别的文件；只改 `swapFile` 一项。其余同 T0：`tools/nix.mjs`、`tools/check-env.mjs`、并发初始化加锁、`/dev/kvm` 对 dev 和 nixbld 可读写、交换盘核对（恰好一个交换设备、E 盘文件存在且被占用、默认位置无被占用的 `swap.vhdx`）。
+  - 完成标准：`node --test tools/lib/` 退出 0，用例含：任意中断点后重跑都能完成（导入后未写配置、配置已写未 rebuild、rebuild 失败后重跑）；备份写到一半中断后重跑能继续且 `.wslconfig` 完好；写 `.wslconfig` 全程 C 盘用户目录无新增文件；任何输入下不调用 shutdown；零发行版主机能走到导入；并发第二个被拒。`node tools/setup-env.mjs` 连跑两次都退出 0；`node tools/check-env.mjs` 退出 0，四项位置全部以 `E:\` 开头；`node tools/nix.mjs build nixpkgs#nixosTests.simple-vm --rebuild -L` 以开发用户通过且日志含 KVM。
+  - 依赖：无
+  - 文件：tools/setup-env.mjs, tools/check-env.mjs, tools/nix.mjs, tools/lib/*
 - [ ] T1 flake 骨架与最小 verify
   - 内容：让 `tools/nix.mjs` 在 Windows git 建的 worktree 里也能把当前目录当本地 flake 用（T0 登记的问题），并发两个 worktree 互不影响；`flake.nix` 锁官方当前稳定版 nixpkgs；按 D3 收集 `checks/<环节>/*.nix`；首个检查 `lint-format`（nix 格式）；`tools/verify.mjs` 按 D3 顺序跑各环节；MIT `LICENSE`；把 verify 命令填进 AGENTS.md「门禁」。
   - 完成标准：`node tools/verify.mjs` 退出 0，输出按序列出各环节及其检查或 `SKIP(不适用)`；故意弄乱一个 nix 文件格式时它退出非 0（输出附回报，违规不入库）；回报附官方稳定频道页面的版本号和 `ely-nix flake metadata` 里锁定的分支与 revision，两者一致。
-  - 依赖：T0
+  - 依赖：T0b
   - 文件：flake.nix, flake.lock, tools/verify.mjs, checks/lint/format.nix, LICENSE, AGENTS.md
 - [ ] T2 NixOS module、虚拟机主机、会话检查、截图导出
   - 内容：`nixosModules.default` = `modules/nixos/ely-desktop`，选项 `ely.desktop.enable`、`ely.desktop.autoLogin.user`；按 D6 import 全部同级文件并声明其选项；启用后开机经 greetd 进入 Hyprland 会话并拉起 Quickshell；占位 `shell/shell.qml` 画一个 namespace 为 `ely-background` 的层（此名长期保留）；`nixosConfigurations.vm`（交付主机）和 `nixosConfigurations.preview`（预览入口，先等于 vm）；`checks/test/session.nix`；`tools/screenshots.mjs <检查名>` 构建该检查并把它的截图拷到 `docs/screenshots/`。
