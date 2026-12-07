@@ -254,6 +254,8 @@
   - 依赖：T5
   - 文件：shell/modules/lock/*, modules/nixos/ely-desktop/lock.nix, checks/test/lock.nix, docs/screenshots/lock.png
   - 第 1 轮 FAIL（83289c5）：4 阻断（常开 allow_session_lock_restore 让其他客户端可接管锁；QML 热重载会释放锁；交付 VM 默认会自动锁而 ely 尚无密码；PAM 第二个提示或无响应时卡在验证中）、1 待修（PAM 启动失败时界面出现自写英文）。已发回。lead 的方向：恢复选项默认关，仅崩溃恢复时由 shell 临时打开再关回；锁定状态跨重载保留；T6 先于 T14 合并。lead 先前接受常开该选项是误判。
+  - 第 2 轮 FAIL（32705c4）：热重载持锁、交付 VM 密码已修好；新 3 阻断（恢复窗口内任一客户端可接管锁；恢复开关可能永久留在开启；hyprctl -i 0 在多实例下指向别的会话）、3 待修（连续第二个提示不立即拒绝；PAM 诊断被清空前未保存；超时后遗留 pam_exec 的外部进程）。
+  - lead 改方向（上一轮“临时打开恢复开关”是 lead 的误判）：锁屏改由独立进程（自己的 Quickshell 配置根 lock/，用户级 systemd 单元）持有，主 shell 只负责触发；任何时候都不打开 allow_session_lock_restore；锁屏进程自身崩溃时会话保持锁定、不自动恢复（登记，写进 README）。
 - [ ] T15 OSD 与会话菜单
   - 内容：音量变化的浮层（亮度在有背光设备时同样触发）；会话菜单：锁定、注销、重启、关机。
   - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。
