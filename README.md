@@ -16,6 +16,8 @@ node tools/preview.mjs
 
 退出：关闭 QEMU 窗口，或在终端按 Ctrl+C。虚拟机的进程随之结束。
 
+若虚拟机的进程在 SIGKILL 之后仍未退出，命令会报错退出，但锁会一直保留到这些进程退出为止；在此期间再启动同一模式，会报 `another <模式> of this worktree is running`。查看残留进程：在 WSL 里运行 `ps -o pid,stat,etime,args -g <进程组>`，进程组号见启动时输出的 `VM process group:` 一行。
+
 自检：`node tools/preview.mjs --selftest` 在 `shell/` 的副本上无窗口启动虚拟机，检查桌面，测两次 QML 重载的耗时，然后关机。`node tools/verify.mjs` 的 run 阶段会运行它。
 
 ## 虚拟机文件的位置

@@ -54,15 +54,19 @@ test("stopGroup sends SIGTERM, and SIGKILL only when processes outlive termTimeo
   assert.match(logged[0], /timed out after 100 ms waiting for process group 7 to exit after SIGTERM/);
 });
 
-test("stopGroup fails when processes are left after SIGKILL", async () => {
-  const unkillable = fakeGroup(2, 2);
-  unkillable.kill = (pid, signal) => {
-    if (signal !== 0) unkillable.sent.push(signal);
+test("processes left after SIGKILL are reported through onStuck, and stopGroup waits on until they are gone", async () => {
+  const sent = [];
+  let probesAfterKill = 0;
+  const kill = (_pid, signal) => {
+    if (signal !== 0) sent.push(signal);
+    else if (sent.includes("SIGKILL") && ++probesAfterKill > 10) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
   };
-  await assert.rejects(stopGroup(7, { termTimeoutMs: 50, killTimeoutMs: 50, kill: unkillable.kill, ...fakeClock() }), {
-    message: "timed out after 50 ms waiting for process group 7 to exit after SIGKILL; last result: false",
-  });
-  assert.deepEqual(unkillable.sent, ["SIGTERM", "SIGKILL"]);
+  const stuck = [];
+  const ended = await stopGroup(7, { termTimeoutMs: 50, killTimeoutMs: 50, intervalMs: 20, kill, onStuck: (error) => stuck.push(error.message), ...fakeClock() });
+  assert.equal(ended, "SIGKILL");
+  assert.deepEqual(sent, ["SIGTERM", "SIGKILL"]);
+  assert.deepEqual(stuck, ["timed out after 50 ms waiting for process group 7 to exit after SIGKILL; last result: false"]);
+  assert.equal(probesAfterKill, 11);
 });
 
 test("parseStatus rejects events it does not know", () => {
@@ -173,4 +177,49 @@ test("a VM command that cannot start fails once, with the reason, and leaves the
   const next = supervised({ lock, busy: "busy" });
   await next.locked();
   next.stop();
+});
+
+test("a log write that fails, as on a full disk, does not skip ending the VM's processes, and the failure is reported", linuxOnly, async () => {
+  const { dir, lock } = setUp("full");
+  const run = supervised({ lock, busy: "busy" });
+  await run.locked();
+  const pgid = await run.start({ argv: [process.execPath, "fake-run.mjs", "0", "0"], cwd: dir, env: {}, output: "/dev/full" });
+  await helperStarted(dir);
+  run.stop();
+  await assert.rejects(run.exited(), /ENOSPC/);
+  assert.equal(groupAlive(pgid), false);
+  const next = supervised({ lock, busy: "busy" });
+  await next.locked();
+});
+
+test("processes left after SIGKILL fail exited() at once, while the lock stays held until they are gone", linuxOnly, async () => {
+  const { dir, lock } = setUp("stuck");
+  const stuckFile = path.join(dir, "stuck");
+  // A supervisor whose probe reports the group alive while stuckFile exists, as for processes SIGKILL cannot end.
+  writeFileSync(
+    path.join(dir, "stuck-supervisor.mjs"),
+    `import { existsSync } from "node:fs";
+import { runSupervisor } from ${JSON.stringify(pathToFileURL(path.join(repo, "tools", "lib", "vm-supervisor.mjs")).href)};
+const kill = (pid, signal) => (signal === 0 && existsSync(${JSON.stringify(stuckFile)}) ? true : process.kill(pid, signal));
+await runSupervisor(JSON.parse(process.argv[2]), { kill });
+`,
+  );
+  const run = supervised({ lock, busy: "busy", termTimeoutMs: 200, killTimeoutMs: 200, entry: path.join(dir, "stuck-supervisor.mjs") });
+  await run.locked();
+  const pgid = await run.start({ argv: [process.execPath, "fake-run.mjs", "0", "0"], cwd: dir, env: {} });
+  await helperStarted(dir);
+  writeFileSync(stuckFile, "");
+  run.stop();
+  await assert.rejects(run.exited(), new RegExp(`timed out after 200 ms waiting for process group ${pgid} to exit after SIGKILL.*holds .*stuck\\.lock until they are gone`));
+  await assert.rejects(supervised({ lock, busy: "busy" }).locked(), { message: "busy" });
+
+  rmSync(stuckFile);
+  await pollUntil(
+    async () => {
+      const next = supervised({ lock, busy: "busy" });
+      await next.locked();
+      return true;
+    },
+    { timeoutMs: 20000, intervalMs: 100, what: "the lock to be free once the group is gone" },
+  );
 });

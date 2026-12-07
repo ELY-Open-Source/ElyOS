@@ -37,22 +37,36 @@ function runScript(vm) {
   return path.join(bin, scripts[0]);
 }
 
-/** Starts the VM's supervisor and waits until it holds layout.lock; throws when another run of mode in this worktree holds it. */
-async function lockVm(layout, mode) {
+/** The file system steps before the VM starts; tests replace them to make a step fail. */
+const STEPS = { rmSync, mkdirSync, runScript };
+
+/**
+ * Runs body(run) while a VM supervisor holds layout.lock. However body ends, by returning, by throwing or after an
+ * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after logging the failure once.
+ */
+async function withVm(layout, mode, body) {
   const run = supervise({ lock: layout.lock, busy: `another ${mode} of this worktree is running: ${layout.lock} is locked` });
-  await run.locked();
-  log(`locked ${layout.lock}`);
-  return run;
+  try {
+    await run.locked();
+    log(`locked ${layout.lock}`);
+    return await body(run);
+  } catch (error) {
+    log(`${mode}: FAIL: ${error.message}`);
+    return 1;
+  } finally {
+    run.stop();
+    await run.finished();
+  }
 }
 
 /**
  * Starts the VM under its supervisor; output is a file for the VM's output, or null for this process's. run.stop(),
  * or this process ending in any way, makes the supervisor end every process of the VM; run.exited() resolves after that.
  */
-async function startVm(run, vm, layout, shellDir, headless, output) {
-  rmSync(layout.tmp, { recursive: true, force: true });
-  mkdirSync(layout.tmp, { recursive: true });
-  const script = runScript(vm);
+async function startVm(run, vm, layout, shellDir, headless, output, steps) {
+  steps.rmSync(layout.tmp, { recursive: true, force: true });
+  steps.mkdirSync(layout.tmp, { recursive: true });
+  const script = steps.runScript(vm);
   log(`starting ${script}`);
   // If the supervisor is killed outright, the kernel sends the run script SIGTERM, on which it stops QEMU and virtiofsd once started.
   const pgid = await run.start({ argv: ["setpriv", "--pdeathsig", "TERM", "--", script], cwd: layout.tmp, env: vmEnv(layout, shellDir, headless), output });
@@ -158,187 +172,181 @@ function describe(layout) {
   log("  TCP ports: none; the host reaches the guest only through the guest agent socket, and the VM network is QEMU user-mode NAT without forwarded ports");
 }
 
-/** Runs the preview with a window until the window is closed, the user presses Ctrl+C or stdin ends; returns the exit code. */
-export async function preview(vm, worktree, changesOnStdin) {
+/**
+ * Runs the preview with a window until the window is closed, the user presses Ctrl+C or stdin ends; returns the exit
+ * code. steps replaces the file system steps before the VM starts.
+ */
+export function preview(vm, worktree, changesOnStdin, steps = {}) {
   const layout = vmLayout(worktree, "preview");
   const hostShell = path.posix.join(worktree, "shell");
-  const run = await lockVm(layout, "preview");
-  mkdirSync(layout.dir, { recursive: true });
-  describe(layout);
-  log(`config root in the guest: a copy of ${hostShell}, updated through the guest agent after each change`);
-  log("close the QEMU window or press Ctrl+C to stop the VM");
-  const stop = () => run.stop();
-  let failed = false;
-  for (const signal of SIGNALS) process.on(signal, stop);
-  const sync = new GuestSync(
-    hostShell,
-    (error) => log(error.message),
-    (error) => {
-      failed = true;
-      log(`stopping the VM: edits under shell/ can no longer reach it: ${error.message}`);
+  return withVm(layout, "preview", async (run) => {
+    const io = { ...STEPS, ...steps };
+    io.mkdirSync(layout.dir, { recursive: true });
+    describe(layout);
+    log(`config root in the guest: a copy of ${hostShell}, updated through the guest agent after each change`);
+    log("close the QEMU window or press Ctrl+C to stop the VM");
+    const stop = () => run.stop();
+    // A failure while the VM runs stops it; the first one fails the preview once the VM is gone.
+    let failed = null;
+    const fail = (error) => {
+      failed ??= error;
       stop();
-    },
-  );
-  const unwatch = watchChanges(changesOnStdin, hostShell, (rel) => sync.changed(rel), stop);
-  const vmGone = new AbortController();
-  const exited = run.exited();
-  exited.then(
-    (code) => vmGone.abort(new Error(`the VM exited with ${code}`)),
-    (error) => vmGone.abort(error),
-  );
-  let agent;
-  const vmStarted = await startVm(run, vm, layout, hostShell, false, null).then(
-    () => true,
-    (error) => {
-      failed = true;
-      log(`cannot start the VM: ${error.message}`);
-      return false;
-    },
-  );
-  if (vmStarted) {
-    connectAgent(layout, vmGone.signal).then(
-    (connected) => {
-      agent = connected;
-      sync.attach(agent);
-      log("guest agent connected: QML edits under shell/ now apply on save");
-    },
-    (error) => {
-      if (vmGone.signal.aborted) return;
-      failed = true;
-      log(`stopping the VM: ${error.message}`);
-      stop();
-    },
-  );
-  }
-  const code = await exited.catch((error) => {
-    failed = true;
-    return error.message;
+    };
+    let unwatch;
+    let agent;
+    for (const signal of SIGNALS) process.on(signal, stop);
+    try {
+      const sync = new GuestSync(
+        hostShell,
+        (error) => log(error.message),
+        (error) => fail(new Error(`edits under shell/ can no longer reach the VM: ${error.message}`)),
+      );
+      unwatch = watchChanges(changesOnStdin, hostShell, (rel) => sync.changed(rel), stop);
+      const vmGone = new AbortController();
+      const exited = run.exited();
+      exited.then(
+        (code) => vmGone.abort(new Error(`the VM exited with ${code}`)),
+        (error) => vmGone.abort(error),
+      );
+      await startVm(run, vm, layout, hostShell, false, null, io);
+      connectAgent(layout, vmGone.signal).then(
+        (connected) => {
+          agent = connected;
+          sync.attach(agent);
+          log("guest agent connected: QML edits under shell/ now apply on save");
+        },
+        (error) => {
+          if (!vmGone.signal.aborted) fail(error);
+        },
+      );
+      const code = await exited;
+      log(`VM exited: ${code}`);
+      if (failed) throw failed;
+      return code === 0 ? 0 : 1;
+    } finally {
+      unwatch?.();
+      agent?.close();
+      for (const signal of SIGNALS) process.off(signal, stop);
+    }
   });
-  unwatch();
-  agent?.close();
-  for (const signal of SIGNALS) process.off(signal, stop);
-  log(`VM exited: ${code}`);
-  return code === 0 && !failed ? 0 : 1;
 }
 
-/** Boots a fresh VM on a copy of shell/, checks the desktop, times one QML hot reload and shuts down; returns the exit code. */
-export async function selftest(vm, worktree, changesOnStdin) {
+/**
+ * Boots a fresh VM on a copy of shell/, checks the desktop, times one QML hot reload and shuts down; returns the exit
+ * code. steps replaces the file system steps before the VM starts.
+ */
+export function selftest(vm, worktree, changesOnStdin, steps = {}) {
   const layout = vmLayout(worktree, "selftest");
-  const run = await lockVm(layout, "selftest");
-  rmSync(layout.dir, { recursive: true, force: true });
-  mkdirSync(layout.dir, { recursive: true });
-  cpSync(path.posix.join(worktree, "shell"), layout.shellCopy, { recursive: true });
-  describe(layout);
-  log(`shell/ copy: ${layout.shellCopy}; QEMU output: ${layout.log}`);
-  const failure = new AbortController();
-  const interrupt = () => failure.abort(new Error("interrupted"));
-  for (const signal of SIGNALS) process.on(signal, interrupt);
-  const sync = new GuestSync(
-    layout.shellCopy,
-    (error) => failure.abort(error),
-    (error) => failure.abort(error),
-  );
-  const unwatch = watchChanges(changesOnStdin, layout.shellCopy, (rel) => sync.changed(rel), interrupt);
-  const stop = () => run.stop();
-  const exited = run.exited().catch((error) => `unknown: ${error.message}`);
-  let code = null;
-  let shuttingDown = false;
-  exited.then((value) => {
-    code = value;
-    if (!shuttingDown) failure.abort(new Error(`the VM exited with ${value}`));
+  return withVm(layout, "selftest", async (run) => {
+    const io = { ...STEPS, ...steps };
+    io.rmSync(layout.dir, { recursive: true, force: true });
+    io.mkdirSync(layout.dir, { recursive: true });
+    cpSync(path.posix.join(worktree, "shell"), layout.shellCopy, { recursive: true });
+    describe(layout);
+    log(`shell/ copy: ${layout.shellCopy}; QEMU output: ${layout.log}`);
+    const failure = new AbortController();
+    const interrupt = () => failure.abort(new Error("interrupted"));
+    const signal = failure.signal;
+    let unwatch;
+    let agent;
+    for (const name of SIGNALS) process.on(name, interrupt);
+    try {
+      const sync = new GuestSync(
+        layout.shellCopy,
+        (error) => failure.abort(error),
+        (error) => failure.abort(error),
+      );
+      unwatch = watchChanges(changesOnStdin, layout.shellCopy, (rel) => sync.changed(rel), interrupt);
+      let code = null;
+      let shuttingDown = false;
+      run.exited().then(
+        (value) => {
+          code = value;
+          if (!shuttingDown) failure.abort(new Error(`the VM exited with ${value}`));
+        },
+        (error) => failure.abort(error),
+      );
+      await startVm(run, vm, layout, layout.shellCopy, true, layout.log, io);
+      const started = performance.now();
+      agent = await connectAgent(layout, signal);
+      sync.attach(agent);
+      log(`guest agent answers after ${Math.round(performance.now() - started)} ms`);
+
+      const guest = async (command) => {
+        const result = await agent.exec(guestUser(USER, command), { signal });
+        if (result.code !== 0) throw new Error(`${command} exited with ${result.code ?? result.signal} in the guest: ${result.stdout}`);
+        return result.stdout;
+      };
+
+      for (const scope of ["", "--user "]) {
+        await pollUntil(async () => oneLine(await guest(`systemctl ${scope}is-system-running || true`)) === "running", {
+          timeoutMs: 300000,
+          intervalMs: 500,
+          what: `systemctl ${scope}is-system-running to report running`,
+          signal,
+        });
+      }
+      log("boot finished: the system and user service managers report running");
+      const targets = await pollUntil(
+        async () => {
+          const found = ipcTargets(await guest("ely-shell ipc show"));
+          return JSON.stringify(found) === JSON.stringify(TARGETS) && found;
+        },
+        { timeoutMs: 300000, intervalMs: 500, what: `qs ipc show to list exactly ${TARGETS.join(", ")}`, signal },
+      );
+      log(`main flow: qs ipc show lists ${targets.length} targets: ${targets.join(", ")}`);
+      await pollUntil(async () => layerNamespaces(await guest("hyprctl -i 0 -j layers")).includes("ely-background"), {
+        timeoutMs: 60000,
+        intervalMs: 200,
+        what: "the ely-background layer",
+        signal,
+      });
+      log("main flow: the ely-background layer is mapped");
+
+      const monitors = JSON.parse(await guest("hyprctl -i 0 -j monitors")).map((monitor) => monitor.name);
+      if (monitors.length !== 1) throw new Error(`expected one monitor, found ${JSON.stringify(monitors)}`);
+      const pausedScreens = async () => {
+        const output = await guest("ely-shell ipc call background pausedScreens");
+        const line = oneLine(output);
+        if (line === null) throw new Error(`background pausedScreens printed ${JSON.stringify(output)}`);
+        return line;
+      };
+      const before = await pausedScreens();
+      if (before !== "") throw new Error(`the wallpaper drift is paused before the edit: ${JSON.stringify(before)}`);
+
+      const file = path.posix.join(layout.shellCopy, "modules", "background", "Background.qml");
+      // Same length and same mtime as the file before: the edit can only reach the guest by its content.
+      const { atime, mtime } = statSync(file);
+      const reload = async (label, from, to, expected) => {
+        if (from.length !== to.length) throw new Error(`the edit ${from} -> ${to} changes the length of ${file}`);
+        const edited = replaceOnce(readFileSync(file, "utf8"), `property bool paused: ${from}`, `property bool paused: ${to}`, file);
+        const written = performance.now();
+        writeFileSync(file, edited);
+        utimesSync(file, atime, mtime);
+        await pollUntil(async () => (await pausedScreens()) === expected, {
+          timeoutMs: RELOAD_TIMEOUT_MS,
+          intervalMs: 20,
+          what: `background pausedScreens to read ${JSON.stringify(expected)} after the ${label}`,
+          signal,
+        });
+        const ms = Math.round(performance.now() - written);
+        log(`QML hot reload, ${label}: ${ms} ms from writing modules/background/Background.qml (paused: ${from} -> ${to}) to IPC reading the new value`);
+      };
+      // The first reload of a Quickshell process also loads its reload notice's icons, which is slow over the VM's shared /nix/store.
+      await reload("first (warm-up)", "false", " true", monitors[0]);
+      await reload("second", " true", "false", "");
+
+      shuttingDown = true;
+      agent.send("guest-shutdown");
+      await pollUntil(() => code !== null, { timeoutMs: 120000, intervalMs: 100, what: "the VM to power off", signal });
+      if (code !== 0) throw new Error(`the VM exited with ${code} after shutdown`);
+      log("the VM powered off");
+      log("selftest: ok");
+      return 0;
+    } finally {
+      unwatch?.();
+      agent?.close();
+      for (const name of SIGNALS) process.off(name, interrupt);
+    }
   });
-  const signal = failure.signal;
-  let agent;
-  try {
-    await startVm(run, vm, layout, layout.shellCopy, true, layout.log);
-    const started = performance.now();
-    agent = await connectAgent(layout, signal);
-    sync.attach(agent);
-    log(`guest agent answers after ${Math.round(performance.now() - started)} ms`);
-
-    const guest = async (command) => {
-      const result = await agent.exec(guestUser(USER, command), { signal });
-      if (result.code !== 0) throw new Error(`${command} exited with ${result.code ?? result.signal} in the guest: ${result.stdout}`);
-      return result.stdout;
-    };
-
-    for (const scope of ["", "--user "]) {
-      await pollUntil(async () => oneLine(await guest(`systemctl ${scope}is-system-running || true`)) === "running", {
-        timeoutMs: 300000,
-        intervalMs: 500,
-        what: `systemctl ${scope}is-system-running to report running`,
-        signal,
-      });
-    }
-    log("boot finished: the system and user service managers report running");
-    const targets = await pollUntil(
-      async () => {
-        const found = ipcTargets(await guest("ely-shell ipc show"));
-        return JSON.stringify(found) === JSON.stringify(TARGETS) && found;
-      },
-      { timeoutMs: 300000, intervalMs: 500, what: `qs ipc show to list exactly ${TARGETS.join(", ")}`, signal },
-    );
-    log(`main flow: qs ipc show lists ${targets.length} targets: ${targets.join(", ")}`);
-    await pollUntil(async () => layerNamespaces(await guest("hyprctl -i 0 -j layers")).includes("ely-background"), {
-      timeoutMs: 60000,
-      intervalMs: 200,
-      what: "the ely-background layer",
-      signal,
-    });
-    log("main flow: the ely-background layer is mapped");
-
-    const monitors = JSON.parse(await guest("hyprctl -i 0 -j monitors")).map((monitor) => monitor.name);
-    if (monitors.length !== 1) throw new Error(`expected one monitor, found ${JSON.stringify(monitors)}`);
-    const pausedScreens = async () => {
-      const output = await guest("ely-shell ipc call background pausedScreens");
-      const line = oneLine(output);
-      if (line === null) throw new Error(`background pausedScreens printed ${JSON.stringify(output)}`);
-      return line;
-    };
-    const before = await pausedScreens();
-    if (before !== "") throw new Error(`the wallpaper drift is paused before the edit: ${JSON.stringify(before)}`);
-
-    const file = path.posix.join(layout.shellCopy, "modules", "background", "Background.qml");
-    // Same length and same mtime as the file before: the edit can only reach the guest by its content.
-    const { atime, mtime } = statSync(file);
-    const reload = async (label, from, to, expected) => {
-      if (from.length !== to.length) throw new Error(`the edit ${from} -> ${to} changes the length of ${file}`);
-      const edited = replaceOnce(readFileSync(file, "utf8"), `property bool paused: ${from}`, `property bool paused: ${to}`, file);
-      const written = performance.now();
-      writeFileSync(file, edited);
-      utimesSync(file, atime, mtime);
-      await pollUntil(async () => (await pausedScreens()) === expected, {
-        timeoutMs: RELOAD_TIMEOUT_MS,
-        intervalMs: 20,
-        what: `background pausedScreens to read ${JSON.stringify(expected)} after the ${label}`,
-        signal,
-      });
-      const ms = Math.round(performance.now() - written);
-      log(`QML hot reload, ${label}: ${ms} ms from writing modules/background/Background.qml (paused: ${from} -> ${to}) to IPC reading the new value`);
-    };
-    // The first reload of a Quickshell process also loads its reload notice's icons, which is slow over the VM's shared /nix/store.
-    await reload("first (warm-up)", "false", " true", monitors[0]);
-    await reload("second", " true", "false", "");
-
-    shuttingDown = true;
-    agent.send("guest-shutdown");
-    await pollUntil(() => code !== null, { timeoutMs: 120000, intervalMs: 100, what: "the VM to power off", signal });
-    if (code !== 0) throw new Error(`the VM exited with ${code} after shutdown`);
-    log("the VM powered off");
-    log("selftest: ok");
-    return 0;
-  } catch (error) {
-    log(`selftest: FAIL: ${error.message}`);
-    log(`QEMU output: ${layout.log}`);
-    if (code === null) {
-      stop();
-      log(`VM stopped: ${await exited}`);
-    }
-    return 1;
-  } finally {
-    stop();
-    unwatch();
-    agent?.close();
-    for (const name of SIGNALS) process.off(name, interrupt);
-  }
 }
