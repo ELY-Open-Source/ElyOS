@@ -1,5 +1,5 @@
 // The Linux side of tools/preview.mjs: starts the preview VM from its run script, keeps the guest's copy of shell/ in step, and the self-test.
-import { closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import readline from "node:readline";
@@ -25,10 +25,6 @@ const USER = "ely";
 /** How long one QML reload may take before the self-test fails: a first reload passed 60 s with five VMs on a host at load 15. */
 const RELOAD_TIMEOUT_MS = 180000;
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
-/** How many of the last lines of the VM's log a failed run writes before its reason. */
-export const LOG_TAIL_LINES = 20;
-/** How far back from the end of the log those lines are looked for: the VM may have written a lot. */
-const LOG_TAIL_BYTES = 65536;
 
 function log(message) {
   console.log(`[preview] ${message}`);
@@ -39,24 +35,6 @@ async function logFailure(message, before = []) {
   const text = `${[...before, `[preview] ${message}`].join("\n")}\n`;
   for (const stream of [process.stderr, process.stdout]) {
     if (!(await new Promise((resolve) => stream.write(text, resolve)))) return;
-  }
-}
-
-/** The last LOG_TAIL_LINES lines of file under a heading, or why they cannot be read. */
-function logTail(file) {
-  let fd;
-  try {
-    fd = openSync(file, "r");
-    const size = fstatSync(fd).size;
-    const buffer = Buffer.alloc(Math.min(size, LOG_TAIL_BYTES));
-    const read = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-    const lines = buffer.subarray(0, read).toString("utf8").split("\n");
-    if (lines.at(-1) === "") lines.pop();
-    return [`[preview] last lines of ${file}:`, ...lines.slice(-LOG_TAIL_LINES)];
-  } catch (error) {
-    return [`[preview] cannot read the last lines of ${file}: ${error.message}`];
-  } finally {
-    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -72,14 +50,16 @@ const STEPS = { rmSync, mkdirSync, runScript };
 
 /**
  * Runs body(run) while a VM supervisor holds layout.lock. However body ends, by returning, by throwing or after an
- * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after writing the end of the
- * log and the failure once: only after that, so that no output that is slow to take them can delay freeing the lock.
+ * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after writing the last lines
+ * of the log that the supervisor handed back while it held the lock, and the failure, once: only after that, so that no
+ * output that is slow to take them can delay freeing the lock.
  */
 async function withVm(layout, mode, body) {
   log(`output of the VM and its supervisor: ${layout.log}`);
-  const run = supervise({ lock: layout.lock, busy: `another ${mode} of this worktree is running: ${layout.lock} is locked`, log: layout.log });
+  let run;
   let failure = null;
   try {
+    run = supervise({ lock: layout.lock, busy: `another ${mode} of this worktree is running: ${layout.lock} is locked`, log: layout.log });
     await run.locked();
     log(`locked ${layout.lock}`);
     return await body(run);
@@ -87,9 +67,15 @@ async function withVm(layout, mode, body) {
     failure = error;
     return 1;
   } finally {
-    run.stop();
-    await run.finished();
-    if (failure) await logFailure(`${mode}: FAIL: ${failure.message}`, logTail(layout.log));
+    if (run) {
+      run.stop();
+      await run.finished();
+    }
+    if (failure) {
+      const tail = run?.tail() ?? null;
+      const lines = tail === null ? [`[preview] no last lines of ${layout.log} from this run: its supervisor handed back none`] : [`[preview] last lines of ${layout.log}:`, ...tail];
+      await logFailure(`${mode}: FAIL: ${failure.message}`, lines);
+    }
   }
 }
 
@@ -219,7 +205,12 @@ export function preview(vm, worktree, changesOnStdin, steps = {}) {
     describe(layout);
     log(`config root in the guest: a copy of ${hostShell}, updated through the guest agent after each change`);
     log("close the QEMU window or press Ctrl+C to stop the VM");
-    const stop = () => run.stop();
+    // A VM that exits with a failure without being stopped fails the preview.
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+      run.stop();
+    };
     // A failure while the VM runs stops it; the first one fails the preview once the VM is gone.
     let failed = null;
     const fail = (error) => {
@@ -256,6 +247,7 @@ export function preview(vm, worktree, changesOnStdin, steps = {}) {
       const code = await exited;
       log(`VM exited: ${code}`);
       if (failed) throw failed;
+      if (code !== 0 && !stopped) throw new Error(`the VM exited with ${code}`);
       return code === 0 ? 0 : 1;
     } finally {
       unwatch?.();

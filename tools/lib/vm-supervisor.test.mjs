@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { after, test } from "node:test";
@@ -84,8 +84,8 @@ after(() => {
   rmSync(work, { recursive: true, force: true });
 });
 /** supervise() with its log beside the lock unless given, stopped after the tests also when an assertion fails first. */
-function supervised(options) {
-  const run = supervise({ log: `${options.lock}.log`, ...options });
+function supervised(options, deps) {
+  const run = supervise({ log: `${options.lock}.log`, ...options }, deps);
   runs.push(run);
   return run;
 }
@@ -361,4 +361,57 @@ test("while the tool is stopped and reads none of its status, a stop request to 
     controller.kill("SIGKILL");
     await exited;
   }
+});
+
+/** Pids of the processes in process group pgid, from /proc. */
+function groupMembers(pgid) {
+  return readdirSync("/proc")
+    .filter((name) => /^\d+$/.test(name))
+    .filter((pid) => {
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]) === pgid;
+      } catch (error) {
+        if (error.code === "ENOENT" || error.code === "ESRCH") return false;
+        throw error;
+      }
+    })
+    .map(Number);
+}
+
+/** What each open descriptor of process pid refers to, as /proc/<pid>/fd shows it. */
+const openFiles = (pid) => readdirSync(`/proc/${pid}/fd`).map((fd) => readlinkSync(`/proc/${pid}/fd/${fd}`));
+
+test("while the VM runs, neither its processes nor the supervisor hold the tool's stdout or stderr", { ...linuxOnly, timeout: 60000 }, async () => {
+  const { dir, lock } = setUp("descriptors");
+  writeFileSync(path.join(dir, "controller.mjs"), CONTROLLER(lock, dir));
+  const controller = spawn(process.execPath, [path.join(dir, "controller.mjs")], { stdio: ["ignore", "pipe", "pipe"] });
+  const exited = new Promise((resolve) => controller.once("exit", resolve));
+  try {
+    const pgid = Number(await new Promise((resolve) => readline.createInterface({ input: controller.stdout }).once("line", resolve)));
+    await helperStarted(dir);
+    // The tool's stdout and stderr as the tool holds them: a process that inherited either shows the same socket.
+    const callers = [1, 2].map((fd) => readlinkSync(`/proc/${controller.pid}/fd/${fd}`));
+    assert.equal(new Set(callers).size, 2, JSON.stringify(callers));
+    const members = groupMembers(pgid);
+    assert.equal(members.length, 2, "the fake run script and its helper");
+    for (const pid of [pidWith(JSON.stringify(lock)), ...members]) {
+      assert.deepEqual(openFiles(pid).filter((file) => callers.includes(file)), [], `process ${pid}`);
+    }
+  } finally {
+    controller.kill("SIGKILL");
+    await exited;
+  }
+});
+
+test("a failure to close the log once the supervisor runs fails locked() with its reason, and the supervisor is stopped and frees the lock", { ...linuxOnly, timeout: 60000 }, async () => {
+  const { lock } = setUp("close-log");
+  const close = (fd) => {
+    closeSync(fd);
+    throw Object.assign(new Error("injected EIO"), { code: "EIO" });
+  };
+  const run = supervised({ lock, busy: "busy" }, { close });
+  await assert.rejects(run.locked(), /closing .*close-log\.lock\.log once the VM supervisor runs: injected EIO/);
+  await run.finished();
+  await lockFree(lock);
 });
