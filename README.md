@@ -12,7 +12,7 @@ node tools/preview.mjs
 - 在 Windows 上，虚拟机运行在 WSL 发行版 `elyos` 里，窗口经 WSLg 显示。在 Linux 上直接运行。
 - 本 worktree 的 `shell/` 挂载进虚拟机，作为 Quickshell 的配置根。`Ely.Generated` 仍来自系统。
 - 保存 `shell/` 下的 QML 后，改动自动生效，通常约几秒。每次启动后的第一次更慢：Quickshell 首次重载要为重载提示查找图标，虚拟机经共享目录读取 `/nix/store`，每次查找都较慢。
-- 测试账号：用户名 `ely`，密码 `ely`。只用于本地虚拟机。
+- 虚拟机启动后停在登录界面，用测试账号登录：用户名 `ely`，密码 `ely`。只用于本地虚拟机。
 
 退出：关闭 QEMU 窗口，或在终端按 Ctrl+C。虚拟机的进程随之结束。
 

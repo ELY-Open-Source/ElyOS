@@ -6,6 +6,7 @@ import readline from "node:readline";
 import { pollUntil } from "./poll.mjs";
 import {
   changedPath,
+  greeterReady,
   guestRoot,
   guestSyncCommand,
   guestUser,
@@ -22,6 +23,8 @@ import { GuestAgent } from "./qga.mjs";
 import { supervise } from "./vm-supervisor.mjs";
 
 const USER = "ely";
+/** hosts/vm's initialPassword for USER, typed on the login screen. */
+const PASSWORD = "ely";
 /** How long one QML reload may take before the self-test fails: a first reload passed 60 s with five VMs on a host at load 15. */
 const RELOAD_TIMEOUT_MS = 180000;
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
@@ -299,14 +302,28 @@ export function selftest(vm, worktree, changesOnStdin, steps = {}) {
         return result.stdout;
       };
 
-      for (const scope of ["", "--user "]) {
-        await pollUntil(async () => oneLine(await guest(`systemctl ${scope}is-system-running || true`)) === "running", {
+      const running = (scope) =>
+        pollUntil(async () => oneLine(await guest(`systemctl ${scope}is-system-running || true`)) === "running", {
           timeoutMs: 300000,
           intervalMs: 500,
           what: `systemctl ${scope}is-system-running to report running`,
           signal,
         });
-      }
+      await running("");
+      const greeter = async (command) => {
+        const result = await agent.exec(guestUser("greeter", command), { signal });
+        if (result.code !== 0) throw new Error(`${command} exited with ${result.code ?? result.signal} in the guest as greeter: ${result.stdout}`);
+        return result.stdout;
+      };
+      await pollUntil(async () => greeterReady(await greeter("ely-shell ipc -p /etc/ely/greeter call greeter state")), {
+        timeoutMs: 300000,
+        intervalMs: 500,
+        what: "the login screen to take a password",
+        signal,
+      });
+      await greeter(`wtype ${PASSWORD} -k Return`);
+      log(`main flow: typed ${USER}'s password on the login screen`);
+      await running("--user ");
       log("boot finished: the system and user service managers report running");
       const targets = await pollUntil(
         async () => {

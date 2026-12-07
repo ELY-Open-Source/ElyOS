@@ -134,6 +134,19 @@ export function ipcTargets(output) {
   return targets.sort();
 }
 
+/** Whether the greeter's state (`qs ipc call greeter state`) shows the card ready for a password; false for any other output. */
+export function greeterReady(output) {
+  const line = oneLine(output);
+  if (line === null) return false;
+  let state;
+  try {
+    state = JSON.parse(line);
+  } catch {
+    return false;
+  }
+  return state.ui === "submit" && state.settled === true && state.card?.focused === true;
+}
+
 /** Namespaces of all layers in `hyprctl -j layers` output. */
 export function layerNamespaces(json) {
   const namespaces = [];

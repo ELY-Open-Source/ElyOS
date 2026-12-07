@@ -34,6 +34,13 @@ in
       internal = true;
       description = "Design tokens the desktop is generated from; tests override single tokens to check that a system switch applies them.";
     };
+    session = lib.mkOption {
+      type = lib.types.str;
+      internal = true;
+      readOnly = true;
+      default = "${session}";
+      description = "The command that starts the ElyOS session for a logged-in user.";
+    };
     autoLogin.user = lib.mkOption {
       type = lib.types.nullOr lib.types.nonEmptyStr;
       default = null;
@@ -50,8 +57,12 @@ in
       # greetd exits 0 when the greeter quits without a session; restart it. It skips initial_session once /run/greetd.run exists.
       restart = true;
       settings = {
-        # Text login after the session ends, or at boot without autoLogin.user; T16 replaces it with the ElyOS greeter.
-        default_session.command = "${lib.getExe' config.services.greetd.package "agreety"} --cmd ${session}";
+        # The login after the session ends, or at boot without autoLogin.user: the ElyOS greeter (greeter.nix), or agreety without it.
+        default_session.command =
+          if cfg.greeter.enable then
+            cfg.greeter.session
+          else
+            "${lib.getExe' config.services.greetd.package "agreety"} --cmd ${session}";
         initial_session = lib.mkIf (cfg.autoLogin.user != null) {
           command = "${session}";
           user = cfg.autoLogin.user;

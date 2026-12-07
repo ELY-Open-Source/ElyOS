@@ -113,6 +113,20 @@ test("ipcTargets lists targets sorted and rejects other output", () => {
   assert.equal(P.TARGETS.length, 9);
 });
 
+test("greeterReady holds only for a greeter that shows a focused card on a settled screen, ready to submit", () => {
+  const ready = { ui: "submit", settled: true, card: { focused: true } };
+  assert.equal(P.greeterReady(`${JSON.stringify(ready)}\n`), true);
+  for (const state of [
+    { ...ready, ui: "verifying" },
+    { ...ready, settled: false },
+    { ...ready, card: { focused: false } },
+    { ...ready, card: null },
+  ])
+    assert.equal(P.greeterReady(`${JSON.stringify(state)}\n`), false, JSON.stringify(state));
+  assert.equal(P.greeterReady("No running instances for /etc/ely/greeter\n"), false);
+  assert.equal(P.greeterReady(`${JSON.stringify(ready)}\n\n`), false);
+});
+
 test("layerNamespaces reads every layer of every monitor", () => {
   const json = JSON.stringify({
     "Virtual-1": { levels: { 0: [{ namespace: "ely-background" }], 2: [{ namespace: "ely-bar" }, { namespace: "ely-osd" }] } },

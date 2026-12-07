@@ -1,4 +1,4 @@
-# Delivery VM: the desktop with auto-login, run with `nix run .#nixosConfigurations.vm.config.system.build.vm`.
+# Delivery VM: the desktop behind the login screen (user ely, password ely), run with `nix run .#nixosConfigurations.vm.config.system.build.vm`.
 { self, modulesPath, ... }:
 {
   imports = [
@@ -12,13 +12,10 @@
   users.users.ely = {
     isNormalUser = true;
     extraGroups = [ "wheel" ];
-    # Only for this local test VM: the login when auto-login is off, and sudo.
+    # Only for this local test VM: the login and sudo.
     initialPassword = "ely";
   };
-  ely.desktop = {
-    enable = true;
-    autoLogin.user = "ely";
-  };
+  ely.desktop.enable = true;
 
   virtualisation = {
     memorySize = 4096;

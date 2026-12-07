@@ -22,7 +22,11 @@ in
 
   # Guest inotify misses host writes to the share, so Quickshell loads a guest copy that the host's tool updates through the agent after each edit.
   environment.etc."ely/shell".source = lib.mkForce local;
-  environment.systemPackages = [ pkgs.rsync ];
+  # wtype: the self-test types the password on the login screen.
+  environment.systemPackages = [
+    pkgs.rsync
+    pkgs.wtype
+  ];
   systemd.services.ely-preview-shell-copy = {
     description = "Copy the host's shell/ into the guest before the session starts";
     wantedBy = [ "multi-user.target" ];

@@ -5,6 +5,7 @@ let
   qtQml = "${pkgs.qt6.qtdeclarative}/lib/qt-6/qml";
   roots = import ../lib/qml-roots.nix lib;
   lockShared = import ../../lock/shared.nix;
+  greeterShared = import ../../greeter/shared.nix;
   # Ely.Generated (Theme, compiled shaders) reaches the shell through QML_IMPORT_PATH at run time (modules/nixos/ely-desktop/hyprland.nix).
   generatedQml = (import ../../design { inherit pkgs lib; }).qmlModule;
   src = lib.fileset.toSource {
@@ -52,6 +53,11 @@ if lib.meta.availableOn pkgs.stdenv.hostPlatform quickshell then
       for path in ${lib.escapeShellArgs lockShared}; do
         mkdir -p "lock/$(dirname "$path")"
         cp "shell/$path" "lock/$path"
+      done
+      # The same for the greeter's config root (modules/nixos/ely-desktop/greeter.nix).
+      for path in ${lib.escapeShellArgs greeterShared}; do
+        mkdir -p "greeter/$(dirname "$path")"
+        cp "shell/$path" "greeter/$path"
       done
       work=$PWD
       mkdir reports imports
