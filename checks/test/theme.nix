@@ -177,7 +177,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(formatted)
           assert formatted == "12月7日 星期一", formatted
 
-      with subtest("With the drift paused the wallpaper is a still, non-flat picture and the only ely-* layer"):
+      with subtest("With the drift paused the wallpaper is a still, non-flat picture; the ely-* layers are the wallpaper and the bar"):
           ipc_void("background", "toggle")
           # A frame rendered before the pause may still be on screen; the next two must then be identical.
           screenshot(os.path.join(os.environ["TMPDIR"], "settle.png"))
@@ -193,7 +193,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert colors >= 256 and max(spread) > 1, (colors, spread)
           layers = machine.succeed(user_shell("hyprctl -i 0 layers"))
           machine.log(layers)
-          assert set(re.findall(r"namespace: (ely-[^,\s]+)", layers)) == {"ely-background"}
+          assert set(re.findall(r"namespace: (ely-[^,\s]+)", layers)) == {"ely-background", "ely-bar"}
           ipc_void("background", "toggle")
 
       with subtest("A fullscreen window pauses the drift on its screen; it and the manual pause do not override each other"):
