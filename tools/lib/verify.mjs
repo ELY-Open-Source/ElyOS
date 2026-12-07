@@ -1,9 +1,4 @@
-import { execFileSync } from "node:child_process";
-
 export const STAGES = ["lint", "type", "build", "test", "run", "rule"];
-
-/** Directories that must never reach the Nix store; git must not track anything under them. */
-export const KEPT_OUT = [".cindy-worktrees", ".env", ".vm", ".cache"];
 
 /**
  * Appends the flag that makes nix fail instead of changing flake.lock, so a stale lock fails verify.
@@ -19,30 +14,22 @@ export function hostFeatures(configured, kvmDevice) {
 }
 
 /**
- * Decides per check whether it can run here. checks maps system -> check name -> requiredSystemFeatures.
+ * Decides per check whether it can run here. names maps every system to its check names; required maps
+ * the checks of this system to their requiredSystemFeatures.
  * Returns {name, stage} for checks to run and {name, stage, skip} with the reason for those that cannot run here.
  */
-export function planChecks({ checks, system, features }) {
-  const names = [...new Set(Object.values(checks).flatMap((c) => Object.keys(c)))].sort();
-  return names.map((name) => {
+export function planChecks({ names, system, required, features }) {
+  const all = [...new Set(Object.values(names).flat())].sort();
+  return all.map((name) => {
     const stage = name.split("-")[0];
-    const required = checks[system]?.[name];
-    if (required === undefined) {
-      const systems = Object.keys(checks).filter((s) => name in checks[s]).sort();
+    if (!names[system]?.includes(name)) {
+      const systems = Object.keys(names).filter((s) => names[s].includes(name)).sort();
       return { name, stage, skip: `not available for ${system}, only for ${systems.join(", ")}` };
     }
-    const missing = required.filter((f) => !features.includes(f));
+    const missing = required[name].filter((f) => !features.includes(f));
     if (missing.length) {
       return { name, stage, skip: `needs system feature ${missing.join(", ")}, which this machine lacks` };
     }
     return { name, stage };
   });
-}
-
-/** Files git tracks under KEPT_OUT in the repository containing dir, as repo-relative paths. */
-export function trackedForbidden(dir) {
-  const git = (...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" });
-  const top = git("rev-parse", "--show-toplevel").trim();
-  const out = execFileSync("git", ["-C", top, "ls-files", "-z", "--", ...KEPT_OUT], { encoding: "utf8" });
-  return out.split("\0").filter(Boolean);
 }

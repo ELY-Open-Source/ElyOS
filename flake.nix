@@ -19,25 +19,19 @@
         "test"
         "rule"
       ];
-      # checks/<stage>/<name>.nix becomes checks.<system>."<stage>-<name>"; each file is a function of { pkgs, lib, self }.
-      stageChecks =
-        pkgs: stage:
-        let
-          dir = ./checks + "/${stage}";
-          files = lib.filterAttrs (name: type: type == "regular" && lib.hasSuffix ".nix" name) (
-            if builtins.pathExists dir then builtins.readDir dir else { }
-          );
-        in
-        lib.mapAttrs' (
-          name: _:
-          lib.nameValuePair "${stage}-${lib.removeSuffix ".nix" name}" (
-            import (dir + "/${name}") { inherit pkgs lib self; }
-          )
-        ) files;
     in
     {
+      # checks/<stage>/<name>.nix -> checks.<system>."<stage>-<name>": a function of { pkgs, lib, self } returning a derivation, or null where it does not apply (`if pkgs.stdenv.hostPlatform.isLinux then <drv> else null`), which leaves no entry.
       checks = lib.genAttrs systems (
-        system: lib.mergeAttrsList (map (stageChecks nixpkgs.legacyPackages.${system}) stages)
+        system:
+        import ./checks/collect.nix {
+          dir = ./checks;
+          inherit stages;
+          args = {
+            pkgs = nixpkgs.legacyPackages.${system};
+            inherit lib self;
+          };
+        }
       );
       formatter = lib.genAttrs systems (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };

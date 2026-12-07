@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import * as nodeFs from "node:fs";
 import path from "node:path";
 import { DEV_USER, DISTRO, toWslPath } from "./paths.mjs";
@@ -25,6 +26,23 @@ export function gitOverlays(cwd, fs = nodeFs) {
   }
 }
 
+/** Directories that must never reach the Nix store; git must not track anything under them. */
+export const KEPT_OUT = [".cindy-worktrees", ".env", ".vm", ".cache"];
+
+/** Files git tracks under KEPT_OUT in the repository containing dir, as repo-relative paths. */
+export function trackedKeptOut(dir) {
+  const top = execFileSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const out = execFileSync("git", ["-C", top, "ls-files", "-z", "--", ...KEPT_OUT], { encoding: "utf8" });
+  return out.split("\0").filter(Boolean);
+}
+
+function insideGit(cwd) {
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    if (nodeFs.existsSync(path.join(dir, ".git"))) return true;
+    if (path.dirname(dir) === dir) return false;
+  }
+}
+
 // Runs as root in a private mount namespace: bind-mounts each overlay, then drops to the dev user for nix.
 const WSL_SCRIPT = `set -eu
 export PATH=/run/wrappers/bin:/run/current-system/sw/bin
@@ -35,8 +53,17 @@ while [ "$n" -gt 0 ]; do
 done
 exec runuser -u ${DEV_USER} -- /run/current-system/sw/bin/bash -lc 'exec nix "$@"' nix "$@"`;
 
-/** Command and argv that run `nix <args>` in cwd: inside the `elyos` WSL distro on Windows, natively elsewhere. */
+/**
+ * Command and argv that run `nix <args>` in cwd: inside the `elyos` WSL distro on Windows, natively elsewhere.
+ * Throws, before any nix runs, when cwd is in a git repository that tracks files under KEPT_OUT.
+ */
 export function nixCommand(args, cwd = process.cwd()) {
+  if (insideGit(cwd)) {
+    const tracked = trackedKeptOut(cwd);
+    if (tracked.length) {
+      throw new Error(`git tracks files under ${KEPT_OUT.join(", ")}, which must stay out of the Nix store:\n  ${tracked.join("\n  ")}`);
+    }
+  }
   if (process.platform !== "win32") return ["nix", args];
   const overlays = gitOverlays(cwd);
   return [

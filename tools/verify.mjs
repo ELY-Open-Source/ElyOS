@@ -4,7 +4,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { nixCommand } from "./lib/nix.mjs";
-import { hostFeatures, KEPT_OUT, lockedFlakeArgs, planChecks, STAGES, trackedForbidden } from "./lib/verify.mjs";
+import { hostFeatures, lockedFlakeArgs, planChecks, STAGES } from "./lib/verify.mjs";
 
 const noSkip = process.env.ELY_VERIFY_NO_SKIP === "1";
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -34,25 +34,20 @@ function nixJson(args) {
   return JSON.parse(res.stdout);
 }
 
-const tracked = trackedForbidden(process.cwd());
-if (tracked.length) {
-  console.log(`verify: FAIL, git tracks files under ${KEPT_OUT.join(", ")}, which must stay out of the Nix store:`);
-  for (const f of tracked) console.log(`  ${f}`);
-  process.exit(1);
-}
-
 const system = nixJson(["eval", "--impure", "--json", "--expr", "builtins.currentSystem"]);
 const features = hostFeatures(
   nixJson(["config", "show", "--json"])["system-features"].value,
   nixJson(["eval", "--impure", "--json", "--expr", 'builtins.pathExists "/dev/kvm"']),
 );
-const checks = nixJson(
-  lockedFlakeArgs([
-    "eval", "--json", ".#checks", "--apply",
-    "builtins.mapAttrs (system: builtins.mapAttrs (name: check: check.requiredSystemFeatures or [ ]))",
-  ]),
-);
-const plan = planChecks({ checks, system, features });
+const names = nixJson(lockedFlakeArgs(["eval", "--json", ".#checks", "--apply", "builtins.mapAttrs (system: builtins.attrNames)"]));
+const required = names[system]
+  ? nixJson(
+      lockedFlakeArgs([
+        "eval", "--json", `.#checks.${system}`, "--apply", "builtins.mapAttrs (name: check: check.requiredSystemFeatures or [ ])",
+      ]),
+    )
+  : {};
+const plan = planChecks({ names, system, required, features });
 
 const libDir = path.join(toolsDir, "lib");
 const nodeTests = readdirSync(libDir).filter((f) => f.endsWith(".test.mjs")).map((f) => path.join(libDir, f));
