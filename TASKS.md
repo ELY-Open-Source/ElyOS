@@ -209,6 +209,8 @@
   - 依赖：T5
   - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
   - 第 1 轮 FAIL（4f01d24）：5 阻断（curl 会读用户 curlrc；上游错误原样进日志可带出密钥或对话；云端连接未确认关闭就切到只用本地；密钥环查找无超时；抽屉占独占区）、7 待修（[DONE] 后依赖 curl 退出；多行 SSE data；流式时把上滚的用户拉回底部；切本地时选了默认而非第一个本地；Markdown 代码块样式；阴影与进场动效；只用本地的验收只驱动了 ask）。已发回。
+  - 第 2 轮 FAIL（9dfd2bb）：上轮各条多已落实；新 4 阻断（CRLF 的 SSE 不能实时分帧；结束标记可绕过 HTTP 错误分类；进程未退出就丢掉请求追踪；待发的 ask 先于本地切换执行）、3 待修（残缺的 [DONE] 当成功；非法事件形状抛异常；自动跟随缺能区分新旧的用例）。lead 读 diff 后定改法发回：分帧做成纯状态机并加单测；先得 HTTP 状态再收正文；收尾只留一条路，进程确认退出后才发唯一的结束信号；结束后先切模式再处理待发输入。
+  - 登记：Markdown 代码块的底色、圆角、内边距 Qt 6.12 原生渲染做不到（qtextmarkdownimporter 只设等宽字体），不自写解析器，设计稿此处未实现。
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
