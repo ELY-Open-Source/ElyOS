@@ -197,13 +197,21 @@
   - [!] 环境事故（2026-12-07 约 13:40）：dev-1 回报 BLOCKED，WSL 的全部发行版注册消失（elyos 与用户原有的 Ubuntu），E:ELYOS.envwsl 的磁盘文件被删，~/.wslconfig 不存在；原因未定位。lead 已让各 dev 停止 nix/VM 操作并只读自查，在主仓库用 tools/setup-env.mjs 重建 elyos；Ubuntu 不由本项目重建，已报告用户。
   - 事故后续：elyos 已重建（check-env 全 ok，nix store 为空），各 dev 已恢复。五个 dev 自查均无动 WSL 注册的操作。系统事件日志：13:44:49 WSL 虚拟机被拆除；13:45:06 应用部署服务对商店版 Ubuntu 26.04 包执行了 Remove（卸载）；同一时间窗有本团队之外的 PowerShell 会话在跑（另一套代理工具 herdr 的 Claude 集成钩子，13:45:00 与 13:45:41）。结论：由本团队之外的操作引起，具体发起者未确认。
   - 事故结案：用户说明 Ubuntu 是其本人删除的，并让 lead 重装。已装 Ubuntu-26.04 到 E:WSLUbuntu（未启动，默认发行版仍是 elyos）。elyos 当时一并消失的机制未再追查。
-- [>] T7 预览：Nix 配置改动后自动切换（dev-1）
+- [!] T7 预览：Nix 配置改动后自动切换（dev-1，3 轮未过，最后提交存为 failed/T7 = 4b77081；由 T7b 接替）
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
   - 依赖：T6d
   - 文件：tools/preview.mjs, hosts/vm/preview.nix, README.md
   - 第 1 轮 FAIL（b66a869）：圆角热切换与语法错误保留旧配置已核对（实测从保存到生效约 12–23 s）；4 阻断（停止后重建子进程可继续运行且放锁不等它；重启主 shell 时按可执行文件名杀进程会连带结束锁屏等其他实例；部分激活失败后同一路径不再重试剩余步骤；固定的源码清单会漏掉合法的 Nix 依赖）、1 待修（Windows 侧停止时仍向已结束的 stdin 写事件）。已发回，lead 补充：重建进程纳入同一把锁的所有权并按进程组收尾；快照复制整个 worktree 并复用已有排除清单；激活做成按目标状态核对。
   - 第 2 轮 FAIL（9807d44）：上轮的主 shell 识别、快照、Windows 停止已核对；3 阻断（控制进程被 SIGKILL 后重建组还在锁就放了；激活部分失败后重试同一版本会跳过激活；Linux 下目录被替换后监视失效）。lead 读 diff 后的判断：第 1 条是 lead 上轮的方向没说到位（清理仍依赖控制进程），改为由持锁的监督方派生并收尾重建，输出写 `.vm/` 下的文件；第 2 条以“switch-to-configuration 以 0 退出”为激活判据；第 3 条按目录身份重挂 watcher。已发回。
+  - 第 3 轮 FAIL（4b77081）：上轮 3 阻断已修复并核对；1 阻断（VM 已正常退出后，重建组清理超时被报告成预览成功：控制进程退出 0、stderr 为空，而重建进程仍在、锁仍持有）。
+  - lead 的决定：真实事件的监视用例在 9p 上经 unshare 挂 tmpfs 跑；嵌套目录被整体替换后收不到事件是 Node recursive fs.watch 在 Linux 上的行为，用例以 todo 保留、README 写明。登记：原生 Linux 上第二层及更深目录被整体替换后其中的改动可能不触发重建；Windows 主机经 stdin 转发的路径实测不受影响。
+  - 重拆理由：热切换、重建归监督方、激活判据、监视重挂、主 shell 识别、快照都已核对通过；剩余只在“预览的退出结论”。根因：监督方的终态分成 exited、stuck 等多条消息由不同等待方各自消费，退出码取自先到的那条，后到的失败被丢弃。改结构：退出结论只在一处、在 stop() 完成之后，由监督方报告过的全部失败一起决定。拆成 T7b 在 4b77081 之上做。
+- [>] T7b 预览：退出结论收口（dev-1，接替 T7，基于 failed/T7）
+  - 内容：预览入口的退出码和终端诊断只在一处决定：stop() 结束后汇总监督方报告过的全部失败（VM 组或重建组清不掉、监督方自身错误、重建清理失败），有任何一条就非零退出并写 `[preview] <mode>: FAIL: <原因>; see <log>`；提前返回与继续持锁的行为不变。Rebuilds.close() 与 finished() 不再丢弃失败。
+  - 完成标准：入口级用例：退出码 0 的替身 VM 先正常退出，重建进程在 SIGKILL 后仍存活（门控）→ 控制进程非零退出、stderr 有 FAIL 行、锁仍持有；放开门控后锁空闲。属性式用例：监督方消息（exited、stuck、rebuilt、错误）以任意顺序到达时，只要其中有失败，结论就是失败。T7 原有用例与 selftest 不减；verify 退出 0；flake check 通过。
+  - 依赖：T6d
+  - 文件：tools/preview.mjs, tools/lib/preview-run.mjs, tools/lib/vm-supervisor.mjs, tools/lib/*.test.mjs, README.md
 
 ### 阶段 C 桌面组件
 
@@ -371,5 +379,5 @@
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7, T8, T9b, T10b, T12, T13c, T15, T16, T17, T18, T19, T21, T22
+  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T15, T16, T17, T18, T19, T21, T22
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
