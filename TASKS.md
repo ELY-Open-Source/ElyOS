@@ -262,6 +262,7 @@
   - 完成标准：用例：调用执行前把替身背光换成同名、上限不同的设备（不产生目录事件的方式），写出的值按新上限换算且不超过它；无设备时调用以非零退出并报错、界面保持不可用；无法启动路径与排队语义的原有断言保留；test-control-center 与 test-control-center-race 其余子测试不减；verify 退出 0；flake check 通过。
   - 依赖：T5, T10b
   - 文件：shell/modules/control-center/*, modules/nixos/ely-desktop/*, checks/test/control-center*.nix, checks/test/lib/control-center.nix, tools/lib/control-center-*.test.mjs, docs/screenshots/control-center.png
+  - 第 1 轮 FAIL（8763469）：脚本可执行位、/bin/sh、busctl 路径已核对；1 阻断（队列只按百分比去重，背光静默更换后相同百分比的最新请求被丢掉）。已发回。
 - [ ] T12 控制中心：媒体、日历、通知历史
   - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
   - 完成标准：`test-control-center` 增加断言：起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
@@ -286,13 +287,15 @@
   - 第 2 轮 FAIL（de3c62f）：上轮 3 阻断已落实；新 2 阻断（事件上限对完整行与未完成行的计数口径不一，同一事件因换行到达时机被判超限；排队的两条发送同时被拒时后一条覆盖前一条的回填）。lead 读 diff 后定改法发回：事件上限只算 data 值的 UTF-8 字节，完整与未完成行同一函数，并用属性式用例保证结果与分段无关；被拒的排队发送一次性按顺序合并写回输入框。
   - 第 3 轮 FAIL（9b2f8df）：上轮两条已落实（合法 UTF-8 的分段计数、批量回填已核对）；新 1 阻断（偏移从解码后的文本重算，响应头或正文里的非 UTF-8 字节使未完成行少算，超长事件不触发上限而一直 busy）、1 待修（队首的空白 ask 挡住其后可发送的 ask）、2 登记（自动跟随用例；Markdown 代码块）。
   - 重拆理由：队列语义与界面行为已成立；三轮的阻断都出在“对解码后的文本做分帧、却按字节计数”这一处。改结构：分帧与计数全部在原始字节上做，文本只从完整行的字节解出。拆成 T13c 在 9b2f8df 之上做。
-- [>] T13c AI 流解析改为按字节（dev-5，接替 T13b，基于 failed/T13b）
+- [x] T13c AI 流解析改为按字节（dev-5，接替 T13b，基于 failed/T13b；合并 58db16c）
   - 内容：readStream 直接在收到的原始字节上找行尾、算偏移和两个上限；只把完整行的字节解码成文本，data 行里出现非法 UTF-8 时按中断结束；状态机不再持有任何由解码文本推算的字节数。空白 ask 在入队前忽略。
   - 完成标准：属性式用例覆盖：任意字节序列（含非法 UTF-8，出现在响应头、注释、data 值各处）下，整段、逐字节与固定种子随机切分得到的事件序列完全相同；非 UTF-8 响应头后接超长未完成 data 值时触发上限；队首空白 ask 不挡住其后的 ask，提供方不可用时的批量回填不变；test-ai-panel 原有断言不减；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/ai-panel/*, checks/test/ai-panel.nix, tools/lib/ai-chat.test.mjs
   - 第 1 轮 FAIL（c2bef36）：按字节解析与空白 ask 已核对；2 阻断（超过总接收上限时结果仍取决于切分；完整的非法 UTF-8 data 行要等空行才报中断，流挂起时一直 busy）。已发回，并要求属性用例用一条总则覆盖所有终止原因：输出只由字节前缀决定，逐批累计输出是整段输出的前缀。
   - 第 2 轮 FAIL（99659f9）：上轮 2 阻断已修复；1 待修（属性用例未覆盖 error、malformed、finished 三种由请求层结束的终止原因）。已发回，只改测试。
+  - 第 3 轮 PASS（58db16c）。已合并，主分支 verify 退出 0（含 test-ai-panel）。
+  - 登记：自动跟随缺确定性用例；Markdown 代码块样式；控制中心与 AI 面板互斥的反向断言待 T11b 合入后另开后续。
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
@@ -329,7 +332,7 @@
   - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。
   - 依赖：T5, T14c
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
-- [ ] T16 登录界面
+- [>] T16 登录界面（dev-5）
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
   - 依赖：T5
