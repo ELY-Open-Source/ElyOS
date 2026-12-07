@@ -4,6 +4,8 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { nixCommand } from "./lib/nix.mjs";
+import { DEV_USER, DISTRO, toWslPath } from "./lib/paths.mjs";
+import { NODE_ATTR } from "./lib/preview.mjs";
 import { hostFeatures, lockedFlakeArgs, planChecks, planPreviewRun, STAGES } from "./lib/verify.mjs";
 
 const noSkip = process.env.ELY_VERIFY_NO_SKIP === "1";
@@ -52,8 +54,22 @@ const plan = planChecks({ names, system, required, features });
 const libDir = path.join(toolsDir, "lib");
 const nodeTests = readdirSync(libDir).filter((f) => f.endsWith(".test.mjs")).map((f) => path.join(libDir, f));
 const previewRun = planPreviewRun({ system, features });
+// Tests of real Linux processes, which node-test skips on Windows; there they run in the WSL distro instead.
+const linuxTests = ["vm-supervisor.test.mjs"];
+const nodeTestWsl = {
+  name: "node-test-wsl",
+  run: () => {
+    const node = nix(lockedFlakeArgs(["build", "--no-link", "--print-out-paths", NODE_ATTR]), true);
+    if (node.status !== 0) return false;
+    const argv = ["-d", DISTRO, "-u", DEV_USER, "--cd", toWslPath(path.join(toolsDir, "..")), "-e", "/run/current-system/sw/bin/env", "PATH=/run/wrappers/bin:/run/current-system/sw/bin"];
+    return spawn("wsl.exe", [...argv, `${node.stdout.trim()}/bin/node`, "--test", ...linuxTests.map((f) => `tools/lib/${f}`)], false).status === 0;
+  },
+};
 const hostChecks = {
-  test: [{ name: "node-test", run: () => spawn(process.execPath, ["--test", ...nodeTests], false).status === 0 }],
+  test: [
+    { name: "node-test", run: () => spawn(process.execPath, ["--test", ...nodeTests], false).status === 0 },
+    ...(process.platform === "win32" ? [nodeTestWsl] : []),
+  ],
   run: [
     {
       name: "preview-selftest",

@@ -1,6 +1,5 @@
 // The Linux side of tools/preview.mjs: starts the preview VM from its run script, keeps the guest's copy of shell/ in step, and the self-test.
-import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import readline from "node:readline";
@@ -20,6 +19,7 @@ import {
   vmLayout,
 } from "./preview.mjs";
 import { GuestAgent } from "./qga.mjs";
+import { supervise } from "./vm-supervisor.mjs";
 
 const USER = "ely";
 /** How long one QML reload may take before the self-test fails: a first reload passed 60 s with five VMs on a host at load 15. */
@@ -37,50 +37,26 @@ function runScript(vm) {
   return path.join(bin, scripts[0]);
 }
 
-/**
- * Takes an exclusive lock on layout.lock for the rest of this process, or throws when another run of the same mode in
- * this worktree holds it. flock(1) locks the open file that this process keeps, so the lock ends when this process does.
- */
-function lockLayout(layout, mode) {
-  mkdirSync(path.posix.dirname(layout.lock), { recursive: true });
-  const fd = openSync(layout.lock, "w");
-  const result = spawnSync("flock", ["--nonblock", "--conflict-exit-code", "75", "3"], { stdio: ["ignore", "inherit", "inherit", fd] });
-  if (result.error) throw result.error;
-  if (result.status === 75) throw new Error(`another ${mode} of this worktree is running: ${layout.lock} is locked`);
-  if (result.status !== 0) throw new Error(`flock ${layout.lock} exited with ${result.status ?? result.signal}`);
+/** Starts the VM's supervisor and waits until it holds layout.lock; throws when another run of mode in this worktree holds it. */
+async function lockVm(layout, mode) {
+  const run = supervise({ lock: layout.lock, busy: `another ${mode} of this worktree is running: ${layout.lock} is locked` });
+  await run.locked();
   log(`locked ${layout.lock}`);
+  return run;
 }
 
 /**
- * Starts the VM in its own process group; stdio is "inherit" or a file descriptor that takes its output. Resolves
- * `exited` with the run script's exit code. stop() sends SIGTERM to the whole group, which also reaches virtiofsd while
- * the run script has not yet set up its own handling of SIGTERM, and runs when this process exits.
+ * Starts the VM under its supervisor; output is a file for the VM's output, or null for this process's. run.stop(),
+ * or this process ending in any way, makes the supervisor end every process of the VM; run.exited() resolves after that.
  */
-function startVm(vm, layout, shellDir, headless, stdio) {
+async function startVm(run, vm, layout, shellDir, headless, output) {
   rmSync(layout.tmp, { recursive: true, force: true });
   mkdirSync(layout.tmp, { recursive: true });
   const script = runScript(vm);
   log(`starting ${script}`);
-  // If this process is killed outright, the kernel sends the run script SIGTERM, on which it stops QEMU and virtiofsd once started.
-  const child = spawn("setpriv", ["--pdeathsig", "TERM", "--", script], {
-    cwd: layout.tmp,
-    detached: true,
-    env: { ...process.env, ...vmEnv(layout, shellDir, headless) },
-    stdio: ["ignore", stdio, stdio],
-  });
-  const stop = () => {
-    try {
-      process.kill(-child.pid, "SIGTERM");
-    } catch (error) {
-      if (error.code !== "ESRCH") throw error;
-    }
-  };
-  process.on("exit", stop);
-  const exited = new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (code, signal) => resolve(code ?? `signal ${signal}`));
-  });
-  return { stop, exited };
+  // If the supervisor is killed outright, the kernel sends the run script SIGTERM, on which it stops QEMU and virtiofsd once started.
+  const pgid = await run.start({ argv: ["setpriv", "--pdeathsig", "TERM", "--", script], cwd: layout.tmp, env: vmEnv(layout, shellDir, headless), output });
+  log(`VM process group: ${pgid}`);
 }
 
 /** Waits for the guest agent's socket and for the agent to answer; fails at once when signal is aborted. */
@@ -186,12 +162,12 @@ function describe(layout) {
 export async function preview(vm, worktree, changesOnStdin) {
   const layout = vmLayout(worktree, "preview");
   const hostShell = path.posix.join(worktree, "shell");
-  lockLayout(layout, "preview");
+  const run = await lockVm(layout, "preview");
   mkdirSync(layout.dir, { recursive: true });
   describe(layout);
   log(`config root in the guest: a copy of ${hostShell}, updated through the guest agent after each change`);
   log("close the QEMU window or press Ctrl+C to stop the VM");
-  const { stop, exited } = startVm(vm, layout, hostShell, false, "inherit");
+  const stop = () => run.stop();
   let failed = false;
   for (const signal of SIGNALS) process.on(signal, stop);
   const sync = new GuestSync(
@@ -205,9 +181,22 @@ export async function preview(vm, worktree, changesOnStdin) {
   );
   const unwatch = watchChanges(changesOnStdin, hostShell, (rel) => sync.changed(rel), stop);
   const vmGone = new AbortController();
-  exited.then((code) => vmGone.abort(new Error(`the VM exited with ${code}`)));
+  const exited = run.exited();
+  exited.then(
+    (code) => vmGone.abort(new Error(`the VM exited with ${code}`)),
+    (error) => vmGone.abort(error),
+  );
   let agent;
-  connectAgent(layout, vmGone.signal).then(
+  const vmStarted = await startVm(run, vm, layout, hostShell, false, null).then(
+    () => true,
+    (error) => {
+      failed = true;
+      log(`cannot start the VM: ${error.message}`);
+      return false;
+    },
+  );
+  if (vmStarted) {
+    connectAgent(layout, vmGone.signal).then(
     (connected) => {
       agent = connected;
       sync.attach(agent);
@@ -220,8 +209,11 @@ export async function preview(vm, worktree, changesOnStdin) {
       stop();
     },
   );
-  const code = await exited;
-  stop();
+  }
+  const code = await exited.catch((error) => {
+    failed = true;
+    return error.message;
+  });
   unwatch();
   agent?.close();
   for (const signal of SIGNALS) process.off(signal, stop);
@@ -232,7 +224,7 @@ export async function preview(vm, worktree, changesOnStdin) {
 /** Boots a fresh VM on a copy of shell/, checks the desktop, times one QML hot reload and shuts down; returns the exit code. */
 export async function selftest(vm, worktree, changesOnStdin) {
   const layout = vmLayout(worktree, "selftest");
-  lockLayout(layout, "selftest");
+  const run = await lockVm(layout, "selftest");
   rmSync(layout.dir, { recursive: true, force: true });
   mkdirSync(layout.dir, { recursive: true });
   cpSync(path.posix.join(worktree, "shell"), layout.shellCopy, { recursive: true });
@@ -247,7 +239,8 @@ export async function selftest(vm, worktree, changesOnStdin) {
     (error) => failure.abort(error),
   );
   const unwatch = watchChanges(changesOnStdin, layout.shellCopy, (rel) => sync.changed(rel), interrupt);
-  const { stop, exited } = startVm(vm, layout, layout.shellCopy, true, openSync(layout.log, "w"));
+  const stop = () => run.stop();
+  const exited = run.exited().catch((error) => `unknown: ${error.message}`);
   let code = null;
   let shuttingDown = false;
   exited.then((value) => {
@@ -257,6 +250,7 @@ export async function selftest(vm, worktree, changesOnStdin) {
   const signal = failure.signal;
   let agent;
   try {
+    await startVm(run, vm, layout, layout.shellCopy, true, layout.log);
     const started = performance.now();
     agent = await connectAgent(layout, signal);
     sync.attach(agent);
