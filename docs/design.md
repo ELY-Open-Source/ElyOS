@@ -153,7 +153,7 @@
 - 点：圆心在 315° 方向、半径 40 处，即 (76.28, 19.72)，半径 6。
 - 颜色：环用 `color.fg`。点在开机动画和登录界面里固定用 `color.ai.local`（登录前没有用户的 AI 设置，且要与 2.6 的交接帧一致）；在顶栏、启动器、AI 面板里随当前 AI 模式取 `color.ai.local` 或 `color.ai.cloud`，未配置 AI 时用 `color.fgSubtle`（`color.fgDisabled` 在顶栏底色上只有 2.2:1，不够图形的 3:1）。
 
-缩放到 `size.mark.boot`、`size.mark.greeter`、`size.mark.bar` 时等比缩放，描边宽随之缩放，但在 `size.mark.bar` 下描边不小于 2。
+缩放到 `size.mark.boot`、`size.mark.greeter`、`size.mark.bar` 时等比缩放，描边宽随之缩放，但在 `size.mark.bar` 下描边不小于 `size.mark.minStroke`（2）。
 
 T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT）；T8、T16 在 QML 里用 `Shape` + `PathArc` 按上述几何直接画，不用位图。
 
