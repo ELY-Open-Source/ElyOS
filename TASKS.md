@@ -108,6 +108,8 @@
   - 完成标准：verify 退出 0；回报里每项检查各给两段输出：合规的 Quickshell 样例通过、故意违规时该检查失败（违规不入库）。
   - 依赖：T2b
   - 文件：checks/lint/*.nix, checks/type/*.nix, checks/rule/*.nix, 工具配置文件, 被新检查指出问题的既有文件
+  - 第 1 轮 FAIL（bfc67fc）：2 阻断（qmllint 的输入丢掉了本地 qmldir 等，后续的本地单例过不了类型门禁；lint-js 只覆盖 tools 下的 .mjs）、1 待修（行数规则把文档也算成源码）、1 登记（末行无换行时少算一行，要求顺手修）。已发回。
+  - lead 决定：同意关掉 qmllint 的 compiler 类别（查 AOT 可编译性，Quickshell 上游类型会让所有文件报错），其余类别全为 error；“手写源码”按扩展名取：.nix .qml .js .mjs .cjs .lua .frag .vert .glsl .py .sh .script，文档和数据不计。
 
 ### 阶段 B 设计与骨架
 
