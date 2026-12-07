@@ -54,12 +54,12 @@ function decode(data) {
   return { content, finished: reason !== null };
 }
 
-/** A reader of one transfer's stdout, for readStream: it keeps no text but the data lines of the event not yet dispatched. Limits are in bytes. */
+/** A reader of one transfer's stdout, for readStream: it keeps no text but the data values of the event not yet dispatched. Limits are in bytes. */
 export function newStream(receiveLimit, eventLimit) {
-  return { receiveLimit, eventLimit, consumed: 0, skipLF: false, phase: "head", status: 0, bom: false, data: [], size: 0 };
+  return { receiveLimit, eventLimit, consumed: 0, consumedBytes: 0, skipLF: false, phase: "head", status: 0, bom: false, data: [], size: 0 };
 }
 
-/** The length of text in UTF-8; a character Qt could not decode yet (U+FFFD) counts its 3 bytes. */
+/** The length of text in UTF-8. */
 function utf8Length(text) {
   let bytes = 0;
   for (let i = 0; i < text.length; i++) {
@@ -74,21 +74,39 @@ function utf8Length(text) {
   return bytes;
 }
 
+/** The bytes of a line's data value (what follows "data:" and one optional space), given the line's own bytes; 0 for a line that is not, or not yet known to be, a data line. */
+function dataBytes(line, lineBytes) {
+  if (!line.startsWith("data:")) return 0;
+  return lineBytes - (line[5] === " " ? 6 : 5);
+}
+
 /**
  * Reads what curl has written so far (all of it, each time, as text and its count of bytes; only complete lines are read, so a character split between reads is never decoded)
  * and returns what it completes, in order:
  * { status } once the final response's headers have ended (after any 1xx blocks), then, when that status is 2xx, one decoded event per server-sent event.
  * Lines end in CR, LF or CRLF; an event is dispatched only at the blank line that ends it, so an event cut off by the end of the stream is never read.
  * The body of a response that is not 2xx is not read. One byte order mark at the start of the body is dropped. Fields other than data (event, id, retry, comments) are ignored.
- * { overflow } ends the list when the bytes received pass receiveLimit, or the event in progress (its data lines, then its unfinished line, in UTF-8) passes eventLimit.
+ * { overflow } ends the list when the bytes received pass receiveLimit, or the bytes of the event in progress's data values, those of its unfinished line included, pass eventLimit;
+ * the unfinished line's bytes come from bytes, so a character cut at the end counts the bytes that have arrived, and the result does not depend on how the reads are cut.
  */
 export function readStream(stream, received, bytes) {
   if (bytes > stream.receiveLimit) return [{ overflow: true }];
   const end = Math.max(received.lastIndexOf("\n"), received.lastIndexOf("\r")) + 1;
   const found = [];
-  if (end > stream.consumed && !readLines(stream, received.slice(stream.consumed, end), found)) return found;
-  stream.consumed = Math.max(end, stream.consumed);
-  if (stream.phase === "body" && stream.size + utf8Length(received.slice(stream.consumed)) > stream.eventLimit) found.push({ overflow: true });
+  if (end > stream.consumed) {
+    const complete = received.slice(stream.consumed, end);
+    if (!readLines(stream, complete, found)) return found;
+    stream.consumed = end;
+    stream.consumedBytes += utf8Length(complete);
+  }
+  if (stream.phase !== "body") return found;
+  let line = received.slice(stream.consumed);
+  let lineBytes = bytes - stream.consumedBytes;
+  if (stream.bom && line.startsWith("\ufeff")) {
+    line = line.slice(1);
+    lineBytes -= 3;
+  }
+  if (stream.size + dataBytes(line, lineBytes) > stream.eventLimit) found.push({ overflow: true });
   return found;
 }
 
@@ -122,7 +140,7 @@ function readLines(stream, complete, found) {
         const name = colon === -1 ? line : line.slice(0, colon);
         if (name === "data") {
           const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
-          stream.size += utf8Length(value) + 1;
+          stream.size += dataBytes(line, utf8Length(line));
           if (stream.size > stream.eventLimit) {
             found.push({ overflow: true });
             return false;

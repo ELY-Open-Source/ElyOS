@@ -192,6 +192,13 @@ let
     header = "X-Ely-Curlrc: loaded"
     trace-ascii = "/tmp/ely-curl-trace"
   '';
+  # A curl that is slow to exit: on SIGTERM it stops the real curl, then holds its own exit until a line is written to /tmp/ely-curl-gate.
+  gatedCurl = "${pkgs.writeShellScript "curl-gated" ''
+    trap 'kill -TERM "$pid"; wait "$pid"; read -r _ < /tmp/ely-curl-gate; exit 143' TERM
+    ${lib.getExe pkgs.curl} "$@" 0<&0 &
+    pid=$!
+    wait "$pid"
+  ''}";
 in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
@@ -224,15 +231,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
         keyringHangs.configuration.ely.desktop.ai.secretTool =
           "${pkgs.writeShellScript "secret-tool-hangs" "exec sleep 600"}";
         keyringMissing.configuration.ely.desktop.ai.secretTool = "/nonexistent/secret-tool";
-        # A curl that is slow to exit: on SIGTERM it stops the real curl, then holds its own exit until a line is written to /tmp/ely-curl-gate.
-        # Its receive limit is small too: replies here are a few hundred characters, the pings mode is far more.
+        # The gated curl, with a small receive limit: replies here are a few hundred characters, the pings mode is far more.
         curlGated.configuration.ely.desktop.ai.receiveLimit = 4096;
-        curlGated.configuration.ely.desktop.ai.curl = "${pkgs.writeShellScript "curl-gated" ''
-          trap 'kill -TERM "$pid"; wait "$pid"; read -r _ < /tmp/ely-curl-gate; exit 143' TERM
-          ${lib.getExe pkgs.curl} "$@" 0<&0 &
-          pid=$!
-          wait "$pid"
-        ''}";
+        curlGated.configuration.ely.desktop.ai.curl = gatedCurl;
+        # The gated curl with the cloud provider alone, so "local only" leaves no provider to send to.
+        cloudOnlyGated.configuration.ely.desktop.ai = {
+          curl = gatedCurl;
+          defaultProvider = lib.mkForce "remote";
+          providers = lib.mkForce {
+            remote = {
+              kind = "cloud";
+              endpoint = "http://127.0.0.1:${toString ports.remote}/v1/";
+              model = "cloud-large";
+            };
+          };
+        };
       };
       systemd.services = lib.mapAttrs' (
         name: port:
@@ -355,13 +368,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def cmdline(pid):
           return machine.succeed(f"cat /proc/{pid}/cmdline").replace("\0", " ")
 
-      def restart_shell(specialisation):
+      def restart_shell(specialisation, selected="ollama"):
           machine.succeed(f"{BASE}/specialisation/{specialisation}/bin/switch-to-configuration test")
           machine.succeed(user_shell("pkill -f '^[^ ]*/bin/quickshell( |$)'"))
           machine.wait_until_fails(QUICKSHELL, timeout=60)
           reply = hypr(f"dispatch {shlex.quote('hl.dsp.exec_cmd(\"/run/current-system/sw/bin/ely-shell\")')}").strip()
           assert reply == "ok", reply
-          wait_state(lambda found: found["selected"] == "ollama")
+          wait_state(lambda found: found["selected"] == selected)
 
       start_all()
       for name in PORTS:
@@ -736,6 +749,39 @@ if pkgs.stdenv.hostPlatform.isLinux then
           open_gate()
           found = wait_state(lambda found: not found["busy"])
           assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"], last(found)
+
+      def asks_refused_after_local_only(draft):
+          restart_shell("cloudOnlyGated", "remote")
+          ipc_void("open")
+          answer_next("remote", "hold")
+          ipc_void("ask", "in progress")
+          wait_state(lambda found: last(found)["body"] == FIRST)
+          cloud_requests = stub_state("remote")["requests"]
+          ipc_void("ask", "first")
+          ipc_void("ask", "second")
+          wait_state(lambda found: found["queued"] == ["send", "send"])
+          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          if draft != "":
+              click("input")
+              wait_state(lambda found: found["inputFocused"])
+              machine.send_chars(draft)
+              wait_state(lambda found: found["input"] == draft)
+          click("localOnly")
+          wait_state(lambda found: found["localOnly"])
+          open_gate()
+          found = wait_state(lambda found: not found["busy"])
+          assert found["queued"] == [] and found["selected"] == "", found
+          assert stub_state("remote")["requests"] == cloud_requests
+          machine.fail("pgrep -u alice -x curl")
+          return found
+
+      with subtest("Asks refused once local only leaves no provider all wait in the input, in the order asked"):
+          found = asks_refused_after_local_only("")
+          assert found["input"] == "first\nsecond", found
+
+      with subtest("Asks refused while the input holds a draft come before the draft"):
+          found = asks_refused_after_local_only("draft")
+          assert found["input"] == "first\nsecond\ndraft", found
 
       with subtest("A keyring that never answers ends the wait with ai.error.timeout and secret-tool is stopped"):
           restart_shell("keyringHangs")

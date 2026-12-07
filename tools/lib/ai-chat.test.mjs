@@ -150,3 +150,58 @@ test("both limits count bytes in UTF-8, not characters", () => {
   assert.deepEqual(readSnapshots([`${ok("\n")}${wide.slice(0, -2)}`], LIMIT, 200), [{ status: 200 }, { overflow: true }]);
   assert.deepEqual(readSnapshots([`${ok("\n")}${wide}`], LIMIT, 300).length, 2);
 });
+
+// Feeds bytes cut at each offset, decoded as Qt does (a character cut at the end reads as U+FFFD), until the first overflow, which ends a request.
+function readBytes(bytes, cuts, eventLimit) {
+  const stream = newStream(LIMIT, eventLimit);
+  const decoder = new TextDecoder();
+  const found = [];
+  for (const end of [...cuts, bytes.length]) {
+    for (const event of readStream(stream, decoder.decode(bytes.subarray(0, end)), end)) {
+      found.push(event);
+      if (event.overflow) return found;
+    }
+  }
+  return found;
+}
+
+// A fixed-seed generator of cut offsets, so a failure reads the same each run.
+function randomCuts(length, seed) {
+  let state = seed;
+  const next = () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state;
+  };
+  return Array.from({ length: 1 + (next() % 12) }, () => next() % length).sort((a, b) => a - b);
+}
+
+test("the event limit counts the UTF-8 bytes of data values only, so how the reads are cut never changes what is read", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    const pretty = JSON.stringify(JSON.parse(chunk("第二段，多行")), null, 1).split("\n");
+    const events = [[chunk("第一段，含多字节字符")], pretty, [chunk("x")]];
+    const body = events.map((values) => `: comment${eol}event: message${eol}${values.map((value) => `data: ${value}${eol}`).join("")}${eol}`).join("");
+    const bytes = new TextEncoder().encode(`${ok(eol)}${body}`);
+    const largest = Math.max(...events.map((values) => values.reduce((sum, value) => sum + Buffer.byteLength(value), 0)));
+    for (const [eventLimit, overflows] of [
+      [largest, false],
+      [largest - 1, true],
+    ]) {
+      const whole = readBytes(bytes, [], eventLimit);
+      assert.equal(whole.at(-1).overflow === true, overflows, `${JSON.stringify(eol)} limit ${eventLimit}: ${JSON.stringify(whole)}`);
+      if (!overflows) assert.deepEqual(whole.slice(1).map((event) => event.content), ["第一段，含多字节字符", "第二段，多行", "x"]);
+      const label = `${JSON.stringify(eol)}, limit ${eventLimit}`;
+      assert.deepEqual(readBytes(bytes, Array.from({ length: bytes.length - 1 }, (_, i) => i + 1), eventLimit), whole, `${label}, one byte at a time`);
+      for (let seed = 1; seed <= 50; seed++) assert.deepEqual(readBytes(bytes, randomCuts(bytes.length, seed), eventLimit), whole, `${label}, seed ${seed}`);
+    }
+  }
+});
+
+test("an unfinished line counts toward the event limit only once it is known to be a data line", () => {
+  const head = ok("\n");
+  assert.deepEqual(readSnapshots([`${head}dat`], LIMIT, 0), [{ status: 200 }]);
+  assert.deepEqual(readSnapshots([`${head}data:`, `${head}data: `], LIMIT, 0), [{ status: 200 }]);
+  assert.deepEqual(readSnapshots([`${head}data: x`], LIMIT, 0), [{ status: 200 }, { overflow: true }]);
+  assert.deepEqual(readSnapshots([`${head}: ${"x".repeat(100)}`], LIMIT, 10), [{ status: 200 }]);
+  assert.deepEqual(readSnapshots([`${head}${BOM}data: xx`], LIMIT, 2), [{ status: 200 }]);
+  assert.deepEqual(readSnapshots([`${head}${BOM}data: xxx`], LIMIT, 2), [{ status: 200 }, { overflow: true }]);
+});

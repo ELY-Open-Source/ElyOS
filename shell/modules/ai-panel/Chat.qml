@@ -21,11 +21,13 @@ Scope {
     readonly property alias messages: conversation
     // Test reader: provider changes and finished requests, in order.
     property var trace: []
-    // Waiting for the request in progress to finish, in order: { kind: "send", text, refused } or { kind: "clear" }.
+    // Waiting for the request in progress to finish, in order: { kind: "send", text } or { kind: "clear" }. A clear only ever comes before sends.
     property var queue: []
 
     // A reply ended with an error.
     signal failed
+    // Asked texts that send() refused, in the order asked; nothing of them was sent.
+    signal refused(var texts)
 
     onSelectedNameChanged: trace.push(`select:${selectedName}`)
 
@@ -135,15 +137,19 @@ Scope {
     }
 
     // Runs the queue in order until an item starts a request; the items after it wait for that request to finish.
+    // Once a send is refused, it and every send after it are taken off the queue unsent and go out together in refused.
     function runQueue(): void {
+        const held = [];
         while (current === null && queue.length > 0) {
             const item = queue[0];
             queue = queue.slice(1);
             if (item.kind === "clear")
                 conversation.clear();
-            else if (!send(item.text))
-                item.refused();
+            else if (held.length > 0 || !send(item.text))
+                held.push(item.text);
         }
+        if (held.length > 0)
+            refused(held);
     }
 
     // Stops the reply in progress; it stays busy until secret-tool and curl have exited, then keeps what arrived and ends with ai.stopped.
@@ -152,18 +158,17 @@ Scope {
             current.stop();
     }
 
-    // Sends text once nothing is in progress and everything queued before it has gone out (a reply in progress is stopped); refused() runs when send() refuses it.
-    function ask(text: string, refused: var): void {
+    // Sends text once nothing is in progress and everything queued before it has gone out (a reply in progress is stopped); a text send() refuses goes out in refused.
+    function ask(text: string): void {
         if (current === null) {
             if (!send(text))
-                refused();
+                refused([text]);
             return;
         }
         queue = queue.concat([
             {
                 kind: "send",
-                text,
-                refused
+                text
             }
         ]);
         current.stop();
