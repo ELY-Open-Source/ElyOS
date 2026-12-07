@@ -163,6 +163,8 @@
   - 依赖：T5
   - 文件：tools/preview.mjs, tools/verify.mjs, hosts/vm/preview.nix, hosts/vm/default.nix, flake.nix, README.md, docs/screenshots/preview.png
   - 记录：dev-1 回报 BLOCKED（重载耗时 < 2000 ms 达不到：非首次 1.7–2.1 s，主机有负载时 6–10 s，首次 5–8 s；原因是 Quickshell 重建全部 QML 且 VM 内软件渲染、/nix/store 经 virtiofs）。lead 决定：该上限是 lead 自己写的完成标准，改为 selftest 热身一次后再测一次、两次耗时都打印、只判定“在轮询超时内读到新值”，不设硬上限；README 如实写生效时间。实测结论：guest 的 inotify 看不到宿主写入，改为宿主监视 + 经 guest agent 同步到 guest 的 tmpfs 副本。
+  - 第 1 轮 FAIL（f4e93ef）：4 阻断（同一秒内等长修改不同步；含空格路径的 worktree 启动不了；同一 worktree 重复启动会删掉运行中实例的文件；启动阶段退出残留 virtiofsd）、2 待修（同步通道失效后仍报成功；pollUntil 接受截止后才读到的值）。已发回。
+  - 登记：首次重载时 Quickshell 主线程约 3 万次 access()（Qt 为重载提示框探测 hicolor 图标，VM 内 /nix/store 经 virtiofs），所以每次启动后的第一次重载要 5–20 s；之后约 2 s。
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
