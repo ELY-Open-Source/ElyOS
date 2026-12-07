@@ -182,6 +182,7 @@
   - 完成标准：两条各有先失败后通过的用例（注入写错误且子进程持续运行时，无需外部停止即报错、组清空、锁可再取；一条失败另一条慢写时慢写的内容完整）；原有单测与 selftest 不减且通过；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：tools/lib/vm-supervisor.mjs, tools/lib/vm-supervisor.test.mjs, tools/lib/preview*.mjs, tools/preview.mjs
+  - 第 1 轮 FAIL（7f96d10）：监督方层面两条已修复并经 reviewer 独立复现；新 1 阻断（主入口把失败详情写到 stdout，stdout 是坏流时原始转发错误丢失，只剩通用 EPIPE）。已发回。
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
