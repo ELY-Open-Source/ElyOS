@@ -341,14 +341,21 @@
   - lead 改方向（“用扫描 cgroup 的脚本清理遗留进程、清理成功才开放提交”是 lead 的误判，用户态扫描进程名单本身有竞态，四轮阻断都出在这里）：删除整套清理机制。依据是 dev 查到的两点：Quickshell 的 abort() 同步结束并回收 PAM 辅助进程；锁屏单元结束时 systemd 清理整个 cgroup。放弃尝试后直接回到可提交；PAM 模块派生的外部程序留到解锁时随单元清理（登记，写进 README）。内容与完成标准相应改为：回到可提交时无旧辅助进程；遗留外部进程不影响再次提交，解锁后随单元消失。
   - 第 2 轮 PASS（b38b2c6）：22 个子测试通过。lead 接受的时序：abort 后旧 PAM 辅助进程在同一事件循环的延迟删除里才被结束，可能与新尝试的辅助进程短暂并存；旧会话已断开信号，reviewer 核对后接受。
   - 登记：锁屏进程自身崩溃后会话保持锁定、不自动恢复（README 已写）；放弃的验证尝试留下的外部进程到解锁时才清理（README 已写）。
-- [>] T15 OSD 与会话菜单（dev-2）
+- [!] T15 OSD 与会话菜单（dev-2，3 轮未过，最后提交存为 failed/T15 = 61901ee；由 T15b 接替）
   - 内容：音量变化的浮层（亮度在有背光设备时同样触发）；会话菜单：锁定、注销、重启、关机。
   - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。
   - 依赖：T5, T14c
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
   - 第 1 轮 FAIL（5bf3aac）：14 个子测试与截图已核对；4 阻断（菜单关闭再打开丢失在途操作；锁定未确认已锁就关菜单；带修饰键的字母也触发电源动作；背光读数进行中丢最后一次亮度事件）、2 待修（关闭动画期间遮罩仍拦鼠标；单次音量用例没在可见阶段核对层和数值）。已发回。
   - 第 2 轮 FAIL（d04fbe8）：上轮各项已核对；1 阻断（锁屏确认无间隔重试且没有截止时间，查询挂住也没有出口）、1 待修（确认失败时界面丢弃 stderr）。lead 读 diff 后的判断：根因是把确认做成状态机里反复派生查询的循环；改为一次调用（`timeout` 包着的确认脚本，总时限 15 s），状态机只看这一个结果。已发回，并批准本条新增 tools/lib/session-menu.test.mjs、osd-backlight.test.mjs。
+  - 第 3 轮 FAIL（61901ee）：上轮待修已修复，确认成功、inactive 诊断、单元持续 active 的超时都已核对；1 阻断（总时限到时确认脚本被 TERM 结束，timeout 随即返回，忽略 TERM 而挂住的那条查询进程留了下来，每次重试可能再留一个）。
   - 登记：docs/design.md 第 13 节注销命令仍写 hyprctl，实际按派发用 logind，设计稿待同步。
+  - 重拆理由：OSD、会话菜单四个动作、在途操作、修饰键、背光读取、确认结果的状态机都已核对通过；剩余只在“确认脚本里挂住的查询怎么收尾”。lead 上轮定的结构只给整个脚本设了时限，没有管它派生的查询。改法：脚本里每条外部查询各自带不可忽略的时限（`timeout --signal=KILL`），外层时限也用 KILL；留下的进程至多活到单条查询的时限。拆成 T15b 在 61901ee 之上做。
+- [>] T15b 会话菜单：锁定确认里的查询收尾（dev-2，接替 T15，基于 failed/T15）
+  - 内容：confirm-lock.sh 里每条外部查询（hyprctl、qs ipc、systemctl）各自经 `timeout --signal=KILL <单条时限>` 运行；外层总时限同样以 KILL 结束；单条查询超时按“这次没查到”继续循环，直到总时限。主 shell `lock state` 的字段若已随 T14d 改名，按主分支当时的名字读取。
+  - 完成标准：用例：hyprctl 替身忽略 TERM 并挂住时，菜单在总时限内读到 action_failed(锁定)、busy 清空；总时限加单条时限过后，没有任何由这次确认派生的进程存活；连续两次重试后同样没有。原有用例不减；verify 退出 0；flake check 通过。
+  - 依赖：T5, T14c
+  - 文件：shell/modules/session/*, checks/test/osd-session.nix, tools/lib/session-menu.test.mjs, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [>] T16 登录界面（dev-5）
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
@@ -375,7 +382,7 @@
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
-  - 依赖：T8, T9b, T10b, T12, T13c, T15
+  - 依赖：T8, T9b, T10b, T12, T13c, T15b
   - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [>] T14d 锁屏：空闲到点时正在锁定或解锁，解锁后仍应锁定（dev-4）
   - 内容：空闲超时在会话已锁（或锁屏正在启动、正在解锁）时到达，目前被忽略；解锁完成后若此后一直没有输入，会话不会再锁。改为：解锁完成时若仍处于空闲，就再次锁定。来源：T11b 合并后主分支 verify 的一次失败。
@@ -390,5 +397,5 @@
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T14d, T15, T16, T17, T18, T19, T21, T22
+  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T14d, T15b, T16, T17, T18, T19, T21, T22
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
