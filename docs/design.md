@@ -97,8 +97,9 @@
 
 - Hyprland 0.57.2 的图层规则写法是 `hl.layer_rule({ name = ..., match = { namespace = <正则> }, <效果> = <值> })`。ElyOS 用两条：
   - 模糊：`hl.layer_rule({ name = "ely-blur", match = { namespace = "^ely-(bar|control-center|ai-panel|notifications|launcher|osd)$" }, blur = true, ignore_alpha = <值> })`，`ignore_alpha` 取 `blur.ignoreAlpha`；模糊强度在 `hl.config({ decoration = { blur = { enabled = true, size = <值>, passes = <值> } } })`，分别取 `blur.size`、`blur.passes`。
-  - 不让 Hyprland 再给外壳图层做进出场动画（进出场由 QML 按本稿自己做，避免叠两层）：`hl.layer_rule({ name = "ely-no-anim", match = { namespace = "^ely-" }, no_anim = true })`。
-  - 核对来源：`hl.layer_rule` 与 `match.namespace` 见锁定版本 `example/hyprland.lua`；效果名 `blur`、`ignore_alpha`、`no_anim` 见 `src/config/lua/bindings/LuaBindingsConfigRules.cpp`。
+  - 不让 Hyprland 再给外壳图层做进出场动画（进出场由 QML 按本稿自己做，避免叠两层）：`hl.layer_rule({ name = "ely-no-anim", match = { namespace = "^ely-.+$" }, no_anim = true })`。
+  - namespace 正则是**整串匹配**：锁定版本 `src/desktop/rule/matchEngine/RegexMatchEngine.cpp` 的 `CRegexMatchEngine::match` 用 `re2::RE2::FullMatch`，所以正则必须覆盖整个名字（`^ely-` 匹配不到 `ely-bar`，要写 `^ely-.+$`）。本稿给 Hyprland 的正则只有上面两条，都按整串匹配写。
+  - 写法来源：`hl.layer_rule` 与 `match.namespace` 见锁定版本 `example/hyprland.lua`；效果名 `blur`、`ignore_alpha`、`no_anim` 见 `src/config/lua/bindings/LuaBindingsConfigRules.cpp`。
 - 面板一律加 `border.width.hairline` 的 `color.border` 描边，因为半透明面板叠在半透明窗口上时只靠阴影分不清边缘。
 - 面板内卡片（媒体卡、日历、通知历史条目）不加阴影，用 `color.overlay` 底区分；只有离开面板浮在桌面上的东西才有阴影。
 
@@ -210,7 +211,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `XF86AudioMute` | `wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle`（OSD 自动出现） |
 | `XF86MonBrightnessUp` / `XF86MonBrightnessDown` | `brightnessctl set 5%+` / `5%-`，随后 `qs ipc call osd showBrightness` |
 
-写法（Hyprland 0.57.2 Lua，核对自锁定版本 `example/hyprland.lua` 与 `src/keybinds/Resolver.cpp`）：普通键 `hl.bind("SUPER + Space", hl.dsp.exec_cmd("qs ipc call launcher toggle"))`；修饰键名用 `SUPER`、`SHIFT`、`CTRL`、`ALT`，以 ` + ` 连接。音量和亮度键加选项 `{ locked = true, repeating = true }`（锁屏时也生效、按住连发），例如 `hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true, repeating = true })`。表外的窗口管理键位由 T5 自定，但不得占用本表的键。
+写法（Hyprland 0.57.2 Lua，核对自锁定版本 `example/hyprland.lua` 与 `src/keybinds/Resolver.cpp`）：普通键 `hl.bind("SUPER + Space", hl.dsp.exec_cmd("qs ipc call launcher toggle"))`；修饰键名用 `SUPER`、`SHIFT`、`CTRL`、`ALT`，以 ` + ` 连接。音量和亮度键加选项 `{ locked = true, repeating = true }`：`locked` 设置 `BIND_FLAG_LOCKED`，`repeating` 设置 `BIND_FLAG_REPEAT`（`src/config/lua/bindings/LuaBindingsToplevel.cpp`）；会话锁定时只执行带 `BIND_FLAG_LOCKED` 的绑定（`src/keybinds/Manager.cpp` 的 `isSessionLocked` 判断），所以这些键在锁屏时仍生效；按住连发由 T5 在虚拟机里验证，例如 `hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), { locked = true, repeating = true })`。表外的窗口管理键位由 T5 自定，但不得占用本表的键。
 
 ### 2.3 启动器到 AI 的约定
 
@@ -242,11 +243,14 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
    - 圆环：标志的环（1.10 的几何），圆心在屏幕中心，直径 `size.mark.boot`，`color.fg`，不透明度 1。
    - 点：在 315°（缺口正中），直径 `size.boot.dot`，`color.ai.local`，不透明度 1。
    - 没有密码输入行，没有文字。
-   - 尺寸与屏幕：以上尺寸是逻辑像素；Plymouth 在物理高度 ≥ 1440 时用 @2x 图（缩放 2），否则缩放 1；登录用的 Hyprland 给显示器设同一缩放（同一条规则），两边物理像素一致。“屏幕”指 Plymouth 的主显示器，登录用的 Hyprland 在同一块显示器上画首帧。
-2. **Plymouth 一侧**：脚本用 `Plymouth.SetQuitFunction` 注册退出函数，在其中把光晕、圆环、点三个精灵直接设成交接帧（不做过渡）。已核对锁定版本 Plymouth 26.134.222 源码 `src/plugins/splash/script/plugin.c` 的 `stop_script_animation`：先调用脚本的退出函数，再刷新一次精灵，所以交接帧会被画到屏幕上。
-3. **交接时机**：在 greetd 启动登录用的 Hyprland 之前执行 `plymouth quit --retain-splash`，画面停在交接帧，直到 Hyprland 接管显示器画出登录界面首帧；系统默认的、不带 `--retain-splash` 的 Plymouth 退出不得早于它执行。systemd 单元的具体写法与顺序由 T17 在锁定的 NixOS 上实现并验证，T17 的逐帧截图（无纯黑帧、无控制台文字）是这一条的验收。
-4. **登录界面一侧**：首帧逐项等于交接帧（登录界面用 QML 自己画同样的光晕、环、点，不读 Plymouth 的图片）。首帧之后才开始过渡到登录界面自己的状态（第 4 节“动效”）：标志移到输入卡上方并缩到 `size.mark.greeter`，光晕淡出到 0，壁纸光团从 0 淡入，均为 `motion.duration.handoff` + `motion.curve.standard`。整个过程没有一帧是纯黑，也没有控制台文字。
-5. **登录 → 桌面**：按第 4 节“登录顺序”，登录界面先淡出到 `color.wallpaper.base`，再启动用户会话；用户会话的 background 以 `color.wallpaper.base` 开始、光团从 0 淡入（第 6 节“动效”），看起来是登录卡消失、壁纸重新亮起。
+   - 尺寸与缩放（结果要求）：同一块显示器上，开机动画和登录界面首帧里光晕、圆环、点的**物理像素**尺寸和位置完全相同。唯一依据是这块显示器当前模式的物理像素高度 H：缩放系数 S = 2（H ≥ 1440）或 1（H < 1440）；两边最终的物理尺寸都等于令牌值 × S（例如圆环直径 = `size.mark.boot` × S，点直径 = `size.boot.dot` × S，光晕直径 = `size.boot.halo` × S），圆心都在这块显示器物理像素的正中。“这块显示器”指 Plymouth 的主显示器，登录界面在同一块显示器上画首帧。
+2. **开机动画一侧**：
+   - 已查证的事实（Plymouth 26.134.222 源码）：脚本里 `Window.GetWidth()` / `Window.GetHeight()` 返回 `ply_pixel_display_get_width/height`（`src/plugins/splash/script/script-lib-sprite.c` 的 `sprite_window_get_width/height`），即像素缓冲区的逻辑尺寸（`src/libply-splash-core/ply-pixel-buffer.c` 的 `logical_area`），等于物理尺寸除以 Plymouth 的设备缩放；绘制时再按设备缩放放大（同文件 `ply_pixel_buffer_adjust_area_for_device_scale`）。设备缩放默认按显示器 DPI 估算，结果为 1 或 2（`src/libply/ply-utils.c` 的 `get_device_scale`），可被环境变量 `PLYMOUTH_FORCE_SCALE` 或 plymouthd 配置文件里的 `[Daemon] DeviceScale` 覆盖（`src/main.c` 的 `load_settings`）。
+   - 要求（缩放）：开机动画画到屏幕上的物理尺寸必须等于第 1 条的“令牌值 × S”，计入 Plymouth 已应用的设备缩放；不能把 `Window.GetHeight()` 当作物理高度。候选做法（未验证）：用 `[Daemon] DeviceScale=1` 把设备缩放固定为 1，此时 `Window.GetHeight()` 等于物理高度，脚本据此算 S 并选用 1x 或 `@2x` 图。具体做法由 T17 实现并验证。
+   - 要求（交接帧上屏）：开机动画必须在显示器仍由 Plymouth 持有时切到交接帧，并且交接帧已经画到屏幕上，然后才执行保留画面的退出（`plymouth quit --retain-splash`）。不能依赖退出回调（`Plymouth.SetQuitFunction`）来画交接帧：审查指出保留画面的退出路径在执行退出回调之前已移除显示器。候选触发方式（未验证）：退出前执行 `plymouth update --status=ely-handoff`，脚本用 `Plymouth.SetUpdateStatusFunction` 收到这个字符串后停止循环并把三个精灵设成交接帧，调用方再等待至少两个刷新周期（脚本刷新默认每秒 50 次，`src/plugins/splash/script/plugin.c` 的 `FRAMES_PER_SECOND`）后执行 `plymouth quit --retain-splash`；或改用 `plymouth display-message` 与 `Plymouth.SetDisplayMessageFunction` 做同样的事。具体触发方式由 T17 实现并验证。
+3. **交接时机**：交接帧上屏并执行 `plymouth quit --retain-splash` 之后，greetd 才启动登录用的 Hyprland；画面停在交接帧，直到登录界面画出首帧。系统默认的、不带 `--retain-splash` 的 Plymouth 退出不得早于它执行。systemd 单元的写法与顺序由 T17 在锁定的 NixOS 上实现。验收（T17）：逐帧截图无纯黑帧、无控制台文字；开机动画最后一帧与登录界面首帧的截图，在以显示器中心为圆心、直径 `size.boot.halo` × S 的区域内逐像素比对一致（容差由 T17 定并写进测试）。
+4. **登录界面一侧**：首帧逐项等于交接帧（登录界面用 QML 自己画同样的光晕、环、点，不读 Plymouth 的图片）。登录用的 Hyprland 给这块显示器设缩放 S（同一规则，由 H 算出），QML 里令牌值是逻辑像素，乘以 S 即第 1 条的物理尺寸；按物理高度设缩放的具体写法由 T16 实现并验证。首帧之后才开始过渡到登录界面自己的状态（第 4 节“动效”）：标志移到输入卡上方并缩到 `size.mark.greeter`，光晕淡出到 0，壁纸光团从 0 淡入，均为 `motion.duration.handoff` + `motion.curve.standard`。整个过程没有一帧是纯黑，也没有控制台文字。
+5. **登录 → 桌面**：按第 4 节“登录流程”，登录界面先淡出到 `color.wallpaper.base`，再启动用户会话；用户会话的 background 以 `color.wallpaper.base` 开始、光团从 0 淡入（第 6 节“动效”），看起来是登录卡消失、壁纸重新亮起。
 
 ### 2.7 日期与时间
 
@@ -293,7 +297,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `lock.svg` → `lock.png` | 原创锁形图标，24 px，`color.fgSubtle` | 同上 |
 | `bullet.svg` → `bullet.png` | 直径 8 的实心圆，`color.fg` | 同上 |
 
-脚本按 `Window.GetHeight() >= 1440` 选 `@2x` 图。整套没有文字，因此 initrd 里不需要中文字体。
+脚本按 2.6 第 1 条的 S 选 1x 或 `@2x` 图；S 怎么在脚本里得到见 2.6 第 2 条（不能直接把 `Window.GetHeight()` 当物理高度）。整套没有文字，因此 initrd 里不需要中文字体。
 
 ### 状态
 
@@ -301,24 +305,24 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | --- | --- |
 | 正常启动 | 进场后进入循环，直到 Plymouth 退出 |
 | 需要磁盘密码 | 动画继续；标志下方出现锁图标和圆点行；输错时圆点行清空并左右抖动一次 |
-| 显示消息（`Plymouth.SetMessageFunction`） | 不显示（避免出现英文和控制台风格文字） |
+| 显示消息（`Plymouth.SetDisplayMessageFunction`） | 不显示任何文字（避免出现英文和控制台风格文字）；若 T17 用它做交接触发，只认交接字符串 |
 | 关机/重启（`Plymouth.GetMode()` 为 `shutdown` 或 `reboot`） | 同一画面，但点不沿环运动，只做光晕呼吸，表示“正在结束” |
-| 主题加载失败 | Plymouth 自带回退（文本主题）；T17 的测试断言主题名为 `ely`，因此这种情况会被测试拦下 |
+| 主题加载失败 | 本稿不为它设计呈现；T17 的测试断言主题名为 `ely`，加载失败会让该测试失败 |
 
 ### 动效
 
-所有时间由脚本里的帧计数换算（Plymouth 脚本刷新函数约 50 次/秒）。
+所有时间由脚本里的帧计数换算（脚本刷新函数默认每秒调用 50 次，Plymouth 26.134.222 `src/plugins/splash/script/plugin.c` 的 `FRAMES_PER_SECOND`）。
 
 1. **进场**（0 → `motion.duration.handoff`）：光晕不透明度 0 → `opacity.boot.haloMin`，圆环 0 → 1，曲线 `motion.curve.decelerate`；点在进场末尾出现在 315° 位置（缺口正中）。
 2. **循环**（周期 `motion.duration.bootLoop`）：点从缺口出发沿圆环顺时针绕一圈回到缺口，角度随时间按 `motion.curve.standard` 变化（慢起、快过底部、慢回缺口）；光晕不透明度在 `opacity.boot.haloMin` 与 `opacity.boot.haloMax` 之间按正弦呼吸，同一周期，相位让点经过缺口时光晕最亮。
-3. **退场**：不做过渡。退出函数里直接把三个精灵设成 2.6 的交接帧（点回到 315°、光晕回到 `opacity.boot.haloMin`、圆环不透明度 1），由 `--retain-splash` 保留给登录界面。
+3. **交接**：收到 2.6 第 2 条的交接触发后停止循环，不做过渡，三个精灵直接设成交接帧（点回到 315°、光晕 `opacity.boot.haloMin`、圆环不透明度 1），之后画面不再变化，直到保留画面的退出。
 
 脚本里的三次贝塞尔用 `motion.curve.standard` 的四个数在构建时代入，按牛顿迭代求 t，写成一个 `fun ease(x)`。
 
 ### 操作
 
 - 只有输入磁盘密码时接受键盘：字符输入、`Backspace` 删一个、`Enter` 提交。
-- `Esc` 切换 Plymouth 的文本详情视图（Plymouth 默认行为，不改）。
+- `Esc`：本主题不处理；Plymouth 守护进程自身对 Esc 的处理（`src/main.c` 的 `on_escape_pressed`）不改。
 - 无鼠标操作。
 
 ### 借鉴与原创
@@ -367,24 +371,46 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | 交接中 | 首帧是 2.6 的交接帧，随后按 2.6 第 4 条过渡；过渡期间已可打字 |
 | 加载用户 | 输入卡位置显示加载指示，不显示输入框 |
 | 正常 | 如布局 |
-| 验证中 | 密码框只读、`opacity.disabled`；提交按钮变成加载指示；提示行 `greeter.verifying`（`color.fgSubtle`） |
-| 密码错误 | 清空密码框并保持焦点，输入卡抖动；提示行 `greeter.error.auth_failed` |
+| 验证中 | 密码框只读、`opacity.disabled`；提交按钮变成加载指示；提示行 `greeter.verifying`（`color.fgSubtle`）。进入与退出见下面“登录流程” |
+| 密码错误 | 清空密码框并保持焦点，输入卡抖动；提示行 `greeter.error.auth_failed`。何时可再提交见下面“登录流程” |
 | 大写锁定 | 提示行 `greeter.caps_lock`；有错误时错误优先，大写锁定提示放在错误下一行 |
 | 没有可登录用户 | 不显示输入卡，原位显示 `greeter.error.no_users`（`color.danger`）；电源按钮仍可用 |
-| 会话启动失败 | 按下面“登录顺序”第 6 步回到正常态，提示行 `greeter.error.session_failed`，`{detail}` 是 `Greetd.error` 信号的参数 |
+| 会话启动失败 | 按下面“登录流程”回到可提交，提示行 `greeter.error.session_failed` |
 | 连不上 greetd | 输入卡换成错误条：`color.dangerSubtle` 底，`error` 图标 + `greeter.error.greetd_unavailable` |
 | 电源操作失败 | 右下角按钮上方出现一行 `greeter.power.error`，`{detail}` 为 `systemctl` 的错误输出 |
-| 登录成功 | 按下面“登录顺序”第 4–5 步：先淡出到 `color.wallpaper.base`，再启动会话 |
+| 登录成功 | 按下面“登录流程”：先淡出到 `color.wallpaper.base`，再启动会话 |
 
-**登录顺序**（Quickshell 0.3.2 的 `Greetd` 单例。其文档写明：`launch` 只能在 `state` 为 `GreetdState.ReadyToLaunch` 时调用；动画要在调用 `launch` 之前做完；greetd 设定会话后等待过久会重启登录界面）：
+**登录流程**（Quickshell 0.3.2 的 `Greetd` 单例）。
 
-1. 提交：调用 `Greetd.createSession(<用户名>)`，进入“验证中”。
-2. 收到 `authMessage` 且 `responseRequired` 为真：调用 `Greetd.respond(<密码>)`。
-3. 收到 `authFailure`，或收到 `authMessage` 且 `error` 为真：进入“密码错误”；下次提交从第 1 步重新开始。
-4. 收到 `readyToLaunch`：密码框保持只读，整个界面在 `motion.duration.handoff` 内以 `motion.curve.accelerate` 淡出到 `color.wallpaper.base`。
-5. 淡出动画结束时调用 `Greetd.launch(<会话命令>)`（`quit` 用默认值，即 greetd 确认后 Quickshell 退出）；收到 `launched` 后不再画任何东西。会话命令由 T16 定。
-6. 第 4 步之后（含调用 `launch` 之后）收到 `error`：调用 `Greetd.cancelSession()`，界面以 `motion.duration.base` + `motion.curve.decelerate` 淡回正常态，密码框清空并可再次提交，提示行 `greeter.error.session_failed`（`{detail}` = 信号参数）。
-7. `Greetd.available` 为假：显示 `greeter.error.greetd_unavailable` 错误条，不显示输入框。
+行为依据——以下每条都能在 quickshell v0.3.2 的 `src/services/greetd/connection.cpp` 里直接读到：
+
+- `createSession()` 只在 `Greetd.state` 为 `GreetdState.Inactive` 时发起新会话；状态不是 `Inactive` 时调用不发请求（`setActive(true)` 在已活动时直接返回）。
+- greetd 回 `auth_error`：库先发 `authFailure(描述)`，再发 `cancel_session` 并把状态置为 `Inactive`。greetd 回通用 `error`：库先发 `error(描述)`，再把状态置为 `Inactive`（不发 `cancel_session`）。两种情况都是信号发出时状态尚未变为 `Inactive`（见 `onSocketReady`）。
+- `authMessage` 的 `error` 为真时 `responseRequired` 必为假，库自动回一个空应答，会话继续，状态仍为 `Authenticating`。
+- 收到无法识别的应答时，库把状态置为 `Inactive`，不发任何信号。
+- `respond()` 只在当前要求回应时有效；`launch()` 只在 `ReadyToLaunch` 时有效，调用后状态为 `Launching`；greetd 应答成功后状态为 `Launched`，发 `launched`，`quit` 为默认值时随后退出 Quickshell。
+- 套接字出错时 `Greetd.available` 变为假，状态置为 `Inactive`。
+
+**回到可提交的总规则**：任何时候 `Greetd.state` 变为 `Inactive`，而界面处于“验证中”“淡出中”“启动会话”之一，界面就回到“可提交”：淡出中或启动会话中先用 `motion.duration.base` + `motion.curve.decelerate` 淡回；密码框清空、可编辑、保持焦点；提示行按此前收到的信号决定：`authFailure` → `greeter.error.auth_failed`（并抖动），`error` → `greeter.error.session_failed`（`{detail}` = 信号的描述），没有收到信号 → `greeter.error.session_failed`（`{detail}` 为空字符串）。因为只看状态变化，不会出现“信号来了但状态未变时就去 `createSession()`”的情况。
+
+| 界面状态 | 进入条件 | 密码框 | 能否提交 | 提示行 |
+| --- | --- | --- | --- | --- |
+| 可提交 | 初始，且 `Greetd.available` 为真、`Greetd.state` 为 `Inactive`；或按上面的总规则回到这里 | 可编辑 | 能：调用 `createSession(<用户名>)`，记住已输入的密码，进入“验证中” | 保留上一次的错误提示，提交时清除 |
+| 验证中 | 从“可提交”提交 | 只读、`opacity.disabled` | 否 | `greeter.verifying` |
+| 验证中·要求回应 | 收到 `authMessage` 且 `responseRequired` 为真 | 本次会话第一次：立即用记住的密码调用 `respond()`，界面不变；第二次及以后：清空并变为可编辑 | 第一次：否；第二次及以后：能，提交时调用 `respond(<文本>)` 并回到“验证中” | 第一次：`greeter.verifying`；第二次及以后：不显示提示 |
+| 验证中·可恢复消息 | 收到 `authMessage` 且 `error` 为真，或其他不要求回应的消息 | 不变 | 不变 | 不变；消息原文只写日志，不上屏（没有对应文案 key） |
+| 淡出中 | 收到 `readyToLaunch` | 只读 | 否 | 不变 |
+| 启动会话 | 淡出动画（`motion.duration.handoff` + `motion.curve.accelerate`，整个界面淡到 `color.wallpaper.base`）结束：调用 `Greetd.launch(<会话命令>)`，`quit` 用默认值；会话命令由 T16 定 | 只读（已不可见） | 否 | — |
+| 已退出 | 收到 `launched` | — | — | 不再绘制 |
+| 连不上 greetd | `Greetd.available` 为假 | 不显示 | 否 | 错误条 `greeter.error.greetd_unavailable` |
+
+这张表里每个状态都有出口：验证中、淡出中、启动会话都由 greetd 的应答或状态变为 `Inactive` 结束；可提交和要求回应由用户提交结束。
+
+源码确认不了、由 T16 以测试确认的行为：
+
+- 输错密码时锁定的 greetd 与 PAM 发出的是 `authFailure`（T16 的“输错密码读到失败文案”断言即覆盖）。
+- 同一次会话里会不会出现第二次要求回应（例如密码过期），以及第二次回应的文本应当是什么；若测试中出现，按表里“第二次及以后”处理。
+- `launch()` 之后 greetd 返回错误时，登录界面能按总规则回到可提交并再次登录成功。
 
 ### 动效
 
@@ -1056,7 +1082,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | 层 | 用到的令牌 |
 | --- | --- |
 | QML `Theme` 单例（T5） | 全部令牌，按 JSON 路径生成同名属性（如 `Theme.color.surface`、`Theme.motion.duration.fast`） |
-| Hyprland 0.57.2（T5，Lua：`hl.config`、`hl.curve`、`hl.animation`、`hl.layer_rule`、`hl.bind`） | `border.width.window` → `general.border_size`；`color.focus` → `general.col.active_border`；`color.border` → `general.col.inactive_border`；`radius.xl` → `decoration.rounding`；`space.xs` / `space.sm` → `general.gaps_in` / `general.gaps_out`；`blur.size` / `blur.passes` → `decoration.blur.size` / `decoration.blur.passes`；`blur.ignoreAlpha` → 图层规则的 `ignore_alpha`；`shadow.floating` 的最后一层 → `decoration.shadow`（`range` = 该层 `blur`，`offset` = (0, 该层 `y`)，`color` = `color.shadow` 以该层 `opacity` 为 alpha）；`motion.duration.*` 与 `motion.curve.*` → 1.8 第 6 条。选项名核对自锁定版本 `src/config/values/ConfigValues.cpp`（`hyprctl getoption` 用冒号形式，如 `decoration:rounding`、`general:col.active_border`） |
+| Hyprland 0.57.2（T5，Lua：`hl.config`、`hl.curve`、`hl.animation`、`hl.layer_rule`、`hl.bind`） | `border.width.window` → `general.border_size`；`color.focus` → `general.col.active_border`；`color.border` → `general.col.inactive_border`；`radius.xl` → `decoration.rounding`；`space.xs` / `space.sm` → `general.gaps_in` / `general.gaps_out`；`blur.size` / `blur.passes` → `decoration.blur.size` / `decoration.blur.passes`；`blur.ignoreAlpha` → 图层规则的 `ignore_alpha`；`shadow.floating` 的最后一层 → `decoration.shadow`（`range` = 该层 `blur`，`offset` = (0, 该层 `y`)，`color` = `color.shadow` 以该层 `opacity` 为 alpha）；`motion.duration.*` 与 `motion.curve.*` → 1.8 第 6 条。选项名核对自锁定版本 `src/config/values/ConfigValues.cpp`（该文件里的选项名是冒号形式，如 `decoration:rounding`、`general:col.active_border`；T5 的 test-theme 用 `hyprctl getoption` 按这个名字读回验证） |
 | Plymouth（T17） | `color.wallpaper.base`、`color.fg`、`color.fgSubtle`、`color.ai.local`、`color.wallpaper.glowLocal`、`size.mark.boot`、`size.boot.dot`、`size.boot.halo`、`opacity.boot.haloMin`、`opacity.boot.haloMax`、`motion.duration.bootLoop`、`motion.duration.handoff`、`motion.curve.standard`、`motion.curve.decelerate`、`motion.distance.nudge`、`space.xxxl` |
 | GTK3/GTK4/Qt（T18） | `color.bg`（窗口背景）、`color.surface`（视图、卡片）、`color.sunken`（输入框）、`color.fg`、`color.fgMuted`、`color.fgDisabled`、`color.border`、`color.focus`（选中与焦点）、`color.onAccent`、`color.danger`、`color.warning`、`color.success`、`radius.md`、`font.family.sans`、`font.size.md` |
 
@@ -1087,7 +1113,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 对实现任务的要求：
 
-- **T5（字体）与 T18（光标、图标）**：系统里随包装入许可证文本，放在 `share/licenses/<包名>/`（经 `environment.systemPackages` 进入 `/run/current-system/sw/share/licenses/`）。来源：`inter`、`noto-fonts-cjk-sans`、`jetbrains-mono`、`material-symbols` 用上面列出的 `<包>.src` 里的文件；`phinger-cursors` 用 `spdx-license-list-data.text` 的 `text/CC-BY-SA-4.0.txt`，并附一个署名文件写明主题名、作者与上游主页（取自上游主页）；`adwaita-icon-theme` 已自带，不重复。
+- **T5（字体）与 T18（光标、图标）**：系统里随包装入许可证文本，放在 `share/licenses/<包名>/`；模块须把 `/share/licenses` 加进 `environment.pathsToLink`（系统环境按 `environment.pathsToLink` 生成链接，见 nixpkgs `nixos/modules/config/system-path.nix`；对锁定 nixpkgs 的最小 NixOS 配置求值，`environment.pathsToLink` 里既没有 `/share/licenses` 也没有 `/share`），并把装有这些文件的包放进 `environment.systemPackages`。验收：在虚拟机里 `/run/current-system/sw/share/licenses/<包名>/` 下能读到对应文件（T5 断言字体的，T18 断言光标的）。来源：`inter`、`noto-fonts-cjk-sans`、`jetbrains-mono`、`material-symbols` 用上面列出的 `<包>.src` 里的文件；`phinger-cursors` 用 `spdx-license-list-data.text` 的 `text/CC-BY-SA-4.0.txt`，并附一个署名文件写明主题名、作者与上游主页（取自上游主页）；`adwaita-icon-theme` 已自带，不重复。
 - **对外发布二进制时（ISO、二进制缓存；不在本次任务范围）**：发布方须为其中 GPL/LGPL 的包（含 Plymouth、librsvg、qtshadertools）按各自许可证提供对应源码，不能只依赖“nixpkgs 上可以找到”。本次任务只在本机构建和运行虚拟机，不对外发布。
 
 **考虑过但不选的 GPL 图标与光标主题**：`papirus-icon-theme`（GPL-3.0-only）、`morewaita-icon-theme`（GPL-3.0-only）、`tela-icon-theme`（GPL-3.0-only）、`fluent-icon-theme`（GPL-3.0-or-later）、`bibata-cursors`（GPL-3.0-only）。不选的理由：它们会让对外发布时多出一批需要提供源码的包；PRD 计划自研 `ely-icons` 并用 `Inherits` 回退到一个开源主题，回退主题用 CC-BY-SA 的 Adwaita 许可证边界更简单。
