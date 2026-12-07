@@ -32,10 +32,43 @@ let
       ];
       extraConfig."X-TerminalArgExec" = "-e";
     };
-  # Runs its command under strace, which holds the exec of the recorder at syscall entry: the helper can be killed before that exec.
+  # Preloaded into the receipt helper by the interrupt terminal: an exec of the recorder first waits for /run/ely-test-exec-gate, so the test can kill the helper before that exec.
+  execGate = pkgs.runCommandCC "ely-test-exec-gate" { } ''
+    mkdir -p $out/lib
+    cc -shared -fPIC -o $out/lib/exec-gate.so ${pkgs.writeText "exec-gate.c" ''
+      #define _GNU_SOURCE
+      #include <dlfcn.h>
+      #include <fcntl.h>
+      #include <string.h>
+      #include <unistd.h>
+
+      static void hold(const char *path) {
+        char byte;
+        int gate;
+        if (strstr(path, "ely-test-record") == NULL) return;
+        gate = open("/run/ely-test-exec-gate", O_RDONLY);
+        if (gate >= 0 && read(gate, &byte, 1) < 0) close(gate);
+      }
+
+      int execvp(const char *file, char *const argv[]) {
+        hold(file);
+        return ((int (*)(const char *, char *const[]))dlsym(RTLD_NEXT, "execvp"))(file, argv);
+      }
+
+      int execv(const char *path, char *const argv[]) {
+        hold(path);
+        return ((int (*)(const char *, char *const[]))dlsym(RTLD_NEXT, "execv"))(path, argv);
+      }
+
+      int execve(const char *path, char *const argv[], char *const envp[]) {
+        hold(path);
+        return ((int (*)(const char *, char *const[], char *const[]))dlsym(RTLD_NEXT, "execve"))(path, argv, envp);
+      }
+    ''} -ldl
+  '';
   interruptTerminal = pkgs.writeShellScript "ely-test-interrupt-terminal" ''
     [ "$1" = -e ] && shift
-    exec ${lib.getExe pkgs.strace} -f -qq -o /dev/null -P ${recorder} -e trace=execve -e inject=execve:delay_enter=3600s -- "$@"
+    LD_PRELOAD=${execGate}/lib/exec-gate.so exec "$@"
   '';
   # A terminal client that hands its command to a separate user service and exits; that service waits for the test's gate, then runs the command in foot.
   proxyTerminal = pkgs.writeShellScript "ely-test-proxy-terminal" ''
@@ -44,9 +77,11 @@ let
     echo "$unit" > /tmp/ely-test-proxy-unit
     exec systemd-run --user --collect --quiet --expand-environment=no -- ${proxyServer} "$@"
   '';
+  # Records foot's exit status, which is that of the helper it ran, in /tmp/ely-test-proxy-done.
   proxyServer = pkgs.writeShellScript "ely-test-proxy-server" ''
     read -r _ < /run/ely-test-proxy-gate
-    exec ${lib.getExe pkgs.foot} -- "$@"
+    ${lib.getExe pkgs.foot} -- "$@"
+    echo $? > /tmp/ely-test-proxy-done
   '';
   # Starts, never runs its command and never exits.
   stuckTerminal = pkgs.writeShellScript "ely-test-stuck-terminal" "exec ${sleep} infinity";
@@ -172,6 +207,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       WTYPE = "${lib.getExe pkgs.wtype}"
       SLEEP = "${sleep}"
       FOOT = "${lib.getExe pkgs.foot}"
+      PERL = "${lib.getExe pkgs.perl}"
       GATE = "/run/ely-test-gate"
       HINT = " · ".join(STRINGS[key] for key in ["launcher.hint.open", "launcher.hint.ask_ai", "launcher.hint.prefix", "launcher.hint.close"])
       FIXTURES = ["Ely Test Alpha", "Ely Test Beta", "Ely Test Broken"]
@@ -280,11 +316,31 @@ if pkgs.stdenv.hostPlatform.isLinux then
           left = [name for name in machine.succeed(user_shell("ls -A $XDG_RUNTIME_DIR")).split() if name.startswith("ely-launcher-receipt-")]
           assert left == [], left
 
+      # For each `sleep infinity`, the process names of its parent and grandparent.
+      def sleep_chains():
+          parent = {pid: ppid for pid, ppid in (line.split() for line in machine.succeed("ps -eo pid=,ppid=").splitlines())}
+          table = [line.split(None, 1) for line in machine.succeed("ps -eo pid=,args=").splitlines()]
+          return [[machine.succeed(f"cat /proc/{parent[pid]}/comm").strip(), machine.succeed(f"cat /proc/{parent[parent[pid]]}/comm").strip()] for pid, args in table if args == f"{SLEEP} infinity"]
+
+      # In the interrupt terminal the helper's child cannot exec the recorder while /run/ely-test-exec-gate is not written: that child's and the helper's pids.
+      def held_helper():
+          def find(output):
+              rows = [line.split(None, 2) for line in output.splitlines()]
+              args = {row[0]: row[2] if len(row) == 3 else "" for row in rows}
+              for row in rows:
+                  parent = args.get(row[1], "")
+                  if parent.split()[:3] == [PERL, "/etc/ely/shell/modules/launcher/terminal.pl", "exec"] and "ely-test-record interrupt" in parent:
+                      return row[0], row[1]
+              return None
+          return find(wait_for_output(machine, "ps -eo pid=,ppid=,args=", lambda output: find(output) is not None))
+
       def client_classes(output):
           return [client["class"] for client in json.loads(output)]
 
       # The user's xdg-terminals.list comes first in xdg-terminal-exec's search, so a test can pick the default terminal at run time; None restores the system's.
       def use_terminal(entry_id):
+          # Its cache is keyed on `ls -l` of the config, which shows minutes only: two same-length lists written within a minute would share it.
+          machine.succeed(user_shell("rm -f ~/.cache/xdg-terminal-exec"))
           if entry_id is None:
               machine.succeed(user_shell("rm ~/.config/xdg-terminals.list"))
           else:
@@ -374,9 +430,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           argv = recorded("terminal")
           assert argv == ["terminal", "$HOME", "''${PATH}", "two words"], argv
           # Both probes end in `sleep infinity`; only the terminal probe's runs under foot, as the child of the receipt helper.
-          parent = {pid: ppid for pid, ppid in (line.split() for line in machine.succeed("ps -eo pid=,ppid=").splitlines())}
-          table = [line.split(None, 1) for line in machine.succeed("ps -eo pid=,args=").splitlines()]
-          chains = [[machine.succeed(f"cat /proc/{parent[pid]}/comm").strip(), machine.succeed(f"cat /proc/{parent[parent[pid]]}/comm").strip()] for pid, args in table if args == f"{SLEEP} infinity"]
+          chains = sleep_chains()
           assert chains.count(["perl", "foot"]) == 1, chains
           wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: client_classes(output) == ["foot", "foot"])
           assert_no_receipts()
@@ -431,17 +485,28 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed("rm /run/ely-test-proxy-gate")
 
       with subtest("A helper killed before it executes the command is a launch failure"):
+          machine.succeed("mkfifo -m 666 /run/ely-test-exec-gate")
           use_terminal("ely-test-interrupt.desktop")
 
           def kill_helper():
-              def held(output):
-                  return any(line.split(None, 1)[0].startswith("t") and "ely-test-record interrupt" in line for line in output.splitlines())
-              wait_for_output(machine, "ps -eo stat=,args=", held)
-              machine.succeed("pkill -KILL -f 'terminal.pl exec .*-ely-test-record interrupt'")
+              machine.succeed("kill -KILL {} {}".format(*held_helper()))
 
           launch_fails("terminal interrupt", "Terminal Interrupt", kill_helper)
           machine.fail("cat /tmp/ely-test-argv-interrupt")
           use_terminal(None)
+          machine.succeed("rm /run/ely-test-exec-gate")
+
+      with subtest("Only the helper's child dying before it executes the command is a launch failure too"):
+          machine.succeed("mkfifo -m 666 /run/ely-test-exec-gate")
+          use_terminal("ely-test-interrupt.desktop")
+
+          def kill_child():
+              machine.succeed(f"kill -KILL {held_helper()[0]}")
+
+          launch_fails("terminal interrupt", "Terminal Interrupt", kill_child)
+          machine.fail("cat /tmp/ely-test-argv-interrupt")
+          use_terminal(None)
+          machine.succeed("rm /run/ely-test-exec-gate")
 
       with subtest("Matches are ordered by name in zh_CN (pinyin) collation, also under a conflicting LC_ALL"):
           hyprland = machine.succeed(HYPRLAND).split()
@@ -602,6 +667,47 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("ret")
           wait_layer(False)
           wait_for_output(machine, "ps -eo args=", lambda output: output.splitlines().count(f"{SLEEP} 3101") == before + 1)
+
+      with subtest("A systemd-run that does not return fails the launch at the deadline, is ended, and the next launch starts at once"):
+          machine.succeed(f"mkfifo -m 666 {GATE}")
+          launch_fails("terminal probe", "Terminal Probe")
+          left = [line for line in processes() if "/bin/systemd-run " in line and "ely-launcher-receipt-" in line]
+          assert left == [], left
+          machine.succeed(f"rm {GATE}")
+          before = processes().count(f"{SLEEP} 3101")
+          open_with_keys()
+          type_query("ely test alpha")
+          machine.send_key("ret")
+          wait_layer(False)
+          wait_for_output(machine, "ps -eo args=", lambda output: output.splitlines().count(f"{SLEEP} 3101") == before + 1)
+
+      with subtest("A terminal that reaches the command only after the deadline does not run it, and a retry runs it once"):
+          machine.succeed("mkfifo -m 666 /run/ely-test-proxy-gate")
+          machine.succeed("rm -f /tmp/ely-test-argv-terminal /tmp/ely-test-proxy-done")
+          use_terminal("ely-test-proxy.desktop")
+          windows = client_classes(machine.succeed(user_shell("hyprctl -i 0 -j clients")))
+          launch_fails("terminal probe", "Terminal Probe")
+          # The proxy service blocks opening the gate until it is written (wait_for_partner).
+          wait_for_output(machine, "ps -eo wchan:32=,args=", lambda output: any(line.split()[:1] == ["wait_for_partner"] and "ely-test-proxy-server" in line for line in output.splitlines()))
+          machine.succeed("echo go > /run/ely-test-proxy-gate")
+          wait_for_output(machine, "ls /tmp/ely-test-proxy-done /tmp/ely-test-argv-terminal 2>/dev/null || true", lambda output: output.strip() != "")
+          machine.fail("cat /tmp/ely-test-argv-terminal")
+          status = machine.succeed("cat /tmp/ely-test-proxy-done").strip()
+          assert status != "0", status
+          wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: client_classes(output) == windows)
+          use_terminal(None)
+          machine.succeed("rm /run/ely-test-proxy-gate")
+          probes = sleep_chains().count(["perl", "foot"])
+          open_with_keys()
+          type_query("terminal probe")
+          machine.send_key("ret")
+          wait_layer(False)
+          argv = recorded("terminal")
+          assert argv == ["terminal", "$HOME", "''${PATH}", "two words"], argv
+          wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: sorted(client_classes(output)) == sorted([*windows, "foot"]))
+          chains = sleep_chains()
+          assert chains.count(["perl", "foot"]) == probes + 1, chains
+          assert_no_receipts()
 
       with subtest("Screenshot: the open launcher with a query and its results, wallpaper drift paused"):
           ipc_void("background", "toggle")
