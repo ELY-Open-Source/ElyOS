@@ -205,6 +205,7 @@
   - 完成标准：Terminal=true 且 Exec 为“有执行权限但解释器不存在”的夹具 → launch_failed、启动器仍打开（先在 28d3e8d 上失败）；程序不存在、选不出终端、成功三种用例照常通过；test-launcher 原有断言不减；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/launcher/*, modules/nixos/ely-desktop/*, checks/test/launcher.nix
+  - 第 1 轮 FAIL（1bee968）：3 阻断（代理式终端客户端先退出会被报成失败；S 在 exec 之前写出，不能证明 exec 成功；终端卡住时启动器永久占用）、1 待修（.pl 未纳入行数门禁）。已发回，lead 定方向：helper 先 fork，确认 exec 成功后才发成功回执；unit 正常结束不算失败；加具名的等待上限。
 - [!] T10 通知（dev-4，3 轮未过，最后提交存为 failed/T10 = 449f11f；由 T10b 接替）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
