@@ -63,11 +63,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           login(machine, PASSWORD, None)
           wait_for_shell(machine)
 
-      with subtest("Without autoLogin.user the boot shows the login, which also survives agreety giving up"):
+      with subtest("Without autoLogin.user the boot shows the login, which survives agreety giving up and then logs the user in"):
           nouser.wait_for_unit("greetd.service")
           wait_for_prompt(nouser, "login: ")
           nouser.fail(HYPRLAND)
           fail_logins_until_greetd_restarts(nouser, AGREETY_MAX_FAILURES)
+          login(nouser, PASSWORD, None)
+          wait_for_shell(nouser)
     '';
   }
 else
