@@ -22,12 +22,12 @@
 - D4 界面语言只做简体中文。文案由 writer 一次按 key 写齐，T4 落到 `shell/strings/zh_CN.json`，后续任务只读；缺 key 回报 BLOCKED。
 - D5 AI 面板对接 OpenAI 兼容接口，地址由模块选项给出，默认指向本机；界面标明本地或云端。elyd 不在本次范围。VM 测试用本地桩服务。
 - D6 T4 一次建好 `shell/shell.qml`、各模块的空壳文件、IPC 约定和 Hyprland 快捷键；后续组件任务只改自己目录，可并行。
-- D7 仓库没有远端。不擅自建 GitHub 仓库（发布属对外动作）。push 和 CI 运行跳过；T15 只入库 CI 配置。
+- D7 远端：用户 2026-12-07 指定在 ELY-Open-Source 组织下建私有仓库，已建 `ELY-Open-Source/ElyOS`（PRIVATE）并 push main。合并后 push；CI 由 T15 建立后生效。
 - D8 每条组件任务把虚拟机截图存 `docs/screenshots/<名字>.png` 并提交，算阶段截图。
 
 ## 需要你本人提供
 
-- GitHub 远端仓库地址（或一句“可以建私有仓库”）。没有它：不 push，CI 不跑。其余不受影响。
+- 无。远端已由用户授权建立。
 
 ## 开工时对 AGENTS.md 的改动
 
