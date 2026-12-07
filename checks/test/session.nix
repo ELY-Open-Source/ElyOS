@@ -14,7 +14,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
     name = "session";
     nodes.machine = {
-      imports = [ desktop.node ];
+      imports = [
+        desktop.node
+        desktop.promptNode
+      ];
       systemd.tmpfiles.rules = [
         "d /home/alice/.config 0755 alice users -"
         "d /home/alice/.config/hypr 0755 alice users -"
@@ -22,7 +25,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ];
     };
     nodes.nouser = {
-      imports = [ desktop.node ];
+      imports = [
+        desktop.node
+        desktop.promptNode
+      ];
       ely.desktop.autoLogin.user = lib.mkForce null;
     };
     testScript = ''
@@ -66,6 +72,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Without autoLogin.user the boot shows the login, which survives agreety giving up and then logs the user in"):
           nouser.wait_for_unit("greetd.service")
           wait_for_prompt(nouser, "login: ")
+          # A kernel message printed after the prompt must not hide it (seen once: an hrtimer warning on tty1).
+          nouser.succeed("echo 'ely-test: kernel message after the login prompt' > /dev/kmsg")
+          wait_for_prompt(nouser, "login: ")
+          nouser.wait_until_tty_matches("12", "ely-test: kernel message after the login prompt", timeout=60)
           nouser.fail(HYPRLAND)
           fail_logins_until_greetd_restarts(nouser, AGREETY_MAX_FAILURES)
           login(nouser, PASSWORD, None)
