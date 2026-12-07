@@ -197,13 +197,24 @@
   - [!] 环境事故（2026-12-07 约 13:40）：dev-1 回报 BLOCKED，WSL 的全部发行版注册消失（elyos 与用户原有的 Ubuntu），E:ELYOS.envwsl 的磁盘文件被删，~/.wslconfig 不存在；原因未定位。lead 已让各 dev 停止 nix/VM 操作并只读自查，在主仓库用 tools/setup-env.mjs 重建 elyos；Ubuntu 不由本项目重建，已报告用户。
   - 事故后续：elyos 已重建（check-env 全 ok，nix store 为空），各 dev 已恢复。五个 dev 自查均无动 WSL 注册的操作。系统事件日志：13:44:49 WSL 虚拟机被拆除；13:45:06 应用部署服务对商店版 Ubuntu 26.04 包执行了 Remove（卸载）；同一时间窗有本团队之外的 PowerShell 会话在跑（另一套代理工具 herdr 的 Claude 集成钩子，13:45:00 与 13:45:41）。结论：由本团队之外的操作引起，具体发起者未确认。
   - 事故结案：用户说明 Ubuntu 是其本人删除的，并让 lead 重装。已装 Ubuntu-26.04 到 E:WSLUbuntu（未启动，默认发行版仍是 elyos）。elyos 当时一并消失的机制未再追查。
-- [>] T7 预览：Nix 配置改动后自动切换（dev-1）
+- [!] T7 预览：Nix 配置改动后自动切换（dev-1，3 轮未过，最后提交存为 failed/T7 = 4b77081；由 T7b 接替）
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
   - 依赖：T6d
   - 文件：tools/preview.mjs, hosts/vm/preview.nix, README.md
   - 第 1 轮 FAIL（b66a869）：圆角热切换与语法错误保留旧配置已核对（实测从保存到生效约 12–23 s）；4 阻断（停止后重建子进程可继续运行且放锁不等它；重启主 shell 时按可执行文件名杀进程会连带结束锁屏等其他实例；部分激活失败后同一路径不再重试剩余步骤；固定的源码清单会漏掉合法的 Nix 依赖）、1 待修（Windows 侧停止时仍向已结束的 stdin 写事件）。已发回，lead 补充：重建进程纳入同一把锁的所有权并按进程组收尾；快照复制整个 worktree 并复用已有排除清单；激活做成按目标状态核对。
   - 第 2 轮 FAIL（9807d44）：上轮的主 shell 识别、快照、Windows 停止已核对；3 阻断（控制进程被 SIGKILL 后重建组还在锁就放了；激活部分失败后重试同一版本会跳过激活；Linux 下目录被替换后监视失效）。lead 读 diff 后的判断：第 1 条是 lead 上轮的方向没说到位（清理仍依赖控制进程），改为由持锁的监督方派生并收尾重建，输出写 `.vm/` 下的文件；第 2 条以“switch-to-configuration 以 0 退出”为激活判据；第 3 条按目录身份重挂 watcher。已发回。
+  - 第 3 轮 FAIL（4b77081）：上轮 3 阻断已修复并核对；1 阻断（VM 已正常退出后，重建组清理超时被报告成预览成功：控制进程退出 0、stderr 为空，而重建进程仍在、锁仍持有）。
+  - lead 的决定：真实事件的监视用例在 9p 上经 unshare 挂 tmpfs 跑；嵌套目录被整体替换后收不到事件是 Node recursive fs.watch 在 Linux 上的行为，用例以 todo 保留、README 写明。登记：原生 Linux 上第二层及更深目录被整体替换后其中的改动可能不触发重建；Windows 主机经 stdin 转发的路径实测不受影响。
+  - 重拆理由：热切换、重建归监督方、激活判据、监视重挂、主 shell 识别、快照都已核对通过；剩余只在“预览的退出结论”。根因：监督方的终态分成 exited、stuck 等多条消息由不同等待方各自消费，退出码取自先到的那条，后到的失败被丢弃。改结构：退出结论只在一处、在 stop() 完成之后，由监督方报告过的全部失败一起决定。拆成 T7b 在 4b77081 之上做。
+- [x] T7b 预览：退出结论收口（dev-1，接替 T7，基于 failed/T7；合并 935d5b7）
+  - 内容：预览入口的退出码和终端诊断只在一处决定：stop() 结束后汇总监督方报告过的全部失败（VM 组或重建组清不掉、监督方自身错误、重建清理失败），有任何一条就非零退出并写 `[preview] <mode>: FAIL: <原因>; see <log>`；提前返回与继续持锁的行为不变。Rebuilds.close() 与 finished() 不再丢弃失败。
+  - 完成标准：入口级用例：退出码 0 的替身 VM 先正常退出，重建进程在 SIGKILL 后仍存活（门控）→ 控制进程非零退出、stderr 有 FAIL 行、锁仍持有；放开门控后锁空闲。属性式用例：监督方消息（exited、stuck、rebuilt、错误）以任意顺序到达时，只要其中有失败，结论就是失败。T7 原有用例与 selftest 不减；verify 退出 0；flake check 通过。
+  - 依赖：T6d
+  - 文件：tools/preview.mjs, tools/lib/preview-run.mjs, tools/lib/vm-supervisor.mjs, tools/lib/*.test.mjs, README.md
+  - 第 1 轮 FAIL（d465ef6）：原阻断（VM 先退出、重建组超时）已修复并核对；1 阻断（监督方自身的重建启动或 I/O 错误只发 rebuilt.error，结论仍忽略它）、1 待修（放锁后最后一次日志写失败的原因没有上报）。已发回。
+  - 第 2 轮 PASS（935d5b7）。已合并，主分支 verify 退出 0。
+  - 登记：监督方已发 released 且带具体错误后再被异常终止时，FAIL 行可能少报异常终止这一条原因（退出码仍为非 0）。
 
 ### 阶段 C 桌面组件
 
@@ -258,15 +269,17 @@
   - 第 2 轮 FAIL（efa30d1）：上轮其余四项已核对；1 阻断（背光设备同名替换、或新设备上限尚未读到时，仍会把按旧设备算的亮度发给新设备）。lead 读 diff 后定改法发回：当前背光做成带代次的整体，读到上限后才成立；写入绑定代次，绝对值在发起调用时换算；设备变化即丢弃排队写入。
   - 第 3 轮 FAIL（67ebe91）：检测到换代与上限未读到两条路径已核对；1 阻断（换代只靠目录事件，真实 sysfs 增删设备不发 inotify 事件，同名替换未被发现时仍把按旧上限算的亮度发给新设备）。
   - 重拆理由：面板、音量、Wi-Fi、勿扰、不可用呈现和上轮各项都已通过；剩余只在亮度写入。lead 改结构（“在 QML 里记住设备与上限再换算”是 lead 定的方向，它依赖发现设备变化）：写入只传百分比，由一次调用在发起的那一刻自己读当前设备和上限并换算，不再需要代次。拆成 T11b 在 67ebe91 之上做。
-- [>] T11b 控制中心：亮度写入收尾（dev-4，接替 T11，基于 failed/T11）
+- [x] T11b 控制中心：亮度写入收尾（dev-4，接替 T11，基于 failed/T11；合并 3f6bea2）
   - 内容：亮度写入改为“把当前背光设到 P%”的单次调用：调用自身在执行时取 /sys/class/backlight 的第一个设备、读它的 max_brightness、换算并经 logind 设置；QML 只排队百分比（一次只跑一个，只留最新一条），不再保存设备名、上限或代次用于写入。显示用的读取保留。
   - 完成标准：用例：调用执行前把替身背光换成同名、上限不同的设备（不产生目录事件的方式），写出的值按新上限换算且不超过它；无设备时调用以非零退出并报错、界面保持不可用；无法启动路径与排队语义的原有断言保留；test-control-center 与 test-control-center-race 其余子测试不减；verify 退出 0；flake check 通过。
   - 依赖：T5, T10b
   - 文件：shell/modules/control-center/*, modules/nixos/ely-desktop/*, checks/test/control-center*.nix, checks/test/lib/control-center.nix, tools/lib/control-center-*.test.mjs, docs/screenshots/control-center.png
   - 第 1 轮 FAIL（8763469）：脚本可执行位、/bin/sh、busctl 路径已核对；1 阻断（队列只按百分比去重，背光静默更换后相同百分比的最新请求被丢掉）。已发回。
+  - 第 2 轮 PASS（3f6bea2）。已合并。合并后主分支第一次 verify 在 test-lock 的“解锁后再次空闲锁定”子测试超时：那次解锁耗时约 7.7 s，超过测试的 5 s 空闲阈值，空闲事件在仍锁定时到达被忽略，之后不再锁定；单独重跑 test-lock 通过，完整重跑 verify 退出 0。lead 判断：这是 T14c 合入的锁屏空闲逻辑的缺口，与 T11b 无关，合并保留，另开 T14d 修。
+  - 登记：控制中心与 AI 面板互斥的反向断言尚缺，并入 T12 的完成标准。
 - [ ] T12 控制中心：媒体、日历、通知历史
   - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
-  - 完成标准：`test-control-center` 增加断言：起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
+  - 完成标准：`test-control-center` 增加断言：打开 AI 面板时控制中心关闭、打开控制中心时 AI 面板关闭（两个方向都断言）；起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
   - 依赖：T11b
   - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
 - [!] T13 AI 面板（dev-5，3 轮未过，最后提交存为 failed/T13 = f38d282；由 T13b 接替）
@@ -328,13 +341,21 @@
   - lead 改方向（“用扫描 cgroup 的脚本清理遗留进程、清理成功才开放提交”是 lead 的误判，用户态扫描进程名单本身有竞态，四轮阻断都出在这里）：删除整套清理机制。依据是 dev 查到的两点：Quickshell 的 abort() 同步结束并回收 PAM 辅助进程；锁屏单元结束时 systemd 清理整个 cgroup。放弃尝试后直接回到可提交；PAM 模块派生的外部程序留到解锁时随单元清理（登记，写进 README）。内容与完成标准相应改为：回到可提交时无旧辅助进程；遗留外部进程不影响再次提交，解锁后随单元消失。
   - 第 2 轮 PASS（b38b2c6）：22 个子测试通过。lead 接受的时序：abort 后旧 PAM 辅助进程在同一事件循环的延迟删除里才被结束，可能与新尝试的辅助进程短暂并存；旧会话已断开信号，reviewer 核对后接受。
   - 登记：锁屏进程自身崩溃后会话保持锁定、不自动恢复（README 已写）；放弃的验证尝试留下的外部进程到解锁时才清理（README 已写）。
-- [>] T15 OSD 与会话菜单（dev-2）
+- [!] T15 OSD 与会话菜单（dev-2，3 轮未过，最后提交存为 failed/T15 = 61901ee；由 T15b 接替）
   - 内容：音量变化的浮层（亮度在有背光设备时同样触发）；会话菜单：锁定、注销、重启、关机。
   - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。
   - 依赖：T5, T14c
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
   - 第 1 轮 FAIL（5bf3aac）：14 个子测试与截图已核对；4 阻断（菜单关闭再打开丢失在途操作；锁定未确认已锁就关菜单；带修饰键的字母也触发电源动作；背光读数进行中丢最后一次亮度事件）、2 待修（关闭动画期间遮罩仍拦鼠标；单次音量用例没在可见阶段核对层和数值）。已发回。
+  - 第 2 轮 FAIL（d04fbe8）：上轮各项已核对；1 阻断（锁屏确认无间隔重试且没有截止时间，查询挂住也没有出口）、1 待修（确认失败时界面丢弃 stderr）。lead 读 diff 后的判断：根因是把确认做成状态机里反复派生查询的循环；改为一次调用（`timeout` 包着的确认脚本，总时限 15 s），状态机只看这一个结果。已发回，并批准本条新增 tools/lib/session-menu.test.mjs、osd-backlight.test.mjs。
+  - 第 3 轮 FAIL（61901ee）：上轮待修已修复，确认成功、inactive 诊断、单元持续 active 的超时都已核对；1 阻断（总时限到时确认脚本被 TERM 结束，timeout 随即返回，忽略 TERM 而挂住的那条查询进程留了下来，每次重试可能再留一个）。
   - 登记：docs/design.md 第 13 节注销命令仍写 hyprctl，实际按派发用 logind，设计稿待同步。
+  - 重拆理由：OSD、会话菜单四个动作、在途操作、修饰键、背光读取、确认结果的状态机都已核对通过；剩余只在“确认脚本里挂住的查询怎么收尾”。lead 上轮定的结构只给整个脚本设了时限，没有管它派生的查询。改法：脚本里每条外部查询各自带不可忽略的时限（`timeout --signal=KILL`），外层时限也用 KILL；留下的进程至多活到单条查询的时限。拆成 T15b 在 61901ee 之上做。
+- [>] T15b 会话菜单：锁定确认里的查询收尾（dev-2，接替 T15，基于 failed/T15）
+  - 内容：confirm-lock.sh 里每条外部查询（hyprctl、qs ipc、systemctl）各自经 `timeout --signal=KILL <单条时限>` 运行；外层总时限同样以 KILL 结束；单条查询超时按“这次没查到”继续循环，直到总时限。主 shell `lock state` 的字段若已随 T14d 改名，按主分支当时的名字读取。
+  - 完成标准：用例：hyprctl 替身忽略 TERM 并挂住时，菜单在总时限内读到 action_failed(锁定)、busy 清空；总时限加单条时限过后，没有任何由这次确认派生的进程存活；连续两次重试后同样没有。原有用例不减；verify 退出 0；flake check 通过。
+  - 依赖：T5, T14c
+  - 文件：shell/modules/session/*, checks/test/osd-session.nix, tools/lib/session-menu.test.mjs, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [>] T16 登录界面（dev-5）
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
@@ -353,7 +374,7 @@
 
 ### 阶段 E 集成
 
-- [ ] T19 CI：三个系统各跑 verify
+- [>] T19 CI：三个系统各跑 verify（dev-1）
   - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑 `node tools/verify.mjs`。Linux 任务有 KVM，设 `ELY_VERIFY_NO_SKIP=1`，一项都不许跳。Windows 任务用同一个 `tools/setup-env.mjs` 建 `elyos`。macOS 上 x86_64-linux 的构建和 VM 检查属不适用，日志逐项列出。Windows runner 若没有嵌套虚拟化，VM 环节同样逐项列出并注明是资源缺失。
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
   - 依赖：T3, T6d
@@ -361,8 +382,13 @@
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
-  - 依赖：T8, T9b, T10b, T12, T13c, T15
+  - 依赖：T8, T9b, T10b, T12, T13c, T15b
   - 文件：shell/components/*, shell/modules/*, checks/test/*
+- [>] T14d 锁屏：空闲到点时正在锁定或解锁，解锁后仍应锁定（dev-4）
+  - 内容：空闲超时在会话已锁（或锁屏正在启动、正在解锁）时到达，目前被忽略；解锁完成后若此后一直没有输入，会话不会再锁。改为：解锁完成时若仍处于空闲，就再次锁定。来源：T11b 合并后主分支 verify 的一次失败。
+  - 完成标准：`test-lock` 新增确定性用例（先在现有代码上失败）：让一次解锁的耗时超过 idleSeconds（用现有的 PAM 替身拖住验证），期间不再输入，断言解锁完成后会话再次锁定；现有“解锁后再次空闲锁定”子测试保留；其余子测试不减；verify 退出 0。
+  - 依赖：T14c
+  - 文件：shell/modules/lock/*, lock/*, checks/test/lock.nix, tools/lib/*.test.mjs
 - [ ] T22 Shell 受监督运行
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14c），主 shell 重启不涉及接回锁。
   - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
@@ -371,5 +397,5 @@
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7, T8, T9b, T10b, T12, T13c, T15, T16, T17, T18, T19, T21, T22
+  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T14d, T15b, T16, T17, T18, T19, T21, T22
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
