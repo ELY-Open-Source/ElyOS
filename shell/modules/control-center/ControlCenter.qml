@@ -145,7 +145,9 @@ Scope {
                         valueText: item.valueText,
                         dragging: item.dragging,
                         // Where the thumb's centre is, in percent of the track.
-                        thumb: (item.thumb.x + item.thumb.width / 2 - item.track.x) / item.track.width * 100
+                        thumb: (item.thumb.x + item.thumb.width / 2 - item.track.x) / item.track.width * 100,
+                        // Where the fill ends, in percent of the track.
+                        fill: item.fill.width / item.track.width * 100
                     });
             return JSON.stringify({
                 open: PanelState.controlCenterOpen,
@@ -186,6 +188,12 @@ Scope {
         // Below the bar, reserving nothing (docs/design.md section 1.7); the whole area takes clicks, so one outside the drawer closes it.
         exclusionMode: ExclusionMode.Normal
         color: "transparent"
+        // While the drawer leaves, clicks pass through to what is under it.
+        mask: PanelState.controlCenterOpen ? null : noInput
+
+        Region {
+            id: noInput
+        }
 
         anchors {
             top: true

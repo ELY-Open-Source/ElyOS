@@ -9,6 +9,7 @@ let
     inherit self;
     user = "alice";
   };
+  controlCenter = import ./lib/control-center.nix;
   ssid = "Ely 测试网络";
   # While this file exists polkit refuses Wi-Fi switching, so nmcli fails as with a real refusal.
   denyWifi = "/run/ely-test-deny-wifi";
@@ -80,84 +81,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
       '';
     };
     testScript = ''
-      from typing import Any
-
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${controlCenter.pythonHelpers}
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
+      PW_CLI = "${lib.getExe' pkgs.pipewire "pw-cli"}"
       NMCLI = "${lib.getExe' pkgs.networkmanager "nmcli"}"
       NOTIFY_SEND = "${lib.getExe' pkgs.libnotify "notify-send"}"
       SSID = "${ssid}"
       DENY_WIFI = "${denyWifi}"
       DISABLED = TOKENS["opacity"]["disabled"]
-
-      def monitor():
-          monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
-          assert len(monitors) == 1, monitors
-          return monitors[0]
-
-      def layers(namespace):
-          data = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))
-          return [layer for screen in data.values() for level in screen["levels"].values() for layer in level if layer["namespace"] == namespace]
-
-      def state():
-          return json.loads(ipc("control-center", "state"))
-
-      def wait_state(predicate):
-          found = json.loads(wait_ipc(lambda output: predicate(json.loads(output)), "control-center", "state"))
-          machine.log(f"control center: {json.dumps(found, ensure_ascii=False)}")
-          return found
-
-      def bar():
-          [found] = json.loads(ipc("bar", "state"))
-          return found
-
-      def prop(target, name):
-          return one_line(machine.succeed(user_shell(qs_line("ipc", "prop", "get", "--", target, name))))
-
-      # A real pointer: the VM's USB tablet, driven through QMP with absolute coordinates (0–0x7fff across the screen in physical pixels).
-      # QMPSession.send declares its arguments as dict[str, str], but input-send-event takes a list of events.
-      def send_events(events):
-          qmp = machine.qmp_client
-          assert qmp is not None
-          arguments: Any = {"events": events}
-          qmp.send("input-send-event", arguments)
-
-      def pointer_at(x, y):
-          screen = monitor()
-          send_events([{"type": "abs", "data": {"axis": axis, "value": round(position * screen["scale"] / size * 0x7FFF)}} for axis, position, size in [("x", x, screen["width"]), ("y", y, screen["height"])]])
-
-      def button(down):
-          send_events([{"type": "btn", "data": {"down": down, "button": "left"}}])
-
-      def centre(rect):
-          return rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
-
-      # A rect of the control center's state, in screen logical pixels.
-      def on_screen(rect):
-          [layer] = layers("ely-control-center")
-          return {"x": layer["x"] + rect["x"], "y": layer["y"] + rect["y"], "width": rect["width"], "height": rect["height"]}
-
-      def click(rect):
-          pointer_at(*centre(rect))
-          button(True)
-          button(False)
-
-      def park_pointer():
-          screen = monitor()
-          pointer_at(1, screen["height"] / screen["scale"] - 1)
-
-      def open_settled():
-          ipc_void("control-center", "open")
-          return wait_state(lambda found: found["open"] and found["settled"])
-
-      def close_gone():
-          ipc_void("control-center", "close")
-          wait_state(lambda found: not found["shown"])
-          wait_for_output(machine, "true", lambda _: layers("ely-control-center") == [])
 
       def volume():
           return machine.succeed(user_shell(f"{WPCTL} get-volume @DEFAULT_AUDIO_SINK@"))
@@ -254,6 +190,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_state(lambda found: found["volume"]["percent"] == 80 and abs(found["volume"]["thumb"] - 80) < 0.5)
           assert found["volume"]["glyph"] == "volume_up", found["volume"]
 
+      with subtest("A volume above 100% from wpctl shows its value while the thumb and fill stay at the track's end"):
+          machine.succeed(user_shell(f"{WPCTL} set-volume @DEFAULT_AUDIO_SINK@ 1.3"))
+          found = wait_state(lambda found: found["volume"]["percent"] == 130 and abs(found["volume"]["thumb"] - 100) < 0.5 and abs(found["volume"]["fill"] - 100) < 0.5)
+          assert found["volume"]["valueText"] == STRINGS["common.percent"].replace("{value}", "130"), found["volume"]
+          machine.succeed(user_shell(f"{WPCTL} set-volume @DEFAULT_AUDIO_SINK@ 0.8"))
+          wait_state(lambda found: found["volume"]["percent"] == 80 and abs(found["volume"]["thumb"] - 80) < 0.5)
+
       with subtest("The Wi-Fi tile shows the connected network, switches the radio off and on, and follows nmcli"):
           machine.wait_until_succeeds(f"{NMCLI} -t -f GENERAL.STATE device show wlan0 | grep -q '(connected)'", timeout=120)
           connected = STRINGS["control.wifi.connected"].replace("{ssid}", SSID)
@@ -281,6 +224,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed(f"rm {DENY_WIFI}")
           park_pointer()
 
+      with subtest("An nmcli that cannot start leaves the tile as it was and shows control.wifi.error without a detail"):
+          started = len(log_lines("control-center: nmcli did not start"))
+          nmcli = break_command("nmcli")
+          found = state()
+          click(on_screen(found["rects"]["wifi"]))
+          found = wait_state(lambda found: found["error"] == STRINGS["control.wifi.error"].replace("{detail}", "") and not found["wifiSwitching"])
+          assert found["tiles"]["wifi"]["on"] is True, found["tiles"]["wifi"]
+          restore_command(nmcli)
+          assert len(log_lines("control-center: nmcli did not start")) == started + 1
+          assert wifi_radio() == "enabled"
+          wait_state(lambda found: found["error"] == "")
+          park_pointer()
+
       with subtest("The DND tile turns DND on: the bar shows its icon and a notification brings no bubble; clicking again turns it off"):
           found = state()
           assert found["tiles"]["dnd"]["detail"] == STRINGS["control.dnd.off"], found["tiles"]["dnd"]
@@ -305,7 +261,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           pointer_at(*centre(on_screen(found["rects"]["bluetooth"])))
           wait_state(lambda found: found["tiles"]["bluetooth"]["tooltip"] == unavailable)
           park_pointer()
-          assert found["brightness"] == {"available": False, "percent": 0, "muted": False, "glyph": "brightness_medium", "iconOpacity": DISABLED, "valueText": STRINGS["control.brightness.unavailable"], "dragging": False, "thumb": 0}, found["brightness"]
+          assert found["brightness"] == {"available": False, "percent": 0, "muted": False, "glyph": "brightness_medium", "iconOpacity": DISABLED, "valueText": STRINGS["control.brightness.unavailable"], "dragging": False, "thumb": 0, "fill": 0}, found["brightness"]
 
       with subtest("Esc closes the control center"):
           wait_state(lambda found: found["active"])
@@ -329,6 +285,36 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.screenshot("control-center")
           close_gone()
           ipc_void("background", "toggle")
+
+      # The shell's warnings name the QML file they come from; a key reaching a control without its device ends in one.
+      def module_warnings():
+          return len(log_lines("/modules/control-center/"))
+
+      with subtest("A tile that has the keyboard focus loses it and takes no keys once its device is gone"):
+          open_settled()
+          tab_to("wifi")
+          warnings = module_warnings()
+          machine.succeed("systemctl stop hostapd.service && rmmod mac80211_hwsim")
+          wait_state(lambda found: found["tiles"]["wifi"]["available"] is False and found["focused"] == "")
+          machine.send_key("spc")
+          machine.send_key("ret")
+          # Tab is handled after them, so its focus change means they were handled too; unavailable controls are skipped.
+          machine.send_key("tab")
+          wait_state(lambda found: found["focused"] == "dnd")
+          assert module_warnings() == warnings, log_lines("/modules/control-center/")[warnings:]
+          assert state()["error"] == ""
+
+      with subtest("A slider that has the keyboard focus loses it and takes no keys once its device is gone"):
+          tab_to("volume")
+          warnings = module_warnings()
+          sink = machine.succeed(user_shell(f"{WPCTL} inspect @DEFAULT_AUDIO_SINK@")).split(",")[0].removeprefix("id ")
+          machine.succeed(user_shell(f"{PW_CLI} destroy {sink}"))
+          wait_state(lambda found: found["volume"]["available"] is False and found["focused"] == "")
+          machine.send_key("right")
+          machine.send_key("left")
+          machine.send_key("tab")
+          wait_state(lambda found: found["focused"] == "dnd")
+          assert module_warnings() == warnings, log_lines("/modules/control-center/")[warnings:]
     '';
   }
 else

@@ -2,6 +2,7 @@
 import QtQuick
 import Qt.labs.folderlistmodel
 import Quickshell.Io
+import "brightness.mjs" as Writes
 
 Item {
     id: root
@@ -10,6 +11,8 @@ Item {
     readonly property int maximum: device === "" ? 0 : parseInt(maximumFile.text())
     readonly property bool available: maximum > 0
     readonly property real percent: available ? parseInt(currentFile.text()) / maximum * 100 : 0
+    // A drag sets faster than logind answers: one call runs, the latest write waits, each bound to its backlight (brightness.mjs).
+    property var writes: Writes.idle
 
     // Reads the level again: the brightness keys change it without sysfs telling anyone.
     function reload(): void {
@@ -17,13 +20,26 @@ Item {
             currentFile.reload();
     }
 
-    // A drag sets faster than logind answers: only the latest level waits for the running call.
     function set(percent: real): void {
         if (!available)
             throw new Error("control-center: no backlight to set");
-        setter.wanted = Math.round(percent / 100 * maximum);
-        if (!setter.running)
-            setter.send();
+        const asked = Writes.request(writes, {
+            device: device,
+            level: Math.round(percent / 100 * maximum)
+        });
+        writes = asked.queue;
+        if (asked.start !== null)
+            setter.send(asked.start);
+    }
+
+    // The running call ended; a call that did not start drops what waits, and the row shows the level the backlight has.
+    function settle(started: bool): void {
+        const settled = Writes.settle(writes, device, started);
+        writes = settled.queue;
+        if (settled.start !== null)
+            setter.send(settled.start);
+        else
+            reload();
     }
 
     FolderListModel {
@@ -52,25 +68,31 @@ Item {
     Process {
         id: setter
 
-        property int wanted: -1
-        property int sent: -1
+        property var current: null
+        property bool launched: false
 
-        function send(): void {
-            sent = wanted;
-            command = ["busctl", "call", "--", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", root.device, String(sent)];
+        function send(next: var): void {
+            current = next;
+            launched = false;
+            command = ["busctl", "call", "--", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", next.device, String(next.level)];
             running = true;
         }
 
         stderr: StdioCollector {
             id: setterErr
         }
+        onStarted: launched = true
+        // Quickshell reports a command that could not start only through running.
+        onRunningChanged: {
+            if (!running && !launched) {
+                console.error(`control-center: busctl did not start, brightness of ${current.device} not set to ${current.level}`);
+                root.settle(false);
+            }
+        }
         onExited: exitCode => {
             if (exitCode !== 0)
-                console.error(`control-center: setting the brightness of ${root.device} failed with ${exitCode}: ${setterErr.text.trim()}`);
-            if (wanted !== sent)
-                send();
-            else
-                root.reload();
+                console.error(`control-center: setting the brightness of ${current.device} to ${current.level} failed with ${exitCode}: ${setterErr.text.trim()}`);
+            root.settle(true);
         }
     }
 }

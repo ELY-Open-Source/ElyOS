@@ -33,6 +33,7 @@ RowLayout {
     readonly property string valueText: valueOverride !== "" ? valueOverride : Strings.text("common.percent").replace("{value}", () => Math.round(shown))
     readonly property Item track: trackBar
     readonly property Item thumb: thumbItem
+    readonly property Item fill: fillBar
     readonly property Item icon: iconText
 
     signal moved(real percent)
@@ -64,7 +65,9 @@ RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         opacity: root.available ? 1 : Theme.opacity.disabled
-        activeFocusOnTab: root.available
+        // Pointer, wheel, keys and Tab focus share one condition; losing the device also takes the focus away.
+        enabled: root.available
+        activeFocusOnTab: true
         Accessible.role: Accessible.Slider
         Accessible.name: root.label
         Keys.onLeftPressed: root.moved(Slider.step(root.value, -1))
@@ -85,6 +88,8 @@ RowLayout {
             color: Theme.color.sunken
 
             Rectangle {
+                id: fillBar
+
                 height: parent.height
                 width: thumbItem.x + thumbItem.width / 2 - trackBar.x
                 radius: Theme.radius.full
@@ -95,7 +100,8 @@ RowLayout {
         Item {
             id: thumbItem
 
-            readonly property real target: trackBar.x + trackBar.width * root.shown / 100 - width / 2
+            // A volume above 100% keeps the thumb at the track's end.
+            readonly property real target: trackBar.x + trackBar.width * Math.max(0, Math.min(100, root.shown)) / 100 - width / 2
 
             anchors.verticalCenter: parent.verticalCenter
             width: Theme.size.control.sliderThumb
@@ -147,14 +153,12 @@ RowLayout {
             }
 
             anchors.fill: parent
-            enabled: root.available
             preventStealing: true
             onPressed: mouse => follow(mouse.x)
             onPositionChanged: mouse => follow(mouse.x)
         }
 
         WheelHandler {
-            enabled: root.available
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: event => {
                 const direction = Wheel.wheelStep(event.angleDelta.y, event.pixelDelta.y);
