@@ -61,7 +61,7 @@
   - 第 3 轮 FAIL（cdf4d67）：4 阻断。暂存目录固定路径被 `rm -rf`；暂存构建改变用户配置里的相对路径；`wsl --import` 后写入口前中断则无法重跑；`.wslconfig` 备份写到一半会卡住后续运行。
   - 登记：交换盘检查漏掉“此前已激活的非默认自定义交换盘”加“E 盘文件被无关进程占用”的组合。
   - 登记：WSL 里的 Nix 读不了 Windows git 建的 worktree（`.git` 里是 `E:/` 绝对路径），本地 flake 在 worktree 里不可用。归 T1 解决。
-- [>] T0b 开发环境（重拆，接替 T0；dev-1）
+- [x] T0b 开发环境（重拆，接替 T0；dev-1；合并 b7b5a77）
   - 重拆理由（lead）：T0 三轮的阻断都出在“保留用户在 `elyos` 里手改的配置”和“写到一半怎么恢复”上，而条目没写明这个发行版归谁。这里写明契约，去掉暂存和迁移逻辑。
   - 契约：`elyos` 发行版由 `tools/setup-env.mjs` 专有，可随时 `wsl --unregister elyos` 后重建；不支持在其内手改系统配置，README 级说明写在脚本文件头。脚本每次运行都把 `/etc/nixos/configuration.nix` 整份写成脚本内的固定内容再 `nixos-rebuild boot`（收敛到同一状态，不暂存、不合并、不探测旧内容）；rebuild 失败时报错退出，正在运行的系统代不变，修好后重跑即可。脚本不执行 `wsl --shutdown`。
   - 内容：在 `failed/T0` 的代码上按契约简化。`.wslconfig`：先在 `E:\ELYOS\.env\` 下写备份的临时文件再同盘 rename 成备份（存在的备份一定完整），然后就地写、读回比对、失败用备份恢复并报错、成功删备份；启动时有残留备份先恢复；C 盘不产生别的文件；只改 `swapFile` 一项。其余同 T0：`tools/nix.mjs`、`tools/check-env.mjs`、并发初始化加锁、`/dev/kvm` 对 dev 和 nixbld 可读写、交换盘核对（恰好一个交换设备、E 盘文件存在且被占用、默认位置无被占用的 `swap.vhdx`）。
@@ -70,8 +70,9 @@
   - 文件：tools/setup-env.mjs, tools/check-env.mjs, tools/nix.mjs, tools/lib/*
   - 第 1 轮 FAIL（356a377）：1 阻断（`.wslconfig` 读了两次，可能把期间别处的改动写回旧值）、1 待修（临时目录在 E 盘时把目标交换盘误判成默认交换盘）。已发回。
   - 第 2 轮 FAIL（f648c0d）：同一条阻断未消除，测试断言了错误的结果。lead 根因：上轮“只读一次”的提示有偏差，应是写前比对、发现冲突就不写并报错。已发回。
+  - 第 3 轮 PASS（b7b5a77）。登记：配置比对与就地写入之间仍有极短并发窗口，代码已注明。
   - 自进化：同一类问题（`.wslconfig` 丢失更新）两次导致 FAIL。对应检查就是修正后的 `node --test tools/lib/` 用例；把它接进 verify 的 test 环节，并入 T1，不另开条目。
-- [ ] T1 flake 骨架与最小 verify
+- [>] T1 flake 骨架与最小 verify（dev-1）
   - 内容：让 `tools/nix.mjs` 在 Windows git 建的 worktree 里也能把当前目录当本地 flake 用（T0 登记的问题），并发两个 worktree 互不影响；`flake.nix` 锁官方当前稳定版 nixpkgs；按 D3 收集 `checks/<环节>/*.nix`；首个检查 `lint-format`（nix 格式）；把 `tools/lib/` 的 node:test 用例接进 verify 的 test 环节（纯逻辑测试，三个系统都跑）；`tools/verify.mjs` 按 D3 顺序跑各环节；MIT `LICENSE`；把 verify 命令填进 AGENTS.md「门禁」。
   - 完成标准：`node tools/verify.mjs` 退出 0，输出按序列出各环节及其检查或 `SKIP(不适用)`；故意弄乱一个 nix 文件格式时它退出非 0（输出附回报，违规不入库）；回报附官方稳定频道页面的版本号和 `ely-nix flake metadata` 里锁定的分支与 revision，两者一致。
   - 依赖：T0b
@@ -89,7 +90,7 @@
 
 ### 阶段 B 设计与骨架
 
-- [ ] T4 设计稿与设计令牌
+- [>] T4 设计稿与设计令牌（dev-2，先于 T1 开工，T1 合并后 merge 主分支跑 verify 再回报）
   - 内容：`docs/design.md`：ElyOS 设计语言；逐界面（开机动画、登录、锁屏、壁纸、顶栏、启动器、通知、控制中心、AI 面板、OSD、会话菜单）写布局、状态、动效、键盘与鼠标操作；每个界面注明借鉴了 caelestia 的哪种交互思路、ElyOS 自己的布局和动效是什么；列出全部要用的字体和素材及其许可证；列出各界面需要的文案 key 清单（只列 key 和用途，不写文案）。`design/tokens.json`：颜色、字体、圆角、间距、动效时长与曲线。只读 caelestia 的 README 和演示，不读其源码。
   - 完成标准：`ely-nix eval --impure --expr 'builtins.fromJSON (builtins.readFile ./design/tokens.json)'` 成功；`docs/design.md` 对上述 11 个界面各有一节，每节含布局、状态、动效、操作、借鉴与原创说明五项；素材清单里每项的许可证可与 MIT 项目一同分发；verify 退出 0。
   - 依赖：T1
