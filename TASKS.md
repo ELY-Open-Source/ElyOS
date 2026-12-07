@@ -219,6 +219,7 @@
   - 完成标准：退场窗口内点击旧气泡的动作按钮和正文，总线上没有新的 ActionInvoked、无异常日志（先在 449f11f 上失败）；test-notifications 原有断言不减且通过，给出耗时（目标与改长动画前同量级）；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
+  - 第 1 轮 FAIL（b86883c）：实现已核对；1 阻断在测试——夹具没有 default 动作，点正文的反证没有命中默认动作路径。已发回。
 - [ ] T11 控制中心：开关与滑块
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
