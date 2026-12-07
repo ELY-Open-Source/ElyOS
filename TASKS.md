@@ -146,6 +146,9 @@
   - 完成标准：`ely-nix build .#checks.x86_64-linux.test-theme` 通过，测试断言 `hyprctl getoption` 的圆角和边框色等于令牌值、`qs ipc show` 列出全部模块目标名、`ely-background` 层仍在、截图里壁纸非纯色；test-session 仍通过；导出 `docs/screenshots/theme.png`；verify 退出 0。
   - 依赖：T2b, T3, T4b, W1
   - 文件：design/default.nix, shell/shell.qml, shell/Theme.qml, shell/Strings.qml, shell/strings/zh_CN.json, shell/state/*.qml, shell/modules/*/（空壳）, shell/modules/background/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, docs/screenshots/theme.png
+  - 第 1 轮 FAIL（4259392）：2 阻断（全屏窗口覆盖时壁纸没有暂停；状态单例缺 `setDnd`）、3 待修（Hyprland 的 --config 指向开机那一代的 store 路径，切换系统代后重载不到新令牌；测试没有经真实快捷键；字体验收漏了图标字体）。已发回。lead 补充：quickshell 的启动路径同样要经随系统代切换的稳定路径。
+  - lead 决定：接受设计稿 2.2 之外的基本窗口管理键（关窗、浮动、移焦点、切换工作区、鼠标拖动缩放）；接受 background 上只读的 `text`、`formatDate` 测试入口；接受新文件 fonts.nix；改令牌需重建系统并重启 quickshell。
+  - 登记：令牌名形如 `onXxx` 且同组有 `xxx` 时，生成的 QML 会被当成信号处理器（已在生成器里修）；qmllint 查不出，test-theme 能抓到。dev 提案在构建时加载一次生成的 Theme 作为检查，暂不做。
 - [ ] T6 预览：一条命令启动，QML 即时生效
   - 内容：`node tools/preview.mjs` 从 PowerShell 启动带图形窗口的虚拟机（经 WSLg）；所在 worktree 的 `shell/` 挂进虚拟机，Quickshell 热重载；虚拟机磁盘、套接字、临时文件都在所在 worktree 的 `.vm/` 下，端口取空闲端口；`--selftest`：无窗口启动同一虚拟机，在一份 `shell/` 副本里改一处 QML，量出经 IPC 读到新值的毫秒数，再关机；把 `--selftest` 接进 verify 的真实运行环节；给 `hosts/vm` 的测试用户 `ely` 设初始密码 `ely`（仅用于本机虚拟机，T2 时该用户没有密码，注销后登录不进去）；`README.md` 写预览命令和测试账号。
   - 完成标准：`node tools/preview.mjs --selftest` 退出 0，输出的重载耗时小于 2000 ms；在两个 worktree 同时跑 `--selftest` 都退出 0，输出的磁盘路径和端口互不相同；`node tools/preview.mjs` 启动后宿主上出现 QEMU 窗口进程（回报附进程列表和一张窗口截图）；verify 退出 0 且输出含真实运行环节。
