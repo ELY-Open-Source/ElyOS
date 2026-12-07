@@ -88,20 +88,30 @@
   - 完成标准：把仓库检出到一个名字含空格和中文的目录里跑 `node --test tools/lib/nix.test.mjs` 退出 0（修复前同一命令失败，输出附回报）；verify 退出 0。
   - 依赖：T1
   - 文件：tools/lib/nix.test.mjs
-- [>] T2 NixOS module、虚拟机主机、会话检查、截图导出（dev-1）
+- [!] T2 NixOS module、虚拟机主机、会话检查、截图导出（dev-1，3 轮未过，最后提交存为分支 `failed/T2` = a8b3488；由 T2b 接替）
   - 内容：`nixosModules.default` = `modules/nixos/ely-desktop`，选项 `ely.desktop.enable`、`ely.desktop.autoLogin.user`；按 D6 import 全部同级文件并声明其选项；启用后开机经 greetd 进入 Hyprland 会话并拉起 Quickshell；占位 `shell/shell.qml` 画一个 namespace 为 `ely-background` 的层（此名长期保留）；`nixosConfigurations.vm`（交付主机）和 `nixosConfigurations.preview`（预览入口，先等于 vm）；`checks/test/session.nix`；`tools/screenshots.mjs <检查名>` 构建该检查并把它的截图拷到 `docs/screenshots/`。
   - 完成标准：`ely-nix build .#checks.x86_64-linux.test-session` 通过，测试只经 `nixosModules.default` 冷启动，断言 Hyprland 与 quickshell 以目标用户运行、`hyprctl layers` 含 `ely-background`；`node tools/screenshots.mjs test-session` 产出 `docs/screenshots/session.png`；verify 退出 0。
   - 依赖：T1
   - 文件：modules/nixos/ely-desktop/*.nix, hosts/vm/default.nix, shell/shell.qml, checks/test/session.nix, checks/test/lib/*, tools/screenshots.mjs, flake.nix, docs/screenshots/session.png
+  - 第 1 轮 FAIL（d0ec2d2）：1 阻断（用户自己的 Hyprland 配置优先时 Shell 不启动）、3 待修（会话退出后 greetd 再次免密进桌面；`autoLogin.user = ""` 绕过断言；test-session 的就绪条件写死了占位色）。已发回。
+  - 第 2 轮 FAIL（877b106）：上轮四项通过；新 1 阻断（agreety 连续五次失败后退出，greetd 服务随之结束且不重启，登录入口消失）。lead 根因：登录入口的存活依赖 greeter 进程不退出。改法已发回：greetd 退出后重新拉起，且重启后不再执行免密的 `initial_session`；VM 里验证超过失败上限后仍能登录。
+  - lead 决定：T16 之前，退出后的登录入口用 greetd 自带的文本登录 agreety，开机免密走 `initial_session`；`autoLogin.user` 为空时开机停在 agreety。ElyOS 会话显式加载模块的 Hyprland 配置，用户自己的 Hyprland 配置在该会话里不生效。
+  - 第 3 轮 FAIL（a8b3488）：上轮问题已修复；剩 1 阻断：`autoLogin.user = null` 的节点只验了登录提示恢复，没有验超过失败上限后输对密码能进会话。
+- [>] T2b NixOS module、虚拟机主机、会话检查、截图导出（重拆，接替 T2；dev-1）
+  - 重拆理由（lead）：T2 的实现三轮后 reviewer 已全部核对通过，剩下的阻断只是一处缺失的验收步骤；lead 上轮发回时对该节点只写了“登录提示仍会回来”，没写要登录成功。这里补上。
+  - 内容：在 `failed/T2` 上，`checks/test/session.nix` 的 `nouser` 节点在超过失败上限、登录提示恢复之后，再输对用户名和密码，断言 Hyprland 与 quickshell 以该用户运行、`ely-background` 层出现。模块代码不改。
+  - 完成标准：同 T2；另 test-session 日志里 `nouser` 节点有登录成功后的进程用户和图层断言输出；`git diff failed/T2 --stat` 只有 checks/test/ 下的文件。
+  - 依赖：T1
+  - 文件：checks/test/session.nix, checks/test/lib/desktop.nix
 - [ ] T3 verify 补全：lint、类型检查、机械规则
   - 内容：新增检查：`lint-statix`、`lint-qmlformat`、`lint-js`、`type-qmllint`（带 Quickshell 类型路径，未使用的 import 等设为报错）、`rule-deadnix`（未使用的 Nix 代码）、`rule-file-size`（手写源码单文件不超过 3000 行，用现成工具，不自己写解析器）；都不扫 `.cindy-worktrees/` 和 `.env/`。
   - 完成标准：verify 退出 0；回报里每项检查各给两段输出：合规的 Quickshell 样例通过、故意违规时该检查失败（违规不入库）。
-  - 依赖：T2
+  - 依赖：T2b
   - 文件：checks/lint/*.nix, checks/type/*.nix, checks/rule/*.nix, 工具配置文件, 被新检查指出问题的既有文件
 
 ### 阶段 B 设计与骨架
 
-- [>] T4 设计稿与设计令牌（dev-2，先于 T1 开工，T1 合并后 merge 主分支跑 verify 再回报）
+- [!] T4 设计稿与设计令牌（dev-2，3 轮未过，最后提交存为分支 `failed/T4` = 728c396；由 T4b 接替）
   - 内容：`docs/design.md`：ElyOS 设计语言；逐界面（开机动画、登录、锁屏、壁纸、顶栏、启动器、通知、控制中心、AI 面板、OSD、会话菜单）写布局、状态、动效、键盘与鼠标操作；每个界面注明借鉴了 caelestia 的哪种交互思路、ElyOS 自己的布局和动效是什么；列出全部要用的字体和素材及其许可证；列出各界面需要的文案 key 清单（只列 key 和用途，不写文案）。`design/tokens.json`：颜色、字体、圆角、间距、动效时长与曲线。只读 caelestia 的 README 和演示，不读其源码。
   - 完成标准：`ely-nix eval --impure --expr 'builtins.fromJSON (builtins.readFile ./design/tokens.json)'` 成功；`docs/design.md` 对上述 11 个界面各有一节，每节含布局、状态、动效、操作、借鉴与原创说明五项；素材清单里每项的许可证可与 MIT 项目一同分发；verify 退出 0。
   - 依赖：T1
@@ -111,6 +121,15 @@
   - 第 2 轮 FAIL（99978a3）：4 阻断（图层正则是整串匹配，`^ely-` 匹配不到；`plymouth quit --retain-splash` 时交接帧来不及上屏；开机与登录缩放仍可能不一致；登录顺序在可恢复错误下会卡住）、1 待修（`/share/licenses` 未加进 pathsToLink）。lead 根因：设计稿把设计阶段无法运行验证的底层机制写成了事实。改法已发回：设计稿只定结果和约束，未确证的机制写成“要求 + 由 T16/T17 验证”。
   - 登记：dev-2 查证时在 `%TEMP%`（C 盘）写过临时脚本，已删；违反规则 6，已知会。
   - 对后续任务的影响（lead 已改入对应条目）：锁定的 Hyprland 0.57.2 用 Lua 配置；T5 增加三个状态单例；T16 设显示器缩放；T17 调整 plymouth 退出与 greetd 的先后。
+  - 第 3 轮 FAIL（728c396）：1 阻断（登录流程把“连接失败或断开会让 `Greetd.available` 变假、状态回到 Inactive”当成事实，实际锁定的 Quickshell 0.3.2 不会，界面可能卡在验证中或淡出后的空白页）、1 待修（把每次进入 Inactive 当成认证结束，会误判 Quickshell 自动重建会话的中间状态）。其余上轮问题已核对通过。
+- [x] T4b 设计稿与设计令牌（重拆，接替 T4；dev-2；第 3 轮 PASS，合并 592f17b，主分支 verify 退出 0；文案 key 仍是 W1 的 133 个）
+  - 重拆理由（lead）：T4 三轮里其余部分都已核对通过，剩下的阻断只在“登录流程”一段，根因仍是设计稿逐信号复述 Quickshell Greetd 的内部行为并据此定恢复条件。这里把该段改成只定结果要求，信号级的做法归 T16。
+  - 内容：在 `failed/T4` 上只改“登录流程”一段及引用它的状态表：删去全部从源码推出的 Greetd 行为结论和按 `Greetd.state`/`Greetd.available` 定的恢复规则；改为结果要求：(1) 界面状态表（可提交、验证中、要求回应、淡出中、启动会话、连不上）及各状态下密码框是否只读、能否提交、显示哪个现有文案 key；(2) 任何等待状态都必须有出口：认证失败、会话启动失败、与 greetd 的连接失败或中途断开、长时间无响应，都要退出等待并回到可提交或“连不上”状态，用现有错误 key；(3) 界面显示的状态必须与实际认证状态一致，后台仍在认证时不得开放提交；(4) 淡出必须在启动会话之前完成。怎么用 Quickshell 的 Greetd 接口做到，由 T16 实现并以测试验证，稿中列出 T16 必须覆盖的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）。其余章节不动。
+  - 完成标准：同 T4（tokens.json 的 nix 求值成功；11 个界面各一节且各含五项；素材许可证可与 MIT 项目一同分发；verify 退出 0）；另：文案 key 集合与 `failed/T4` 相同；`git diff failed/T4 -- docs/design.md` 只涉及登录界面一节和 2.x 中引用登录流程的行。
+  - 依赖：T1
+  - 文件：docs/design.md
+  - 第 1 轮 FAIL（c8cffcc）：1 阻断（长时间无响应且取消得不到确认时仍没有出口）、1 待修（“给 T16 的线索”一段仍是源码推导的信号级结论；这是 lead 上次允许保留造成的，已收回）。已发回。
+  - 第 2 轮 FAIL（26b9bad）：1 阻断（超时后凭取消答复开放提交仍可能过早）。lead 根因：“超时 → 取消 → 重新开放提交”这条恢复路径是 lead 上轮定的，它引入了设计阶段回答不了的竞态。改法已发回：不靠取消恢复；超时进入“连不上”，只有该次尝试的最终结果（或断线重连且无旧尝试）才改变状态。
 - [x] W1 文案（writer，按 d7579e2 的 key 清单；133 个 key 齐，JSON 可解析，key 集合与清单一致；定稿存 `E:\ELYOS\.cache\w1-zh_CN.json`，随 T5 下发。T4 审查若改了 key 清单再补写）
   - 内容：按 `docs/design.md` 的 key 清单写简体中文文案，含错误和空状态。writer 只读，交回 key 到文案的 JSON 文本，由 lead 随 T5 下发。
   - 完成标准：交回的 JSON 能被 `node -e "JSON.parse(...)"` 解析，key 集合等于设计稿清单。
@@ -119,13 +138,13 @@
 - [ ] T5 Shell 骨架与主题接线
   - 内容：Nix 在构建时从令牌生成 QML 单例 `Theme` 和 Hyprland 的边框、圆角、动画配置；字体打包；`shell/strings/zh_CN.json` 放入 W1 的文案和读取它的单例；按 D6 在 `shell/shell.qml` 实例化全部模块，每个模块目录放空壳并登记 IpcHandler；Hyprland 快捷键调 `qs ipc call <模块> toggle`（配置语法以锁定的 Hyprland 版本为准，设计稿称 0.57.2 用 Lua 配置）；按设计稿 2.1 建跨模块状态单例 `AiState`、`NotificationState`、`PanelState`；按设计稿素材一节把字体许可证文本装到 `share/licenses/<包名>/`；按设计稿用 QML 绘制壁纸，层名保持 `ely-background`。
   - 完成标准：`ely-nix build .#checks.x86_64-linux.test-theme` 通过，测试断言 `hyprctl getoption` 的圆角和边框色等于令牌值、`qs ipc show` 列出全部模块目标名、`ely-background` 层仍在、截图里壁纸非纯色；test-session 仍通过；导出 `docs/screenshots/theme.png`；verify 退出 0。
-  - 依赖：T2, T3, T4, W1
+  - 依赖：T2b, T3, T4b, W1
   - 文件：design/default.nix, shell/shell.qml, shell/Theme.qml, shell/Strings.qml, shell/strings/zh_CN.json, shell/state/*.qml, shell/modules/*/（空壳）, shell/modules/background/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, docs/screenshots/theme.png
 - [ ] T6 预览：一条命令启动，QML 即时生效
-  - 内容：`node tools/preview.mjs` 从 PowerShell 启动带图形窗口的虚拟机（经 WSLg）；所在 worktree 的 `shell/` 挂进虚拟机，Quickshell 热重载；虚拟机磁盘、套接字、临时文件都在所在 worktree 的 `.vm/` 下，端口取空闲端口；`--selftest`：无窗口启动同一虚拟机，在一份 `shell/` 副本里改一处 QML，量出经 IPC 读到新值的毫秒数，再关机；把 `--selftest` 接进 verify 的真实运行环节；`README.md` 写预览命令和测试账号。
+  - 内容：`node tools/preview.mjs` 从 PowerShell 启动带图形窗口的虚拟机（经 WSLg）；所在 worktree 的 `shell/` 挂进虚拟机，Quickshell 热重载；虚拟机磁盘、套接字、临时文件都在所在 worktree 的 `.vm/` 下，端口取空闲端口；`--selftest`：无窗口启动同一虚拟机，在一份 `shell/` 副本里改一处 QML，量出经 IPC 读到新值的毫秒数，再关机；把 `--selftest` 接进 verify 的真实运行环节；给 `hosts/vm` 的测试用户 `ely` 设初始密码 `ely`（仅用于本机虚拟机，T2 时该用户没有密码，注销后登录不进去）；`README.md` 写预览命令和测试账号。
   - 完成标准：`node tools/preview.mjs --selftest` 退出 0，输出的重载耗时小于 2000 ms；在两个 worktree 同时跑 `--selftest` 都退出 0，输出的磁盘路径和端口互不相同；`node tools/preview.mjs` 启动后宿主上出现 QEMU 窗口进程（回报附进程列表和一张窗口截图）；verify 退出 0 且输出含真实运行环节。
   - 依赖：T5
-  - 文件：tools/preview.mjs, tools/verify.mjs, hosts/vm/preview.nix, flake.nix, README.md, docs/screenshots/preview.png
+  - 文件：tools/preview.mjs, tools/verify.mjs, hosts/vm/preview.nix, hosts/vm/default.nix, flake.nix, README.md, docs/screenshots/preview.png
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
@@ -178,7 +197,7 @@
   - 依赖：T5, T14
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [ ] T16 登录界面
-  - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录顺序按设计稿“登录顺序”一段；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
+  - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
   - 依赖：T5
   - 文件：greeter/*, modules/nixos/ely-desktop/greeter.nix, checks/test/greeter.nix, 需要显式自动登录的既有 checks/test/*.nix, docs/screenshots/greeter.png
