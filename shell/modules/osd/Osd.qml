@@ -12,6 +12,7 @@ import Ely.Generated
 import qs
 import qs.state
 import "../bar/format.mjs" as Format
+import "backlight.mjs" as Backlight
 
 Scope {
     id: root
@@ -31,6 +32,8 @@ Scope {
     // Completed backlight reads, and whether one has found no backlight yet (logged once).
     property int brightnessChecks: 0
     property bool missingLogged: false
+    // The read running and whether another is asked for after it (backlight.mjs).
+    property var backlightReads: Backlight.initial()
     // Room around the capsule for the deepest layer of shadow.floating.
     readonly property real shadowRoom: {
         let room = 0;
@@ -66,6 +69,14 @@ Scope {
         hold.stop();
         enter.stop();
         leave.start();
+    }
+
+    function readBacklight(result: var): void {
+        backlightReads = result.state;
+        if (!result.start)
+            return;
+        backlight.began = false;
+        backlight.running = true;
     }
 
     function focusedScreen(): ShellScreen {
@@ -117,11 +128,9 @@ Scope {
     IpcHandler {
         target: "osd"
 
+        // A request during a read is read once that read ends.
         function showBrightness(): void {
-            if (backlight.running)
-                return;
-            backlight.began = false;
-            backlight.running = true;
+            root.readBacklight(Backlight.request(root.backlightReads));
         }
 
         // Test reader: what the capsule shows, and where it sits in the layer.
@@ -138,6 +147,7 @@ Scope {
                 fillColor: String(fill.color),
                 entrances: root.entrances,
                 brightnessChecks: root.brightnessChecks,
+                brightnessReading: backlight.running,
                 capsule: {
                     x: capsule.x,
                     y: capsule.y,
@@ -172,23 +182,23 @@ Scope {
             if (!running && !began) {
                 console.error("osd: cannot start sh to read the backlight");
                 root.brightnessChecks++;
+                root.readBacklight(Backlight.finished(root.backlightReads));
             }
         }
         onExited: (code, status) => {
             root.brightnessChecks++;
+            const values = reading.text.trim().split(" ").map(Number);
             if (code === 3) {
                 if (!root.missingLogged)
                     console.info("osd: no backlight device, the brightness OSD stays hidden");
                 root.missingLogged = true;
-                return;
-            }
-            const values = reading.text.trim().split(" ").map(Number);
-            if (code !== 0 || values.length !== 2 || !(values[1] > 0)) {
+            } else if (code !== 0 || values.length !== 2 || !(values[1] > 0)) {
                 console.error(`osd: cannot read the backlight: exit ${code} (${status}) ${readError.text.trim()}`);
-                return;
+            } else {
+                root.brightnessPercent = Math.round(values[0] / values[1] * 100);
+                root.show("brightness");
             }
-            root.brightnessPercent = Math.round(values[0] / values[1] * 100);
-            root.show("brightness");
+            root.readBacklight(Backlight.finished(root.backlightReads));
         }
     }
 

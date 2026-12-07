@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the OSD (docs/design.md section 12) and the session menu (section 13) as the session user: volume changes show the ely-osd capsule with the new value and it leaves again, mute and more than 100%, no brightness OSD without a backlight, none while the control center is open; the menu opened by mouse and by its shortcuts over the whole screen with the keyboard, its focus keys, a failing action, then lock, log out, reboot and power off from it.
+# Boots ely.desktop and checks the OSD (docs/design.md section 12) and the session menu (section 13) as the session user: volume changes show the ely-osd capsule with the new value and it leaves again, mute and more than 100%, no brightness OSD without a backlight, the last of several brightness requests read, none while the control center is open; the menu opened by mouse and by its shortcuts over the whole screen with the keyboard, its focus keys, an action in flight across closing and reopening that fails, a lock that cannot start, then lock, log out, reboot and power off from it.
 {
   pkgs,
   lib,
@@ -9,6 +9,18 @@ let
     inherit self;
     user = "alice";
   };
+  # Follows Hyprland's events: prints the OSD's state (through the qs given) when its layer opens, then "closed" when it closes; socat says "starting data transfer loop" on stderr once connected.
+  osdWatch = pkgs.writeShellScript "ely-test-osd-watch" ''
+    ${lib.getExe pkgs.socat} -d -d -u UNIX-CONNECT:"$(echo "$XDG_RUNTIME_DIR"/hypr/*/.socket2.sock)" - | while read -r line; do
+      case $line in
+        'openlayer>>ely-osd') "$1" ipc call -- osd state ;;
+        'closelayer>>ely-osd')
+          echo closed
+          exit 0
+          ;;
+      esac
+    done
+  '';
 in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
@@ -41,6 +53,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
       SLEEP = "${lib.getExe' pkgs.coreutils "sleep"}"
+      OSD_WATCH = "${osdWatch}"
+      BACKLIGHT = "/sys/class/backlight/ely-test"
       BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
       NO_BACKLIGHT = "osd: no backlight device, the brightness OSD stays hidden"
 
@@ -117,17 +131,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
       wait_bar(lambda state: state["status"]["volume"]["ready"])
       volume("set-mute", "@DEFAULT_AUDIO_SINK@", "0")
 
-      with subtest("A volume change shows the ely-osd capsule with the new volume, then it leaves"):
+      with subtest("A volume change opens the ely-osd layer showing the new volume, then closes it"):
           entrances = wait_osd(closed)["entrances"]
+          machine.succeed(user_shell(f"nohup {OSD_WATCH} {QS} > $XDG_RUNTIME_DIR/osd-watch.out 2> $XDG_RUNTIME_DIR/osd-watch.err &"))
+          wait_for_output(machine, user_shell("cat $XDG_RUNTIME_DIR/osd-watch.err"), lambda output: "starting data transfer loop" in output)
           volume("set-volume", "@DEFAULT_AUDIO_SINK@", "0.3")
-          try:
-              wait_osd(lambda state: state["entrances"] == entrances + 1)
-          except Exception:
-              # What the shell logged meanwhile.
-              machine.log(machine.succeed(user_shell(qs_line("log", "--no-color"))))
-              raise
-          state = wait_osd(closed)
+          events = wait_for_output(machine, user_shell("cat $XDG_RUNTIME_DIR/osd-watch.out"), lambda output: output.endswith("closed\n")).splitlines()
+          machine.execute("pkill -x socat")
+          # Read while the layer was open, so while it showed.
+          [shown, last] = events
+          state = json.loads(shown)
+          machine.log(f"osd while open: {shown}")
+          assert last == "closed" and state["shown"] and state["visible"], events
           assert (state["entrances"], state["kind"], state["glyph"], state["value"], state["label"], state["fill"]) == (entrances + 1, "volume", "volume_down", "30", fill("osd.volume.label", percent=30), 0.3), state
+          state = wait_osd(closed)
+          assert state["entrances"] == entrances + 1, state
           assert layers("ely-osd") == [], layers("ely-osd")
 
       with subtest("Changes while shown update the capsule without a new entrance; more than 100% reads as it is with the fill full, mute reads osd.volume.muted"):
@@ -174,6 +192,24 @@ if pkgs.stdenv.hostPlatform.isLinux then
           shell_log = machine.succeed(user_shell(qs_line("log", "--no-color")))
           assert shell_log.count(NO_BACKLIGHT) == 1, shell_log.count(NO_BACKLIGHT)
 
+      with subtest("osd showBrightness during a backlight read reads it again once that read ends, and shows the later value"):
+          # A stand-in backlight whose brightness is a FIFO: each read waits until the test writes a value.
+          machine.succeed(f"mount -t tmpfs ely-test-backlight /sys/class/backlight && mkdir {BACKLIGHT} && echo 100 > {BACKLIGHT}/max_brightness && mkfifo -m 644 {BACKLIGHT}/brightness")
+          before = wait_osd(closed)
+          ipc_void("osd", "showBrightness")
+          state = json.loads(ipc("osd", "state"))
+          assert state["brightnessReading"] and state["brightnessChecks"] == before["brightnessChecks"], state
+          ipc_void("osd", "showBrightness")
+          machine.succeed(f"timeout 30 sh -c 'echo 40 > {BACKLIGHT}/brightness'")
+          state = wait_osd(lambda state: state["brightnessChecks"] == before["brightnessChecks"] + 1)
+          assert state["brightnessReading"] and (state["kind"], state["value"]) == ("brightness", "40"), state
+          # Waits for the second read to open the FIFO.
+          machine.succeed(f"timeout 30 sh -c 'echo 70 > {BACKLIGHT}/brightness'")
+          state = wait_osd(lambda state: state["brightnessChecks"] == before["brightnessChecks"] + 2)
+          assert not state["brightnessReading"] and (state["kind"], state["glyph"], state["value"], state["label"], state["entrances"]) == ("brightness", "brightness_medium", "70", fill("osd.brightness.label", percent=70), before["entrances"] + 1), state
+          wait_osd(closed)
+          machine.succeed("umount /sys/class/backlight")
+
       with subtest("With the control center open a volume change shows no OSD"):
           entrances = wait_osd(closed)["entrances"]
           ipc_void("control-center", "open")
@@ -189,7 +225,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           bar = wait_bar(lambda state: True)
           click(bar["rects"]["session"])
           state = wait_session(lambda state: ready(state) and state["focused"] == "lock")
-          assert state["greeting"] == fill("session.greeting", user=USER) and state["hint"] == STRINGS["session.hint"] and not state["error"], state
+          assert state["greeting"] == fill("session.greeting", user=USER) and state["hint"] == STRINGS["session.hint"] and not state["error"] and state["pointerInput"], state
           assert [(item["name"], item["label"], item["glyph"]) for item in state["buttons"]] == [("lock", STRINGS["session.lock"], "lock"), ("logout", STRINGS["session.logout"], "logout"), ("reboot", STRINGS["session.reboot"], "restart_alt"), ("poweroff", STRINGS["session.poweroff"], "power_settings_new")], state["buttons"]
           size = TOKENS["size"]["session"]["button"]
           rects = [item["rect"] for item in state["buttons"]]
@@ -200,14 +236,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert (layer["x"], layer["y"], layer["w"], layer["h"]) == (0, 0, screen["width"] / screen["scale"], screen["height"] / screen["scale"]), layer
           reserved_unchanged()
 
-      with subtest("Arrows and Tab move the focus ring; the power-off icon turns color.danger when focused; Esc closes"):
+      with subtest("Letters with a modifier do nothing; arrows and Tab move the focus ring; the power-off icon turns color.danger when focused; Esc closes and lets the pointer through at once"):
           xxs = TOKENS["space"]["xxs"]
+          # Handled before the arrow after them, so once that moved the focus they have been ignored.
+          for key in ["ctrl-r", "ctrl-p", "ctrl-o", "ctrl-l", "alt-r", "shift-p"]:
+              machine.send_key(key)
           for key, name in [("right", "logout"), ("tab", "reboot"), ("shift-tab", "logout"), ("left", "lock"), ("left", "poweroff")]:
               machine.send_key(key)
               state = wait_session(lambda state: state["focused"] == name and state["ring"]["x"] == button(state, name)["rect"]["x"] - xxs)
           assert button(state, "poweroff")["iconColor"] == TOKENS["color"]["danger"], state
           assert button(state, "lock")["iconColor"] == TOKENS["color"]["fg"], state
+          assert state["busy"] == "" and ready(state), state
           machine.send_key("esc")
+          state = wait_session(lambda state: not state["shown"])
+          assert not state["pointerInput"], state
           wait_session(closed)
           assert layers("ely-session") == [], layers("ely-session")
 
@@ -223,12 +265,26 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("esc")
           wait_session(closed)
 
-      with subtest("An action that fails shows session.error.action_failed with its error, gives the buttons back, then the hint again"):
+      with subtest("An action in flight stays across closing and reopening, other actions wait for it, and its failure shows session.error.action_failed with its error, then the hint again"):
           # Another user's block on shutdowns, which the session user may not override.
           machine.succeed(f"systemd-run --unit=ely-test-inhibit systemd-inhibit --what=shutdown --mode=block --who=ely-test --why=test {SLEEP} infinity")
           machine.wait_until_succeeds("systemd-inhibit --list --no-legend | grep -q ely-test", timeout=30)
+          # logind asks polkit whether the user may override the block: stopped, polkit holds systemctl reboot until it continues.
+          machine.succeed("systemctl kill --signal=SIGSTOP polkit.service")
           open_menu()
           machine.send_key("r")
+          wait_session(lambda state: state["busy"] == "reboot")
+          machine.send_key("esc")
+          wait_session(closed)
+          state = open_menu()
+          assert state["busy"] == "reboot" and [item["waiting"] for item in state["buttons"]] == [False, False, True, False], state
+          # P is ignored while reboot is in flight: once the Esc after it has closed the menu, reboot is still the action in flight.
+          machine.send_key("p")
+          machine.send_key("esc")
+          wait_session(closed)
+          state = open_menu()
+          assert state["busy"] == "reboot" and not state["error"], state
+          machine.succeed("systemctl kill --signal=SIGCONT polkit.service")
           failed = fill("session.error.action_failed", action=STRINGS["session.reboot"], detail="")
           state = wait_session(lambda state: state["error"])
           machine.log(state["hint"])
@@ -236,6 +292,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert all(not item["waiting"] for item in state["buttons"]), state
           machine.succeed("systemctl stop ely-test-inhibit")
           wait_session(lambda state: not state["error"] and state["hint"] == STRINGS["session.hint"])
+          machine.send_key("esc")
+          wait_session(closed)
+
+      with subtest("Lock fails with session.error.action_failed when the lock screen cannot start, and the menu stays"):
+          [signature] = machine.succeed(user_shell("ls $XDG_RUNTIME_DIR/hypr")).split()
+          unit = f"ely-lock-{signature}.service"
+          # systemd refuses to start a masked unit, so ely-lock fails.
+          machine.succeed(user_shell(f"systemctl --user mask --runtime {unit}"))
+          open_menu()
+          machine.send_key("l")
+          state = wait_session(lambda state: state["error"])
+          assert ready(state) and state["busy"] == "" and state["hint"] == fill("session.error.action_failed", action=STRINGS["session.lock"], detail=""), state
+          assert machine.succeed(user_shell("hyprctl -i 0 locked")) == "false\n"
+          machine.succeed(user_shell(f"systemctl --user unmask --runtime {unit}"))
           machine.send_key("esc")
           wait_session(closed)
 

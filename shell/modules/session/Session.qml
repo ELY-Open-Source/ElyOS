@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 
 // The session menu on the focused screen (docs/design.md section 13): lock, log out, reboot and power off, by click, arrows and Enter, or L/O/R/P.
-// Lock goes through the shell's own lock lock; logging out ends this logind session, reboot and power off ask systemd, which asks logind.
+// Lock goes through the shell's own lock lock and succeeds once Hyprland reports the session locked; logging out ends this logind session, reboot and power off ask systemd, which asks logind.
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -10,6 +10,7 @@ import Quickshell.Wayland
 import Ely.Generated
 import qs
 import "../bar/format.mjs" as Format
+import "menu.mjs" as Menu
 
 Scope {
     id: root
@@ -20,7 +21,8 @@ Scope {
             glyph: "lock",
             key: "session.lock",
             shortcut: Qt.Key_L,
-            command: ["/proc/self/exe", "ipc", "call", "lock", "lock"]
+            command: ["/proc/self/exe", "ipc", "call", "lock", "lock"],
+            confirm: true
         },
         {
             name: "logout",
@@ -44,24 +46,43 @@ Scope {
             command: ["systemctl", "poweroff"]
         }
     ]
-    property bool shown: false
+    // Open or not, the action in flight and the last failure (menu.mjs).
+    property var menu: Menu.initial()
+    readonly property bool shown: menu.open
     // The button with keyboard focus.
     property int current: 0
-    // The action running, -1 for none: every button waits for it.
-    property int busy: -1
+    // The action in flight, -1 for none: every button waits for it.
+    readonly property int busy: menu.busy
     // session.error.action_failed as filled for the last failure, "" while the hint shows.
-    property string error: ""
+    readonly property string error: menu.error === null ? "" : Format.fill(Strings.text("session.error.action_failed"), {
+        action: Strings.text(actions[menu.error.action].key),
+        detail: menu.error.detail
+    })
+    readonly property var keyCodes: ({
+            escape: Qt.Key_Escape,
+            left: Qt.Key_Left,
+            right: Qt.Key_Right,
+            tab: Qt.Key_Tab,
+            backtab: Qt.Key_Backtab,
+            enter: Qt.Key_Enter,
+            returnKey: Qt.Key_Return,
+            space: Qt.Key_Space
+        })
+    readonly property var modifierFlags: ({
+            shift: Qt.ShiftModifier,
+            control: Qt.ControlModifier,
+            alt: Qt.AltModifier,
+            meta: Qt.MetaModifier,
+            keypad: Qt.KeypadModifier
+        })
 
     signal opened
 
     function open(): void {
         if (shown)
             return;
-        shown = true;
+        menu = Menu.open(menu);
         current = 0;
-        busy = -1;
-        error = "";
-        errorHold.stop();
         leave.stop();
         stage.opacity = 1;
         opened();
@@ -71,33 +92,40 @@ Scope {
     function close(): void {
         if (!shown)
             return;
-        shown = false;
+        menu = Menu.close(menu);
         leave.start();
     }
 
     function run(index: int): void {
-        if (!shown || busy !== -1)
+        const result = Menu.run(menu, index);
+        if (!result.start)
             return;
-        const action = actions[index];
-        console.info(`session: ${action.name}`);
+        menu = result.state;
+        console.info(`session: ${actions[index].name}`);
         current = index;
-        busy = index;
-        error = "";
         errorHold.stop();
+        runner.action = index;
         runner.began = false;
-        runner.command = action.command;
+        runner.command = actions[index].command;
         runner.running = true;
     }
 
-    function failed(why: string, detail: string): void {
-        const action = actions[busy];
-        console.error(`session: ${action.name} failed: ${why}`);
-        error = Format.fill(Strings.text("session.error.action_failed"), {
-            action: Strings.text(action.key),
-            detail: detail
-        });
-        busy = -1;
-        errorHold.restart();
+    // Takes a step of action's state (menu.mjs) and does what it asks for; why says what happened, for the log.
+    function apply(action: int, result: var, why: string): void {
+        menu = result.state;
+        const name = actions[action].name;
+        if (result.effect === "fail") {
+            console.error(`session: ${name} failed: ${why}`);
+            errorHold.error = menu.error;
+            errorHold.restart();
+        } else if (result.effect === "confirm" || result.effect === "ask") {
+            lockCheck.ask(action);
+        } else if (result.effect === "close") {
+            console.info(`session: ${name} done: ${why}`);
+            close();
+        } else {
+            console.info(`session: ${why}, waiting for the session to end`);
+        }
     }
 
     function focusedScreen(): ShellScreen {
@@ -157,6 +185,8 @@ Scope {
                 settled: root.shown && stage.opacity === 1 && scrim.opacity === Theme.opacity.layer.scrim && buttons.length === 4 && [0, 1, 2, 3].every(i => (buttonRepeater.itemAt(i) as SessionButton).entered),
                 windowActive: keys.activeFocus && keys.Window.active,
                 focused: root.actions[root.current].name,
+                // Whether the layer takes pointer input: only while open, not while it fades out.
+                pointerInput: window.mask === null,
                 busy: root.busy === -1 ? "" : root.actions[root.busy].name,
                 greeting: greeting.text,
                 hint: hint.text,
@@ -171,6 +201,8 @@ Scope {
     Process {
         id: runner
 
+        // The action whose command this is.
+        property int action: -1
         // Quickshell reports a process that cannot be started only by running turning false without started.
         property bool began: false
 
@@ -180,29 +212,66 @@ Scope {
         onStarted: began = true
         onRunningChanged: {
             if (!running && !began)
-                root.failed(`cannot start ${command[0]}`, "");
+                root.apply(action, Menu.exited(root.menu, action, {
+                    began: false,
+                    code: 0,
+                    errors: ""
+                }, root.actions[action].confirm === true), `cannot start ${command[0]}`);
         }
+        // qs ipc exits 0 also when the call failed, and says so on stderr.
         onExited: (code, status) => {
             const errors = runnerErrors.text.trim();
-            // qs ipc exits 0 also when the call failed, and says so on stderr.
-            if (code !== 0 || errors !== "") {
-                root.failed(`${command.join(" ")} exited with ${code} (${status})${errors !== "" ? `: ${errors}` : ""}`, errors);
-                return;
-            }
-            if (root.actions[root.busy].name === "lock") {
-                root.busy = -1;
-                root.close();
-                return;
-            }
-            console.info(`session: ${command.join(" ")} done, waiting for the session to end`);
+            root.apply(action, Menu.exited(root.menu, action, {
+                began: true,
+                code: code,
+                errors: errors
+            }, root.actions[action].confirm === true), `${command.join(" ")} exited with ${code} (${status})${errors !== "" ? `: ${errors}` : ""}`);
+        }
+    }
+
+    // Whether lock lock has locked the session: false while the shell still starts the lock screen or its unit runs without Hyprland reporting the session locked, ended once neither and unlocked.
+    // Hyprland has no event for its session lock, so each false answer asks again; /proc/$PPID/exe is this shell's own qs.
+    Process {
+        id: lockCheck
+
+        property int action: -1
+        property string answer: ""
+        property bool began: false
+
+        function ask(of: int): void {
+            action = of;
+            answer = "";
+            began = false;
+            running = true;
+        }
+
+        command: ["/bin/sh", "-c", "state=$(\"/proc/$PPID/exe\" ipc call -- lock state) || exit 1; case $state in *'\"starting\":true'*) echo false; exit 0 ;; esac; locked=$(hyprctl locked) || exit 1; if [ \"$locked\" = true ]; then echo true; exit 0; fi; if systemctl --user is-active --quiet \"ely-lock-$HYPRLAND_INSTANCE_SIGNATURE.service\"; then echo false; else echo ended; fi"]
+        stdout: StdioCollector {
+            onStreamFinished: lockCheck.answer = text.trim()
+        }
+        stderr: StdioCollector {
+            id: lockCheckErrors
+        }
+        onStarted: began = true
+        onRunningChanged: {
+            if (!running && !began)
+                root.apply(action, Menu.confirmed(root.menu, action, "error"), "cannot start sh to confirm the lock");
+        }
+        onExited: (code, status) => {
+            const errors = lockCheckErrors.text.trim();
+            const answer = code === 0 && errors === "" ? lockCheck.answer : "error";
+            root.apply(action, Menu.confirmed(root.menu, action, answer), answer === "true" ? "Hyprland reports the session locked" : `the lock check answered "${lockCheck.answer}", exit ${code} (${status})${errors !== "" ? `: ${errors}` : ""}`);
         }
     }
 
     Timer {
         id: errorHold
 
+        // The failure shown, which only its own timeout clears.
+        property var error: null
+
         interval: Theme.motion.duration.errorHold
-        onTriggered: root.error = ""
+        onTriggered: root.menu = Menu.expire(root.menu, error)
     }
 
     PanelWindow {
@@ -215,7 +284,13 @@ Scope {
         WlrLayershell.keyboardFocus: root.shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
         // Over the whole screen, the bar included; reserves nothing.
         exclusionMode: ExclusionMode.Ignore
+        // Clicks reach what is below from the moment it closes.
+        mask: root.shown ? null : noInput
         color: "transparent"
+
+        Region {
+            id: noInput
+        }
 
         anchors {
             top: true
@@ -269,24 +344,20 @@ Scope {
                 anchors.fill: parent
                 focus: true
                 Keys.onPressed: event => {
-                    event.accepted = true;
-                    if (event.key === Qt.Key_Escape) {
-                        root.close();
-                    } else if (root.busy !== -1) {
+                    const command = Menu.keyCommand(event.key, event.modifiers, root.keyCodes, root.modifierFlags, root.actions.map(action => action.shortcut));
+                    event.accepted = command !== null;
+                    if (command === null)
                         return;
-                    } else if (event.key === Qt.Key_Left || event.key === Qt.Key_Backtab) {
-                        root.current = (root.current + root.actions.length - 1) % root.actions.length;
-                    } else if (event.key === Qt.Key_Right || event.key === Qt.Key_Tab) {
-                        root.current = (root.current + 1) % root.actions.length;
-                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                    if (command.type === "close")
+                        root.close();
+                    else if (root.busy !== -1)
+                        return;
+                    else if (command.type === "move")
+                        root.current = (root.current + command.by + root.actions.length) % root.actions.length;
+                    else if (command.type === "activate")
                         root.run(root.current);
-                    } else {
-                        const index = root.actions.findIndex(action => action.shortcut === event.key);
-                        if (index === -1)
-                            event.accepted = false;
-                        else
-                            root.run(index);
-                    }
+                    else
+                        root.run(command.action);
                 }
             }
 
