@@ -1,0 +1,283 @@
+# Boots ely.desktop and checks the OSD (docs/design.md section 12) and the session menu (section 13) as the session user: volume changes show the ely-osd capsule with the new value and it leaves again, mute and more than 100%, no brightness OSD without a backlight, none while the control center is open; the menu opened by mouse and by its shortcuts over the whole screen with the keyboard, its focus keys, a failing action, then lock, log out, reboot and power off from it.
+{
+  pkgs,
+  lib,
+  self,
+}:
+let
+  desktop = import ./lib/desktop.nix {
+    inherit self;
+    user = "alice";
+  };
+in
+if pkgs.stdenv.hostPlatform.isLinux then
+  pkgs.testers.runNixOSTest {
+    name = "osd-session";
+    nodes.machine = {
+      imports = [
+        desktop.node
+        desktop.promptNode
+      ];
+      # The VM has no sound card; a null sink gives the shell a default sink.
+      services.pipewire.extraConfig.pipewire."90-ely-test-sink"."context.objects" = [
+        {
+          factory = "adapter";
+          args = {
+            "factory.name" = "support.null-audio-sink";
+            "node.name" = "ely-test-sink";
+            "media.class" = "Audio/Sink";
+            "audio.position" = "FL,FR";
+          };
+        }
+      ];
+    };
+    testScript = ''
+      from typing import Any
+
+      ${desktop.pythonHelpers}
+      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+
+      TOKENS = json.load(open("${../../design/tokens.json}"))
+      STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
+      WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
+      SLEEP = "${lib.getExe' pkgs.coreutils "sleep"}"
+      BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
+      NO_BACKLIGHT = "osd: no backlight device, the brightness OSD stays hidden"
+
+      def fill(key, **values):
+          text = STRINGS[key]
+          for name, value in values.items():
+              text = text.replace("{" + name + "}", str(value))
+          return text
+
+      def monitor():
+          monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
+          assert len(monitors) == 1, monitors
+          return monitors[0]
+
+      def layers(namespace):
+          found = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))
+          return [layer for screen in found.values() for level in screen["levels"].values() for layer in level if layer["namespace"] == namespace]
+
+      def wait_osd(predicate):
+          state = json.loads(wait_ipc(lambda output: predicate(json.loads(output)), "osd", "state"))
+          machine.log(f"osd: {json.dumps(state, ensure_ascii=False)}")
+          return state
+
+      def wait_session(predicate):
+          state = json.loads(wait_ipc(lambda output: predicate(json.loads(output)), "session", "state"))
+          machine.log(f"session: {json.dumps(state, ensure_ascii=False)}")
+          return state
+
+      def wait_bar(predicate):
+          return json.loads(wait_ipc(lambda output: predicate(json.loads(output)[0]), "bar", "state"))[0]
+
+      def volume(*args):
+          machine.succeed(user_shell(shlex.join([WPCTL, *args])))
+
+      def reserved_unchanged():
+          assert monitor()["reserved"] == [0, BAR_HEIGHT, 0, 0], monitor()["reserved"]
+
+      # A real pointer: the VM's USB tablet, driven through QMP with absolute coordinates (0–0x7fff across the screen).
+      # QMPSession.send declares its arguments as dict[str, str], but input-send-event takes a list of events.
+      def send_events(events):
+          qmp = machine.qmp_client
+          assert qmp is not None
+          arguments: Any = {"events": events}
+          qmp.send("input-send-event", arguments)
+
+      def click(rect):
+          screen = monitor()
+          x = (rect["x"] + rect["width"] / 2) * screen["scale"]
+          y = (rect["y"] + rect["height"] / 2) * screen["scale"]
+          send_events([{"type": "abs", "data": {"axis": axis, "value": round(position / size * 0x7FFF)}} for axis, position, size in [("x", x, screen["width"]), ("y", y, screen["height"])]])
+          for down in [True, False]:
+              send_events([{"type": "btn", "data": {"down": down, "button": "left"}}])
+
+      def ready(state):
+          return state["shown"] and state["settled"] and state["windowActive"]
+
+      def button(state, name):
+          return next(item for item in state["buttons"] if item["name"] == name)
+
+      def open_menu():
+          """Open the menu with its shortcut and wait until it has the keyboard, the focus on lock."""
+          machine.send_key("meta_l-esc")
+          return wait_session(lambda state: ready(state) and state["focused"] == "lock")
+
+      def closed(state):
+          return not state["shown"] and not state["visible"]
+
+      def boot_id():
+          return machine.succeed("cat /proc/sys/kernel/random/boot_id").strip()
+
+      machine.start(allow_reboot=True)
+      wait_for_shell(machine)
+      machine.wait_until_succeeds(user_shell(f"{WPCTL} inspect @DEFAULT_AUDIO_SINK@"), timeout=60)
+      wait_bar(lambda state: state["status"]["volume"]["ready"])
+      volume("set-mute", "@DEFAULT_AUDIO_SINK@", "0")
+
+      with subtest("A volume change shows the ely-osd capsule with the new volume, then it leaves"):
+          entrances = wait_osd(closed)["entrances"]
+          volume("set-volume", "@DEFAULT_AUDIO_SINK@", "0.3")
+          try:
+              wait_osd(lambda state: state["entrances"] == entrances + 1)
+          except Exception:
+              # What the shell logged meanwhile.
+              machine.log(machine.succeed(user_shell(qs_line("log", "--no-color"))))
+              raise
+          state = wait_osd(closed)
+          assert (state["entrances"], state["kind"], state["glyph"], state["value"], state["label"], state["fill"]) == (entrances + 1, "volume", "volume_down", "30", fill("osd.volume.label", percent=30), 0.3), state
+          assert layers("ely-osd") == [], layers("ely-osd")
+
+      with subtest("Changes while shown update the capsule without a new entrance; more than 100% reads as it is with the fill full, mute reads osd.volume.muted"):
+          entrances = wait_osd(closed)["entrances"]
+          # Both within motion.duration.osdHold of each other.
+          machine.succeed(user_shell(f"{WPCTL} set-volume @DEFAULT_AUDIO_SINK@ 0.6 && {WPCTL} set-volume @DEFAULT_AUDIO_SINK@ 1.2"))
+          state = wait_osd(lambda state: closed(state) and state["value"] == "120")
+          assert (state["entrances"], state["glyph"], state["fill"], state["label"], state["fillColor"]) == (entrances + 1, "volume_up", 1, fill("osd.volume.label", percent=120), TOKENS["color"]["fg"]), state
+          volume("set-mute", "@DEFAULT_AUDIO_SINK@", "1")
+          state = wait_osd(lambda state: closed(state) and state["entrances"] == entrances + 2)
+          assert (state["glyph"], state["value"], state["fillColor"]) == ("volume_off", STRINGS["osd.volume.muted"], TOKENS["color"]["fgDisabled"]), state
+          volume("set-mute", "@DEFAULT_AUDIO_SINK@", "0")
+          wait_osd(lambda state: closed(state) and state["entrances"] == entrances + 3)
+
+      with subtest("While shown the capsule sits at the bottom centre above size.osd.bottomOffset and reserves nothing (screenshot)"):
+          # Volume changes without pause keep the capsule up for the checks and the screenshot.
+          machine.succeed(user_shell(f"nohup sh -c 'while :; do {WPCTL} set-volume @DEFAULT_AUDIO_SINK@ 0.62; {WPCTL} set-volume @DEFAULT_AUDIO_SINK@ 0.63; done' > /dev/null 2>&1 &"))
+          state = wait_osd(lambda state: state["settled"])
+          [layer] = layers("ely-osd")
+          screen = monitor()
+          capsule = state["capsule"]
+          assert capsule["width"] == TOKENS["size"]["osd"]["width"] and capsule["height"] == TOKENS["size"]["osd"]["height"], capsule
+          left = layer["x"] + capsule["x"]
+          bottom = layer["y"] + capsule["y"] + capsule["height"]
+          assert left * 2 + capsule["width"] == screen["width"] / screen["scale"], (layer, capsule, screen)
+          assert bottom == screen["height"] / screen["scale"] - TOKENS["size"]["osd"]["bottomOffset"], (layer, capsule, screen)
+          assert state["exclusiveZone"] == 0, state
+          reserved_unchanged()
+          machine.screenshot("osd")
+          after = wait_osd(lambda state: True)
+          assert after["settled"] and after["entrances"] == state["entrances"], (state, after)
+          machine.succeed("pkill -f 'while :; do .*wpctl'")
+          wait_osd(closed)
+          assert layers("ely-osd") == [], layers("ely-osd")
+
+      with subtest("Without a backlight osd showBrightness shows nothing and logs that once"):
+          machine.fail("ls /sys/class/backlight/*")
+          before = wait_osd(closed)
+          ipc_void("osd", "showBrightness")
+          wait_osd(lambda state: state["brightnessChecks"] == before["brightnessChecks"] + 1)
+          ipc_void("osd", "showBrightness")
+          state = wait_osd(lambda state: state["brightnessChecks"] == before["brightnessChecks"] + 2)
+          assert closed(state) and state["kind"] == "volume" and state["entrances"] == before["entrances"], state
+          shell_log = machine.succeed(user_shell(qs_line("log", "--no-color")))
+          assert shell_log.count(NO_BACKLIGHT) == 1, shell_log.count(NO_BACKLIGHT)
+
+      with subtest("With the control center open a volume change shows no OSD"):
+          entrances = wait_osd(closed)["entrances"]
+          ipc_void("control-center", "open")
+          volume("set-volume", "@DEFAULT_AUDIO_SINK@", "0.5")
+          # The bar reads the same sink in the same process, so once it shows 50 the OSD has seen the change too.
+          wait_bar(lambda state: state["status"]["volume"]["percent"] == 50)
+          state = json.loads(ipc("osd", "state"))
+          assert closed(state) and state["entrances"] == entrances, state
+          ipc_void("control-center", "close")
+
+      with subtest("The bar's session button opens ely-session over the whole screen with the keyboard and lock focused"):
+          wait_session(closed)
+          bar = wait_bar(lambda state: True)
+          click(bar["rects"]["session"])
+          state = wait_session(lambda state: ready(state) and state["focused"] == "lock")
+          assert state["greeting"] == fill("session.greeting", user=USER) and state["hint"] == STRINGS["session.hint"] and not state["error"], state
+          assert [(item["name"], item["label"], item["glyph"]) for item in state["buttons"]] == [("lock", STRINGS["session.lock"], "lock"), ("logout", STRINGS["session.logout"], "logout"), ("reboot", STRINGS["session.reboot"], "restart_alt"), ("poweroff", STRINGS["session.poweroff"], "power_settings_new")], state["buttons"]
+          size = TOKENS["size"]["session"]["button"]
+          rects = [item["rect"] for item in state["buttons"]]
+          assert all(rect["width"] == size and rect["height"] == size for rect in rects), rects
+          assert all(rects[i + 1]["x"] - rects[i]["x"] == size + TOKENS["space"]["lg"] for i in range(3)), rects
+          screen = monitor()
+          [layer] = layers("ely-session")
+          assert (layer["x"], layer["y"], layer["w"], layer["h"]) == (0, 0, screen["width"] / screen["scale"], screen["height"] / screen["scale"]), layer
+          reserved_unchanged()
+
+      with subtest("Arrows and Tab move the focus ring; the power-off icon turns color.danger when focused; Esc closes"):
+          xxs = TOKENS["space"]["xxs"]
+          for key, name in [("right", "logout"), ("tab", "reboot"), ("shift-tab", "logout"), ("left", "lock"), ("left", "poweroff")]:
+              machine.send_key(key)
+              state = wait_session(lambda state: state["focused"] == name and state["ring"]["x"] == button(state, name)["rect"]["x"] - xxs)
+          assert button(state, "poweroff")["iconColor"] == TOKENS["color"]["danger"], state
+          assert button(state, "lock")["iconColor"] == TOKENS["color"]["fg"], state
+          machine.send_key("esc")
+          wait_session(closed)
+          assert layers("ely-session") == [], layers("ely-session")
+
+      with subtest("CTRL+ALT+Delete opens the menu, and clicking outside the buttons closes it"):
+          machine.send_key("ctrl-alt-delete")
+          state = wait_session(lambda state: ready(state) and state["focused"] == "lock")
+          click({"x": 0, "y": monitor()["height"] / monitor()["scale"] - 1, "width": 0, "height": 0})
+          wait_session(closed)
+
+      with subtest("Screenshot of the session menu"):
+          open_menu()
+          machine.screenshot("session-menu")
+          machine.send_key("esc")
+          wait_session(closed)
+
+      with subtest("An action that fails shows session.error.action_failed with its error, gives the buttons back, then the hint again"):
+          # Another user's block on shutdowns, which the session user may not override.
+          machine.succeed(f"systemd-run --unit=ely-test-inhibit systemd-inhibit --what=shutdown --mode=block --who=ely-test --why=test {SLEEP} infinity")
+          machine.wait_until_succeeds("systemd-inhibit --list --no-legend | grep -q ely-test", timeout=30)
+          open_menu()
+          machine.send_key("r")
+          failed = fill("session.error.action_failed", action=STRINGS["session.reboot"], detail="")
+          state = wait_session(lambda state: state["error"])
+          machine.log(state["hint"])
+          assert state["busy"] == "" and state["hint"].startswith(failed) and len(state["hint"]) > len(failed), state
+          assert all(not item["waiting"] for item in state["buttons"]), state
+          machine.succeed("systemctl stop ely-test-inhibit")
+          wait_session(lambda state: not state["error"] and state["hint"] == STRINGS["session.hint"])
+          machine.send_key("esc")
+          wait_session(closed)
+
+      with subtest("Lock in the menu locks the session through the lock screen and closes the menu"):
+          state = open_menu()
+          click(button(state, "lock")["rect"])
+          wait_session(closed)
+          wait_for_output(machine, user_shell("hyprctl -i 0 locked"), lambda output: output == "true\n")
+          # The lock screen's own state, once its card has the keyboard.
+          wait_for_output(machine, user_shell("env -u QS_CONFIG_PATH " + qs_line("ipc", "-p", "/etc/ely/lock", "call", "--", "lock", "state")), lambda output: output.startswith("{") and json.loads(output)["card"]["windowActive"] and json.loads(output)["card"]["focused"])
+          machine.send_chars(PASSWORD + "\n")
+          wait_for_output(machine, user_shell("hyprctl -i 0 locked"), lambda output: output == "false\n")
+
+      with subtest("O in the menu logs out to the login, and the user can log in again"):
+          open_menu()
+          machine.send_key("o")
+          machine.wait_until_fails(HYPRLAND, timeout=60)
+          wait_for_prompt(machine, "login: ")
+          assert owners(machine, "agreety") == ["greeter"], owners(machine, "agreety")
+          login(machine, PASSWORD, None)
+          wait_for_shell(machine)
+
+      with subtest("Reboot in the menu restarts the VM into the session"):
+          before = boot_id()
+          state = open_menu()
+          click(button(state, "reboot")["rect"])
+          event = machine.wait_for_qmp_event(lambda event: event["event"] == "RESET", timeout=dt.timedelta(minutes=5))
+          machine.log(f"qmp: {event}")
+          assert event["data"]["guest"] is True and event["data"]["reason"] == "guest-reset", event
+          # As Machine.reboot does: the guest's root shell comes back with the next boot.
+          machine.connected = False
+          wait_for_shell(machine)
+          assert boot_id() != before
+
+      with subtest("P in the menu powers the VM off"):
+          open_menu()
+          machine.send_key("p")
+          event = machine.wait_for_qmp_event(lambda event: event["event"] == "SHUTDOWN", timeout=dt.timedelta(minutes=5))
+          machine.log(f"qmp: {event}")
+          assert event["data"]["guest"] is True and event["data"]["reason"] == "guest-shutdown", event
+          machine.wait_for_shutdown()
+    '';
+  }
+else
+  null
