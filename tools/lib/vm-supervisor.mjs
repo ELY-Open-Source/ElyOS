@@ -65,14 +65,25 @@ export function parseStatus(line) {
 /**
  * Starts a supervisor that takes an exclusive flock on `lock` (`busy` is the error when another holds it) and then
  * runs one command on start(). It lives in its own session, so killing this process does not kill it; stop(), or this
- * process ending in any way, closes its stdin, on which it ends the command's process group. entry is the supervisor's
+ * process ending in any way, closes its stdin, on which it ends the command's process group. Its stdout and stderr,
+ * and the VM's unless they go to a file, are pipes that this process copies to output.stdout and output.stderr: neither
+ * holds this process's own, so whoever reads those sees them end when this process exits. entry is the supervisor's
  * script, which tests replace.
  */
-export function supervise({ lock, busy, output = "inherit", termTimeoutMs = GROUP_TERM_TIMEOUT_MS, killTimeoutMs = GROUP_KILL_TIMEOUT_MS, entry = SUPERVISOR }) {
+export function supervise({
+  lock,
+  busy,
+  output = { stdout: process.stdout, stderr: process.stderr },
+  termTimeoutMs = GROUP_TERM_TIMEOUT_MS,
+  killTimeoutMs = GROUP_KILL_TIMEOUT_MS,
+  entry = SUPERVISOR,
+}) {
   const child = spawn(process.execPath, [entry, JSON.stringify({ lock, termTimeoutMs, killTimeoutMs })], {
     detached: true,
-    stdio: ["pipe", output, output, "pipe"],
+    stdio: ["pipe", "pipe", "pipe", "pipe"],
   });
+  child.stdout.pipe(output.stdout, { end: false });
+  child.stderr.pipe(output.stderr, { end: false });
   // Promises here only resolve, so none is left rejected when its caller has stopped waiting.
   const messages = {};
   const message = (event) => {
@@ -88,16 +99,18 @@ export function supervise({ lock, busy, output = "inherit", termTimeoutMs = GROU
     });
     lines.on("close", resolve);
   });
+  const closed = (stream) => new Promise((resolve) => stream.once("close", resolve));
+  const pipesDone = Promise.all([statusDone, closed(child.stdout), closed(child.stderr)]);
   // Settles when the supervisor exits, or when it reports processes it cannot end: then it keeps the lock until they are gone, and this process need not wait for it.
   const outcome = new Promise((resolve) => {
     child.once("error", (error) => resolve({ error }));
     child.once("exit", async (code, signal) => {
-      await statusDone;
+      await pipesDone;
       resolve({ code, how: code ?? `signal ${signal}` });
     });
     message("stuck").then((stuck) => {
       child.unref();
-      child.stdio[3].destroy();
+      for (const stream of [child.stdout, child.stderr, child.stdio[3]]) stream.destroy();
       resolve({ stuck });
     });
   });
@@ -145,10 +158,10 @@ export function supervise({ lock, busy, output = "inherit", termTimeoutMs = GROU
 }
 
 /**
- * The supervisor process: see supervise(); kill stands in for process.kill in tests. Once the VM runs, nothing may keep
+ * The supervisor process: see supervise(); kill and closeLog stand in for process.kill and closing the VM's log file in tests. Once the VM runs, nothing may keep
  * it from ending the VM's process group: failures to write the log or the status are collected and reported after that.
  */
-export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { kill = process.kill } = {}) {
+export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { kill = process.kill, closeLog = closeSync } = {}) {
   const errors = [];
   let logFd = 2;
   const attempt = (what, action) => {
@@ -163,8 +176,8 @@ export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { ki
   const status = (message) => attempt("reporting to the tool", () => writeSync(3, `${JSON.stringify(message)}\n`));
   const finish = (code) => {
     if (errors.length) log(`failed: ${errors.join("; ")}`);
+    if (logFd !== 2) attempt("closing the log", () => closeLog(logFd));
     status({ event: "exited", code, errors });
-    if (logFd !== 2) attempt("closing the log", () => closeSync(logFd));
     process.exit(errors.length ? 1 : 0);
   };
 
@@ -199,7 +212,10 @@ export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { ki
     if (start.output !== null) logFd = openSync(start.output, "w");
     const out = logFd === 2 ? "inherit" : logFd;
     // /dev/null over fd 3, which the VM would otherwise inherit: the status pipe must close when this process exits.
-    return spawn(start.argv[0], start.argv.slice(1), { cwd: start.cwd, detached: true, env: { ...process.env, ...start.env }, stdio: ["ignore", out, out, openSync("/dev/null", "r")] });
+    const devNull = openSync("/dev/null", "r");
+    const child = spawn(start.argv[0], start.argv.slice(1), { cwd: start.cwd, detached: true, env: { ...process.env, ...start.env }, stdio: ["ignore", out, out, devNull] });
+    closeSync(devNull);
+    return child;
   });
   if (vm === undefined) return finish(null);
   if (vm.pid === undefined) {
