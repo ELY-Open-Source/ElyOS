@@ -1,56 +1,59 @@
-// The backlight for the control center's brightness row (docs/design.md section 10): the first device in /sys/class/backlight, set through logind so no root is needed.
-// The backlight is in use only once its max_brightness is read; until then, and with no device, the row shows as unavailable.
+// The backlight for the control center's brightness row (docs/design.md section 10): the first device in /sys/class/backlight, shown from its files; none, or an unreadable maximum, shows the row as unavailable.
+// Writes are percents run through set-brightness.sh, which finds the backlight and its maximum itself when it runs: sysfs does not report a backlight replaced under the same name, so nothing read here goes into a write.
 import QtQuick
 import Qt.labs.folderlistmodel
+import Quickshell
 import Quickshell.Io
 import "brightness.mjs" as Writes
 
 Item {
     id: root
 
-    // Rises with every change of the device list; FolderListModel reports a same-name replacement as dataChanged.
-    property int generation: 0
-    // The first device of this generation, whose maximum is being read; "" for none.
-    property string candidate: ""
-    // { generation, device, maximum } once the candidate's maximum is read, else null (brightness.mjs).
-    property var backlight: null
-    readonly property bool available: backlight !== null
-    readonly property real percent: available ? parseInt(currentFile.text()) / backlight.maximum * 100 : 0
-    // A drag sets faster than logind answers: one call runs and the latest write waits (brightness.mjs).
+    // The first backlight in byte order, as set-brightness.sh picks it; "" for none.
+    property string device: ""
+    readonly property real maximum: device === "" ? 0 : parseInt(maximumFile.text())
+    readonly property bool available: maximum > 0
+    readonly property real percent: available ? parseInt(currentFile.text()) / maximum * 100 : 0
+    // A drag sets faster than logind answers: one call runs and the latest percent waits (brightness.mjs).
     property var writes: Writes.idle
 
-    // Reads the level again: the brightness keys change it without sysfs telling anyone.
+    // Reads the maximum and level again: the brightness keys and a backlight replaced under the same name change them without sysfs telling anyone.
     function reload(): void {
-        if (available)
-            currentFile.reload();
+        if (device === "")
+            return;
+        maximumFile.reload();
+        currentFile.reload();
     }
 
-    // The device list changed: a new generation, with no backlight until the first device's maximum is read again.
-    function rescan(): void {
-        generation++;
-        backlight = null;
-        candidate = devices.status === FolderListModel.Ready && devices.count > 0 ? devices.get(0, "fileName") : "";
-        console.info(`control-center: backlight generation ${generation}: ${candidate === "" ? "no device" : candidate}`);
-        // Clearing the path drops a read in flight, so the next one starts after the change.
-        maximumFile.path = "";
-        maximumFile.path = candidate === "" ? "" : `/sys/class/backlight/${candidate}/max_brightness`;
+    function list(): void {
+        let first = "";
+        for (let index = 0; index < devices.count; index++) {
+            const name = devices.get(index, "fileName");
+            if (first === "" || name < first)
+                first = name;
+        }
+        device = first;
+        console.info(`control-center: backlight devices: ${first === "" ? "none" : first}`);
+        // The same name may now be another device, so its files are read again.
+        reload();
     }
 
     function set(percent: real): void {
-        const asked = Writes.request(writes, backlight, percent);
+        if (!available)
+            throw new Error("control-center: no backlight to set");
+        const asked = Writes.request(writes, Math.round(percent));
         writes = asked.queue;
         if (asked.start !== null)
             setter.send(asked.start);
     }
 
-    // The running call ended; a call that did not start drops what waits, and the row shows the level the backlight has.
+    // The running call ended; a call that did not start drops what waits. Either way the row reads the backlight again.
     function settle(started: bool): void {
-        const settled = Writes.settle(writes, backlight, started);
+        const settled = Writes.settle(writes, started);
         writes = settled.queue;
         if (settled.start !== null)
             setter.send(settled.start);
-        else
-            reload();
+        reload();
     }
 
     FolderListModel {
@@ -59,50 +62,36 @@ Item {
         folder: "file:///sys/class/backlight"
         showFiles: false
         showDotAndDotDot: false
-        sortField: FolderListModel.Name
-        onStatusChanged: root.rescan()
-        onCountChanged: root.rescan()
-        onDataChanged: root.rescan()
+        sortField: FolderListModel.Unsorted
+        onStatusChanged: root.list()
+        onCountChanged: root.list()
+        onDataChanged: root.list()
     }
 
     FileView {
         id: maximumFile
 
-        onLoaded: {
-            // Only the read of this generation's candidate counts.
-            if (root.candidate === "" || maximumFile.__path !== `/sys/class/backlight/${root.candidate}/max_brightness`)
-                return;
-            const maximum = parseInt(maximumFile.text());
-            if (!(maximum > 0)) {
-                console.error(`control-center: ${maximumFile.__path} holds no positive maximum: ${maximumFile.text().trim()}`);
-                return;
-            }
-            root.backlight = {
-                generation: root.generation,
-                device: root.candidate,
-                maximum: maximum
-            };
-        }
-        onLoadFailed: error => console.error(`control-center: reading ${maximumFile.__path} failed: ${FileViewError.toString(error)}`)
+        path: root.device === "" ? "" : `/sys/class/backlight/${root.device}/max_brightness`
+        blockLoading: true
     }
 
     FileView {
         id: currentFile
 
-        path: root.backlight === null ? "" : `/sys/class/backlight/${root.backlight.device}/brightness`
+        path: root.device === "" ? "" : `/sys/class/backlight/${root.device}/brightness`
         blockLoading: true
     }
 
     Process {
         id: setter
 
-        property var current: null
+        property int percent: 0
         property bool launched: false
 
-        function send(next: var): void {
-            current = next;
+        function send(next: int): void {
+            percent = next;
             launched = false;
-            command = ["busctl", "call", "--", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight", next.device, String(next.level)];
+            command = [Quickshell.shellPath("modules/control-center/set-brightness.sh"), String(next)];
             running = true;
         }
 
@@ -113,13 +102,13 @@ Item {
         // Quickshell reports a command that could not start only through running.
         onRunningChanged: {
             if (!running && !launched) {
-                console.error(`control-center: busctl did not start, brightness of ${current.device} not set to ${current.level}`);
+                console.error(`control-center: set-brightness.sh did not start, brightness not set to ${percent}%`);
                 root.settle(false);
             }
         }
         onExited: exitCode => {
             if (exitCode !== 0)
-                console.error(`control-center: setting the brightness of ${current.device} to ${current.level} failed with ${exitCode}: ${setterErr.text.trim()}`);
+                console.error(`control-center: set-brightness.sh ${percent} exited with ${exitCode}: ${setterErr.text.trim()}`);
             root.settle(true);
         }
     }
