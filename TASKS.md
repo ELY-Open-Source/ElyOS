@@ -177,17 +177,24 @@
   - 第 2 轮 FAIL（6ba49d0）：上轮两条已落实；dev 另修了开机拷贝与首次同步并发写的竞态（两处取同一把 flock）；新 1 阻断（管道转发在主进程退出时截断未写完的 VM 输出，退出码仍为 0）、1 待修（关闭占位描述符失败时已启动的进程组失去追踪）。lead 读 diff 后定改法发回：完成条件改为来源结束且目的流写完；spawn 与关闭占位描述符分开处理，后者失败只记错误不跳过清理。
   - 第 3 轮 FAIL（b73efd2）：上轮两条已落实（慢读不截断、关闭占位描述符失败仍清理）；新 1 阻断（运行中输出转发写失败后预览继续运行并占锁，直到外部停止才报错）、1 待修（一条流写失败时不等另一条健康流写完）。
   - 重拆理由：T6b 原定三条与前两轮问题全部消除；剩余两条都在第 2 轮新加的输出转发里，范围限于 vm-supervisor.mjs 的 forward 与 outcome，拆成 T6c 在 b73efd2 之上收尾。
-- [>] T6c 预览输出转发收尾（dev-1，接替 T6b，基于 failed/T6b）
+- [!] T6c 预览输出转发收尾（dev-1，3 轮未过，最后提交存为 failed/T6c = d11dea0；由 T6d 接替）
   - 内容：收到首个转发写入错误时立即让监督方停止并清理进程组，随后以该错误结束；两条流各自收集错误，健康流的在途写入等完再返回。
   - 完成标准：两条各有先失败后通过的用例（注入写错误且子进程持续运行时，无需外部停止即报错、组清空、锁可再取；一条失败另一条慢写时慢写的内容完整）；原有单测与 selftest 不减且通过；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：tools/lib/vm-supervisor.mjs, tools/lib/vm-supervisor.test.mjs, tools/lib/preview*.mjs, tools/preview.mjs
   - 第 1 轮 FAIL（7f96d10）：监督方层面两条已修复并经 reviewer 独立复现；新 1 阻断（主入口把失败详情写到 stdout，stdout 是坏流时原始转发错误丢失，只剩通用 EPIPE）。已发回。
   - 第 2 轮 FAIL（d08ac7c）：上轮一条已修复；新 1 阻断（启动前失败时先等诊断写出才停监督方，诊断流被卡住时锁不释放）。lead 读 diff 后定改法发回：清理不依赖本进程任何输出流的进度，先停监督方并等它结束再写诊断，其余路径按同一原则过一遍。
+  - 第 3 轮 FAIL（d11dea0）：上轮一条已修复；新 1 阻断（监督方的日志与 VM 共用被转发的 stderr，背压下监督方卡在放锁之前，复现 3/6）。
+  - 重拆理由与 lead 的误判：T6b 第 1 轮后 lead 定的“输出改走管道由主进程转发”把监督方的清理和主进程的输出进度绑在一起，此后四轮的阻断都出在这条转发上。改结构：监督方与 VM 的输出一律写日志文件，不经管道，主进程不转发；由此删掉 forward 和相关等待。拆成 T6d 在 d11dea0 之上做。
+- [>] T6d 预览输出改写日志文件（dev-1，接替 T6c，基于 failed/T6c）
+  - 内容：监督方日志与 VM 输出在两种模式下都写到该 worktree 的 .vm/ 下的日志文件，不继承也不经管道连到调用方；主进程启动时打印日志路径，失败时把日志末尾若干行写到 stderr；删除转发及其等待；监督方在清理和持锁路径上的写入只落到文件和状态流。README 相应更新。
+  - 完成标准：用例覆盖：调用方的输出读端被卡住或关闭时，stop 后进程组清空且锁释放（含 VM 持续小块写出的情形）；清理超时（stuck）时管道式调用立即读到 EOF、锁仍被持有；失败时 stderr 含原因与日志末尾；监督方与 VM 不持有调用方描述符（沿用已有的描述符核对）；被删转发的用例随之删除并在回报里逐条列出，其余原有单测与 selftest 不减且通过；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：tools/lib/vm-supervisor.mjs, tools/lib/preview*.mjs, tools/lib/*.test.mjs, tools/preview.mjs, README.md
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
-  - 依赖：T6c
+  - 依赖：T6d
   - 文件：tools/preview.mjs, hosts/vm/preview.nix, README.md
 
 ### 阶段 C 桌面组件
@@ -304,7 +311,7 @@
 - [ ] T19 CI：三个系统各跑 verify
   - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑 `node tools/verify.mjs`。Linux 任务有 KVM，设 `ELY_VERIFY_NO_SKIP=1`，一项都不许跳。Windows 任务用同一个 `tools/setup-env.mjs` 建 `elyos`。macOS 上 x86_64-linux 的构建和 VM 检查属不适用，日志逐项列出。Windows runner 若没有嵌套虚拟化，VM 环节同样逐项列出并注明是资源缺失。
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
-  - 依赖：T3, T6c
+  - 依赖：T3, T6d
   - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
