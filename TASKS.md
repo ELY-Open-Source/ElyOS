@@ -207,12 +207,14 @@
   - 第 3 轮 FAIL（4b77081）：上轮 3 阻断已修复并核对；1 阻断（VM 已正常退出后，重建组清理超时被报告成预览成功：控制进程退出 0、stderr 为空，而重建进程仍在、锁仍持有）。
   - lead 的决定：真实事件的监视用例在 9p 上经 unshare 挂 tmpfs 跑；嵌套目录被整体替换后收不到事件是 Node recursive fs.watch 在 Linux 上的行为，用例以 todo 保留、README 写明。登记：原生 Linux 上第二层及更深目录被整体替换后其中的改动可能不触发重建；Windows 主机经 stdin 转发的路径实测不受影响。
   - 重拆理由：热切换、重建归监督方、激活判据、监视重挂、主 shell 识别、快照都已核对通过；剩余只在“预览的退出结论”。根因：监督方的终态分成 exited、stuck 等多条消息由不同等待方各自消费，退出码取自先到的那条，后到的失败被丢弃。改结构：退出结论只在一处、在 stop() 完成之后，由监督方报告过的全部失败一起决定。拆成 T7b 在 4b77081 之上做。
-- [>] T7b 预览：退出结论收口（dev-1，接替 T7，基于 failed/T7）
+- [x] T7b 预览：退出结论收口（dev-1，接替 T7，基于 failed/T7；合并 935d5b7）
   - 内容：预览入口的退出码和终端诊断只在一处决定：stop() 结束后汇总监督方报告过的全部失败（VM 组或重建组清不掉、监督方自身错误、重建清理失败），有任何一条就非零退出并写 `[preview] <mode>: FAIL: <原因>; see <log>`；提前返回与继续持锁的行为不变。Rebuilds.close() 与 finished() 不再丢弃失败。
   - 完成标准：入口级用例：退出码 0 的替身 VM 先正常退出，重建进程在 SIGKILL 后仍存活（门控）→ 控制进程非零退出、stderr 有 FAIL 行、锁仍持有；放开门控后锁空闲。属性式用例：监督方消息（exited、stuck、rebuilt、错误）以任意顺序到达时，只要其中有失败，结论就是失败。T7 原有用例与 selftest 不减；verify 退出 0；flake check 通过。
   - 依赖：T6d
   - 文件：tools/preview.mjs, tools/lib/preview-run.mjs, tools/lib/vm-supervisor.mjs, tools/lib/*.test.mjs, README.md
   - 第 1 轮 FAIL（d465ef6）：原阻断（VM 先退出、重建组超时）已修复并核对；1 阻断（监督方自身的重建启动或 I/O 错误只发 rebuilt.error，结论仍忽略它）、1 待修（放锁后最后一次日志写失败的原因没有上报）。已发回。
+  - 第 2 轮 PASS（935d5b7）。已合并，主分支 verify 退出 0。
+  - 登记：监督方已发 released 且带具体错误后再被异常终止时，FAIL 行可能少报异常终止这一条原因（退出码仍为非 0）。
 
 ### 阶段 C 桌面组件
 
@@ -365,7 +367,7 @@
 
 ### 阶段 E 集成
 
-- [ ] T19 CI：三个系统各跑 verify
+- [>] T19 CI：三个系统各跑 verify（dev-1）
   - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑 `node tools/verify.mjs`。Linux 任务有 KVM，设 `ELY_VERIFY_NO_SKIP=1`，一项都不许跳。Windows 任务用同一个 `tools/setup-env.mjs` 建 `elyos`。macOS 上 x86_64-linux 的构建和 VM 检查属不适用，日志逐项列出。Windows runner 若没有嵌套虚拟化，VM 环节同样逐项列出并注明是资源缺失。
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
   - 依赖：T3, T6d
