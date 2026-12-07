@@ -78,6 +78,9 @@ Scope {
         pamService: root.config?.pamService ?? ""
         timeoutSeconds: root.config?.authTimeoutSeconds ?? 0
         reapCommand: root.config?.reapCommand ?? ""
+        reapPendingCode: root.config?.reapPendingCode ?? 0
+        reapRetryFirstMs: root.config?.reapRetryFirstMs ?? 0
+        reapRetryMaxMs: root.config?.reapRetryMaxMs ?? 0
         onAccepted: release.restart()
     }
 

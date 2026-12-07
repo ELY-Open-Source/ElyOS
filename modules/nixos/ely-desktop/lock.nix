@@ -40,23 +40,43 @@ let
       --setenv=WAYLAND_DISPLAY --setenv=HYPRLAND_INSTANCE_SIGNATURE --setenv=PATH \
       ${run}
   '';
-  # Ends every process in the lock's cgroup except the lock ($1) and its direct children: what an abandoned PAM attempt left behind (pam_exec starts its program in a session of its own).
+  # The cleanup's exit code when it signalled leftovers: they count as gone only once a later scan finds none.
+  reapPendingCode = 3;
+  # Ends every process in the lock's cgroup except the lock ($1) and its direct children, what an abandoned PAM attempt left behind (pam_exec starts its program in a session of its own); exits 0 only when a complete scan found none left, a process that ends while read counts as gone and one that cannot be read fails the scan.
   reap = pkgs.writeShellScript "ely-lock-reap" ''
+    set -euo pipefail
     main=$1
-    read -r line < /proc/self/cgroup
-    mapfile -t pids < "/sys/fs/cgroup''${line#0::}/cgroup.procs"
+    if ! read -r line < /proc/self/cgroup; then
+      echo "cannot read /proc/self/cgroup" >&2
+      exit 1
+    fi
+    procs="/sys/fs/cgroup''${line#0::}/cgroup.procs"
+    if ! mapfile -t pids 2>/dev/null < "$procs"; then
+      echo "cannot read $procs" >&2
+      exit 1
+    fi
+    found=0
     for pid in "''${pids[@]}"; do
-      [ "$pid" = "$main" ] && continue
-      [ -r "/proc/$pid/status" ] || continue
+      if [ "$pid" = "$main" ]; then continue; fi
       parent=
-      while read -r key value; do
+      name=
+      if ! { while read -r key value; do
         if [ "$key" = PPid: ]; then parent=$value; fi
-      done < "/proc/$pid/status"
-      [ "$parent" = "$main" ] && continue
-      read -r name < "/proc/$pid/comm"
+      done < "/proc/$pid/status" && read -r name < "/proc/$pid/comm"; } 2>/dev/null; then
+        if [ -e "/proc/$pid" ]; then
+          echo "cannot read /proc/$pid" >&2
+          exit 1
+        fi
+        continue
+      fi
+      if [ "$parent" = "$main" ]; then continue; fi
+      found=$((found + 1))
       echo "ending process $pid ($name) left by an abandoned PAM attempt"
-      kill -KILL "$pid"
+      if ! kill -KILL "$pid" 2>/dev/null && [ -e "/proc/$pid" ]; then
+        echo "cannot end process $pid ($name)" >&2
+      fi
     done
+    if [ "$found" -gt 0 ]; then exit ${toString reapPendingCode}; fi
   '';
 in
 {
@@ -90,6 +110,10 @@ in
       etc."ely/lock.json".text = builtins.toJSON {
         inherit pamService;
         inherit (cfg) idleSeconds authTimeoutSeconds reapCommand;
+        inherit reapPendingCode;
+        # A cleanup that failed or is not yet confirmed runs again after this delay, doubled each time up to the maximum.
+        reapRetryFirstMs = 100;
+        reapRetryMaxMs = 3200;
       };
       etc."ely/lock".source = configRoot;
       systemPackages = [ start ];
