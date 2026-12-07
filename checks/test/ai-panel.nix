@@ -24,7 +24,8 @@ let
   # crlf-hold (as hold, every line ending in CRLF); auth-sse (HTTP 401 with an event-stream body: an error event, then [DONE]); http-done (HTTP 500 whose body is [DONE]);
   # cut-done (first chunk, then "data: [DONE]" with no line end, then reset); null (an event whose data is null, then wait for the client to hang up);
   # bom-hold (as hold, the body starting with a byte order mark); pings (fifty thousand ": ping" comment lines, then as linger);
-  # wide-pings (as pings, with 560000 ": 保活" lines: 5040000 bytes, 2800000 characters).
+  # wide-pings (as pings, with 560000 ": 保活" lines: 5040000 bytes, 2800000 characters);
+  # latin1-long (a header value with the ISO-8859-1 byte E9, the first chunk, then a data value of 1048577 bytes that never ends, until the client hangs up).
   stub = pkgs.writers.writePython3 "ai-stub" { flakeIgnore = [ "E501" ]; } ''
     import json
     import os
@@ -103,7 +104,14 @@ let
             self.eol = "\r\n" if mode == "crlf-hold" else "\n"
             self.send_response({"auth-sse": 401, "http-done": 500}.get(mode, 200))
             self.send_header("Content-Type", "text/event-stream")
+            if mode == "latin1-long":
+                self.send_header("X-Server", "caf\u00e9")
             self.end_headers()
+            if mode == "latin1-long":
+                self.event(FIRST)
+                self.send("data: " + "a" * 1048577)
+                self.wait_for_hangup()
+                return
             if mode == "auth-sse":
                 self.send(f"data: {json.dumps({'error': {'message': 'invalid key'}})}\n\ndata: [DONE]\n\n")
                 return
@@ -453,6 +461,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_state(lambda found: not found["busy"] and last(found)["phase"] in ("done", "error"))
           assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"] and last(found)["body"] == "", last(found)
 
+      with subtest("A header that is not UTF-8, then an unfinished data value one byte past the event limit, ends in ai.error.interrupted"):
+          answer_next("local", "latin1-long")
+          ipc_void("ask", "latin1 header")
+          found = wait_state(lambda found: not found["busy"] and last(found)["phase"] in ("done", "error"))
+          assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"] and last(found)["body"] == FIRST, last(found)
+
       with subtest("A stream cut inside its [DONE] event, and an event whose data is null, end in ai.error.interrupted"):
           for mode, body in [("cut-done", FIRST), ("null", "")]:
               answer_next("local", mode)
@@ -721,6 +735,26 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert found["input"] == "", found
           seen = stub_state("local")
           assert seen["requests"] == requests + 2 and [messages[-1]["content"] for messages in seen["messages"][-2:]] == ["first", "second"], seen
+
+      with subtest("A blank ask while a reply streams is ignored; the ask after it goes out"):
+          answer_next("local", "hold")
+          ipc_void("ask", "in progress")
+          wait_state(lambda found: last(found)["body"] == FIRST)
+          requests = stub_state("local")["requests"]
+          answer_next("local", "linger")
+          ipc_void("ask", "  ")
+          ipc_void("ask", "valid")
+          wait_state(lambda found: found["queued"] == ["send"])
+          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          open_gate()
+          # The reply lingers after [DONE] and goes through the same gated curl, so it ends only once the gate opens.
+          wait_state(lambda found: found["messages"][-2]["body"] == "valid" and last(found)["body"] == FULL)
+          open_gate()
+          found = wait_state(lambda found: not found["busy"])
+          assert [(message["body"], message["phase"]) for message in found["messages"][-4:]] == [("in progress", "done"), (FIRST, "stopped"), ("valid", "done"), (FULL, "done")], found
+          assert found["input"] == "" and found["queued"] == [], found
+          seen = stub_state("local")
+          assert seen["requests"] == requests + 1 and seen["messages"][-1][-1] == {"role": "user", "content": "valid"}, seen
 
       with subtest("A new chat, then ask, while a reply streams: once it finishes the conversation holds that question and its answer only"):
           answer_next("local", "hold")

@@ -158,8 +158,12 @@ Scope {
             current.stop();
     }
 
-    // Sends text once nothing is in progress and everything queued before it has gone out (a reply in progress is stopped); a text send() refuses goes out in refused.
+    // Sends text once nothing is in progress and everything queued before it has gone out (a reply in progress is stopped); blank text is ignored, and a text send() refuses goes out in refused.
     function ask(text: string): void {
+        if (text.trim() === "") {
+            console.warn("ai-panel: ask with empty text ignored");
+            return;
+        }
         if (current === null) {
             if (!send(text))
                 refused([text]);
@@ -171,6 +175,7 @@ Scope {
                 text
             }
         ]);
+        console.info("ai-panel: ask stops the reply in progress");
         current.stop();
     }
 

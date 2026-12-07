@@ -35,7 +35,7 @@ Scope {
             AiState.unseenError = true
         // Refused texts wait in the input in the order asked, ahead of whatever is already typed there.
         onRefused: texts => {
-            console.warn(`ai-panel: ask could not send ${texts.length} text(s) (${conversation.unavailable === "" ? "empty text" : conversation.unavailable}); they wait in the input`);
+            console.warn(`ai-panel: ask could not send ${texts.length} text(s) (${conversation.unavailable === "" ? "no usable provider" : conversation.unavailable}); they wait in the input`);
             composer.input.text = texts.concat(composer.input.text === "" ? [] : [composer.input.text]).join("\n");
         }
     }
@@ -88,8 +88,6 @@ Scope {
         // Opens the panel and sends text at once; a reply in progress is stopped first, and with no usable provider the text waits in the input.
         function ask(text: string): void {
             PanelState.aiPanelOpen = true;
-            if (conversation.busy)
-                console.info("ai-panel: ask stops the reply in progress");
             conversation.ask(text);
         }
 

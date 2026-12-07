@@ -54,99 +54,120 @@ function decode(data) {
   return { content, finished: reason !== null };
 }
 
-/** A reader of one transfer's stdout, for readStream: it keeps no text but the data values of the event not yet dispatched. Limits are in bytes. */
+const LF = 0x0a;
+const CR = 0x0d;
+const BOM = "\xef\xbb\xbf";
+
+/** A reader of one transfer's stdout, for readStream: byte offsets into it, and the data values (as bytes) of the event not yet dispatched. Limits are in bytes. */
 export function newStream(receiveLimit, eventLimit) {
-  return { receiveLimit, eventLimit, consumed: 0, consumedBytes: 0, skipLF: false, phase: "head", status: 0, bom: false, data: [], size: 0 };
+  return { receiveLimit, eventLimit, consumed: 0, scanned: 0, skipLF: false, phase: "head", status: 0, bom: false, data: [], size: 0 };
 }
 
-/** The length of text in UTF-8. */
-function utf8Length(text) {
-  let bytes = 0;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code < 0xdc00 && i + 1 < text.length) {
-      bytes += 4;
-      i++;
-    } else bytes += 3;
+/** Whether bytes start with prefix, a string of characters below 256 compared byte for byte. */
+function startsWith(bytes, prefix) {
+  if (bytes.length < prefix.length) return false;
+  for (let i = 0; i < prefix.length; i++) if (bytes[i] !== prefix.charCodeAt(i)) return false;
+  return true;
+}
+
+/** One character per byte. A loop, as Qt's engine reads a typed array given to Function.prototype.apply as zeros. */
+function latin1(bytes) {
+  let text = "";
+  for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
+  return text;
+}
+
+/** bytes as UTF-8, strictly, or null when they are not UTF-8. decodeURIComponent rejects every malformed sequence but an encoded surrogate (ED A0-BF), checked first. */
+function utf8(bytes) {
+  for (let i = 0; i + 1 < bytes.length; i++) if (bytes[i] === 0xed && bytes[i + 1] >= 0xa0) return null;
+  try {
+    return decodeURIComponent(escape(latin1(bytes)));
+  } catch (error) {
+    if (error instanceof URIError) return null;
+    throw error;
   }
-  return bytes;
 }
 
-/** The bytes of a line's data value (what follows "data:" and one optional space), given the line's own bytes; 0 for a line that is not, or not yet known to be, a data line. */
-function dataBytes(line, lineBytes) {
-  if (!line.startsWith("data:")) return 0;
-  return lineBytes - (line[5] === " " ? 6 : 5);
+/** The bytes of a line's data value (what follows "data:" and one optional space); 0 for a line that is not, or not yet known to be, a data line. */
+function dataBytes(line) {
+  if (!startsWith(line, "data:")) return 0;
+  return line.length - (line[5] === 0x20 ? 6 : 5);
 }
 
 /**
- * Reads what curl has written so far (all of it, each time, as text and its count of bytes; only complete lines are read, so a character split between reads is never decoded)
- * and returns what it completes, in order:
+ * Reads what curl has written so far (all of it, each time, as an ArrayBuffer or Uint8Array) and returns what it completes, in order:
  * { status } once the final response's headers have ended (after any 1xx blocks), then, when that status is 2xx, one decoded event per server-sent event.
  * Lines end in CR, LF or CRLF; an event is dispatched only at the blank line that ends it, so an event cut off by the end of the stream is never read.
- * The body of a response that is not 2xx is not read. One byte order mark at the start of the body is dropped. Fields other than data (event, id, retry, comments) are ignored.
- * { overflow } ends the list when the bytes received pass receiveLimit, or the bytes of the event in progress's data values, those of its unfinished line included, pass eventLimit;
- * the unfinished line's bytes come from bytes, so a character cut at the end counts the bytes that have arrived, and the result does not depend on how the reads are cut.
+ * Only data values are decoded, as UTF-8, once their event ends; headers and comments may hold any bytes. The body of a response that is not 2xx is not read.
+ * One byte order mark (EF BB BF) at the start of the body is dropped. Fields other than data (event, id, retry, comments) are ignored.
+ * The list ends with { overflow } when the bytes received pass receiveLimit, or the bytes of the event in progress's data values, those of its unfinished line included,
+ * pass eventLimit; and with { invalid } when an event's data is not UTF-8. Every count is of bytes received, so how the reads are cut changes nothing.
  */
-export function readStream(stream, received, bytes) {
-  if (bytes > stream.receiveLimit) return [{ overflow: true }];
-  const end = Math.max(received.lastIndexOf("\n"), received.lastIndexOf("\r")) + 1;
+export function readStream(stream, received) {
+  const bytes = received instanceof Uint8Array ? received : new Uint8Array(received);
+  if (bytes.length > stream.receiveLimit) return [{ overflow: true }];
   const found = [];
-  if (end > stream.consumed) {
-    const complete = received.slice(stream.consumed, end);
-    if (!readLines(stream, complete, found)) return found;
-    stream.consumed = end;
-    stream.consumedBytes += utf8Length(complete);
+  let start = stream.consumed;
+  if (stream.skipLF && start < bytes.length) {
+    stream.skipLF = false;
+    if (bytes[start] === LF) start++;
   }
-  if (stream.phase !== "body") return found;
-  let line = received.slice(stream.consumed);
-  let lineBytes = bytes - stream.consumedBytes;
-  if (stream.bom && line.startsWith("\ufeff")) {
-    line = line.slice(1);
-    lineBytes -= 3;
+  for (let i = Math.max(stream.scanned, start); i < bytes.length; i++) {
+    if (bytes[i] !== LF && bytes[i] !== CR) continue;
+    const line = bytes.subarray(start, i);
+    if (bytes[i] === CR) {
+      if (i + 1 === bytes.length) stream.skipLF = true;
+      else if (bytes[i + 1] === LF) i++;
+    }
+    start = i + 1;
+    if (!readLine(stream, line, found)) return found;
   }
-  if (stream.size + dataBytes(line, lineBytes) > stream.eventLimit) found.push({ overflow: true });
+  stream.consumed = start;
+  stream.scanned = bytes.length;
+  if (stream.phase === "body") {
+    const line = bytes.subarray(start);
+    if (stream.size + dataBytes(stream.bom && startsWith(line, BOM) ? line.subarray(3) : line) > stream.eventLimit) found.push({ overflow: true });
+  }
   return found;
 }
 
-/** Reads complete lines into found; false once the event in progress has passed the event limit. */
-function readLines(stream, complete, found) {
-  let text = complete;
-  if (stream.skipLF && text.startsWith("\n")) text = text.slice(1);
-  stream.skipLF = text.endsWith("\r");
-  const lines = text.split(/\r\n|\r|\n/);
-  lines.pop();
-  for (let line of lines) {
-    if (stream.bom) {
-      stream.bom = false;
-      line = line.replace(/^﻿/, "");
+/** Reads one complete line into found; false once the list has ended (overflow, or data that is not UTF-8). */
+function readLine(stream, complete, found) {
+  let line = complete;
+  if (stream.bom) {
+    stream.bom = false;
+    if (startsWith(line, BOM)) line = line.subarray(3);
+  }
+  if (stream.phase === "head") {
+    if (startsWith(line, "HTTP/")) {
+      stream.status = Number(latin1(line).split(" ")[1]) || 0;
+    } else if (line.length === 0 && stream.status !== 0 && (stream.status < 100 || stream.status >= 200)) {
+      stream.phase = stream.status >= 200 && stream.status < 300 ? "body" : "rejected";
+      stream.bom = stream.phase === "body";
+      found.push({ status: stream.status });
     }
-    if (stream.phase === "head") {
-      if (line.startsWith("HTTP/")) {
-        stream.status = Number(line.split(" ")[1]) || 0;
-      } else if (line === "" && stream.status !== 0 && (stream.status < 100 || stream.status >= 200)) {
-        stream.phase = stream.status >= 200 && stream.status < 300 ? "body" : "rejected";
-        stream.bom = stream.phase === "body";
-        found.push({ status: stream.status });
-      }
-    } else if (stream.phase === "body") {
-      if (line === "") {
-        if (stream.data.length > 0) found.push(decode(stream.data.join("\n")));
-        stream.data = [];
-        stream.size = 0;
-      } else if (!line.startsWith(":")) {
-        const colon = line.indexOf(":");
-        const name = colon === -1 ? line : line.slice(0, colon);
-        if (name === "data") {
-          const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
-          stream.size += dataBytes(line, utf8Length(line));
-          if (stream.size > stream.eventLimit) {
-            found.push({ overflow: true });
-            return false;
-          }
-          stream.data.push(value);
+  } else if (stream.phase === "body") {
+    if (line.length === 0) {
+      if (stream.data.length > 0) {
+        const values = stream.data.map(utf8);
+        if (values.includes(null)) {
+          found.push({ invalid: true });
+          return false;
         }
+        found.push(decode(values.join("\n")));
+      }
+      stream.data = [];
+      stream.size = 0;
+    } else if (line[0] !== 0x3a) {
+      const colon = line.indexOf(0x3a);
+      if ((colon === -1 ? line.length : colon) === 4 && startsWith(line, "data")) {
+        stream.size += dataBytes(line);
+        if (stream.size > stream.eventLimit) {
+          found.push({ overflow: true });
+          return false;
+        }
+        const value = colon === -1 ? line.subarray(4) : line.subarray(colon + 1);
+        stream.data.push((value[0] === 0x20 ? value.subarray(1) : value).slice());
       }
     }
   }

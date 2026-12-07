@@ -67,18 +67,18 @@ Scope {
         finished(result);
     }
 
-    function onReceived(received: string, bytes: int): void {
+    function onReceived(received: var): void {
         if (result !== null)
             return;
-        for (const event of Chat.readStream(stream, received, bytes)) {
+        for (const event of Chat.readStream(stream, received)) {
             if (result !== null)
                 return;
             if (event.status !== undefined) {
                 console.info(`ai-panel: provider "${provider.name}" answered HTTP ${event.status}`);
                 if (event.status < 200 || event.status >= 300)
                     finish(Chat.outcome(event.status, "", provider.name));
-            } else if (event.overflow || event.malformed || event.error) {
-                console.warn(`ai-panel: provider "${provider.name}" sent ${event.overflow ? "more than the receive or event limit" : event.malformed ? "data that is not a chat completion chunk" : "an error event"}`);
+            } else if (event.overflow || event.invalid || event.malformed || event.error) {
+                console.warn(`ai-panel: provider "${provider.name}" sent ${event.overflow ? "more than the receive or event limit" : event.invalid ? "data that is not UTF-8" : event.malformed ? "data that is not a chat completion chunk" : "an error event"}`);
                 finish({
                     error: "ai.error.interrupted",
                     args: {}
@@ -148,12 +148,12 @@ Scope {
         // --disable must come first: curl then skips ~/.curlrc and every other default config, so only this request's config applies.
         command: [request.config.curl, "--disable", "--config", "-"]
         stdinEnabled: true
-        // All of stdout so far on each read: chat.mjs frames it into lines itself, as SplitParser misses a marker right after another and knows no CR line ends.
+        // All of stdout so far on each read, as bytes: chat.mjs frames it into lines itself, as SplitParser misses a marker right after another and knows no CR line ends.
         stdout: StdioCollector {
             id: received
 
             waitForEnd: false
-            onDataChanged: request.onReceived(received.text, received.data.byteLength)
+            onDataChanged: request.onReceived(received.data)
         }
         stderr: SplitParser {
             onRead: line => {
