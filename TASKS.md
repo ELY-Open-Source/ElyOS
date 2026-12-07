@@ -110,6 +110,8 @@
   - 文件：checks/lint/*.nix, checks/type/*.nix, checks/rule/*.nix, 工具配置文件, 被新检查指出问题的既有文件
   - 第 1 轮 FAIL（bfc67fc）：2 阻断（qmllint 的输入丢掉了本地 qmldir 等，后续的本地单例过不了类型门禁；lint-js 只覆盖 tools 下的 .mjs）、1 待修（行数规则把文档也算成源码）、1 登记（末行无换行时少算一行，要求顺手修）。已发回。
   - lead 决定：同意关掉 qmllint 的 compiler 类别（查 AOT 可编译性，Quickshell 上游类型会让所有文件报错），其余类别全为 error；“手写源码”按扩展名取：.nix .qml .js .mjs .cjs .lua .frag .vert .glsl .py .sh .script，文档和数据不计。
+  - 第 2 轮 FAIL（b6edc49）：行数规则两项通过；2 阻断（qmllint 的输入仍裁掉根外的本地依赖；QML 根目录下的普通 .js 被整目录排除出 biome）。lead 根因：检查输入靠相关性过滤裁出来，每条过滤都有漏的边。改法已发回：qmllint 用整个 flake 源码；lint-js 不排除任何文件，约定给 QML 用的脚本一律写成标准 ES 模块 .mjs（先验证可行）。
+  - 约定（供后续任务）：QML 本地单例不手写 qmldir，用大写开头的 .qml 加 `pragma Singleton`，跨目录 `import qs.<子目录>`；给 QML 用的脚本写成 .mjs。
 
 ### 阶段 B 设计与骨架
 
