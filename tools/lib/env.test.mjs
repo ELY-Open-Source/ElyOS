@@ -17,7 +17,7 @@ const ORIGINAL_WSLCONFIG = "[wsl2]\nmemory=8GB\n";
 const EXPECTED_WSLCONFIG = "[wsl2]\nswapFile=E:\\\\ELYOS\\\\.env\\\\swap.vhdx\nmemory=8GB\n";
 
 /** Fake WSL host: registry state plus one distro's files and system generations; records every wsl.exe argv. */
-function fakeHost({ registered, files = {}, rebuildFails = false, swap = GOOD_SWAP }) {
+function fakeHost({ registered, files = {}, rebuildFails = false, swap = GOOD_SWAP, gitMissing = false }) {
   const h = { registered, files: { ...files }, rebuildFails, calls: [], current: "/nix/store/sys-0", profile: "/nix/store/sys-0" };
   const sh = (argv, opts) => {
     const [cmd, ...a] = argv;
@@ -36,6 +36,10 @@ function fakeHost({ registered, files = {}, rebuildFails = false, swap = GOOD_SW
     if (cmd === "readlink") return `${a[1] === "/run/current-system" ? h.current : h.profile}\n`;
     if (cmd === "id") return "dev\n";
     if (cmd === "nix") return a[0] === "--version" ? "nix (Nix) 2.35.6\n" : "flakes nix-command\n";
+    if (cmd === "git") {
+      if (gitMissing) throw new Error("env: 'git': No such file or directory");
+      return "git version 2.51.0\n";
+    }
     if (["true", "test", "sudo"].includes(cmd)) return "";
     throw new Error(`unexpected command ${argv.join(" ")}`);
   };
@@ -115,6 +119,10 @@ test("a failed rebuild keeps the running generation; re-run after the fix comple
   h.rebuildFails = false;
   await runSetup(h);
   assertConverged(h);
+});
+
+test("setup fails when the distro has no git, which nix needs to write flake.lock in a git flake", async () => {
+  await assert.rejects(runSetup(fakeHost({ registered: true, gitMissing: true })), /git/);
 });
 
 test("a host with no WSL distro at all reaches the import", async () => {
@@ -245,12 +253,13 @@ test("the configured swap file is not counted as a busy default swap file when %
     const stray = path.join(dirs.home, "swap.vhdx");
     realFs.writeFileSync(configured, "");
     realFs.writeFileSync(stray, "");
-    const savedTemp = [process.env.TEMP, process.env.TMP];
-    process.env.TEMP = process.env.TMP = path.dirname(dirs.env);
+    const vars = ["TEMP", "TMP", "TMPDIR"];
+    const saved = vars.map((v) => process.env[v]);
+    for (const v of vars) process.env[v] = path.dirname(dirs.env);
     try {
       assert.deepEqual(W.defaultSwapFiles(configured), [stray]);
     } finally {
-      [process.env.TEMP, process.env.TMP] = savedTemp;
+      vars.forEach((v, i) => (saved[i] === undefined ? delete process.env[v] : (process.env[v] = saved[i])));
     }
   });
 });
