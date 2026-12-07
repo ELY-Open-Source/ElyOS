@@ -247,7 +247,7 @@
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
   - 第 1 轮 FAIL（b86883c）：实现已核对；1 阻断在测试——夹具没有 default 动作，点正文的反证没有命中默认动作路径。已发回。
-- [>] T11 控制中心：开关与滑块（dev-4）
+- [!] T11 控制中心：开关与滑块（dev-4，3 轮未过，最后提交存为 failed/T11 = 67ebe91；由 T11b 接替）
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
   - 依赖：T5, T10b
@@ -255,10 +255,17 @@
   - lead 决定：有线网络在控制中心里不做（dev 回报设计稿 §10 无此元素、无文案 key；顶栏已有有线状态）。
   - 第 1 轮 FAIL（02d4164）：15 个子测试通过；2 阻断（busctl 无法启动时亮度写入不收尾；拖动中换背光设备把旧值写到新设备）、3 待修（设备消失后已有焦点的控件仍接受键盘；外部音量超过 100% 时滑块伸出轨道；抽屉退场时全屏层仍截获点击）、1 登记（与 AI 面板互斥的反向断言等 T13b 合入后补）。已发回。
   - 第 2 轮 FAIL（efa30d1）：上轮其余四项已核对；1 阻断（背光设备同名替换、或新设备上限尚未读到时，仍会把按旧设备算的亮度发给新设备）。lead 读 diff 后定改法发回：当前背光做成带代次的整体，读到上限后才成立；写入绑定代次，绝对值在发起调用时换算；设备变化即丢弃排队写入。
+  - 第 3 轮 FAIL（67ebe91）：检测到换代与上限未读到两条路径已核对；1 阻断（换代只靠目录事件，真实 sysfs 增删设备不发 inotify 事件，同名替换未被发现时仍把按旧上限算的亮度发给新设备）。
+  - 重拆理由：面板、音量、Wi-Fi、勿扰、不可用呈现和上轮各项都已通过；剩余只在亮度写入。lead 改结构（“在 QML 里记住设备与上限再换算”是 lead 定的方向，它依赖发现设备变化）：写入只传百分比，由一次调用在发起的那一刻自己读当前设备和上限并换算，不再需要代次。拆成 T11b 在 67ebe91 之上做。
+- [>] T11b 控制中心：亮度写入收尾（dev-4，接替 T11，基于 failed/T11）
+  - 内容：亮度写入改为“把当前背光设到 P%”的单次调用：调用自身在执行时取 /sys/class/backlight 的第一个设备、读它的 max_brightness、换算并经 logind 设置；QML 只排队百分比（一次只跑一个，只留最新一条），不再保存设备名、上限或代次用于写入。显示用的读取保留。
+  - 完成标准：用例：调用执行前把替身背光换成同名、上限不同的设备（不产生目录事件的方式），写出的值按新上限换算且不超过它；无设备时调用以非零退出并报错、界面保持不可用；无法启动路径与排队语义的原有断言保留；test-control-center 与 test-control-center-race 其余子测试不减；verify 退出 0；flake check 通过。
+  - 依赖：T5, T10b
+  - 文件：shell/modules/control-center/*, modules/nixos/ely-desktop/*, checks/test/control-center*.nix, checks/test/lib/control-center.nix, tools/lib/control-center-*.test.mjs, docs/screenshots/control-center.png
 - [ ] T12 控制中心：媒体、日历、通知历史
   - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
   - 完成标准：`test-control-center` 增加断言：起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
-  - 依赖：T11
+  - 依赖：T11b
   - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
 - [!] T13 AI 面板（dev-5，3 轮未过，最后提交存为 failed/T13 = f38d282；由 T13b 接替）
   - 内容：侧边对话面板，流式显示；按 D5 实现 `modules/nixos/ely-desktop/ai.nix` 的选项、密钥环取密钥、本地/云端标识、“只用本地”开关；请求失败显示错误文案。
