@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import readline from "node:readline";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { pollUntil } from "./poll.mjs";
 import { vmLayout } from "./preview.mjs";
-import { GuestSync, preview, selftest } from "./preview-run.mjs";
+import { GuestSync, LOG_TAIL_LINES, preview, selftest } from "./preview-run.mjs";
 import { groupAlive, supervise } from "./vm-supervisor.mjs";
 
 /** An agent whose exec fails as a client does once a reply went missing. */
@@ -71,46 +70,63 @@ for (const [mode, run] of [
       const failed = logged.filter((line) => /FAIL|cannot start/.test(line));
       assert.equal(failed.length, 1, logged.join("\n"));
       assert.match(failed[0], reason);
-      const next = supervise({ lock: vmLayout(worktree, mode).lock, busy: "busy" });
-      await next.locked();
-      next.stop();
+      await lockFree(vmLayout(worktree, mode).lock);
     });
   }
 }
 
-test("when the tool's stdout breaks while the VM runs on, stderr says why, the VM's processes are ended and the lock is free", { ...linuxOnly, timeout: 60000 }, async () => {
-  // A copy of tools/ in its own worktree, so that its preview lock and VM files are not this worktree's.
-  const worktree = path.join(work, "stdout-breaks");
-  cpSync(path.join(repo, "tools"), path.join(worktree, "tools"), { recursive: true });
-  mkdirSync(path.join(worktree, "shell"), { recursive: true });
-  writeFileSync(path.join(worktree, "shell", "shell.qml"), "");
-  const vm = path.join(worktree, "fake-vm");
-  const pidFile = path.join(worktree, "vm.pid");
-  mkdirSync(path.join(vm, "bin"), { recursive: true });
-  // Stands in for the run script: prints on and on until it is ended.
-  writeFileSync(
-    path.join(vm, "bin", "run-fake-vm"),
-    `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => console.log("vm output"), 20);\n`,
-    { mode: 0o755 },
+/** Resolves once a new supervisor can take lock, which it then gives back. */
+const lockFree = (lock) =>
+  pollUntil(
+    async () => {
+      const next = supervise({ lock, busy: "busy", log: `${lock}.probe.log` });
+      try {
+        await next.locked();
+      } catch (error) {
+        if (error.message !== "busy") throw error;
+        return false;
+      }
+      next.stop();
+      await next.finished();
+      return true;
+    },
+    { timeoutMs: 20000, intervalMs: 100, what: `${lock} to be free` },
   );
-  const tool = spawn(process.execPath, [path.join(worktree, "tools", "preview.mjs"), "--vm", vm, "--changes-on-stdin"], { cwd: worktree, stdio: ["pipe", "pipe", "pipe"] });
-  let stderr = "";
-  tool.stderr.on("data", (chunk) => (stderr += chunk));
-  const exited = new Promise((resolve) => tool.once("exit", (code, signal) => resolve(code ?? signal)));
-  // Broken once the VM runs: after its first line of output.
-  await new Promise((resolve) => readline.createInterface({ input: tool.stdout }).on("line", (line) => line === "vm output" && resolve()));
-  tool.stdout.destroy();
-  const code = await exited;
-  assert.equal(code, 1, stderr);
-  assert.match(stderr, /^\[preview\] preview: FAIL: forwarding the VM supervisor's stdout: .*EPIPE.*; the VM exited with signal SIGTERM$/m);
-  assert.match(stderr, /^preview: writing to stdout failed: .*EPIPE/m);
-  assert.doesNotMatch(stderr, /^\s+at /m, "no uncaught error's stack");
-  assert.equal(groupAlive(Number(readFileSync(pidFile, "utf8"))), false);
-  const next = supervise({ lock: vmLayout(worktree, "preview").lock, busy: "busy" });
-  await next.locked();
-  next.stop();
-  tool.stdin.end();
-});
+
+/** The state letter of process pid in /proc/<pid>/stat. */
+const processState = (pid) => readFileSync(`/proc/${pid}/stat`, "utf8").split(" ")[2];
+
+for (const reader of ["stops reading", "closes"]) {
+  test(`when the caller of the tool ${reader} its output while the VM writes byte by byte, stdin's end still ends the VM's processes and frees the lock`, { ...linuxOnly, timeout: 60000 }, async () => {
+    // A copy of tools/ in its own worktree, so that its preview lock and VM files are not this worktree's.
+    const worktree = path.join(work, `reader-${reader.replace(" ", "-")}`);
+    cpSync(path.join(repo, "tools"), path.join(worktree, "tools"), { recursive: true });
+    mkdirSync(path.join(worktree, "shell"), { recursive: true });
+    writeFileSync(path.join(worktree, "shell", "shell.qml"), "");
+    const vm = path.join(worktree, "fake-vm");
+    const pidFile = path.join(worktree, "vm.pid");
+    mkdirSync(path.join(vm, "bin"), { recursive: true });
+    // Stands in for the run script: one byte per write, on and on, on stderr, where the supervisor logs too; it sleeps only while a write waits.
+    writeFileSync(path.join(vm, "bin", "run-fake-vm"), `#!/bin/sh\necho $$ > ${JSON.stringify(pidFile)}\nwhile :; do printf y >&2; done\n`, { mode: 0o755 });
+    const tool = spawn(process.execPath, [path.join(worktree, "tools", "preview.mjs"), "--vm", vm, "--changes-on-stdin"], { cwd: worktree, stdio: ["pipe", "pipe", "pipe"] });
+    if (reader === "closes") {
+      tool.stdout.destroy();
+      tool.stderr.destroy();
+    }
+    const exited = new Promise((resolve) => tool.once("exit", (code, signal) => resolve(code ?? signal)));
+    await pollUntil(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"), { timeoutMs: 20000, intervalMs: 20, what: "the VM to start" });
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    const log = vmLayout(worktree, "preview").log;
+    // Under way once its writes wait (the output is a pipe nobody empties) or 4 KiB, more than a pipe takes in one write, has reached a file.
+    await pollUntil(() => processState(pid) === "S" || (existsSync(log) && statSync(log).size >= 4096), { timeoutMs: 20000, intervalMs: 20, what: "the VM's writes to be under way" });
+    tool.stdin.end();
+    await lockFree(vmLayout(worktree, "preview").lock);
+    assert.equal(groupAlive(pid), false);
+    tool.stdout.destroy();
+    tool.stderr.destroy();
+    await exited;
+  });
+}
 
 test("a failure before the VM starts frees the lock before its report is written, also while stderr takes nothing", { ...linuxOnly, timeout: 60000 }, async (t) => {
   const worktree = path.posix.join(work, "slow-report");
@@ -130,21 +146,7 @@ test("a failure before the VM starts frees the lock before its report is written
     code = value;
   });
   await locked.promise;
-  const freed = await pollUntil(
-    async () => {
-      const next = supervise({ lock, busy: "busy" });
-      try {
-        await next.locked();
-      } catch (error) {
-        if (error.message !== "busy") throw error;
-        return false;
-      }
-      next.stop();
-      await next.finished();
-      return true;
-    },
-    { timeoutMs: 20000, intervalMs: 100, what: `${lock} to be free while stderr takes nothing` },
-  ).catch((error) => error);
+  const freed = await lockFree(lock).catch((error) => error);
   const before = { freed, code };
   for (const done of held.splice(0)) done?.();
   t.mock.method(process.stderr, "write", (chunk, ...rest) => {
@@ -158,4 +160,35 @@ test("a failure before the VM starts frees the lock before its report is written
   assert.equal(before.code, null, "the report waits for stderr");
   assert.equal(code, 1);
   assert.match(written.join(""), /^\[preview\] preview: FAIL: injected failure: no space left on device$/m);
+});
+
+test("a failed run writes the last lines of the VM's log to stderr, then why it failed", { ...linuxOnly, timeout: 60000 }, async (t) => {
+  const worktree = path.posix.join(work, "tail");
+  mkdirSync(path.join(worktree, "shell"), { recursive: true });
+  const vm = path.posix.join(worktree, "fake-vm");
+  mkdirSync(path.join(vm, "bin"), { recursive: true });
+  const said = Array.from({ length: LOG_TAIL_LINES + 5 }, (_, i) => `vm line ${i}`);
+  writeFileSync(path.join(vm, "bin", "run-fake-vm"), `#!/bin/sh\ni=0\nwhile [ $i -lt ${said.length} ]; do echo "vm line $i" >&2; i=$((i + 1)); done\nexit 3\n`, { mode: 0o755 });
+  const logged = [];
+  const written = [];
+  t.mock.method(console, "log", (line) => logged.push(line));
+  t.mock.method(process.stderr, "write", (chunk, ...rest) => {
+    written.push(String(chunk));
+    rest.find((arg) => typeof arg === "function")?.();
+    return true;
+  });
+  const code = await selftest(vm, worktree, false);
+  t.mock.restoreAll();
+  assert.equal(code, 1);
+  const log = vmLayout(worktree, "selftest").log;
+  assert.ok(logged.includes(`[preview] output of the VM and its supervisor: ${log}`), logged.join("\n"));
+  const lines = written.join("").split("\n");
+  const heading = lines.indexOf(`[preview] last lines of ${log}:`);
+  assert.notEqual(heading, -1, written.join(""));
+  const tail = lines.slice(heading + 1, heading + 1 + LOG_TAIL_LINES);
+  // The supervisor's own lines come last; before them, the end of what the VM wrote.
+  assert.match(tail.at(-1), /^\[vm-supervisor\] process group \d+ is gone; releasing /);
+  assert.ok(tail.includes(said.at(-1)), tail.join("\n"));
+  assert.ok(!tail.includes(said[0]), tail.join("\n"));
+  assert.equal(lines[heading + 1 + LOG_TAIL_LINES], "[preview] selftest: FAIL: the VM exited with 3");
 });

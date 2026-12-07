@@ -25,7 +25,7 @@ test("each mode of each worktree keeps its files under its own .vm/<mode>/", () 
     disk: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/disk.qcow2",
     tmp: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/tmp",
     agentSocket: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/tmp/qga.sock",
-    log: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/qemu.log",
+    log: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest.log",
     shellCopy: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest/shell",
     lock: "/mnt/e/ELYOS/.cindy-worktrees/a/.vm/selftest.lock",
   });

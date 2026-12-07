@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { Writable } from "node:stream";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { pollUntil } from "./poll.mjs";
@@ -84,9 +83,9 @@ after(() => {
   for (const run of runs) run.stop();
   rmSync(work, { recursive: true, force: true });
 });
-/** supervise(), stopped after the tests also when an assertion fails first. */
+/** supervise() with its log beside the lock unless given, stopped after the tests also when an assertion fails first. */
 function supervised(options) {
-  const run = supervise(options);
+  const run = supervise({ log: `${options.lock}.log`, ...options });
   runs.push(run);
   return run;
 }
@@ -102,7 +101,7 @@ setInterval(() => {}, 1000);
 
 /** A stand-in for the preview tool: starts the fake VM under a supervisor, prints its process group and waits to be killed. */
 const CONTROLLER = (lock, dir) => `import { supervise } from ${JSON.stringify(pathToFileURL(path.join(repo, "tools", "lib", "vm-supervisor.mjs")).href)};
-const run = supervise({ lock: ${JSON.stringify(lock)}, busy: "busy", termTimeoutMs: 2000 });
+const run = supervise({ lock: ${JSON.stringify(lock)}, busy: "busy", log: ${JSON.stringify(`${lock}.log`)}, termTimeoutMs: 2000 });
 await run.locked();
 console.log(await run.start({ argv: [process.execPath, "fake-run.mjs", "1", "0"], cwd: ${JSON.stringify(dir)}, env: {} }));
 setInterval(() => {}, 1000);
@@ -167,18 +166,11 @@ test("stop() ends the VM's processes, with SIGKILL for those that ignore SIGTERM
 
 test("a VM command that cannot start fails once, with the reason, and leaves the lock free", linuxOnly, async () => {
   const { dir, lock } = setUp("missing");
-  let text = "";
-  const sink = new Writable({
-    write(chunk, _encoding, done) {
-      text += chunk;
-      done();
-    },
-  });
-  const run = supervised({ lock, busy: "busy", output: { stdout: sink, stderr: sink } });
+  const run = supervised({ lock, busy: "busy" });
   await run.locked();
   await assert.rejects(run.start({ argv: ["/nonexistent/run-vm"], cwd: dir, env: {} }), /exited with 1 before starting \/nonexistent\/run-vm/);
   await assert.rejects(run.exited(), /exited with 1/);
-  assert.equal(text, "[vm-supervisor] cannot start /nonexistent/run-vm: spawn /nonexistent/run-vm ENOENT\n");
+  assert.equal(readFileSync(`${lock}.log`, "utf8"), "[vm-supervisor] cannot start /nonexistent/run-vm: spawn /nonexistent/run-vm ENOENT\n");
   const next = supervised({ lock, busy: "busy" });
   await next.locked();
   next.stop();
@@ -186,9 +178,9 @@ test("a VM command that cannot start fails once, with the reason, and leaves the
 
 test("a log write that fails, as on a full disk, does not skip ending the VM's processes, and the failure is reported", linuxOnly, async () => {
   const { dir, lock } = setUp("full");
-  const run = supervised({ lock, busy: "busy" });
+  const run = supervised({ lock, busy: "busy", log: "/dev/full" });
   await run.locked();
-  const pgid = await run.start({ argv: [process.execPath, "fake-run.mjs", "0", "0"], cwd: dir, env: {}, output: "/dev/full" });
+  const pgid = await run.start({ argv: [process.execPath, "fake-run.mjs", "0", "0"], cwd: dir, env: {} });
   await helperStarted(dir);
   run.stop();
   await assert.rejects(run.exited(), /ENOSPC/);
@@ -248,7 +240,7 @@ test("when processes outlive SIGKILL, the tool's output ends as soon as it exits
     `import { existsSync, writeFileSync } from "node:fs";
 import { pollUntil } from ${lib("poll.mjs")};
 import { supervise } from ${lib("vm-supervisor.mjs")};
-const run = supervise({ lock: ${JSON.stringify(lock)}, busy: "busy", termTimeoutMs: 200, killTimeoutMs: 200, entry: ${JSON.stringify(entry)} });
+const run = supervise({ lock: ${JSON.stringify(lock)}, busy: "busy", log: ${JSON.stringify(`${lock}.log`)}, termTimeoutMs: 200, killTimeoutMs: 200, entry: ${JSON.stringify(entry)} });
 await run.locked();
 await run.start({ argv: [process.execPath, "fake-run.mjs", "0", "0"], cwd: ${JSON.stringify(dir)}, env: {} });
 await pollUntil(() => existsSync(${JSON.stringify(path.join(dir, "helper.ready"))}), { timeoutMs: 10000, intervalMs: 20, what: "the helper" });
@@ -283,125 +275,6 @@ process.exit(1);
   );
 });
 
-test("a failure to close the log reaches the tool with its reason", linuxOnly, async () => {
-  const { dir, lock } = setUp("close");
-  const entry = supervisorEntry(dir, "close-fails", `{ closeLog: () => { throw Object.assign(new Error("injected EIO"), { code: "EIO" }); } }`);
-  const run = supervised({ lock, busy: "busy", entry });
-  await run.locked();
-  await run.start({ argv: [process.execPath, "-e", ""], cwd: dir, env: {}, output: path.join(dir, "close.log") });
-  await assert.rejects(run.exited(), /the VM exited with 0, but its supervisor failed: closing the log: injected EIO/);
-});
-
-/** A destination with a 4 KiB buffer that takes each write 50 ms later, as a slow reader of a small pipe; given counts the bytes written to it, chunks holds what it has taken. */
-function slowSink() {
-  const sink = new Writable({
-    highWaterMark: 4096,
-    write(chunk, _encoding, done) {
-      setTimeout(() => {
-        sink.chunks.push(chunk);
-        done();
-      }, 50);
-    },
-  });
-  sink.chunks = [];
-  sink.given = 0;
-  const write = sink.write;
-  sink.write = (chunk, ...rest) => {
-    sink.given += chunk.length;
-    return write.call(sink, chunk, ...rest);
-  };
-  return sink;
-}
-
-const PRINT = (bytes) => `process.stdout.write(Buffer.alloc(${bytes}, "x")); process.stderr.write("done\\n");`;
-
-test("exited() resolves only once a slow output has taken everything the VM wrote", linuxOnly, async () => {
-  const { dir, lock } = setUp("slow");
-  const [stdout, stderr] = [slowSink(), slowSink()];
-  const run = supervised({ lock, busy: "busy", output: { stdout, stderr } });
-  await run.locked();
-  await run.start({ argv: [process.execPath, "-e", PRINT(1 << 20)], cwd: dir, env: {} });
-  assert.equal(await run.exited(), 0);
-  const out = Buffer.concat(stdout.chunks);
-  assert.equal(out.length, 1 << 20);
-  assert.equal(out.every((byte) => byte === 0x78), true);
-  assert.match(Buffer.concat(stderr.chunks).toString(), /^done\n\[vm-supervisor\] stopping process group \d+: the VM exited with 0\n\[vm-supervisor\] process group \d+ is gone; releasing .*slow\.lock\n$/);
-});
-
-test("a write error on the output fails exited() with its reason", linuxOnly, async () => {
-  const { dir, lock } = setUp("broken");
-  const broken = new Writable({
-    write(_chunk, _encoding, done) {
-      done(Object.assign(new Error("injected EPIPE"), { code: "EPIPE" }));
-    },
-  });
-  const run = supervised({ lock, busy: "busy", output: { stdout: broken, stderr: slowSink() } });
-  await run.locked();
-  await run.start({ argv: [process.execPath, "-e", PRINT(1)], cwd: dir, env: {} });
-  await assert.rejects(run.exited(), /forwarding the VM supervisor's stdout: injected EPIPE/);
-});
-
-test("the tool's output through a slowly read pipe carries everything the VM wrote, and the tool exits with the VM's code", linuxOnly, async () => {
-  const { dir, lock } = setUp("piped");
-  writeFileSync(
-    path.join(dir, "controller.mjs"),
-    `import { supervise } from ${JSON.stringify(pathToFileURL(path.join(repo, "tools", "lib", "vm-supervisor.mjs")).href)};
-const run = supervise({ lock: ${JSON.stringify(lock)}, busy: "busy" });
-await run.locked();
-await run.start({ argv: [process.execPath, "-e", ${JSON.stringify(PRINT(1 << 20))}], cwd: ${JSON.stringify(dir)}, env: {} });
-process.exit(await run.exited());
-`,
-  );
-  const controller = spawn(process.execPath, [path.join(dir, "controller.mjs")], { stdio: ["ignore", "pipe", "pipe"] });
-  const chunks = [];
-  // A slow reader: one chunk each 20 ms, so the pipe stays full while the VM writes.
-  controller.stdout.on("data", (chunk) => {
-    chunks.push(chunk);
-    controller.stdout.pause();
-    setTimeout(() => controller.stdout.resume(), 20);
-  });
-  let stderr = "";
-  controller.stderr.on("data", (chunk) => (stderr += chunk));
-  const [code] = await Promise.all([
-    new Promise((resolve) => controller.once("exit", (status, signal) => resolve(status ?? signal))),
-    new Promise((resolve) => controller.stdout.once("end", resolve)),
-  ]);
-  assert.equal(code, 0, stderr);
-  const out = Buffer.concat(chunks);
-  assert.equal(out.length, 1 << 20);
-  assert.equal(out.every((byte) => byte === 0x78), true);
-});
-
-test("on processes left after SIGKILL, exited() fails at once, once output has taken everything given to it, and the lock stays held", linuxOnly, async () => {
-  const { dir, lock } = setUp("stuck-out");
-  const stuckFile = path.join(dir, "stuck");
-  const entry = supervisorEntry(dir, "stuck-supervisor", `{ kill: (pid, signal) => (signal === 0 && existsSync(${JSON.stringify(stuckFile)}) ? true : process.kill(pid, signal)) }`);
-  const [stdout, stderr] = [slowSink(), slowSink()];
-  const run = supervised({ lock, busy: "busy", termTimeoutMs: 200, killTimeoutMs: 200, entry, output: { stdout, stderr } });
-  await run.locked();
-  // Writes on and on, so that output is still taking a write when the supervisor reports the stuck processes.
-  await run.start({ argv: [process.execPath, "-e", `setInterval(() => process.stdout.write(Buffer.alloc(${64 << 10}, "x")), 10);`], cwd: dir, env: {} });
-  await pollUntil(() => stdout.chunks.length > 0, { timeoutMs: 10000, intervalMs: 20, what: "the VM's output" });
-  writeFileSync(stuckFile, "");
-  run.stop();
-  const started = performance.now();
-  await assert.rejects(run.exited(), /holds .*stuck-out\.lock until they are gone/);
-  assert.ok(performance.now() - started < 5000);
-  assert.equal(Buffer.concat(stdout.chunks).length, stdout.given);
-  assert.equal(Buffer.concat(stderr.chunks).length, stderr.given);
-  // The supervisor's last line may arrive after its stuck status, on another pipe; the line before came 200 ms earlier.
-  assert.match(Buffer.concat(stderr.chunks).toString(), /^\[vm-supervisor\] stopping process group \d+: the end of stdin\n\[vm-supervisor\] timed out after 200 ms waiting for process group \d+ to exit after SIGTERM/);
-  await assert.rejects(supervised({ lock, busy: "busy" }).locked(), { message: "busy" });
-  rmSync(stuckFile);
-  await pollUntil(
-    async () => {
-      await supervised({ lock, busy: "busy" }).locked();
-      return true;
-    },
-    { timeoutMs: 20000, intervalMs: 100, what: "the lock to be free once the group is gone" },
-  );
-});
-
 test("a failure to close the placeholder over fd 3 still ends the VM's processes, reaches the tool with its reason and frees the lock", { ...linuxOnly, timeout: 60000 }, async () => {
   const { dir, lock } = setUp("devnull");
   const entry = supervisorEntry(dir, "close-fails", `{ closeNull: () => { throw Object.assign(new Error("injected EBADF"), { code: "EBADF" }); } }`);
@@ -415,59 +288,11 @@ test("a failure to close the placeholder over fd 3 still ends the VM's processes
   await supervised({ lock, busy: "busy" }).locked();
 });
 
-/** A destination whose every write fails, as a pipe whose reader is gone. */
-function brokenSink() {
-  return new Writable({
-    write(_chunk, _encoding, done) {
-      done(Object.assign(new Error("injected EPIPE"), { code: "EPIPE" }));
-    },
-  });
-}
-
-test("a write error on the output while the VM runs on stops it without stop(), fails exited() with the reason and how the supervisor ended, and frees the lock", { ...linuxOnly, timeout: 60000 }, async () => {
-  const { dir, lock } = setUp("broken-running");
-  const run = supervised({ lock, busy: "busy", output: { stdout: brokenSink(), stderr: slowSink() } });
-  await run.locked();
-  const pgid = await run.start({ argv: [process.execPath, "-e", `setInterval(() => process.stdout.write(Buffer.alloc(${64 << 10}, "x")), 10);`], cwd: dir, env: {} });
-  await assert.rejects(run.exited(), /^Error: forwarding the VM supervisor's stdout: injected EPIPE; the VM exited with signal SIGTERM$/);
-  assert.equal(groupAlive(pgid), false);
-  await supervised({ lock, busy: "busy" }).locked();
-});
-
-test("when one output fails, exited() waits until the other, slow one has taken everything given to it", { ...linuxOnly, timeout: 60000 }, async () => {
-  const { dir, lock } = setUp("broken-slow");
-  const stderr = slowSink();
-  const run = supervised({ lock, busy: "busy", output: { stdout: brokenSink(), stderr } });
-  await run.locked();
-  await run.start({ argv: [process.execPath, "-e", `process.stdout.write("x"); process.stderr.write(Buffer.alloc(${64 << 10}, "y"));`], cwd: dir, env: {} });
-  await assert.rejects(run.exited(), /forwarding the VM supervisor's stdout: injected EPIPE/);
-  assert.ok(stderr.given >= 64 << 10);
-  assert.equal(Buffer.concat(stderr.chunks).length, stderr.given);
-});
-
-/** A destination that takes no write until release(), as a reader that has stopped; held counts the writes waiting. */
-function gatedSink() {
-  const held = [];
-  let open = false;
-  const sink = new Writable({
-    write(_chunk, _encoding, done) {
-      if (open) done();
-      else held.push(done);
-    },
-  });
-  sink.held = held;
-  sink.release = () => {
-    open = true;
-    for (const done of held.splice(0)) done();
-  };
-  return sink;
-}
-
 /** Resolves once a new supervisor can take lock, which it then gives back. */
 const lockFree = (lock) =>
   pollUntil(
     async () => {
-      const next = supervise({ lock, busy: "busy" });
+      const next = supervise({ lock, busy: "busy", log: `${lock}.probe.log` });
       try {
         await next.locked();
       } catch (error) {
@@ -481,23 +306,59 @@ const lockFree = (lock) =>
     { timeoutMs: 20000, intervalMs: 100, what: `${lock} to be free` },
   );
 
-test("while the tool's output takes nothing, stop() still ends the VM's processes and frees the lock; exited() then waits for the output", { ...linuxOnly, timeout: 60000 }, async () => {
-  const { dir, lock } = setUp("output-stuck");
-  const stderr = gatedSink();
-  const run = supervised({ lock, busy: "busy", output: { stdout: slowSink(), stderr } });
+test("the VM's output and the supervisor's own go to the log, all of it, in the order written", linuxOnly, async () => {
+  const { dir, lock } = setUp("logged");
+  const run = supervised({ lock, busy: "busy" });
   await run.locked();
-  // Writes as fast as the pipe takes it, and waits while it is full, as QEMU does; exec keeps its pid the group's.
-  const pgid = await run.start({ argv: ["sh", "-c", "exec yes vm-output >&2"], cwd: dir, env: {} });
-  // Full once the VM sleeps, which yes does only while write(2) waits: the pipe from the supervisor then takes nothing either.
-  await pollUntil(() => stderr.held.length > 0 && readFileSync(`/proc/${pgid}/stat`, "utf8").split(" ")[2] === "S", { timeoutMs: 10000, intervalMs: 20, what: "the pipe to be full" });
-  let settled = false;
-  const exited = run.exited().finally(() => {
-    settled = true;
-  });
+  await run.start({ argv: [process.execPath, "-e", `process.stdout.write(Buffer.alloc(${1 << 20}, "x")); process.stderr.write("done\\n");`], cwd: dir, env: {} });
+  assert.equal(await run.exited(), 0);
+  const text = readFileSync(`${lock}.log`, "utf8");
+  assert.equal(text.slice(0, 1 << 20), "x".repeat(1 << 20));
+  assert.match(text.slice(1 << 20), /^done\n\[vm-supervisor\] stopping process group \d+: the VM exited with 0\n\[vm-supervisor\] process group \d+ is gone; releasing .*logged\.lock\n$/);
+});
+
+test("the log is emptied by the run that takes the lock, and left alone by one that finds it taken", linuxOnly, async () => {
+  const { dir, lock } = setUp("emptied");
+  writeFileSync(`${lock}.log`, "from an earlier run\n");
+  const run = supervised({ lock, busy: "busy" });
+  await run.locked();
+  await run.start({ argv: ["sh", "-c", "echo from this run; exec sleep 1000"], cwd: dir, env: {} });
+  await pollUntil(() => readFileSync(`${lock}.log`, "utf8") === "from this run\n", { timeoutMs: 10000, intervalMs: 20, what: "the VM's line in the log" });
+  await assert.rejects(supervised({ lock, busy: "busy" }).locked(), { message: "busy" });
+  assert.equal(readFileSync(`${lock}.log`, "utf8"), "from this run\n");
   run.stop();
-  await lockFree(lock);
-  assert.equal(groupAlive(pgid), false);
-  assert.equal(settled, false, "exited() waits until the output has taken what was forwarded to it");
-  stderr.release();
-  assert.equal(await exited, "signal SIGTERM");
+  assert.equal(await run.exited(), "signal SIGTERM");
+});
+
+/** The pid of the one process whose command line holds text, from /proc. */
+function pidWith(text) {
+  const pids = readdirSync("/proc").filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid);
+  const found = pids.filter((pid) => {
+    try {
+      return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(text);
+    } catch (error) {
+      if (error.code === "ENOENT" || error.code === "ESRCH") return false;
+      throw error;
+    }
+  });
+  assert.equal(found.length, 1, `processes with ${text} in their command line: ${found.join(", ")}`);
+  return Number(found[0]);
+}
+
+test("while the tool is stopped and reads none of its status, a stop request to the supervisor still ends the VM's processes and frees the lock", { ...linuxOnly, timeout: 60000 }, async () => {
+  const { dir, lock } = setUp("tool-stopped");
+  writeFileSync(path.join(dir, "controller.mjs"), CONTROLLER(lock, dir));
+  const controller = spawn(process.execPath, [path.join(dir, "controller.mjs")], { stdio: ["ignore", "pipe", "inherit"] });
+  const exited = new Promise((resolve) => controller.once("exit", resolve));
+  const pgid = Number(await new Promise((resolve) => readline.createInterface({ input: controller.stdout }).once("line", resolve)));
+  await helperStarted(dir);
+  controller.kill("SIGSTOP");
+  try {
+    process.kill(pidWith(JSON.stringify(lock)), "SIGTERM");
+    await lockFree(lock);
+    assert.equal(groupAlive(pgid), false);
+  } finally {
+    controller.kill("SIGKILL");
+    await exited;
+  }
 });

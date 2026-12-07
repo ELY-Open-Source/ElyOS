@@ -1,5 +1,5 @@
 // The Linux side of tools/preview.mjs: starts the preview VM from its run script, keeps the guest's copy of shell/ in step, and the self-test.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import readline from "node:readline";
@@ -25,16 +25,38 @@ const USER = "ely";
 /** How long one QML reload may take before the self-test fails: a first reload passed 60 s with five VMs on a host at load 15. */
 const RELOAD_TIMEOUT_MS = 180000;
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+/** How many of the last lines of the VM's log a failed run writes before its reason. */
+export const LOG_TAIL_LINES = 20;
+/** How far back from the end of the log those lines are looked for: the VM may have written a lot. */
+const LOG_TAIL_BYTES = 65536;
 
 function log(message) {
   console.log(`[preview] ${message}`);
 }
 
-/** Writes why a run failed to stderr, or to stdout when stderr cannot take it: a broken stdout is often that reason. */
-async function logFailure(message) {
-  const line = `[preview] ${message}\n`;
+/** Writes the lines before, then why a run failed, to stderr, or to stdout when stderr cannot take them: a broken stdout is often that reason. */
+async function logFailure(message, before = []) {
+  const text = `${[...before, `[preview] ${message}`].join("\n")}\n`;
   for (const stream of [process.stderr, process.stdout]) {
-    if (!(await new Promise((resolve) => stream.write(line, resolve)))) return;
+    if (!(await new Promise((resolve) => stream.write(text, resolve)))) return;
+  }
+}
+
+/** The last LOG_TAIL_LINES lines of file under a heading, or why they cannot be read. */
+function logTail(file) {
+  let fd;
+  try {
+    fd = openSync(file, "r");
+    const size = fstatSync(fd).size;
+    const buffer = Buffer.alloc(Math.min(size, LOG_TAIL_BYTES));
+    const read = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
+    const lines = buffer.subarray(0, read).toString("utf8").split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    return [`[preview] last lines of ${file}:`, ...lines.slice(-LOG_TAIL_LINES)];
+  } catch (error) {
+    return [`[preview] cannot read the last lines of ${file}: ${error.message}`];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -50,11 +72,12 @@ const STEPS = { rmSync, mkdirSync, runScript };
 
 /**
  * Runs body(run) while a VM supervisor holds layout.lock. However body ends, by returning, by throwing or after an
- * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after logging the failure once:
- * only after that, so that no output that is slow to take it can delay freeing the lock.
+ * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after writing the end of the
+ * log and the failure once: only after that, so that no output that is slow to take them can delay freeing the lock.
  */
 async function withVm(layout, mode, body) {
-  const run = supervise({ lock: layout.lock, busy: `another ${mode} of this worktree is running: ${layout.lock} is locked` });
+  log(`output of the VM and its supervisor: ${layout.log}`);
+  const run = supervise({ lock: layout.lock, busy: `another ${mode} of this worktree is running: ${layout.lock} is locked`, log: layout.log });
   let failure = null;
   try {
     await run.locked();
@@ -66,21 +89,21 @@ async function withVm(layout, mode, body) {
   } finally {
     run.stop();
     await run.finished();
-    if (failure) await logFailure(`${mode}: FAIL: ${failure.message}`);
+    if (failure) await logFailure(`${mode}: FAIL: ${failure.message}`, logTail(layout.log));
   }
 }
 
 /**
- * Starts the VM under its supervisor; output is a file for the VM's output, or null for this process's. run.stop(),
- * or this process ending in any way, makes the supervisor end every process of the VM; run.exited() resolves after that.
+ * Starts the VM under its supervisor. run.stop(), or this process ending in any way, makes the supervisor end every
+ * process of the VM; run.exited() resolves after that.
  */
-async function startVm(run, vm, layout, shellDir, headless, output, steps) {
+async function startVm(run, vm, layout, shellDir, headless, steps) {
   steps.rmSync(layout.tmp, { recursive: true, force: true });
   steps.mkdirSync(layout.tmp, { recursive: true });
   const script = steps.runScript(vm);
   log(`starting ${script}`);
   // If the supervisor is killed outright, the kernel sends the run script SIGTERM, on which it stops QEMU and virtiofsd once started.
-  const pgid = await run.start({ argv: ["setpriv", "--pdeathsig", "TERM", "--", script], cwd: layout.tmp, env: vmEnv(layout, shellDir, headless), output });
+  const pgid = await run.start({ argv: ["setpriv", "--pdeathsig", "TERM", "--", script], cwd: layout.tmp, env: vmEnv(layout, shellDir, headless) });
   log(`VM process group: ${pgid}`);
 }
 
@@ -219,7 +242,7 @@ export function preview(vm, worktree, changesOnStdin, steps = {}) {
         (code) => vmGone.abort(new Error(`the VM exited with ${code}`)),
         (error) => vmGone.abort(error),
       );
-      await startVm(run, vm, layout, hostShell, false, null, io);
+      await startVm(run, vm, layout, hostShell, false, io);
       connectAgent(layout, vmGone.signal).then(
         (connected) => {
           agent = connected;
@@ -254,7 +277,7 @@ export function selftest(vm, worktree, changesOnStdin, steps = {}) {
     io.mkdirSync(layout.dir, { recursive: true });
     cpSync(path.posix.join(worktree, "shell"), layout.shellCopy, { recursive: true });
     describe(layout);
-    log(`shell/ copy: ${layout.shellCopy}; QEMU output: ${layout.log}`);
+    log(`shell/ copy: ${layout.shellCopy}`);
     const failure = new AbortController();
     const interrupt = () => failure.abort(new Error("interrupted"));
     const signal = failure.signal;
@@ -277,7 +300,7 @@ export function selftest(vm, worktree, changesOnStdin, steps = {}) {
         },
         (error) => failure.abort(error),
       );
-      await startVm(run, vm, layout, layout.shellCopy, true, layout.log, io);
+      await startVm(run, vm, layout, layout.shellCopy, true, io);
       const started = performance.now();
       agent = await connectAgent(layout, signal);
       sync.attach(agent);

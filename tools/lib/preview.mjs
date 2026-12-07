@@ -28,7 +28,8 @@ export function parseArgs(argv) {
 /**
  * Where one VM keeps its files: <worktree>/.vm/<mode>/, with mode "preview" or "selftest" so a self-test can run
  * while the preview of the same worktree is open; <worktree>/.vm/<mode>.lock lets one run of a mode at a time
- * clear and use that directory. Paths are POSIX paths on the machine that runs QEMU.
+ * clear and use that directory; <worktree>/.vm/<mode>.log, which outlives that directory, holds the output of the VM
+ * and its supervisor. Paths are POSIX paths on the machine that runs QEMU.
  */
 export function vmLayout(worktree, mode) {
   const dir = path.posix.join(worktree, ".vm", mode);
@@ -38,7 +39,7 @@ export function vmLayout(worktree, mode) {
     disk: path.posix.join(dir, "disk.qcow2"),
     tmp,
     agentSocket: path.posix.join(tmp, "qga.sock"),
-    log: path.posix.join(dir, "qemu.log"),
+    log: path.posix.join(worktree, ".vm", `${mode}.log`),
     shellCopy: path.posix.join(dir, "shell"),
     lock: path.posix.join(worktree, ".vm", `${mode}.lock`),
   };
