@@ -30,11 +30,11 @@ function log(message) {
   console.log(`[preview] ${message}`);
 }
 
-/** Writes the lines before, then why a run failed, to stderr, or to stdout when stderr cannot take them: a broken stdout is often that reason. */
-async function logFailure(message, before = []) {
-  const text = `${[...before, `[preview] ${message}`].join("\n")}\n`;
+/** Writes why a run failed to stderr, or to stdout when stderr cannot take it: a broken stdout is often that reason. */
+async function logFailure(message) {
+  const line = `[preview] ${message}\n`;
   for (const stream of [process.stderr, process.stdout]) {
-    if (!(await new Promise((resolve) => stream.write(text, resolve)))) return;
+    if (!(await new Promise((resolve) => stream.write(line, resolve)))) return;
   }
 }
 
@@ -50,9 +50,8 @@ const STEPS = { rmSync, mkdirSync, runScript };
 
 /**
  * Runs body(run) while a VM supervisor holds layout.lock. However body ends, by returning, by throwing or after an
- * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after writing the last lines
- * of the log that the supervisor handed back while it held the lock, and the failure, once: only after that, so that no
- * output that is slow to take them can delay freeing the lock.
+ * interrupt, the supervisor is then stopped and waited for. Returns body's exit code, or 1 after writing the failure
+ * and where the VM's output is, once: only after that, so that no output that is slow to take it can delay freeing the lock.
  */
 async function withVm(layout, mode, body) {
   log(`output of the VM and its supervisor: ${layout.log}`);
@@ -71,11 +70,7 @@ async function withVm(layout, mode, body) {
       run.stop();
       await run.finished();
     }
-    if (failure) {
-      const tail = run?.tail() ?? null;
-      const lines = tail === null ? [`[preview] no last lines of ${layout.log} from this run: its supervisor handed back none`] : [`[preview] last lines of ${layout.log}:`, ...tail];
-      await logFailure(`${mode}: FAIL: ${failure.message}`, lines);
-    }
+    if (failure) await logFailure(`${mode}: FAIL: ${failure.message}; see ${layout.log}`);
   }
 }
 

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { pollUntil } from "./poll.mjs";
-import { groupAlive, parseStatus, stopGroup, supervise } from "./vm-supervisor.mjs";
+import { groupAlive, parseStatus, STATUS_LINE_MAX_BYTES, statusLine, stopGroup, supervise } from "./vm-supervisor.mjs";
 
 /** A process group of `members` processes, of which `stubborn` ignore SIGTERM; kill acts on it like process.kill. */
 function fakeGroup(members, stubborn) {
@@ -414,4 +414,70 @@ test("a failure to close the log once the supervisor runs fails locked() with it
   await assert.rejects(run.locked(), /closing .*close-log\.lock\.log once the VM supervisor runs: injected EIO/);
   await run.finished();
   await lockFree(lock);
+});
+
+test("every status line fits in STATUS_LINE_MAX_BYTES, however long or odd its error texts, and the four lines a run writes stay far below a socket's smallest send buffer", () => {
+  // Deterministic pseudo-random texts: empty to long, with control characters, which JSON writes as six bytes, and non-ASCII.
+  let seed = 7;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return seed / 2 ** 31;
+  };
+  const text = () => Array.from({ length: Math.floor(random() * 3000) }, () => String.fromCharCode(Math.floor(random() * 0x800))).join("");
+  for (let i = 0; i < 300; i++) {
+    const errors = Array.from({ length: Math.floor(random() * 20) }, text);
+    const stuckError = text();
+    const messages = [
+      { event: "locked" },
+      { event: "started", pid: 4194304 },
+      { event: "stuck", error: stuckError },
+      { event: "exited", code: i % 2 ? "signal SIGKILL" : 255, errors },
+    ];
+    for (const message of messages) {
+      const line = statusLine(message);
+      assert.ok(line.endsWith("\n") && !line.slice(0, -1).includes("\n"), JSON.stringify(line));
+      assert.ok(Buffer.byteLength(line) <= STATUS_LINE_MAX_BYTES, `${Buffer.byteLength(line)} bytes: ${line}`);
+      const parsed = parseStatus(line);
+      assert.equal(parsed.event, message.event);
+      // A line that fits is the message itself; else each error text is the start of its own, cut with "…", and dropped errors are counted.
+      const cutFrom = (got, text) => got === text || (got.endsWith("…") && text.startsWith(got.slice(0, -1)));
+      if (Buffer.byteLength(JSON.stringify(message)) < STATUS_LINE_MAX_BYTES) assert.deepEqual(parsed, message);
+      else if (message.event === "stuck") assert.ok(cutFrom(parsed.error, stuckError), parsed.error);
+      else {
+        const kept = parsed.errors.length > errors.length || /^\d+ more$/.test(parsed.errors.at(-1)) ? parsed.errors.slice(0, -1) : parsed.errors;
+        assert.ok(kept.length > 0 && kept.every((got, j) => cutFrom(got, errors[j])), JSON.stringify(parsed.errors));
+        if (kept.length < errors.length) assert.equal(parsed.errors.at(-1), `${errors.length - kept.length} more`);
+      }
+    }
+  }
+  // Linux never lets a socket's send buffer go below SOCK_MIN_SNDBUF, 4608 bytes on 64-bit: locked, started, stuck and exited take at most a quarter of it.
+  assert.ok(4 * STATUS_LINE_MAX_BYTES <= 4608 / 4);
+});
+
+test("a supervisor that cannot be spawned for want of file descriptors fails locked() and finished() with that reason, and leaves nothing unhandled", linuxOnly, () => {
+  const { dir, lock } = setUp("emfile");
+  const script = path.join(dir, "starved.mjs");
+  writeFileSync(
+    script,
+    `import { closeSync, openSync } from "node:fs";
+import { supervise } from ${JSON.stringify(pathToFileURL(path.join(repo, "tools", "lib", "vm-supervisor.mjs")).href)};
+const held = [];
+try {
+  for (;;) held.push(openSync("/dev/null", "r"));
+} catch (error) {
+  if (error.code !== "EMFILE") throw error;
+}
+// One descriptor free: the log takes it, and none is left for the supervisor's pipes.
+closeSync(held.pop());
+const run = supervise({ lock: ${JSON.stringify(lock)}, busy: "busy", log: ${JSON.stringify(`${lock}.log`)} });
+for (const fd of held) closeSync(fd);
+const error = await run.locked().then(() => null, (failure) => failure);
+await run.finished();
+console.log(error?.code ?? "locked");
+`,
+  );
+  const res = spawnSync("sh", ["-c", 'ulimit -n 64 && exec "$0" "$1"', process.execPath, script], { encoding: "utf8" });
+  assert.equal(res.stderr, "");
+  assert.equal(res.stdout, "EMFILE\n");
+  assert.equal(res.status, 0);
 });

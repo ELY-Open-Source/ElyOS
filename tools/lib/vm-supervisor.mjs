@@ -1,6 +1,6 @@
 // Keeps a VM's lock and process group apart from the tool that starts it: the VM's processes are gone before the lock is released, also when that tool is killed.
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readSync, writeSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdirSync, openSync, writeSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -13,11 +13,11 @@ export const LOCK_BUSY = 75;
 export const GROUP_TERM_TIMEOUT_MS = 30000;
 /** How long the VM's processes get to disappear after SIGKILL before the supervisor reports them; it keeps the lock until they are gone. */
 export const GROUP_KILL_TIMEOUT_MS = 10000;
-/** How many of the last lines of the log the supervisor hands back before it lets go of the lock. */
-export const LOG_TAIL_LINES = 20;
-/** How far back from the end of the log those lines are looked for: the VM may have written a lot, and they go through the status pipe. */
-const LOG_TAIL_BYTES = 4096;
-
+/**
+ * The longest status line, newline included. A run writes at most four (locked, started, stuck, exited), so together
+ * they stay far below the smallest send buffer Linux gives a socket, and writing them never waits on the tool.
+ */
+export const STATUS_LINE_MAX_BYTES = 256;
 /** Whether process group pgid has a process left; kill is process.kill or a stand-in. */
 export function groupAlive(pgid, kill = process.kill) {
   try {
@@ -59,28 +59,32 @@ export async function stopGroup(pgid, { termTimeoutMs, killTimeoutMs, intervalMs
   return "SIGKILL";
 }
 
-/** The last LOG_TAIL_LINES lines of file, or a line saying why they cannot be read. */
-export function logTail(file) {
-  let fd;
-  try {
-    fd = openSync(file, "r");
-    const size = fstatSync(fd).size;
-    const buffer = Buffer.alloc(Math.min(size, LOG_TAIL_BYTES));
-    const read = readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-    const lines = buffer.subarray(0, read).toString("utf8").split("\n");
-    if (lines.at(-1) === "") lines.pop();
-    return lines.slice(-LOG_TAIL_LINES);
-  } catch (error) {
-    return [`cannot read the last lines of ${file}: ${error.message}`];
-  } finally {
-    if (fd !== undefined) closeSync(fd);
+/** How many errors a status line that would be too long keeps; it counts the rest. */
+const STATUS_ERRORS_KEPT = 3;
+
+/**
+ * The status line for message, within STATUS_LINE_MAX_BYTES. Only error texts make one longer: then each is cut, ending
+ * in "…", and of a list the first STATUS_ERRORS_KEPT are kept and the rest counted. The log has them in full.
+ */
+export function statusLine(message) {
+  for (const length of [Number.POSITIVE_INFINITY, 160, 80, 40, 0]) {
+    const cut = (text) => (text.length > length ? `${text.slice(0, length)}…` : text);
+    const short = { ...message };
+    if (short.error !== undefined) short.error = cut(short.error);
+    if (short.errors !== undefined) {
+      const kept = length === Number.POSITIVE_INFINITY ? short.errors : short.errors.slice(0, STATUS_ERRORS_KEPT);
+      short.errors = [...kept.map(cut), ...(kept.length < short.errors.length ? [`${short.errors.length - kept.length} more`] : [])];
+    }
+    const line = `${JSON.stringify(short)}\n`;
+    if (Buffer.byteLength(line) <= STATUS_LINE_MAX_BYTES) return line;
   }
+  throw new Error(`the ${message.event} status does not fit in ${STATUS_LINE_MAX_BYTES} bytes`);
 }
 
 /** Parses one status line the supervisor writes to its fd 3. */
 export function parseStatus(line) {
   const message = JSON.parse(line);
-  if (!["locked", "started", "tail", "stuck", "exited"].includes(message.event)) throw new Error(`unknown supervisor status ${line}`);
+  if (!["locked", "started", "stuck", "exited"].includes(message.event)) throw new Error(`unknown supervisor status ${line}`);
   return message;
 }
 
@@ -89,15 +93,14 @@ export function parseStatus(line) {
  * runs one command on start(). It lives in its own session, so killing this process does not kill it; stop(), or this
  * process ending in any way, closes its stdin, on which it ends the command's process group. Its stdout and stderr, and
  * the command's, go to the file `log`, which it empties once it holds the lock: no output of this process's can hold it
- * up. Before it lets go of the lock it hands back the log's last lines, which tail() returns. entry is the supervisor's
- * script, which tests replace; close stands in for closing this process's copy of the log in tests.
+ * up. entry is the supervisor's script, which tests replace; close stands in for closing this process's copy of the log in tests.
  */
 export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_MS, killTimeoutMs = GROUP_KILL_TIMEOUT_MS, entry = SUPERVISOR }, { close = closeSync } = {}) {
   mkdirSync(path.dirname(log), { recursive: true });
   const logFd = openSync(log, "a");
   let child;
   try {
-    child = spawn(process.execPath, [entry, JSON.stringify({ lock, log, termTimeoutMs, killTimeoutMs })], {
+    child = spawn(process.execPath, [entry, JSON.stringify({ lock, termTimeoutMs, killTimeoutMs })], {
       detached: true,
       stdio: ["pipe", logFd, logFd, "pipe"],
     });
@@ -107,6 +110,7 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
   }
   // From here on the supervisor may run, so nothing may throw before the caller has the handle to stop it: failures go to locked().
   // Without stdio, as after EMFILE, the spawn failed and "error" follows.
+  const status = child.stdio?.[3];
   const stop = () => {
     if (child.stdin && !child.stdin.writableEnded) child.stdin.end();
   };
@@ -117,7 +121,6 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
     setupError = new Error(`closing ${log} once the VM supervisor runs: ${error.message}`);
     stop();
   }
-  let tail = null;
   // Promises here only resolve, so none is left rejected when its caller has stopped waiting.
   const messages = {};
   const message = (event) => {
@@ -125,13 +128,12 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
     return messages[event].promise;
   };
   const statusDone = new Promise((resolve) => {
-    if (!child.stdio[3]) return resolve();
-    const lines = readline.createInterface({ input: child.stdio[3] });
+    if (!status) return resolve();
+    const lines = readline.createInterface({ input: status });
     lines.on("line", (line) => {
-      const status = parseStatus(line);
-      if (status.event === "tail") tail = status.lines;
-      message(status.event);
-      messages[status.event].resolve(status);
+      const report = parseStatus(line);
+      message(report.event);
+      messages[report.event].resolve(report);
     });
     lines.on("close", resolve);
   });
@@ -144,11 +146,11 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
     });
     message("stuck").then((stuck) => {
       child.unref();
-      child.stdio[3].destroy();
+      status.destroy();
       resolve({ stuck });
     });
   });
-  const failure = (end, what) => end.error ?? new Error(`the VM supervisor exited with ${end.how} ${what}; see ${log}`);
+  const failure = (end, what) => end.error ?? new Error(`the VM supervisor exited with ${end.how} ${what}`);
   child.stdin?.on("error", (error) => {
     if (error.code !== "EPIPE") throw error;
   });
@@ -185,17 +187,15 @@ export function supervise({ lock, busy, log, termTimeoutMs = GROUP_TERM_TIMEOUT_
       await outcome;
     },
     stop,
-    /** The last lines of the log as the supervisor handed them back while it held the lock, or null when it handed back none. */
-    tail: () => tail,
   };
 }
 
 /**
  * The supervisor process: see supervise(); kill and closeNull stand in for process.kill and closing the /dev/null over the VM's fd 3 in tests.
  * Once the VM runs, nothing may keep it from ending the VM's process group: failures to write the log or the status are
- * collected and reported after that. Neither can wait on the tool: the log is a file, and the status, at most two tails of 4 KiB of the log and a few short lines, fits in the socket the tool reads, or has closed.
+ * collected and reported after that. Neither can wait on the tool: the log is a file, and the status is at most four lines of STATUS_LINE_MAX_BYTES on a socket the tool reads, or has closed.
  */
-export async function runSupervisor({ lock, log: logFile, termTimeoutMs, killTimeoutMs }, { kill = process.kill, closeNull = closeSync } = {}) {
+export async function runSupervisor({ lock, termTimeoutMs, killTimeoutMs }, { kill = process.kill, closeNull = closeSync } = {}) {
   const errors = [];
   const attempt = (what, action) => {
     try {
@@ -206,12 +206,9 @@ export async function runSupervisor({ lock, log: logFile, termTimeoutMs, killTim
     }
   };
   const log = (message) => attempt("writing the log", () => writeSync(2, `[vm-supervisor] ${message}\n`));
-  const status = (message) => attempt("reporting to the tool", () => writeSync(3, `${JSON.stringify(message)}\n`));
-  // While the lock is held, so that no next run can have emptied the log yet.
-  const handBackTail = () => status({ event: "tail", lines: logTail(logFile) });
+  const status = (message) => attempt("reporting to the tool", () => writeSync(3, statusLine(message)));
   const finish = (code) => {
     if (errors.length) log(`failed: ${errors.join("; ")}`);
-    handBackTail();
     status({ event: "exited", code, errors });
     process.exit(errors.length ? 1 : 0);
   };
@@ -257,7 +254,6 @@ export async function runSupervisor({ lock, log: logFile, termTimeoutMs, killTim
   if (vm.pid === undefined) {
     const error = await new Promise((resolve) => vm.once("error", resolve));
     log([`cannot start ${start.argv[0]}: ${error.message}`, ...errors].join("; "));
-    handBackTail();
     process.exit(1);
   }
 
@@ -275,7 +271,6 @@ export async function runSupervisor({ lock, log: logFile, termTimeoutMs, killTim
     onStuck: (error) => {
       errors.push(error.message);
       log(`${error.message}; holding ${lock} until they are gone`);
-      handBackTail();
       status({ event: "stuck", error: error.message });
     },
   });

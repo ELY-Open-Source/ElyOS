@@ -24,6 +24,6 @@ node tools/preview.mjs
 
 - 预览：`<worktree>/.vm/preview/`，其中 `disk.qcow2` 是磁盘，`tmp/` 放套接字和临时文件。磁盘在两次预览之间保留。
 - 自检：`<worktree>/.vm/selftest/`，每次自检重新创建。
-- 输出：虚拟机和监管进程的 stdout/stderr 写入日志文件 `<worktree>/.vm/<模式>.log`，不进终端；启动时打印其路径，每次取得锁后清空。失败时，命令先把日志最后 20 行写到 stderr，再写失败原因。
+- 输出：虚拟机和监管进程的 stdout/stderr 在日志文件 `<worktree>/.vm/<模式>.log` 里，不进终端；启动时打印其路径。下一次同模式运行取得锁后会清空它。失败时，命令在 stderr 写失败原因和这个路径。
 - 这些文件都在 worktree 所在的盘上（例如 E:）；在 Windows 上由 WSL 经 `/mnt/e/...` 访问。
 - 不占用 TCP 端口。宿主只通过 `.vm/<模式>/tmp/qga.sock` 与虚拟机通信。多个 worktree 可以同时运行预览和自检。
