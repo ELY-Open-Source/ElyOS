@@ -77,6 +77,7 @@
   - 完成标准：`node tools/verify.mjs` 退出 0，输出按序列出各环节及其检查或 `SKIP(不适用)`；故意弄乱一个 nix 文件格式时它退出非 0（输出附回报，违规不入库）；回报附官方稳定频道页面的版本号和 `ely-nix flake metadata` 里锁定的分支与 revision，两者一致。
   - 依赖：T0b
   - 文件：flake.nix, flake.lock, tools/verify.mjs, checks/lint/format.nix, LICENSE, AGENTS.md
+  - 第 1 轮 FAIL（b5d84cf）：1 阻断（verify 不能按单项检查区分跑不了和失败）、2 待修（未防禁入目录被 git 跟踪后进 store；verify 可能改写锁文件）。已发回。
 - [ ] T2 NixOS module、虚拟机主机、会话检查、截图导出
   - 内容：`nixosModules.default` = `modules/nixos/ely-desktop`，选项 `ely.desktop.enable`、`ely.desktop.autoLogin.user`；按 D6 import 全部同级文件并声明其选项；启用后开机经 greetd 进入 Hyprland 会话并拉起 Quickshell；占位 `shell/shell.qml` 画一个 namespace 为 `ely-background` 的层（此名长期保留）；`nixosConfigurations.vm`（交付主机）和 `nixosConfigurations.preview`（预览入口，先等于 vm）；`checks/test/session.nix`；`tools/screenshots.mjs <检查名>` 构建该检查并把它的截图拷到 `docs/screenshots/`。
   - 完成标准：`ely-nix build .#checks.x86_64-linux.test-session` 通过，测试只经 `nixosModules.default` 冷启动，断言 Hyprland 与 quickshell 以目标用户运行、`hyprctl layers` 含 `ely-background`；`node tools/screenshots.mjs test-session` 产出 `docs/screenshots/session.png`；verify 退出 0。
@@ -95,7 +96,7 @@
   - 完成标准：`ely-nix eval --impure --expr 'builtins.fromJSON (builtins.readFile ./design/tokens.json)'` 成功；`docs/design.md` 对上述 11 个界面各有一节，每节含布局、状态、动效、操作、借鉴与原创说明五项；素材清单里每项的许可证可与 MIT 项目一同分发；verify 退出 0。
   - 依赖：T1
   - 文件：docs/design.md, design/tokens.json
-- [ ] W1 文案（writer）
+- [>] W1 文案（writer，按 d7579e2 的 key 清单先行）
   - 内容：按 `docs/design.md` 的 key 清单写简体中文文案，含错误和空状态。writer 只读，交回 key 到文案的 JSON 文本，由 lead 随 T5 下发。
   - 完成标准：交回的 JSON 能被 `node -e "JSON.parse(...)"` 解析，key 集合等于设计稿清单。
   - 依赖：T4
