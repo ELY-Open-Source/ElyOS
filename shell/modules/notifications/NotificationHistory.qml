@@ -12,36 +12,19 @@ ColumnLayout {
 
     // The tallest the entry list grows before it scrolls; the embedder sets it.
     property real maxListHeight: Infinity
-    property bool clearing: false
 
-    // The entries shown now fade out one after another, spaced by motion.duration.stagger for the first 7, then only they are removed: one arriving meanwhile stays.
+    // The entries shown now fade out one after another, spaced by motion.duration.stagger; NotificationStore removes only them when the fade is over, so one arriving meanwhile stays.
     function clearAll(): void {
-        if (clearing)
+        if (!NotificationStore.beginClear())
             return;
-        clearing = true;
-        cleared.keys = NotificationStore.beginClear();
-        const staggered = 7;
         for (let i = 0; i < list.count; i++) {
             const entry = list.itemAtIndex(i) as HistoryEntry;
             if (entry)
-                entry.fadeDelay = Math.min(i, staggered) * Theme.motion.duration.stagger;
+                entry.fadeDelay = Math.min(i, NotificationStore.clearStaggered) * Theme.motion.duration.stagger;
         }
-        cleared.interval = Math.min(cleared.keys.length - 1, staggered) * Theme.motion.duration.stagger + Theme.motion.duration.base;
-        cleared.start();
     }
 
     spacing: Theme.space.sm
-
-    Timer {
-        id: cleared
-
-        property list<int> keys: []
-
-        onTriggered: {
-            NotificationStore.clear(keys);
-            root.clearing = false;
-        }
-    }
 
     Rectangle {
         Layout.fillWidth: true

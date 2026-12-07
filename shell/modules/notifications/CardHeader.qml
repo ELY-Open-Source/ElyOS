@@ -9,6 +9,7 @@ RowLayout {
     id: root
 
     required property string appName
+    // An image source, already checked by NotificationStore.iconSource; "" for none.
     required property string appIcon
     required property real time
     // The close button's opacity; it takes clicks whenever the header is shown.
@@ -16,7 +17,7 @@ RowLayout {
     // The close button takes keyboard focus (history entries); bubbles never take it.
     property bool focusable: false
     readonly property string appText: app.text
-    readonly property string iconUrl: icon.iconUrl
+    readonly property string iconUrl: root.appIcon
     readonly property string tooltipText: tooltip.showing ? tooltip.text : ""
 
     signal closeClicked
@@ -26,10 +27,8 @@ RowLayout {
     IconImage {
         id: icon
 
-        readonly property string iconUrl: NotificationStore.iconSource(root.appIcon)
-
-        visible: iconUrl !== ""
-        source: iconUrl
+        visible: root.appIcon !== ""
+        source: root.appIcon
         implicitSize: Theme.size.icon.sm
     }
 

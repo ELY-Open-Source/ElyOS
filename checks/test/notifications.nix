@@ -12,6 +12,8 @@ let
   tokens = lib.importJSON ../../design/tokens.json;
   # Clear-all fades entries one stagger apart; a long stagger keeps the clearing open while the test sends a notification into it.
   stagger = 20000;
+  # A bubble's exit lasts motion.duration.base; a long one keeps a bubble leaving while the test replaces its notification.
+  base = 10000;
   # NotificationHistory in a keyboard-focused window, with readers for the test; it must live inside the shell root to import qs.modules.notifications.
   historyWindow = pkgs.writeText "HistoryWindow.qml" ''
     pragma ComponentBehavior: Bound
@@ -25,6 +27,8 @@ let
 
     PanelWindow {
         id: window
+
+        readonly property Item history: loader.item
 
         function named(item: Item, name: string, found: list<Item>): list<Item> {
             if (item.objectName === name && item.visible)
@@ -40,46 +44,59 @@ let
         exclusionMode: ExclusionMode.Ignore
         color: Theme.color.surface
         implicitWidth: Theme.size.controlCenter.width
-        implicitHeight: history.implicitHeight + 2 * Theme.space.lg
+        implicitHeight: loader.implicitHeight + 2 * Theme.space.lg
 
         anchors {
             top: true
             left: true
         }
 
-        NotificationHistory {
-            id: history
+        // The control center unloads the history when it closes; unmount and mount do the same here.
+        Loader {
+            id: loader
 
             x: Theme.space.lg
             y: Theme.space.lg
             width: window.width - 2 * Theme.space.lg
-            maxListHeight: Theme.size.controlCenter.width
+
+            sourceComponent: NotificationHistory {
+                maxListHeight: Theme.size.controlCenter.width
+            }
         }
 
         IpcHandler {
             target: "test-history"
 
-            readonly property bool clearing: history.clearing
+            readonly property bool clearing: NotificationStore.clearing
+            readonly property bool mounted: loader.status === Loader.Ready
+
+            function unmount(): void {
+                loader.active = false;
+            }
+
+            function mount(): void {
+                loader.active = true;
+            }
 
             function errorText(): string {
-                return window.named(history, "errorText", []).map(item => item.text).join("");
+                return window.named(window.history, "errorText", []).map(item => item.text).join("");
             }
 
             function focused(): string {
                 const names = ["clearAll", "close"];
                 for (const name of names) {
-                    if (window.named(history, name, []).some(item => item.activeFocus))
+                    if (window.named(window.history, name, []).some(item => item.activeFocus))
                         return name;
                 }
                 return "";
             }
 
             function focus(name: string): void {
-                window.named(history, name, [])[0].forceActiveFocus(Qt.TabFocusReason);
+                window.named(window.history, name, [])[0].forceActiveFocus(Qt.TabFocusReason);
             }
 
             function geometry(name: string, index: int): string {
-                const item = window.named(history, name, [])[index];
+                const item = window.named(window.history, name, [])[index];
                 const at = item.mapToItem(window.contentItem, 0, 0);
                 return JSON.stringify({ x: at.x, y: at.y, w: item.width, h: item.height });
             }
@@ -106,7 +123,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       imports = [ desktop.node ];
       environment.etc."ely/shell".source = lib.mkForce testShell;
       ely.desktop.tokens = lib.mkForce (
-        lib.recursiveUpdate tokens { motion.duration.stagger = stagger; }
+        lib.recursiveUpdate tokens {
+          motion.duration = { inherit stagger base; };
+        }
       );
     };
     testScript = ''
@@ -125,6 +144,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       BUS = "org.freedesktop.Notifications"
       PATH = "/org/freedesktop/Notifications"
       STAGGER = ${toString stagger}
+      BASE = ${toString base}
       # QEMU's absolute pointer axes run from 0 to INPUT_EVENT_ABS_MAX.
       ABS_MAX = 0x7FFF
       TIMEOUT_MS = TOKENS["motion"]["duration"]["notificationTimeout"]
@@ -389,9 +409,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_layers(lambda found: found == [])
 
       def icons():
-          remote = bus_notify("远程图标", icon="http://127.0.0.1:9/icon.png", timeout=0)
+          secret = "ely-secret-7f3a9c"
+          remote = bus_notify("远程图标", icon=f"http://127.0.0.1:9/icon.png?token={secret}", timeout=0)
           [bubble] = wait_bubbles(lambda found: len(found) == 1 and found[0]["settled"])
           assert bubble["icon"] == "", bubble
+          # The refusal is logged without the URL, which may carry credentials.
+          log = wait_for_output(machine, user_shell(f"{QS} log --no-color 2>&1"), lambda output: "is neither a file nor an icon name" in output)
+          assert secret not in log
+          machine.fail(f"journalctl --no-pager | grep -F {secret}")
           local = bus_notify("本地图标", icon=IMAGE, timeout=0)
           uri = bus_notify("文件 URI 图标", icon=f"file://{IMAGE}", timeout=0)
           shown = wait_bubbles(lambda found: len(found) == 3)
@@ -412,10 +437,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       check("Replacing a notification with only new action text updates the button", action_text)
 
-      def resident():
-          machine.succeed(user_shell("setsid -f dbus-monitor --session \"type='signal',interface='org.freedesktop.Notifications',member='ActionInvoked'\" > /tmp/actions 2>&1"))
-          machine.wait_until_succeeds("test -s /tmp/actions", timeout=30)
-          notification_id = bus_notify("常驻通知", actions=[("act", "执行")], hints=[("resident", "b", "true")], timeout=0)
+      def watched_actions():
+          notification_id = bus_notify("动作替换", actions=[("a1", "甲"), ("a2", "乙")], timeout=0)
+          wait_bubbles(lambda found: len(found) == 1 and [action["text"] for action in found[0]["actions"]] == ["甲", "乙"])
+          for prefix, texts in [("b", ["丙", "丁"]), ("c", ["戊", "己"]), ("d", ["庚", "辛"])]:
+              actions = [(f"{prefix}{i}", text) for i, text in enumerate(texts)]
+              assert bus_notify("动作替换", replaces=notification_id, actions=actions, timeout=0) == notification_id
+              wait_bubbles(lambda found: len(found) == 1 and [action["text"] for action in found[0]["actions"]] == texts)
+          assert json.loads(ipc("notifications", "watchedActions")) == [2], ipc("notifications", "watchedActions")
+          close_notification(notification_id)
+          wait_layers(lambda found: found == [])
+
+      check("Replacing a notification's actions several times keeps watching only its current actions", watched_actions)
+
+      def click_resident_action(summary):
+          notification_id = bus_notify(summary, actions=[("act", "执行")], hints=[("resident", "b", "true")], timeout=0)
           [bubble] = wait_bubbles(lambda found: len(found) == 1 and found[0]["settled"] and len(found[0]["actions"]) == 1)
           found = layer("ely-notifications")
           button = bubble["actions"][0]
@@ -423,7 +459,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_bubbles(lambda found: len(found) == 1 and found[0]["hovered"])
           click()
           park_pointer()
-          wait_prop("0", "popupCount")
+          return notification_id
+
+      def resident():
+          machine.succeed(user_shell("setsid -f dbus-monitor --session \"type='signal',interface='org.freedesktop.Notifications',member='ActionInvoked'\" > /tmp/actions 2>&1"))
+          machine.wait_until_succeeds("test -s /tmp/actions", timeout=30)
+          notification_id = click_resident_action("常驻通知")
+          wait_prop("0", "popupCount", timeout=BASE // 1000 + 60)
           wait_for_output(machine, "cat /tmp/actions", lambda output: f"uint32 {notification_id}" in output and 'string "act"' in output)
           assert latest()["summary"] == "常驻通知", latest()
           count = prop("historyCount")
@@ -432,10 +474,25 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert prop("historyCount") == count
           wait_bubbles(lambda found: len(found) == 1 and found[0]["summary"] == "常驻已更新")
           close_notification(notification_id)
-          wait_layers(lambda found: found == [])
-          machine.succeed("pkill -f '^[^ ]*dbus-monitor .*ActionInvoked'")
+          wait_layers(lambda found: found == [], timeout=BASE // 1000 + 60)
 
       check("An action on a resident notification closes the bubble but keeps it on the bus; a later replacement updates its history entry and shows it again", resident)
+
+      def resident_replaced_while_leaving():
+          notification_id = click_resident_action("常驻离开中")
+          wait_bubbles(lambda found: [(bubble["summary"], bubble["leaving"]) for bubble in found] == [("常驻离开中", True)])
+          wait_for_output(machine, "cat /tmp/actions", lambda output: output.count(f"uint32 {notification_id}") == 1)
+          assert bus_notify("离开时已更新", replaces=notification_id, actions=[("act", "执行")], hints=[("resident", "b", "true")], timeout=0) == notification_id
+          # The bubble that was leaving finishes its exit; the replacement stays in a bubble of its own.
+          wait_prop("1", "popupCount", timeout=BASE // 1000 + 60)
+          wait_bubbles(lambda found: [(bubble["summary"], bubble["leaving"]) for bubble in found] == [("离开时已更新", False)] and found[0]["settled"])
+          assert prop("popupCount") == "1"
+          assert latest()["summary"] == "离开时已更新", latest()
+          close_notification(notification_id)
+          wait_layers(lambda found: found == [], timeout=BASE // 1000 + 60)
+          machine.succeed("pkill -f '^[^ ]*dbus-monitor .*ActionInvoked'")
+
+      check("A resident notification replaced while its bubble is leaving after an action keeps the new bubble; the old exit removes only the old one", resident_replaced_while_leaving)
 
       def unread():
           ipc_void("notifications", "toggleDnd")
@@ -492,6 +549,30 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_prop("false", "dnd")
 
       check("Clicking clear-all clears the entries shown at that moment; one arriving during the fade-out stays", clear_race)
+
+      def clear_unmounted():
+          ipc_void("notifications", "toggleDnd")
+          wait_prop("true", "dnd")
+          ipc_void("notifications", "clearAll")
+          wait_prop("0", "historyCount")
+          notify("--app-name", "Ely Test", "卸载前一", "")
+          notify("--app-name", "Ely Test", "卸载前二", "")
+          wait_prop("2", "historyCount")
+          ipc_void("test-history", "focus", "clearAll")
+          machine.send_key("ret")
+          wait_history_prop("true", "clearing")
+          ipc_void("test-history", "unmount")
+          wait_history_prop("false", "mounted")
+          assert history_prop("clearing") == "true"
+          wait_prop("0", "historyCount", timeout=(STAGGER + BASE) // 1000 + 60)
+          assert prop("unreadCount") == "0", prop("unreadCount")
+          assert history_prop("clearing") == "false"
+          ipc_void("test-history", "mount")
+          wait_history_prop("true", "mounted")
+          ipc_void("notifications", "toggleDnd")
+          wait_prop("false", "dnd")
+
+      check("A clear-all finishes when the history is unloaded during its fade-out", clear_unmounted)
 
       with subtest("clearAll empties the history and resets unreadCount"):
           ipc_void("notifications", "clearAll")

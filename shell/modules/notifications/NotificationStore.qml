@@ -15,8 +15,13 @@ Singleton {
 
     // Newest first: key, appName, appIcon, summary, body, critical, time (ms since the epoch).
     readonly property ListModel history: ListModel {}
-    // Bubbles, newest first; only the first size.notification.maxVisible are shown: the history fields plus image, timeout (ms, 0 = never), actions, hasDefault and closing (the sender closed it).
+    // Bubbles, newest first; only the first size.notification.maxVisible are shown: popup (the bubble's own number), the history fields plus image, timeout (ms, 0 = never), actions, hasDefault, closing (the sender closed it) and leaving (its exit has begun).
     readonly property ListModel popups: ListModel {}
+    property int nextPopup: 1
+    // A clear-all is fading out the entries it removes; the store removes them when the fade is over.
+    property bool clearing: false
+    // Clear-all fades the first 7 entries one motion.duration.stagger apart, the rest with the seventh.
+    readonly property int clearStaggered: 7
     // Another process owns org.freedesktop.Notifications, so nothing reaches this shell.
     property bool serviceTaken: false
     // How long the last bubble that timed out was in the queue, in ms; -1 before any has.
@@ -29,7 +34,7 @@ Singleton {
     property bool recheck: false
     // Notification objects still open on the bus, by key: a bubble's until it closes, a resident one's until it leaves the history.
     property var live: ({})
-    // The NotificationAction objects whose textChanged is connected, by key.
+    // The current NotificationAction objects of each live notification, whose textChanged is connected, by key.
     property var watchedActions: ({})
 
     function appLabel(appName: string): string {
@@ -52,8 +57,8 @@ Singleton {
         return Strings.formatDate(then, "common.format.date_short");
     }
 
-    // An app_icon as an image source: an absolute path or file URI, or an icon theme name (notification spec, icons and images); "" for none or anything else.
-    function iconSource(icon: string): string {
+    // An app_icon as an image source: an absolute path or file URI, or an icon theme name (notification spec, icons and images); "" for none or anything else, whose value is not logged as it may carry credentials.
+    function iconSource(key: int, icon: string): string {
         if (icon === "")
             return "";
         if (icon.startsWith("/"))
@@ -61,7 +66,7 @@ Singleton {
         if (icon.startsWith("file:///"))
             return icon;
         if (icon.includes(":") || icon.includes("/")) {
-            console.warn(`notifications: app icon "${icon}" is neither a file nor an icon name, not loaded`);
+            console.warn(`notifications: #${key} app icon is neither a file nor an icon name, not loaded`);
             return "";
         }
         return Quickshell.iconPath(icon, true);
@@ -75,13 +80,32 @@ Singleton {
         return -1;
     }
 
-    function fields(notification: Notification): var {
+    function popupIndex(popup: int): int {
+        for (let i = 0; i < root.popups.count; i++) {
+            if (root.popups.get(i).popup === popup)
+                return i;
+        }
+        return -1;
+    }
+
+    // The bubble of a notification that is not leaving, -1 if there is none.
+    function stayingPopup(key: int): int {
+        for (let i = 0; i < root.popups.count; i++) {
+            const row = root.popups.get(i);
+            if (row.key === key && !row.leaving)
+                return i;
+        }
+        return -1;
+    }
+
+    // appIcon is the image source (iconSource), not the sender's value.
+    function fields(key: int, notification: Notification): var {
         const critical = notification.urgency === NotificationUrgency.Critical;
         const timeout = notification.expireTimeout;
         const actions = Array.from(notification.actions);
         return {
             appName: notification.appName,
-            appIcon: notification.appIcon,
+            appIcon: root.iconSource(key, notification.appIcon),
             summary: notification.summary,
             body: notification.body,
             critical: critical,
@@ -97,7 +121,7 @@ Singleton {
 
     function receive(notification: Notification): void {
         const key = root.nextKey++;
-        const data = root.fields(notification);
+        const data = root.fields(key, notification);
         console.info(`notifications: #${key} from "${data.appName}", urgency ${NotificationUrgency.toString(notification.urgency)}`);
         root.history.insert(0, {
             key: key,
@@ -136,30 +160,32 @@ Singleton {
 
     function showPopup(key: int, data: var): void {
         root.popups.insert(0, Object.assign({
+            popup: root.nextPopup++,
             key: key,
             time: Date.now(),
-            closing: false
+            closing: false,
+            leaving: false
         }, data));
     }
 
-    // An action whose text alone changes emits only its own textChanged.
+    // An action whose text alone changes emits only its own textChanged. Quickshell deletes the actions it replaced right after actionsChanged, which drops their connections, so only the current ones are kept.
     function watchActions(key: int): void {
         const watched = root.watchedActions[key];
-        for (const action of Array.from(root.live[key].actions)) {
-            if (watched.includes(action))
-                continue;
-            watched.push(action);
-            action.textChanged.connect(() => root.replaced(key));
+        const current = Array.from(root.live[key].actions);
+        for (const action of current) {
+            if (!watched.includes(action))
+                action.textChanged.connect(() => root.replaced(key));
         }
+        root.watchedActions[key] = current;
     }
 
-    // The sender replaced the notification (replaces_id): its bubble, shown again if it had closed, and its history entry show the new content.
+    // The sender replaced the notification (replaces_id): its bubble, a new one if it has none or its bubble is leaving, and its history entry show the new content.
     function replaced(key: int): void {
         const notification = root.live[key];
         if (!notification)
             throw new Error(`notifications: #${key} changed after it was closed`);
-        const data = root.fields(notification);
-        const popup = root.indexOf(root.popups, key);
+        const data = root.fields(key, notification);
+        const popup = root.stayingPopup(key);
         if (popup >= 0)
             root.popups.set(popup, data);
         else if (root.popupAllowed(data))
@@ -178,22 +204,36 @@ Singleton {
     function closedBySender(key: int): void {
         delete root.live[key];
         delete root.watchedActions[key];
-        const popup = root.indexOf(root.popups, key);
+        const popup = root.stayingPopup(key);
         if (popup >= 0)
             root.popups.setProperty(popup, "closing", true);
     }
 
-    // Called by a bubble once its exit animation is over. reason "expire" or "dismiss" closes the notification on the bus; "none" leaves it as it is: closed by its sender or by an action, or kept open by a resident one.
-    function removePopup(key: int, reason: string): void {
-        const popup = root.indexOf(root.popups, key);
-        if (popup < 0)
-            throw new Error(`notifications: no bubble #${key} to remove`);
+    // Called by a bubble as its exit begins: a replacement from now on gets a new bubble instead of this one.
+    function leavePopup(popup: int): void {
+        const index = root.popupIndex(popup);
+        if (index < 0)
+            throw new Error(`notifications: no bubble ${popup} to leave`);
+        root.popups.setProperty(index, "leaving", true);
+    }
+
+    // Called by a bubble once its exit animation is over. reason "expire" or "dismiss" closes the notification on the bus; "none" leaves it as it is: closed by its sender or by an action, or kept open by a resident one. A notification shown again by a replacement meanwhile stays open.
+    function removePopup(popup: int, reason: string): void {
+        const index = root.popupIndex(popup);
+        if (index < 0)
+            throw new Error(`notifications: no bubble ${popup} to remove`);
+        const row = root.popups.get(index);
+        const key = row.key;
         if (reason === "expire")
-            root.lastExpiredLifetime = Date.now() - root.popups.get(popup).time;
-        root.popups.remove(popup);
+            root.lastExpiredLifetime = Date.now() - row.time;
+        root.popups.remove(index);
         const notification = root.live[key];
         if (!notification)
             return;
+        if (root.indexOf(root.popups, key) >= 0) {
+            console.info(`notifications: #${key} was shown again, its earlier bubble closes without closing it`);
+            return;
+        }
         if (reason === "expire")
             notification.expire();
         else if (reason === "dismiss")
@@ -230,14 +270,20 @@ Singleton {
         root.forget(key);
     }
 
-    // The keys of the entries a clear-all removes: those in the history when it starts.
-    function beginClear(): list<int> {
+    // Starts a clear-all of the entries in the history now; they are removed once the history has faded them out, whether or not it is still shown. Returns false while one is running.
+    function beginClear(): bool {
+        if (root.clearing)
+            return false;
         NotificationState.unreadCount = 0;
         const keys = [];
         for (let i = 0; i < root.history.count; i++)
             keys.push(root.history.get(i).key);
         console.info(`notifications: clearing ${keys.length} history entries`);
-        return keys;
+        root.clearing = true;
+        clearTimer.keys = keys;
+        clearTimer.interval = Math.max(0, Math.min(keys.length - 1, root.clearStaggered)) * Theme.motion.duration.stagger + Theme.motion.duration.base;
+        clearTimer.start();
+        return true;
     }
 
     function clear(keys: list<int>): void {
@@ -247,8 +293,12 @@ Singleton {
         }
     }
 
+    // Clears at once, without the fade.
     function clearAll(): void {
-        root.clear(root.beginClear());
+        NotificationState.unreadCount = 0;
+        console.info(`notifications: clearing ${root.history.count} history entries at once`);
+        while (root.history.count > 0)
+            root.forget(root.history.get(0).key);
     }
 
     function checkOwner(): void {
@@ -276,6 +326,17 @@ Singleton {
             console.error(`notifications: org.freedesktop.Notifications is owned by process ${owner}, not this shell (${Quickshell.processId}); notifications will not arrive`);
         else
             console.info("notifications: this shell owns org.freedesktop.Notifications");
+    }
+
+    Timer {
+        id: clearTimer
+
+        property list<int> keys: []
+
+        onTriggered: {
+            root.clear(keys);
+            root.clearing = false;
+        }
     }
 
     SystemClock {

@@ -11,6 +11,7 @@ Item {
     id: root
 
     required property int index
+    required property int popup
     required property int key
     required property string appName
     required property string appIcon
@@ -23,6 +24,8 @@ Item {
     required property ListModel actions
     required property bool hasDefault
     required property bool closing
+    // Set through NotificationStore.leavePopup as the exit begins.
+    required property bool leaving
 
     readonly property bool shown: index < Theme.size.notification.maxVisible
     readonly property bool hovered: hover.hovered
@@ -34,7 +37,6 @@ Item {
     readonly property alias summaryText: summaryLabel.text
     readonly property alias bodyText: bodyLabel.text
     property bool entered: false
-    property bool leaving: false
     // Time left before the bubble expires; hovering pauses the countdown.
     property real remaining: timeout
     property real countdownStart: 0
@@ -43,9 +45,9 @@ Item {
     function leave(reason: string): void {
         if (leaving)
             return;
-        leaving = true;
+        NotificationStore.leavePopup(popup);
         if (!shown) {
-            NotificationStore.removePopup(key, reason);
+            NotificationStore.removePopup(popup, reason);
             return;
         }
         exit.reason = reason;
@@ -114,7 +116,7 @@ Item {
 
         property string reason: "none"
 
-        onFinished: NotificationStore.removePopup(root.key, reason)
+        onFinished: NotificationStore.removePopup(root.popup, reason)
 
         NumberAnimation {
             target: content

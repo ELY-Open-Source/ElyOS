@@ -90,6 +90,7 @@ Scope {
                     body: bubble.bodyText,
                     critical: bubble.critical,
                     settled: bubble.settled,
+                    leaving: bubble.leaving,
                     hovered: bubble.hovered,
                     icon: bubble.header.iconUrl,
                     tooltip: bubble.header.tooltipText ?? "",
@@ -99,6 +100,11 @@ Scope {
                 });
             }
             return JSON.stringify(shown);
+        }
+
+        // Test reader: how many actions the store watches for each notification still open on the bus, as JSON.
+        function watchedActions(): string {
+            return JSON.stringify(Object.values(NotificationStore.watchedActions).map(actions => actions.length));
         }
 
         // Test reader: the text of the "more" capsule, empty while it is hidden.
