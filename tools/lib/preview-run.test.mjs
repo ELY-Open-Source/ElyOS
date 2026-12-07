@@ -424,6 +424,32 @@ if (process.argv[1] === SUPERVISOR) await runSupervisor(JSON.parse(process.argv[
   await lockFree(lock);
 });
 
+test("a rebuild the supervisor cannot start, as its output file is a directory, fails the preview with a FAIL line even after the VM exited with 0", { ...linuxOnly, timeout: 60000 }, async () => {
+  const worktree = path.posix.join(work, "rebuild-eisdir");
+  fakeWorktree(worktree);
+  cpSync(path.join(repo, "tools"), path.join(worktree, "tools"), { recursive: true });
+  const layout = vmLayout(worktree, "preview");
+  mkdirSync(layout.rebuildStderr, { recursive: true });
+  const fifo = path.join(work, "rebuild-eisdir.vm-exit");
+  assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+  // Exits with 0 once the test writes to the fifo.
+  const vm = fakeVm(worktree, `read line < ${JSON.stringify(fifo)}\nexit 0`);
+  const tool = spawn(process.execPath, [path.join(worktree, "tools", "preview.mjs"), "--vm", vm, "--changes-on-stdin"], { cwd: worktree, stdio: ["pipe", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  tool.stdout.on("data", (chunk) => (stdout += chunk));
+  tool.stderr.on("data", (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve) => tool.once("exit", (code, signal) => resolve(code ?? signal)));
+  await pollUntil(() => stdout.includes("[preview] changes under "), { timeoutMs: 20000, intervalMs: 20, what: "the preview to take changes" });
+  tool.stdin.write("config modules/sub/file.nix\n");
+  await pollUntil(() => stderr.includes("rebuilding the system failed"), { timeoutMs: 20000, intervalMs: 20, what: "the rebuild's failure to be shown" });
+
+  writeFileSync(fifo, "exit\n");
+  assert.equal(await exited, 1, `${stdout}\n${stderr}`);
+  assert.match(stderr, new RegExp(`\\n\\[preview\\] preview: FAIL: .*EISDIR.*rebuild\\.stderr.*; see ${layout.log}\\n$`));
+  await lockFree(layout.lock);
+});
+
 test("a failure before the VM starts frees the lock before its report is written, also while stderr takes nothing", { ...linuxOnly, timeout: 60000 }, async (t) => {
   const worktree = path.posix.join(work, "slow-report");
   fakeWorktree(worktree);

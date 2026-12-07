@@ -76,12 +76,13 @@ test("the conclusion of what a supervisor reported is a failure when any message
     return seed / 2 ** 31;
   };
   const pick = (items) => items[Math.floor(random() * items.length)];
-  // Each with whether it reports a failure: a rebuild's own failure and the VM's exit code are not the supervisor's.
+  // Each with whether it reports a failure: nix's own failure, a cancelled rebuild, one refused while stopping and the VM's exit code are not the supervisor's.
   const kinds = [
     () => [{ event: "locked" }, false],
     () => [{ event: "started", pid: 4242 }, false],
     () => [{ event: "rebuilt", code: pick([0, 1, "signal SIGKILL"]) }, false],
-    () => [{ event: "rebuilt", code: null, error: "starting nix: spawn nix ENOENT" }, false],
+    () => [{ event: "rebuilt", code: null, error: pick(["starting nix: spawn nix ENOENT", "starting nix: EISDIR: illegal operation on a directory, open '/w/.vm/preview/rebuild.stderr'"]) }, true],
+    () => [{ event: "rebuilt", code: null, refused: "the VM supervisor is stopping" }, false],
     () => [{ event: "exited", code: pick([0, 7, null, "signal SIGTERM"]), errors: [] }, false],
     () => [{ event: "exited", code: pick([0, "signal SIGTERM"]), errors: ["writing the log: ENOSPC"] }, true],
     () => [{ event: "stuck", error: "timed out after 10000 ms waiting for process group 4243 to exit after SIGKILL" }, true],
@@ -105,6 +106,9 @@ test("the conclusion of what a supervisor reported is a failure when any message
   // A supervisor that found the lock taken ends with LOCK_BUSY, which locked() reports; one that held it may not.
   assert.deepEqual(conclusion([{ event: "ended", how: LOCK_BUSY }]), []);
   assert.equal(conclusion([{ event: "locked" }, { event: "ended", how: LOCK_BUSY }]).length, 1);
+  // Without released, what failed after the VM exited is not known: the exit code is reported beside the other reasons.
+  const unreleased = [{ event: "locked" }, { event: "started", pid: 4242 }, { event: "exited", code: 0, errors: ["writing the log: ENOSPC"] }, { event: "ended", how: 1 }];
+  assert.deepEqual(conclusion(unreleased), ["the VM exited with 0, but its supervisor failed: writing the log: ENOSPC", "the VM supervisor exited with 1"]);
 });
 
 test("parseStatus rejects events it does not know", () => {
@@ -323,6 +327,23 @@ process.exit(1);
     },
     { timeoutMs: 20000, intervalMs: 100, what: "the lock to be free once the group is gone" },
   );
+});
+
+test("a failure to write the supervisor's last log line, where it releases the lock, reaches the tool with its reason", linuxOnly, async () => {
+  const { dir, lock } = setUp("last-log");
+  const entry = supervisorEntry(
+    dir,
+    "last-log-fails",
+    `{ writeLog: (text) => { if (text.includes("releasing")) throw Object.assign(new Error("injected ENOSPC"), { code: "ENOSPC" }); process.stderr.write(text); } }`,
+  );
+  const run = supervised({ lock, busy: "busy", entry });
+  await run.locked();
+  await run.start({ argv: [process.execPath, "-e", ""], cwd: dir, env: {} });
+  assert.equal(await run.exited(), 0);
+  run.stop();
+  const reasons = conclusion(await run.finished());
+  assert.deepEqual(reasons, ["after the VM exited, its supervisor failed: writing the log: injected ENOSPC"]);
+  await lockFree(lock);
 });
 
 test("a failure to close the placeholder over fd 3 still ends the VM's processes, reaches the tool with its reason and frees the lock", { ...linuxOnly, timeout: 60000 }, async () => {
