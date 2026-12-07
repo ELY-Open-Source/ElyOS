@@ -1,4 +1,4 @@
-# ely.desktop: boots through greetd into a Hyprland session that starts the Quickshell shell from shell/.
+# ely.desktop: boots through greetd into a Hyprland session (hyprland.nix) that starts the Quickshell shell from shell/.
 {
   config,
   lib,
@@ -8,16 +8,10 @@
 let
   cfg = config.ely.desktop;
   hyprland = config.programs.hyprland.package;
-  # ely-* layers appear without a fade, so they are fully drawn as soon as they are mapped.
-  hyprlandConfig = pkgs.writeText "hyprland.lua" ''
-    hl.layer_rule({ name = "ely-no-anim", match = { namespace = "^ely-.+$" }, no_anim = true })
-    hl.on("hyprland.start", function()
-      hl.exec_cmd("${lib.getExe pkgs.quickshell} --path ${../../../shell}")
-    end)
-  '';
-  # The session always loads the module's config; a user's ~/.config/hypr/hyprland.lua is not used in it.
+  # HYPRLAND_CONFIG, unlike --config, is not resolved to its store file at start, so `hyprctl reload` follows a system switch; ~/.config/hypr is not used.
   session = pkgs.writeShellScript "ely-session" ''
-    exec ${lib.getExe' hyprland "start-hyprland"} -- --config ${hyprlandConfig}
+    export HYPRLAND_CONFIG=${config.ely.desktop.hyprland.configFile}
+    exec ${lib.getExe' hyprland "start-hyprland"}
   '';
 in
 {
@@ -28,10 +22,17 @@ in
     ./boot.nix
     ./apps-theme.nix
     ./hyprland.nix
+    ./fonts.nix
   ];
 
   options.ely.desktop = {
     enable = lib.mkEnableOption "the ElyOS desktop session";
+    tokens = lib.mkOption {
+      type = lib.types.attrs;
+      default = lib.importJSON ../../../design/tokens.json;
+      internal = true;
+      description = "Design tokens the desktop is generated from; tests override single tokens to check that a system switch applies them.";
+    };
     autoLogin.user = lib.mkOption {
       type = lib.types.nullOr lib.types.nonEmptyStr;
       default = null;

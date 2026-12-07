@@ -22,8 +22,9 @@
     };
   };
 
-  # user_shell runs a command in the user's Wayland session; owners lists who runs an executable; login types one agreety login on tty1.
+  # user_shell runs a command in the user's Wayland session; wait_for_output waits for a command's output to satisfy a Python check; owners lists who runs an executable; login types one agreety login on tty1.
   pythonHelpers = ''
+    import datetime as dt
     import os
     import shlex
 
@@ -35,6 +36,27 @@
     def user_shell(command):
         env = "export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-1; "
         return f"su - {USER} -c {shlex.quote(env + command)}"
+
+    def wait_for_output(machine, command, predicate, timeout=60):
+        """Run command until it exits 0 and predicate(output) holds, then return that output.
+
+        A failing command never matches, whatever it printed. Comparisons belong in predicate, in Python:
+        parse JSON with json.loads and compare values exactly; compare text as whole strings or fields.
+        On timeout the error carries the command's last exit status and output.
+        """
+        status, output = None, ""
+
+        def check(last_try):
+            nonlocal status, output
+            status, output = machine.execute(command)
+            matched = status == 0 and predicate(output)
+            if last_try and not matched:
+                raise AssertionError(f"timed out after {timeout}s waiting on {command!r}: last exit status {status}, output {output!r}")
+            return matched
+
+        with machine.nested(f"waiting for output: {command}"):
+            retry(check, timeout=dt.timedelta(seconds=timeout))
+        return output
 
     def owners(machine, executable):
         found = set()
