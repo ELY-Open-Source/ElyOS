@@ -342,6 +342,7 @@
   - 依赖：T5, T14c
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
   - 第 1 轮 FAIL（5bf3aac）：14 个子测试与截图已核对；4 阻断（菜单关闭再打开丢失在途操作；锁定未确认已锁就关菜单；带修饰键的字母也触发电源动作；背光读数进行中丢最后一次亮度事件）、2 待修（关闭动画期间遮罩仍拦鼠标；单次音量用例没在可见阶段核对层和数值）。已发回。
+  - 第 2 轮 FAIL（d04fbe8）：上轮各项已核对；1 阻断（锁屏确认无间隔重试且没有截止时间，查询挂住也没有出口）、1 待修（确认失败时界面丢弃 stderr）。lead 读 diff 后的判断：根因是把确认做成状态机里反复派生查询的循环；改为一次调用（`timeout` 包着的确认脚本，总时限 15 s），状态机只看这一个结果。已发回，并批准本条新增 tools/lib/session-menu.test.mjs、osd-backlight.test.mjs。
   - 登记：docs/design.md 第 13 节注销命令仍写 hyprctl，实际按派发用 logind，设计稿待同步。
 - [>] T16 登录界面（dev-5）
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
