@@ -157,7 +157,7 @@
   - 完成标准：给出修复前能复现失败的办法（例如测试里主动往控制台打一条内核消息）和输出；修复后同一办法下 test-session 通过；连续构建 test-session 5 次（`--rebuild`）全部通过；verify 退出 0。
   - 依赖：T5（改同一批测试辅助文件）
   - 文件：checks/test/lib/desktop.nix, checks/test/session.nix
-- [>] T6（dev-1）预览：一条命令启动，QML 即时生效
+- [!] T6 预览（dev-1，3 轮未过，最后提交存为 failed/T6 = 6e2822c；由 T6b 接替）
   - 内容：`node tools/preview.mjs` 从 PowerShell 启动带图形窗口的虚拟机（经 WSLg）；所在 worktree 的 `shell/` 挂进虚拟机，Quickshell 热重载；虚拟机磁盘、套接字、临时文件都在所在 worktree 的 `.vm/` 下，端口取空闲端口；`--selftest`：无窗口启动同一虚拟机，在一份 `shell/` 副本里改一处 QML，量出经 IPC 读到新值的毫秒数，再关机；把 `--selftest` 接进 verify 的真实运行环节；给 `hosts/vm` 的测试用户 `ely` 设初始密码 `ely`（仅用于本机虚拟机，T2 时该用户没有密码，注销后登录不进去）；`README.md` 写预览命令和测试账号。
   - 完成标准：`node tools/preview.mjs --selftest` 退出 0，输出的重载耗时小于 2000 ms；在两个 worktree 同时跑 `--selftest` 都退出 0，输出的磁盘路径和端口互不相同；`node tools/preview.mjs` 启动后宿主上出现 QEMU 窗口进程（回报附进程列表和一张窗口截图）；verify 退出 0 且输出含真实运行环节。
   - 依赖：T5
@@ -166,10 +166,17 @@
   - 第 1 轮 FAIL（f4e93ef）：4 阻断（同一秒内等长修改不同步；含空格路径的 worktree 启动不了；同一 worktree 重复启动会删掉运行中实例的文件；启动阶段退出残留 virtiofsd）、2 待修（同步通道失效后仍报成功；pollUntil 接受截止后才读到的值）。已发回。
   - 登记：首次重载时 Quickshell 主线程约 3 万次 access()（Qt 为重载提示框探测 hicolor 图标，VM 内 /nix/store 经 virtiofs），所以每次启动后的第一次重载要 5–20 s；之后约 2 s。
   - 第 2 轮 FAIL（541c0e2）：上轮 6 条已落实；新 1 阻断（启动阶段预览进程被强杀时残留 virtiofsd 且锁被释放）、1 待修（启动命令无法执行时清理再抛一个错误）。lead 定改法发回：加独立监督进程持锁，控制端管道关闭即清理整个 VM 进程组，确认无残留再释放锁。
+  - 第 3 轮 FAIL（6e2822c）：上轮 2 条已落实；新 3 阻断，都在监督进程的失败路径（发出 start 前出错时不关 stdin，一直等并占锁；写停止日志失败会跳过进程组清理；清理超时后进程仍在就释放锁）。
+  - 重拆理由：预览、自检、热同步、并发、路径、重复启动、强杀清理都已成立并有证据；剩余是新加的监督进程的三条失败路径，拆成 T6b 在 6e2822c 之上收尾。
+- [>] T6b 预览收尾（dev-1，接替 T6，基于 failed/T6）
+  - 内容：主入口任何在 start 之前的失败都先让监督方停止再等它退出；监督方的清理不受日志写入失败影响；清理超时后继续持锁并继续轮询，直到确认进程组清空。
+  - 完成标准：三条各有先失败后通过的用例（启动前失败不挂住且锁被释放；日志写失败时组仍被清空并报错；SIGKILL 后仍存活的组期间同模式启动被拒，组清空后可启动）；原有单测与 selftest 不减且通过；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：tools/preview.mjs, tools/lib/*, tools/verify.mjs, hosts/vm/*, flake.nix, README.md
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
-  - 依赖：T6
+  - 依赖：T6b
   - 文件：tools/preview.mjs, hosts/vm/preview.nix, README.md
 
 ### 阶段 C 桌面组件
@@ -198,6 +205,7 @@
   - 完成标准：Terminal=true 且 Exec 为“有执行权限但解释器不存在”的夹具 → launch_failed、启动器仍打开（先在 28d3e8d 上失败）；程序不存在、选不出终端、成功三种用例照常通过；test-launcher 原有断言不减；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/launcher/*, modules/nixos/ely-desktop/*, checks/test/launcher.nix
+  - 第 1 轮 FAIL（1bee968）：3 阻断（代理式终端客户端先退出会被报成失败；S 在 exec 之前写出，不能证明 exec 成功；终端卡住时启动器永久占用）、1 待修（.pl 未纳入行数门禁）。已发回，lead 定方向：helper 先 fork，确认 exec 成功后才发成功回执；unit 正常结束不算失败；加具名的等待上限。
 - [!] T10 通知（dev-4，3 轮未过，最后提交存为 failed/T10 = 449f11f；由 T10b 接替）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
@@ -212,6 +220,7 @@
   - 完成标准：退场窗口内点击旧气泡的动作按钮和正文，总线上没有新的 ActionInvoked、无异常日志（先在 449f11f 上失败）；test-notifications 原有断言不减且通过，给出耗时（目标与改长动画前同量级）；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
+  - 第 1 轮 FAIL（b86883c）：实现已核对；1 阻断在测试——夹具没有 default 动作，点正文的反证没有命中默认动作路径。已发回。
 - [ ] T11 控制中心：开关与滑块
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
@@ -246,6 +255,8 @@
   - 依赖：T5
   - 文件：shell/modules/lock/*, modules/nixos/ely-desktop/lock.nix, checks/test/lock.nix, docs/screenshots/lock.png
   - 第 1 轮 FAIL（83289c5）：4 阻断（常开 allow_session_lock_restore 让其他客户端可接管锁；QML 热重载会释放锁；交付 VM 默认会自动锁而 ely 尚无密码；PAM 第二个提示或无响应时卡在验证中）、1 待修（PAM 启动失败时界面出现自写英文）。已发回。lead 的方向：恢复选项默认关，仅崩溃恢复时由 shell 临时打开再关回；锁定状态跨重载保留；T6 先于 T14 合并。lead 先前接受常开该选项是误判。
+  - 第 2 轮 FAIL（32705c4）：热重载持锁、交付 VM 密码已修好；新 3 阻断（恢复窗口内任一客户端可接管锁；恢复开关可能永久留在开启；hyprctl -i 0 在多实例下指向别的会话）、3 待修（连续第二个提示不立即拒绝；PAM 诊断被清空前未保存；超时后遗留 pam_exec 的外部进程）。
+  - lead 改方向（上一轮“临时打开恢复开关”是 lead 的误判）：锁屏改由独立进程（自己的 Quickshell 配置根 lock/，用户级 systemd 单元）持有，主 shell 只负责触发；任何时候都不打开 allow_session_lock_restore；锁屏进程自身崩溃时会话保持锁定、不自动恢复（登记，写进 README）。
 - [ ] T15 OSD 与会话菜单
   - 内容：音量变化的浮层（亮度在有背光设备时同样触发）；会话菜单：锁定、注销、重启、关机。
   - 完成标准：`test-osd-session` 通过，以普通会话用户操作，断言：改音量后 `ely-osd` 层出现并读到新音量，随后消失；菜单点锁定后会话已锁；点注销后回到登录或 greetd；点重启后虚拟机重新启动到会话；点关机后虚拟机关机。导出 `docs/screenshots/osd.png`、`session-menu.png`；verify 退出 0。
@@ -272,7 +283,7 @@
 - [ ] T19 CI：三个系统各跑 verify
   - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑 `node tools/verify.mjs`。Linux 任务有 KVM，设 `ELY_VERIFY_NO_SKIP=1`，一项都不许跳。Windows 任务用同一个 `tools/setup-env.mjs` 建 `elyos`。macOS 上 x86_64-linux 的构建和 VM 检查属不适用，日志逐项列出。Windows runner 若没有嵌套虚拟化，VM 环节同样逐项列出并注明是资源缺失。
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
-  - 依赖：T3, T6
+  - 依赖：T3, T6b
   - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
