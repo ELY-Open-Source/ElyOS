@@ -165,6 +165,8 @@ Item {
         width: parent.width
         height: parent.height
         opacity: 0
+        // Once the bubble leaves, it takes no input: no hover pause, click, drag, close or action.
+        enabled: !root.leaving && !root.closing
 
         HoverHandler {
             id: hover
@@ -222,7 +224,7 @@ Item {
                     return;
                 if (!dragging) {
                     if (root.hasDefault)
-                        NotificationStore.invoke(root.key, "default");
+                        NotificationStore.invoke(root.popup, "default");
                     root.leave(root.hasDefault ? "none" : "dismiss");
                 } else if (content.x > Theme.motion.distance.dismiss) {
                     root.leave("dismiss");
@@ -370,7 +372,7 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             onClicked: {
-                                NotificationStore.invoke(root.key, action.identifier);
+                                NotificationStore.invoke(root.popup, action.identifier);
                                 root.leave("none");
                             }
                         }

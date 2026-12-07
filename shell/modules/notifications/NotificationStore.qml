@@ -253,7 +253,14 @@ Singleton {
             notification.dismiss();
     }
 
-    function invoke(key: int, identifier: string): void {
+    // An action from a bubble; a bubble that is gone or leaving no longer stands for the notification, which a replacement may have changed.
+    function invoke(popup: int, identifier: string): void {
+        const index = root.popupIndex(popup);
+        if (index < 0 || root.popups.get(index).leaving) {
+            console.info(`notifications: bubble ${popup} is gone or leaving, action "${identifier}" not sent`);
+            return;
+        }
+        const key = root.popups.get(index).key;
         const notification = root.live[key];
         if (!notification) {
             console.warn(`notifications: #${key} is already closed, action "${identifier}" not sent`);
