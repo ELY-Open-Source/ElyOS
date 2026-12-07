@@ -69,8 +69,10 @@
   - 依赖：无
   - 文件：tools/setup-env.mjs, tools/check-env.mjs, tools/nix.mjs, tools/lib/*
   - 第 1 轮 FAIL（356a377）：1 阻断（`.wslconfig` 读了两次，可能把期间别处的改动写回旧值）、1 待修（临时目录在 E 盘时把目标交换盘误判成默认交换盘）。已发回。
+  - 第 2 轮 FAIL（f648c0d）：同一条阻断未消除，测试断言了错误的结果。lead 根因：上轮“只读一次”的提示有偏差，应是写前比对、发现冲突就不写并报错。已发回。
+  - 自进化：同一类问题（`.wslconfig` 丢失更新）两次导致 FAIL。对应检查就是修正后的 `node --test tools/lib/` 用例；把它接进 verify 的 test 环节，并入 T1，不另开条目。
 - [ ] T1 flake 骨架与最小 verify
-  - 内容：让 `tools/nix.mjs` 在 Windows git 建的 worktree 里也能把当前目录当本地 flake 用（T0 登记的问题），并发两个 worktree 互不影响；`flake.nix` 锁官方当前稳定版 nixpkgs；按 D3 收集 `checks/<环节>/*.nix`；首个检查 `lint-format`（nix 格式）；`tools/verify.mjs` 按 D3 顺序跑各环节；MIT `LICENSE`；把 verify 命令填进 AGENTS.md「门禁」。
+  - 内容：让 `tools/nix.mjs` 在 Windows git 建的 worktree 里也能把当前目录当本地 flake 用（T0 登记的问题），并发两个 worktree 互不影响；`flake.nix` 锁官方当前稳定版 nixpkgs；按 D3 收集 `checks/<环节>/*.nix`；首个检查 `lint-format`（nix 格式）；把 `tools/lib/` 的 node:test 用例接进 verify 的 test 环节（纯逻辑测试，三个系统都跑）；`tools/verify.mjs` 按 D3 顺序跑各环节；MIT `LICENSE`；把 verify 命令填进 AGENTS.md「门禁」。
   - 完成标准：`node tools/verify.mjs` 退出 0，输出按序列出各环节及其检查或 `SKIP(不适用)`；故意弄乱一个 nix 文件格式时它退出非 0（输出附回报，违规不入库）；回报附官方稳定频道页面的版本号和 `ely-nix flake metadata` 里锁定的分支与 revision，两者一致。
   - 依赖：T0b
   - 文件：flake.nix, flake.lock, tools/verify.mjs, checks/lint/format.nix, LICENSE, AGENTS.md
