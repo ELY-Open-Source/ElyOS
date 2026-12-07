@@ -266,15 +266,17 @@
   - 第 2 轮 FAIL（efa30d1）：上轮其余四项已核对；1 阻断（背光设备同名替换、或新设备上限尚未读到时，仍会把按旧设备算的亮度发给新设备）。lead 读 diff 后定改法发回：当前背光做成带代次的整体，读到上限后才成立；写入绑定代次，绝对值在发起调用时换算；设备变化即丢弃排队写入。
   - 第 3 轮 FAIL（67ebe91）：检测到换代与上限未读到两条路径已核对；1 阻断（换代只靠目录事件，真实 sysfs 增删设备不发 inotify 事件，同名替换未被发现时仍把按旧上限算的亮度发给新设备）。
   - 重拆理由：面板、音量、Wi-Fi、勿扰、不可用呈现和上轮各项都已通过；剩余只在亮度写入。lead 改结构（“在 QML 里记住设备与上限再换算”是 lead 定的方向，它依赖发现设备变化）：写入只传百分比，由一次调用在发起的那一刻自己读当前设备和上限并换算，不再需要代次。拆成 T11b 在 67ebe91 之上做。
-- [>] T11b 控制中心：亮度写入收尾（dev-4，接替 T11，基于 failed/T11）
+- [x] T11b 控制中心：亮度写入收尾（dev-4，接替 T11，基于 failed/T11；合并 3f6bea2）
   - 内容：亮度写入改为“把当前背光设到 P%”的单次调用：调用自身在执行时取 /sys/class/backlight 的第一个设备、读它的 max_brightness、换算并经 logind 设置；QML 只排队百分比（一次只跑一个，只留最新一条），不再保存设备名、上限或代次用于写入。显示用的读取保留。
   - 完成标准：用例：调用执行前把替身背光换成同名、上限不同的设备（不产生目录事件的方式），写出的值按新上限换算且不超过它；无设备时调用以非零退出并报错、界面保持不可用；无法启动路径与排队语义的原有断言保留；test-control-center 与 test-control-center-race 其余子测试不减；verify 退出 0；flake check 通过。
   - 依赖：T5, T10b
   - 文件：shell/modules/control-center/*, modules/nixos/ely-desktop/*, checks/test/control-center*.nix, checks/test/lib/control-center.nix, tools/lib/control-center-*.test.mjs, docs/screenshots/control-center.png
   - 第 1 轮 FAIL（8763469）：脚本可执行位、/bin/sh、busctl 路径已核对；1 阻断（队列只按百分比去重，背光静默更换后相同百分比的最新请求被丢掉）。已发回。
+  - 第 2 轮 PASS（3f6bea2）。已合并。合并后主分支第一次 verify 在 test-lock 的“解锁后再次空闲锁定”子测试超时：那次解锁耗时约 7.7 s，超过测试的 5 s 空闲阈值，空闲事件在仍锁定时到达被忽略，之后不再锁定；单独重跑 test-lock 通过，完整重跑 verify 退出 0。lead 判断：这是 T14c 合入的锁屏空闲逻辑的缺口，与 T11b 无关，合并保留，另开 T14d 修。
+  - 登记：控制中心与 AI 面板互斥的反向断言尚缺，并入 T12 的完成标准。
 - [ ] T12 控制中心：媒体、日历、通知历史
   - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
-  - 完成标准：`test-control-center` 增加断言：起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
+  - 完成标准：`test-control-center` 增加断言：打开 AI 面板时控制中心关闭、打开控制中心时 AI 面板关闭（两个方向都断言）；起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
   - 依赖：T11b
   - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
 - [!] T13 AI 面板（dev-5，3 轮未过，最后提交存为 failed/T13 = f38d282；由 T13b 接替）
@@ -372,6 +374,11 @@
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
   - 依赖：T8, T9b, T10b, T12, T13c, T15
   - 文件：shell/components/*, shell/modules/*, checks/test/*
+- [>] T14d 锁屏：空闲到点时正在锁定或解锁，解锁后仍应锁定（dev-4）
+  - 内容：空闲超时在会话已锁（或锁屏正在启动、正在解锁）时到达，目前被忽略；解锁完成后若此后一直没有输入，会话不会再锁。改为：解锁完成时若仍处于空闲，就再次锁定。来源：T11b 合并后主分支 verify 的一次失败。
+  - 完成标准：`test-lock` 新增确定性用例（先在现有代码上失败）：让一次解锁的耗时超过 idleSeconds（用现有的 PAM 替身拖住验证），期间不再输入，断言解锁完成后会话再次锁定；现有“解锁后再次空闲锁定”子测试保留；其余子测试不减；verify 退出 0。
+  - 依赖：T14c
+  - 文件：shell/modules/lock/*, lock/*, checks/test/lock.nix, tools/lib/*.test.mjs
 - [ ] T22 Shell 受监督运行
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14c），主 shell 重启不涉及接回锁。
   - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
@@ -380,5 +387,5 @@
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T15, T16, T17, T18, T19, T21, T22
+  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T14d, T15, T16, T17, T18, T19, T21, T22
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
