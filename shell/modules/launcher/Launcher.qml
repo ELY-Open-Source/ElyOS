@@ -164,7 +164,7 @@ Scope {
     }
 
     function launch(app: DesktopEntry): void {
-        if (launchCall.running) {
+        if (launchCall.running || terminalCheck.running) {
             console.warn(`launcher: still launching ${launchCall.appName}, ${app.name} ignored`);
             return;
         }
@@ -178,8 +178,14 @@ Scope {
         const program = app.runInTerminal ? ["xdg-terminal-exec", "--", ...app.command] : app.command;
         launchCall.command = ["systemd-run", "--user", "--collect", "--quiet", "--service-type=exec", "--expand-environment=no", ...directory, "--", ...program];
         console.info(`launcher: launching ${app.id}: ${JSON.stringify(launchCall.command)}`);
-        launchCall.exitSeen = false;
-        launchCall.running = true;
+        if (!app.runInTerminal) {
+            launchCall.start();
+            return;
+        }
+        // Type=exec only sees xdg-terminal-exec start, so first check, in the same user manager environment, that the app's program and a terminal can be found.
+        terminalCheck.command = ["systemd-run", "--user", "--collect", "--quiet", "--wait", "--pipe", "--expand-environment=no", "--", "sh", "-c", terminalCheck.script, "sh", app.command[0] ?? ""];
+        terminalCheck.exitSeen = false;
+        terminalCheck.running = true;
     }
 
     // Hovering selects a row only when the pointer moves: rows changing under a resting pointer keep the selection.
@@ -222,6 +228,11 @@ Scope {
 
         readonly property bool current: opening === root.opening && root.shown
 
+        function start(): void {
+            exitSeen = false;
+            running = true;
+        }
+
         function fail(reason: string): void {
             console.error(`launcher: launching ${appName} failed: ${reason}`);
             if (!current)
@@ -248,6 +259,32 @@ Scope {
             if (!running && !exitSeen) {
                 root.launchDone = true;
                 fail("systemd-run could not be started");
+            }
+        }
+    }
+
+    Process {
+        id: terminalCheck
+
+        readonly property string script: 'command -v -- "$1" > /dev/null || { echo "program $1 not found" >&2; exit 1; }; xdg-terminal-exec --print-id > /dev/null || { echo "xdg-terminal-exec found no terminal" >&2; exit 1; }'
+        property bool exitSeen: false
+
+        stderr: StdioCollector {
+            id: checkStderr
+        }
+        onExited: (code, status) => {
+            exitSeen = true;
+            if (code === 0 && status === 0) {
+                launchCall.start();
+            } else {
+                root.launchDone = true;
+                launchCall.fail(`terminal check exited with ${code}: ${checkStderr.text}`);
+            }
+        }
+        onRunningChanged: {
+            if (!running && !exitSeen) {
+                root.launchDone = true;
+                launchCall.fail("the terminal check could not be started");
             }
         }
     }

@@ -16,6 +16,13 @@ let
   brightnessctl = lib.getExe pkgs.brightnessctl;
   # Ely.Generated (Theme, compiled shaders) sits on the QML import path, so the shell runs the same from a store copy or a source checkout; LC_COLLATE gives only the shell the zh_CN (pinyin) order the launcher sorts by.
   elyShell = pkgs.writeShellScriptBin "ely-shell" ''
+    # LC_ALL would override LC_COLLATE: its value moves to every other category, so only collation changes.
+    if [ -n "''${LC_ALL-}" ]; then
+      for category in LANG LC_CTYPE LC_NUMERIC LC_TIME LC_MONETARY LC_MESSAGES LC_PAPER LC_NAME LC_ADDRESS LC_TELEPHONE LC_MEASUREMENT LC_IDENTIFICATION; do
+        export "$category=$LC_ALL"
+      done
+      unset LC_ALL
+    fi
     export LC_COLLATE=zh_CN.UTF-8
     export QML_IMPORT_PATH=${design.qmlModule}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
     exec ${lib.getExe pkgs.quickshell} "$@"

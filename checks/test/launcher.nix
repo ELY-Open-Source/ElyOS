@@ -87,6 +87,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # A quoted "$" is written "\$" in a desktop file (Desktop Entry spec, "The Exec key").
           (entry "argv" "Argv Probe" ''${recorder} argv "\$HOME" "\''${PATH}" "two words"'' { })
           (entry "terminal" "Terminal Probe" "${recorder} terminal" { terminal = true; })
+          (entry "terminal-missing" "Terminal Missing" "/run/ely-test-missing-program" { terminal = true; })
           (sortApp "ci" "次")
           (sortApp "a" "啊")
           (sortApp "bo" "波")
@@ -97,6 +98,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
               exec ${config.systemd.package}/bin/systemd-run "$@"
             ''
           ))
+        ];
+        # A session-wide LC_ALL that conflicts with the launcher's zh_CN collation.
+        environment.sessionVariables.LC_ALL = "en_US.UTF-8";
+        # No terminal can be chosen: the default list names a missing entry and the installed ones are excluded from the fallback.
+        specialisation.noTerminal.configuration.xdg.terminal-exec.settings.default = [
+          "ely-test-missing.desktop"
+          "-foot.desktop"
+          "-footclient.desktop"
+          "-foot-server.desktop"
         ];
         specialisation.localAi.configuration.environment.etc."ely/shell".source =
           lib.mkForce shellWithLocalAi;
@@ -215,6 +225,22 @@ if pkgs.stdenv.hostPlatform.isLinux then
           warnings = [line for line in log.splitlines() if "@modules/launcher/" in line and 'Signal detected: "shownChanged"' not in line]
           assert warnings == [], warnings
 
+      def client_classes(output):
+          return [client["class"] for client in json.loads(output)]
+
+      # Enter on the only match fails to launch it: the launcher stays open with the launch error and no window opens.
+      def launch_fails(query, app):
+          before = client_classes(machine.succeed(user_shell("hyprctl -i 0 -j clients")))
+          open_with_keys()
+          state = type_query(query)
+          assert titles(state)[0] == app and state["selected"] == 0, state
+          machine.send_key("ret")
+          state = wait_state(lambda state: state["error"] and state["launch"] == {"app": app, "done": True})
+          assert state["shown"] and state["hint"] == STRINGS["launcher.error.launch_failed"].replace("{app}", app), state
+          assert "ely-launcher" in namespaces()
+          assert client_classes(machine.succeed(user_shell("hyprctl -i 0 -j clients"))) == before
+          close_with_esc()
+
       def screenshot(path):
           machine.screenshot(path)
           return Image.open(path).convert("RGB")
@@ -280,9 +306,22 @@ if pkgs.stdenv.hostPlatform.isLinux then
           table = [line.split(None, 1) for line in machine.succeed("ps -eo ppid=,args=").splitlines()]
           parents = [machine.succeed(f"cat /proc/{ppid}/comm").strip() for ppid, args in table if args == f"{SLEEP} infinity"]
           assert parents.count("foot") == 1, parents
-          wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: [client["class"] for client in json.loads(output)] == ["foot", "foot"])
+          wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: client_classes(output) == ["foot", "foot"])
 
-      with subtest("Matches are ordered by name in zh_CN (pinyin) collation"):
+      with subtest("A Terminal=true entry whose program is missing keeps the launcher open with the launch error, and no terminal opens"):
+          launch_fails("terminal missing", "Terminal Missing")
+
+      with subtest("Without a terminal to choose, a Terminal=true entry keeps the launcher open with the launch error"):
+          machine.succeed("/run/current-system/specialisation/noTerminal/bin/switch-to-configuration test")
+          machine.fail(user_shell("xdg-terminal-exec --print-id"))
+          launch_fails("terminal probe", "Terminal Probe")
+          machine.succeed("/run/booted-system/bin/switch-to-configuration test")
+          machine.succeed(user_shell("xdg-terminal-exec --print-id"))
+
+      with subtest("Matches are ordered by name in zh_CN (pinyin) collation, also under a conflicting LC_ALL"):
+          hyprland = machine.succeed(HYPRLAND).split()
+          assert len(hyprland) == 1, hyprland
+          assert "LC_ALL=en_US.UTF-8" in machine.succeed(f"cat /proc/{hyprland[0]}/environ").split("\0")
           open_with_keys()
           state = type_query("elysort")
           assert titles(state) == ["啊", "波", "次", STRINGS["launcher.ai_unavailable"]], titles(state)
