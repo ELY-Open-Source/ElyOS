@@ -97,13 +97,13 @@
   - 第 2 轮 FAIL（877b106）：上轮四项通过；新 1 阻断（agreety 连续五次失败后退出，greetd 服务随之结束且不重启，登录入口消失）。lead 根因：登录入口的存活依赖 greeter 进程不退出。改法已发回：greetd 退出后重新拉起，且重启后不再执行免密的 `initial_session`；VM 里验证超过失败上限后仍能登录。
   - lead 决定：T16 之前，退出后的登录入口用 greetd 自带的文本登录 agreety，开机免密走 `initial_session`；`autoLogin.user` 为空时开机停在 agreety。ElyOS 会话显式加载模块的 Hyprland 配置，用户自己的 Hyprland 配置在该会话里不生效。
   - 第 3 轮 FAIL（a8b3488）：上轮问题已修复；剩 1 阻断：`autoLogin.user = null` 的节点只验了登录提示恢复，没有验超过失败上限后输对密码能进会话。
-- [>] T2b NixOS module、虚拟机主机、会话检查、截图导出（重拆，接替 T2；dev-1）
+- [x] T2b NixOS module、虚拟机主机、会话检查、截图导出（重拆，接替 T2；dev-1；第 1 轮 PASS，合并 47cc901，主分支 verify 退出 0）
   - 重拆理由（lead）：T2 的实现三轮后 reviewer 已全部核对通过，剩下的阻断只是一处缺失的验收步骤；lead 上轮发回时对该节点只写了“登录提示仍会回来”，没写要登录成功。这里补上。
   - 内容：在 `failed/T2` 上，`checks/test/session.nix` 的 `nouser` 节点在超过失败上限、登录提示恢复之后，再输对用户名和密码，断言 Hyprland 与 quickshell 以该用户运行、`ely-background` 层出现。模块代码不改。
   - 完成标准：同 T2；另 test-session 日志里 `nouser` 节点有登录成功后的进程用户和图层断言输出；`git diff failed/T2 --stat` 只有 checks/test/ 下的文件。
   - 依赖：T1
   - 文件：checks/test/session.nix, checks/test/lib/desktop.nix
-- [ ] T3 verify 补全：lint、类型检查、机械规则
+- [>] T3 verify 补全：lint、类型检查、机械规则（dev-1）
   - 内容：新增检查：`lint-statix`、`lint-qmlformat`、`lint-js`、`type-qmllint`（带 Quickshell 类型路径，未使用的 import 等设为报错）、`rule-deadnix`（未使用的 Nix 代码）、`rule-file-size`（手写源码单文件不超过 3000 行，用现成工具，不自己写解析器）；都不扫 `.cindy-worktrees/` 和 `.env/`。
   - 完成标准：verify 退出 0；回报里每项检查各给两段输出：合规的 Quickshell 样例通过、故意违规时该检查失败（违规不入库）。
   - 依赖：T2b
