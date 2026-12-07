@@ -190,17 +190,24 @@
   - 第 1 轮 FAIL（e9213fd）：4 阻断（Terminal=true 的应用不开终端；systemd-run 二次展开实参；AI 文本可被 qs 当成选项；用户输入按富文本解释）、5 待修（排序不是 zh_CN；短屏结果落到屏外；旧启动回调影响新一次打开；首次移入不选中；两处像素未用令牌）。已发回。lead 允许：改 ely-shell 启动环境固定排序区域；tokens.json 加两个尺寸。
   - 自进化：“外部文本按 AutoText 解释”在 T8、T9 各出现一次，机器查不了，已加进 REVIEW.md「项目专属」第 1 条；独占区与命令行传参加为第 2 条。
   - 第 2 轮 FAIL（d447526）：上轮 9 条已落实；新 1 阻断（Terminal=true 的应用启动失败时仍按成功关闭）、1 待修（会话有 LC_ALL 时排序不保证 zh_CN）。lead 定改法发回：终端路径先在同一环境里预检程序与终端可解析；包装脚本处理 LC_ALL。另：lead 让 T9 在 services.nix 开启 xdg.terminal-exec、默认终端 foot 并装进系统（交付系统原本没有终端）。
-- [>] T10 通知（dev-4）
+- [!] T10 通知（dev-4，3 轮未过，最后提交存为 failed/T10 = 449f11f；由 T10b 接替）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
   - 第 1 轮 FAIL（c764c30）：4 阻断（清除全部会清掉动画期间新到的通知；拖动关闭的位移取自移动中的 MouseArea；app_icon 可让 Shell 请求远程 URL；resident 通知的动作后本地记录与服务端不一致）、5 待修（动作文案更新未订阅；unreadCount 不合 2.1 定义；错误条与历史组件未在运行时验收；缺关闭 tooltip 和键盘操作；Shell 被杀后残留 dbus-monitor）。已发回。
   - 第 2 轮 FAIL（0ccce2a）：上轮 9 条已落实；新 1 阻断（resident 通知在气泡退场期间被更新，新气泡被旧动画删掉）、3 待修（清除的提交依赖视图存活；拒绝远程图标时把 URL 写进日志；动作记录只增不减）。lead 读 diff 后定改法发回：气泡行用独立编号与通知 key 分开；清除由存储层提交。
+  - 第 3 轮 FAIL（449f11f）：上轮 4 条已落实；新 1 阻断（退场中的旧气泡仍可点击，按通知 key 触发到替换后的动作）、1 待修（为两个竞态用例把动画令牌拉长到 10 s/20 s，整套测试约 15 分钟）。
+  - 重拆理由：功能主体和 19 个子测试已成立；剩余是退场窗口内的输入与测试耗时，范围明确，拆成 T10b 在 449f11f 之上收尾。
+- [>] T10b 通知收尾（dev-4，接替 T10，基于 failed/T10）
+  - 内容：气泡开始退场即不再接收输入；动作与默认动作按气泡编号校验，过期的拒绝；长动画的令牌覆盖只用于两个竞态用例（专用节点或特化），其余用例用交付令牌。
+  - 完成标准：退场窗口内点击旧气泡的动作按钮和正文，总线上没有新的 ActionInvoked、无异常日志（先在 449f11f 上失败）；test-notifications 原有断言不减且通过，给出耗时（目标与改长动画前同量级）；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：shell/modules/notifications/*, checks/test/notifications.nix, docs/screenshots/notifications.png
 - [ ] T11 控制中心：开关与滑块
   - 内容：面板本体；音量滑块；Wi-Fi 开关；勿扰开关；蓝牙和亮度在无设备时按设计稿呈现不可用。
   - 完成标准：`test-control-center` 通过（VM 条件：PipeWire 虚拟声卡、`mac80211_hwsim` 虚拟无线网卡），断言：经 IPC 打开后层出现；拖动音量后 `wpctl get-volume` 变化；点 Wi-Fi 开关后 `nmcli radio wifi` 变化；点勿扰后通知模块的勿扰状态变化；蓝牙和亮度读到不可用状态。导出 `docs/screenshots/control-center.png`；verify 退出 0。
-  - 依赖：T5, T10
+  - 依赖：T5, T10b
   - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
 - [ ] T12 控制中心：媒体、日历、通知历史
   - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
@@ -262,7 +269,7 @@
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
-  - 依赖：T8, T9, T10, T12, T13b, T15
+  - 依赖：T8, T9, T10b, T12, T13b, T15
   - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [ ] T22 Shell 受监督运行
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）；锁定期间崩溃后重启的 shell 接回锁屏。来源：T14 回报，shell 崩溃后停在 Hyprland 的 lockdead 画面，需从别处重启。
@@ -272,5 +279,5 @@
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7, T8, T9, T10, T12, T13b, T15, T16, T17, T18, T19, T21, T22
+  - 依赖：T3, T7, T8, T9, T10b, T12, T13b, T15, T16, T17, T18, T19, T21, T22
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
