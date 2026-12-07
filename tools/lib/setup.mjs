@@ -91,8 +91,15 @@ export async function setupEnv(d) {
 
   const user = exec(null, ["id", "-un"], { capture: true }).trim();
   if (user !== d.user) throw new Error(`default user of ${d.name} is ${user}, expected ${d.user}`);
-  exec(d.user, ["test", "-r", "/dev/kvm", "-a", "-w", "/dev/kvm"]);
-  exec("root", ["sudo", "-u", "nixbld1", "test", "-r", "/dev/kvm", "-a", "-w", "/dev/kvm"]);
+  const kvm = exec(d.user, ["sh", "-c", "if [ -e /dev/kvm ]; then echo present; else echo absent; fi"], { capture: true }).trim();
+  if (kvm === "present") {
+    exec(d.user, ["test", "-r", "/dev/kvm", "-a", "-w", "/dev/kvm"]);
+    exec("root", ["sudo", "-u", "nixbld1", "test", "-r", "/dev/kvm", "-a", "-w", "/dev/kvm"]);
+  } else if (kvm === "absent") {
+    d.log(`资源缺失: /dev/kvm does not exist in ${d.name}, this host offers WSL2 no nested virtualization; verify reports the VM checks as 资源缺失`);
+  } else {
+    throw new Error(`unexpected answer to whether /dev/kvm exists: ${kvm}`);
+  }
   const features = exec(d.user, ["nix", "config", "show", "experimental-features"], { capture: true }).trim();
   for (const f of ["nix-command", "flakes"]) {
     if (!features.split(/\s+/).includes(f)) throw new Error(`nix experimental feature ${f} not enabled: ${features}`);
@@ -100,5 +107,5 @@ export async function setupEnv(d) {
   const version = exec(d.user, ["nix", "--version"], { capture: true }).trim();
   exec(d.user, ["git", "--version"], { capture: true });
   assertSwapInUse(d.swapFile, d.swapState(exec));
-  d.log(`ok: default user ${user}, /dev/kvm read/write for ${user} and nixbld1, experimental-features = ${features}, ${version}, swap in use ${d.swapFile}`);
+  d.log(`ok: default user ${user}, /dev/kvm ${kvm === "present" ? `read/write for ${user} and nixbld1` : "absent"}, experimental-features = ${features}, ${version}, swap in use ${d.swapFile}`);
 }

@@ -17,13 +17,18 @@ const ORIGINAL_WSLCONFIG = "[wsl2]\nmemory=8GB\n";
 const EXPECTED_WSLCONFIG = "[wsl2]\nswapFile=E:\\\\ELYOS\\\\.env\\\\swap.vhdx\nmemory=8GB\n";
 
 /** Fake WSL host: registry state plus one distro's files and system generations; records every wsl.exe argv. */
-function fakeHost({ registered, files = {}, rebuildFails = false, swap = GOOD_SWAP, gitMissing = false }) {
-  const h = { registered, files: { ...files }, rebuildFails, calls: [], current: "/nix/store/sys-0", profile: "/nix/store/sys-0" };
+function fakeHost({ registered, files = {}, rebuildFails = false, swap = GOOD_SWAP, gitMissing = false, kvm = "rw" }) {
+  const h = { registered, files: { ...files }, rebuildFails, calls: [], logs: [], current: "/nix/store/sys-0", profile: "/nix/store/sys-0" };
   const sh = (argv, opts) => {
     const [cmd, ...a] = argv;
     if (cmd === "sh" && a[1] === 'cat > "$1"') {
       h.files[a[3]] = opts.input;
       return;
+    }
+    if (cmd === "sh" && a[1].includes("/dev/kvm")) return kvm === "absent" ? "absent\n" : "present\n";
+    if (cmd === "test" || (cmd === "sudo" && a.includes("/dev/kvm"))) {
+      if (kvm !== "rw") throw new Error("test exited with 1");
+      return "";
     }
     if (cmd === "cat" && a[0] === "/proc/swaps") return "Filename Type Size Used Priority\n/dev/sdc partition 1 0 -2\n";
     if (cmd === "cat") {
@@ -69,7 +74,7 @@ function fakeHost({ registered, files = {}, rebuildFails = false, swap = GOOD_SW
     distros: () => (h.registered ? [{ DistributionName: "elyos", BasePath: DISTRO_DIR }] : []),
     download: async () => "E:\\cache\\nixos.wsl",
     swapState: () => swap,
-    log: () => {},
+    log: (msg) => h.logs.push(msg),
     wslConfig: { file: path.join(dirs.home, ".wslconfig"), backup: path.join(dirs.env, "wslconfig.bak"), fs },
     name: "elyos",
     user: "dev",
@@ -135,6 +140,18 @@ test("a host with no WSL distro at all reaches the import", async () => {
   assertConverged(h);
   const noLxss = (_cmd, args) => (!args.includes("/s") ? "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n" : assert.fail("queried Lxss"));
   assert.deepEqual(lxssDistros(noLxss), []);
+});
+
+test("a distro without /dev/kvm completes setup and logs the missing KVM as 资源缺失; VM checks cannot run there", async () => {
+  const h = fakeHost({ registered: true, kvm: "absent" });
+  await runSetup(h);
+  assertConverged(h);
+  assert.ok(h.logs.some((m) => m.startsWith("资源缺失: /dev/kvm")), h.logs.join("\n"));
+  assert.ok(!h.calls.some((c) => c.includes("test")));
+});
+
+test("a /dev/kvm that dev or nixbld1 cannot read and write fails setup", async () => {
+  await assert.rejects(runSetup(fakeHost({ registered: true, kvm: "no-access" })), /test exited/);
 });
 
 test("setup never calls wsl --shutdown, whatever the state", async () => {

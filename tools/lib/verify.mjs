@@ -1,4 +1,8 @@
 export const STAGES = ["lint", "type", "build", "test", "run", "rule"];
+const NOT_APPLICABLE = "不适用";
+const MISSING = "资源缺失";
+/** Stands in for a stage that has no checks at all, which ELY_VERIFY_NO_SKIP=1 also refuses. */
+export const EMPTY_STAGE = { name: "(stage)", skip: "this stage has no checks yet", kind: NOT_APPLICABLE };
 
 /**
  * Appends the flag that makes nix fail instead of changing flake.lock, so a stale lock fails verify.
@@ -16,7 +20,8 @@ export function hostFeatures(configured, kvmDevice) {
 /**
  * Decides per check whether it can run here. names maps every system to its check names; required maps
  * the checks of this system to their requiredSystemFeatures.
- * Returns {name, stage} for checks to run and {name, stage, skip} with the reason for those that cannot run here.
+ * Returns {name, stage} for checks to run and {name, stage, skip, kind} for those that cannot run here:
+ * kind 不适用 when the check does not exist for this system, 资源缺失 when this machine lacks a feature it needs.
  */
 export function planChecks({ names, system, required, features }) {
   const all = [...new Set(Object.values(names).flat())].sort();
@@ -24,19 +29,33 @@ export function planChecks({ names, system, required, features }) {
     const stage = name.split("-")[0];
     if (!names[system]?.includes(name)) {
       const systems = Object.keys(names).filter((s) => names[s].includes(name)).sort();
-      return { name, stage, skip: `not available for ${system}, only for ${systems.join(", ")}` };
+      return { name, stage, skip: `not available for ${system}, only for ${systems.join(", ")}`, kind: NOT_APPLICABLE };
     }
     const missing = required[name].filter((f) => !features.includes(f));
     if (missing.length) {
-      return { name, stage, skip: `needs system feature ${missing.join(", ")}, which this machine lacks` };
+      return { name, stage, skip: `needs system feature ${missing.join(", ")}, which this machine lacks`, kind: MISSING };
     }
     return { name, stage };
   });
 }
 
-/** The run stage's preview self-test: the preview VM is x86_64-linux and needs KVM. Returns {skip} with the reason when it cannot run here. */
+/** The run stage's preview self-test: the preview VM is x86_64-linux and needs KVM. Returns {skip, kind} when it cannot run here. */
 export function planPreviewRun({ system, features }) {
-  if (system !== "x86_64-linux") return { skip: `the preview VM is x86_64-linux, this machine is ${system}` };
-  if (!features.includes("kvm")) return { skip: "the preview VM needs KVM, which this machine lacks" };
+  if (system !== "x86_64-linux") return { skip: `the preview VM is x86_64-linux, this machine is ${system}`, kind: NOT_APPLICABLE };
+  if (!features.includes("kvm")) return { skip: "the preview VM needs KVM, which this machine lacks", kind: MISSING };
   return {};
+}
+
+/** The build stage: one toplevel build per NixOS configuration; configs maps each name to its system. */
+export function planBuilds({ configs, system }) {
+  return Object.keys(configs).sort().map((name) => {
+    const entry = { name: `build-${name}`, stage: "build", attr: `.#nixosConfigurations.${name}.config.system.build.toplevel` };
+    if (configs[name] === system) return entry;
+    return { ...entry, skip: `the configuration is ${configs[name]}, this machine is ${system}`, kind: NOT_APPLICABLE };
+  });
+}
+
+/** The log line for a skipped entry, and the failure to report when ELY_VERIFY_NO_SKIP=1 forbids skipping (else null). */
+export function skipReport({ name, skip, kind }, noSkip) {
+  return { line: `  ${name}: SKIP(${kind}): ${skip}`, fail: noSkip ? `${name} (ELY_VERIFY_NO_SKIP=1 forbids skipping)` : null };
 }
