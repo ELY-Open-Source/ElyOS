@@ -192,6 +192,7 @@
   - 依赖：T5
   - 文件：tools/lib/vm-supervisor.mjs, tools/lib/preview*.mjs, tools/lib/*.test.mjs, tools/preview.mjs, README.md
   - [!] 环境事故（2026-12-07 约 13:40）：dev-1 回报 BLOCKED，WSL 的全部发行版注册消失（elyos 与用户原有的 Ubuntu），E:ELYOS.envwsl 的磁盘文件被删，~/.wslconfig 不存在；原因未定位。lead 已让各 dev 停止 nix/VM 操作并只读自查，在主仓库用 tools/setup-env.mjs 重建 elyos；Ubuntu 不由本项目重建，已报告用户。
+  - 事故后续：elyos 已重建（check-env 全 ok，nix store 为空），各 dev 已恢复。五个 dev 自查均无动 WSL 注册的操作。系统事件日志：13:44:49 WSL 虚拟机被拆除；13:45:06 应用部署服务对商店版 Ubuntu 26.04 包执行了 Remove（卸载）；同一时间窗有本团队之外的 PowerShell 会话在跑（另一套代理工具 herdr 的 Claude 集成钩子，13:45:00 与 13:45:41）。结论：由本团队之外的操作引起，具体发起者未确认。
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
