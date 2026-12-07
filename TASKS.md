@@ -162,6 +162,7 @@
   - 完成标准：`node tools/preview.mjs --selftest` 退出 0，输出的重载耗时小于 2000 ms；在两个 worktree 同时跑 `--selftest` 都退出 0，输出的磁盘路径和端口互不相同；`node tools/preview.mjs` 启动后宿主上出现 QEMU 窗口进程（回报附进程列表和一张窗口截图）；verify 退出 0 且输出含真实运行环节。
   - 依赖：T5
   - 文件：tools/preview.mjs, tools/verify.mjs, hosts/vm/preview.nix, hosts/vm/default.nix, flake.nix, README.md, docs/screenshots/preview.png
+  - 记录：dev-1 回报 BLOCKED（重载耗时 < 2000 ms 达不到：非首次 1.7–2.1 s，主机有负载时 6–10 s，首次 5–8 s；原因是 Quickshell 重建全部 QML 且 VM 内软件渲染、/nix/store 经 virtiofs）。lead 决定：该上限是 lead 自己写的完成标准，改为 selftest 热身一次后再测一次、两次耗时都打印、只判定“在轮询超时内读到新值”，不设硬上限；README 如实写生效时间。实测结论：guest 的 inotify 看不到宿主写入，改为宿主监视 + 经 guest agent 同步到 guest 的 tmpfs 副本。
 - [ ] T7 预览：Nix 配置改动后自动切换
   - 内容：预览运行时监视 `modules/`、`hosts/`、`design/`；有改动就重建并在同一虚拟机里激活新配置；重建失败把错误打在预览终端，虚拟机保持旧配置；README 写清哪些配置要重启虚拟机才生效。
   - 完成标准：`node tools/preview.mjs --selftest` 增加一步：改一个可热切换的选项（如令牌里的圆角），断言虚拟机里 `hyprctl getoption` 变成新值且当前系统路径变了；再写入一处语法错误，断言预览打印错误且虚拟机里的值不变；退出 0；verify 退出 0。
@@ -170,19 +171,22 @@
 
 ### 阶段 C 桌面组件
 
-- [>] T8 顶栏（dev-2）
+- [x] T8 顶栏（dev-2，8d28ea5，第 3 轮 PASS，已合并）
   - 内容：工作区指示、当前窗口标题、时钟、状态区（网络、音量、电量）、AI 入口、控制中心入口（两个入口调对应模块的 IPC）。
   - 完成标准：`test-bar` 通过，断言：`ely-bar` 层存在；切工作区后经 IPC 读到的当前工作区变化；开一个窗口后读到的标题等于该窗口标题；时钟文本等于虚拟机当前时间的格式化结果；改音量、断开网络后状态区读数随之变化；无电池时电量项不显示。导出 `docs/screenshots/bar.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/bar/*, checks/test/bar.nix, docs/screenshots/bar.png
   - 记录：dev-2 回报 BLOCKED（test-theme 断言“只有 ely-background 一层”与顶栏冲突）。lead 决定：批准 dev-2 把期望改为 {ely-background, ely-bar}；由 T8 在模块里新增 services.nix 开启 NetworkManager 和 UPower（default.nix 加一行 import）。
   - 第 1 轮 FAIL（0a2eb6b）：2 阻断（长标题盖到居中时钟；标题和 tooltip 按 AutoText 解释应用文本）、6 待修（零位移滚轮事件被当作向下；test-theme 的壁纸比较混入顶栏；活动胶囊缺宽度过渡；时钟按钮缺打开态底色；Logo 最小描边写死 2 px；bar 与 theme 重复 IPC 辅助）。已发回，允许把共用 IPC 辅助移进 desktop.nix。
+  - 第 2 轮 FAIL（edee73e）：上轮 7 条已落实；剩 2 待修（工作区胶囊两轮各只做了位置或宽度的一半；共用 IPC 辅助用空格拼命令，不保持参数边界）。lead 读 diff 后定改法发回：唯一活动胶囊按中心移动并在同一时长内收放宽度，点恒定；辅助逐参数引用。
   - 登记：三个入口经 `/proc/self/exe ipc call` 调其他模块，待 ai-panel、control-center、session 落地后改为同进程接口；会话按钮的 active 底色待 T15 后补；Logo 的点在 18 px 下约 2.25 px 看不清；PopupAnchor 在 qmltypes 里是 opaque 类型，qmllint 报 missing-property，tooltip 改画在顶栏自己的层里。
-- [>] T9 启动器（dev-3，第 1 轮 e9213fd 送审）
+- [>] T9 启动器（dev-3）
   - 内容：快捷键唤起；搜索已安装应用并启动；输入以设计稿约定的前缀开头时，把文本交给 ai-panel 的 IPC。
   - 完成标准：`test-launcher` 通过，断言：真实按键唤起后 `ely-launcher` 层出现；键入应用名回车后该应用进程出现、启动器关闭；无匹配时显示空状态文案；Esc 关闭。导出 `docs/screenshots/launcher.png`；verify 退出 0。
   - 依赖：T5
   - 文件：shell/modules/launcher/*, checks/test/launcher.nix, docs/screenshots/launcher.png
+  - 第 1 轮 FAIL（e9213fd）：4 阻断（Terminal=true 的应用不开终端；systemd-run 二次展开实参；AI 文本可被 qs 当成选项；用户输入按富文本解释）、5 待修（排序不是 zh_CN；短屏结果落到屏外；旧启动回调影响新一次打开；首次移入不选中；两处像素未用令牌）。已发回。lead 允许：改 ely-shell 启动环境固定排序区域；tokens.json 加两个尺寸。
+  - 自进化：“外部文本按 AutoText 解释”在 T8、T9 各出现一次，机器查不了，已加进 REVIEW.md「项目专属」第 1 条；独占区与命令行传参加为第 2 条。
 - [>] T10 通知（dev-4）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
@@ -205,10 +209,12 @@
   - 依赖：T5
   - 文件：shell/modules/ai-panel/*, modules/nixos/ely-desktop/ai.nix, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
   - 第 1 轮 FAIL（4f01d24）：5 阻断（curl 会读用户 curlrc；上游错误原样进日志可带出密钥或对话；云端连接未确认关闭就切到只用本地；密钥环查找无超时；抽屉占独占区）、7 待修（[DONE] 后依赖 curl 退出；多行 SSE data；流式时把上滚的用户拉回底部；切本地时选了默认而非第一个本地；Markdown 代码块样式；阴影与进场动效；只用本地的验收只驱动了 ask）。已发回。
+  - 第 2 轮 FAIL（9dfd2bb）：上轮各条多已落实；新 4 阻断（CRLF 的 SSE 不能实时分帧；结束标记可绕过 HTTP 错误分类；进程未退出就丢掉请求追踪；待发的 ask 先于本地切换执行）、3 待修（残缺的 [DONE] 当成功；非法事件形状抛异常；自动跟随缺能区分新旧的用例）。lead 读 diff 后定改法发回：分帧做成纯状态机并加单测；先得 HTTP 状态再收正文；收尾只留一条路，进程确认退出后才发唯一的结束信号；结束后先切模式再处理待发输入。
+  - 登记：Markdown 代码块的底色、圆角、内边距 Qt 6.12 原生渲染做不到（qtextmarkdownimporter 只设等宽字体），不自写解析器，设计稿此处未实现。
 
 ### 阶段 D 锁屏、会话、登录、开机、应用主题
 
-- [ ] T14 锁屏与空闲
+- [>] T14 锁屏与空闲（dev-2）
   - 内容：session-lock 协议锁屏，PAM 验证；选项 `ely.desktop.lock.idleSeconds`，空闲超时自动锁；解锁失败显示文案。
   - 完成标准：`test-lock` 通过，断言：经 IPC 锁屏后会话已锁；输错密码后读到失败文案、仍锁、此时发给桌面的按键没有启动任何应用；输对后解锁；把超时设为数秒并停止输入后会话自动锁上。导出 `docs/screenshots/lock.png`；verify 退出 0。
   - 依赖：T5
