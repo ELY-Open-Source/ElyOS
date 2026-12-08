@@ -29,6 +29,8 @@ node tools/preview.mjs
 
 自检：`node tools/preview.mjs --selftest` 在 `shell/` 的副本上无窗口启动虚拟机，检查桌面，测两次 QML 重载的耗时；再启动一个配置根不同的 Quickshell 代替锁屏，在 `.vm/selftest/flake/`（worktree 的快照，worktree 里的文件不改）里改 `design/tokens.json` 的 `radius.xl`，测从重建到切换完成的耗时，确认切换核对的三件事都已达成、圆角和 shell 读到的 token 是新值、代替锁屏的进程仍在；然后写入语法错误，确认错误打印出来、虚拟机保持原配置；最后关机。`node tools/verify.mjs` 的 run 阶段会运行它。
 
+对照：`node tools/reference.mjs` 启动只用于对照的虚拟机（独立的 flake `reference/`，NixOS + Hyprland 里运行 caelestia shell，开机进入桌面），在窗口里查看；加 `--capture` 时无窗口启动，自动走一遍各界面，把静态截图和逐帧序列（带时间戳的 PNG 与 `index.json`）写到 `.cache/reference/<界面>/`，然后关机。它的文件在 `.vm/reference/`，不进 verify，不占用 TCP 端口，可以和预览同时运行；截图与帧不入库，用法见 `docs/design.md` 第 0 节。
+
 ## 虚拟机文件的位置
 
 - 预览：`<worktree>/.vm/preview/`，其中 `disk.qcow2` 是磁盘，`tmp/` 放套接字和临时文件。磁盘在两次预览之间保留。
