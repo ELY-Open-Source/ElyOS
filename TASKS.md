@@ -499,7 +499,7 @@
 
 ### 待做（按执行顺序，D16 起由主 agent 逐条实现）
 
-- [ ] T3c 行数上限改为 1000（D16）
+- [x] T3c 行数上限改为 1000（D16；第 1 轮 PASS，verify 退出 0）
   - 内容：checks/rule/file-size.nix 里 3000 出现的三处（注释、awk 的 3001、报错文字）改为 1000/1001。
   - 完成标准：现有手写源码最大 973 行（tools/lib/greeter-login.test.mjs），规则通过；临时加一个 1001 行的 .qml 时 `rule-file-size` 失败（回报里给输出），删掉后通过；verify 退出 0。
   - 依赖：T3
