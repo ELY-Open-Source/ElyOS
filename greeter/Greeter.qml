@@ -124,14 +124,14 @@ Scope {
             Connections {
                 target: flow
 
-                function onUiChanged(): void {
-                    if (flow.ui === "fading") {
-                        fadeIn.stop();
-                        fadeOut.restart();
-                    } else if (!["launching", "done"].includes(flow.ui) && content.opacity < 1) {
-                        fadeOut.stop();
-                        fadeIn.restart();
-                    }
+                function onFadeOut(): void {
+                    fadeIn.stop();
+                    fadeOut.restart();
+                }
+
+                function onFadeIn(): void {
+                    fadeOut.stop();
+                    fadeIn.restart();
                 }
             }
 

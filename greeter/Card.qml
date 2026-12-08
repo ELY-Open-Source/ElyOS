@@ -9,6 +9,7 @@ import Ely.Generated
 import qs
 import "modules/bar"
 import "modules/bar/format.mjs" as Format
+import "login.mjs" as Flow
 
 Item {
     id: card
@@ -33,6 +34,7 @@ Item {
             focused: field.activeFocus,
             readOnly: field.readOnly,
             length: field.length,
+            maximumLength: field.maximumLength,
             hint: hintText.visible ? hint : "",
             capsLock: capsHint.visible
         };
@@ -214,6 +216,8 @@ Item {
                 anchors.rightMargin: Theme.space.sm
                 anchors.verticalCenter: parent.verticalCenter
                 echoMode: TextInput.Password
+                // Any text this long still fits one greetd request (greeter/login.mjs).
+                maximumLength: Flow.MAX_ANSWER_LENGTH
                 readOnly: !card.editable
                 opacity: readOnly ? Theme.opacity.disabled : 1
                 color: Theme.color.fg

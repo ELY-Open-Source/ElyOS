@@ -14,14 +14,21 @@ SOCKET = f"{DIR}/greetd.sock"
 RELEASE = f"{DIR}/release"
 RIGHT = "stub-right"
 ALREADY = "a session is already being configured"
+SCHEDULED = "a session is already scheduled"
 
 with open(f"{DIR}/scenario") as file:
     SCENARIO = file.read().strip()
-SCENARIOS = {"normal", "session-fails-once", "rebuild", "drop-auth", "hold-auth", "hold-start"}
+SCENARIOS = {"normal", "session-fails-once", "rebuild", "drop-auth", "hold-auth", "hold-start", "start-unknown", "bad-utf8", "flood"}
 assert SCENARIO in SCENARIOS, SCENARIO
 
 lock = threading.Lock()
 counts = {"create_session": 0, "post_auth_message_response": 0, "start_session": 0}
+# The session start-unknown scheduled without replying.
+scheduled = []
+
+
+# PAM messages each well under the reply limit that the first attempt of flood sends without end.
+INFO = {"type": "auth_message", "auth_message_type": "info", "auth_message": "x" * 2000}
 
 
 def log(entry):
@@ -47,7 +54,10 @@ def read(conn):
 
 
 def send(conn, message):
-    body = json.dumps(message).encode()
+    send_raw(conn, json.dumps(message).encode())
+
+
+def send_raw(conn, body):
     conn.sendall(struct.pack("=I", len(body)) + body)
 
 
@@ -75,10 +85,19 @@ def reply(conn, request):
             counts[kind] += 1
         count = counts.get(kind, 0)
     if kind == "create_session":
+        if scheduled:
+            return error("error", SCHEDULED)
+        if SCENARIO == "bad-utf8" and count == 1:
+            log({"sent": "an encoded surrogate"})
+            return b'{"type":"auth_message","auth_message_type":"info","auth_message":"\xed\xa0\x80"}'
+        if SCENARIO == "flood" and count == 1:
+            return INFO
         if SCENARIO == "rebuild" and count == 1:
             return error("error", ALREADY)
         return {"type": "auth_message", "auth_message_type": "secret", "auth_message": "Password: "}
     if kind == "post_auth_message_response":
+        if SCENARIO == "flood" and counts["create_session"] == 1:
+            return INFO
         if SCENARIO == "drop-auth" and count == 1:
             drop(conn)
             return None
@@ -94,6 +113,10 @@ def reply(conn, request):
             return error("error", "ely-test: the session did not start")
         if SCENARIO == "hold-start":
             hold(kind)
+        if SCENARIO == "start-unknown" and count == 1:
+            scheduled.append(request["cmd"])
+            drop(conn)
+            return None
         return {"type": "success"}
     raise ValueError(kind)
 
@@ -116,7 +139,10 @@ def serve(conn):
         message = reply(conn, request)
         if message is None:
             return
-        send(conn, message)
+        if isinstance(message, bytes):
+            send_raw(conn, message)
+        else:
+            send(conn, message)
 
 
 def main():

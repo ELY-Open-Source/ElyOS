@@ -120,6 +120,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           state = greeter_state(machine, ready, timeout=300)
           assert state["users"] == ["ely"] and state["user"] == "ely", state
           assert state["handoff"] == ["halo", "mark"], state
+          assert state["card"]["maximumLength"] == 5000, state
           assert "namespace: ely-greeter" in layers(machine), layers(machine)
           assert owners_now(machine, "Hyprland") == ["greeter"], owners(machine, "Hyprland")
           assert monitor(machine)["scale"] == 1.0, monitor(machine)
@@ -184,7 +185,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           """The greeter took the session: greetd got start_session and the greeter quit."""
           old = stub.succeed(GREETER).strip()
           stub.wait_until_fails(f"kill -0 {old}", timeout=60)
+          if [entry["request"] for entry in requests()][-1] != "start_session":
+              stub.log(stub.execute(f"coredumpctl --no-pager info {old}; journalctl --no-pager -o short-monotonic -n 60 _PID={old} + SYSLOG_IDENTIFIER=ely-greeter")[1])
           assert [entry["request"] for entry in requests()][-1] == "start_session", requests()
+
+      def cursor():
+          return stub.succeed("journalctl -n 1 --show-cursor -o cat").split("cursor: ")[1].strip()
+
+      def greeter_journal(mark):
+          """What the greeters logged after the journal cursor mark."""
+          return stub.succeed(f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter")
 
       def release():
           stub.succeed(f"echo go > {STUB}/release")
@@ -291,6 +301,46 @@ if pkgs.stdenv.hostPlatform.isLinux then
           old = stub.succeed(GREETER).strip()
           release()
           stub.wait_until_fails(f"kill -0 {old}", timeout=60)
+
+      with subtest("A start_session greetd scheduled but never answered before closing the connection is found on reconnect: the greeter remembers the user and quits without reopening submit"):
+          stub.succeed("rm /var/lib/ely-greeter/last-user")
+          restart_greeter("start-unknown")
+          state = greeter_state(stub, ready)
+          assert state["user"] == "bob", state
+          old = stub.succeed(GREETER).strip()
+          mark = cursor()
+          greeter_login(stub, "stub-right")
+          stub.wait_until_fails(f"kill -0 {old}", timeout=60)
+          assert attempt()[-3:] == ["start_session", "cancel_session", "create_session"], requests()
+          assert stub.succeed("cat /var/lib/ely-greeter/last-user") == "bob\n"
+          journal = greeter_journal(mark)
+          assert "greeter: launching -> unreachable on closed (disconnected)" in journal and "greeter: unreachable -> done on reply" in journal, journal
+          assert "-> submit" not in journal.split("launching -> unreachable")[1], journal
+
+      with subtest("A greetd reply with an encoded surrogate (bytes ED A0 80), which Qt's own decoding accepts, is a protocol fault: the connection closes, submit reopens on reconnect and the login works"):
+          restart_greeter("bad-utf8")
+          mark = cursor()
+          greeter_login(stub, "stub-right")
+          state = greeter_state(stub, lambda state: state["ui"] == "submit" and "unreachable" in state["trail"])
+          assert state["trail"] == ["submit", "verifying", "unreachable", "submit"], state
+          assert {"sent": "an encoded surrogate"} in stub_log()
+          journal = greeter_journal(mark)
+          assert "greeter: verifying -> unreachable on malformed (protocol)" in journal and "a greetd reply that is not UTF-8" in journal, journal
+          stub.send_chars("stub-right\n")
+          logged_in()
+
+      with subtest("PAM messages each within the reply limit but adding up to over 256 KiB on one connection close it as a protocol fault; submit reopens on reconnect and the login works"):
+          restart_greeter("flood")
+          mark = cursor()
+          greeter_login(stub, "stub-right")
+          state = greeter_state(stub, lambda state: state["ui"] == "submit" and "unreachable" in state["trail"], timeout=120)
+          assert state["trail"] == ["submit", "verifying", "unreachable", "submit"], state
+          acks = [entry for entry in requests() if entry["request"] == "post_auth_message_response"]
+          assert 100 < len(acks) < 140 and all(entry["response"] is None for entry in acks), len(acks)
+          # journald forwards every 2000-character PAM message to the serial console, so the greeter's log arrives late.
+          wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter", lambda journal: "over 262144" in journal, timeout=120)
+          stub.send_chars("stub-right\n")
+          logged_in()
 
       def press_power(state, button):
           screen = monitor(stub)

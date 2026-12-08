@@ -1,8 +1,11 @@
-// The login flow (greeter/login.mjs) over this greeter's own connection to greetd's socket, the timeout and the reconnect timer; holds the password between submit and greetd's first question.
+pragma ComponentBehavior: Bound
+
+// The login flow (greeter/login.mjs) over this greeter's own connections to greetd's socket, one Socket each, with the request deadline and the reconnect timer; holds the password between submit and greetd's first question.
 import QtQuick
 import Quickshell
 import Quickshell.Io
 import "login.mjs" as Flow
+import "modules/ai-panel/utf8.mjs" as Utf8
 
 Scope {
     id: login
@@ -10,7 +13,7 @@ Scope {
     required property string user
     required property list<string> session
     required property int timeoutSeconds
-    // How often an unreachable greeter with no attempt left tries greetd again.
+    // How often an unreachable greeter with no connection tries greetd again.
     readonly property int retrySeconds: 2
     // Every UI state this process has been in, for the test reader.
     property list<string> trail
@@ -20,12 +23,24 @@ Scope {
     // The password from submit until the attempt ends, and the field's text of the latest submit.
     property string pending: ""
     property string typed: ""
-    // Where the next greetd reply starts in what this connection has received.
+    // The current connection, null while there is none, and where its next greetd reply starts in what it has received.
+    property Socket connection: null
     property int offset: 0
+    readonly property string deadline: Flow.deadlineKey(state)
 
     signal clearField
     signal shake
     signal remember
+    signal fadeOut
+    signal fadeIn
+
+    // Each request, and the opening of each connection, has timeoutSeconds; a new one restarts the count.
+    onDeadlineChanged: {
+        if (deadline === "")
+            deadlineTimer.stop();
+        else
+            deadlineTimer.restart();
+    }
 
     function dispatch(event: var): void {
         const before = state;
@@ -35,11 +50,6 @@ Scope {
             trail = [...trail, state.ui];
             console.info(`greeter: ${before.ui} -> ${state.ui} on ${event.type}${state.reason !== "" ? ` (${state.reason})` : ""}`);
         }
-        // The timeout counts from the latest sign of progress: a new waiting state or a reply.
-        if (!Flow.waiting(state))
-            timeout.stop();
-        else if (!Flow.waiting(before) || state.ui !== before.ui || event.type === "reply")
-            timeout.restart();
         for (const effect of result.effects)
             run(effect);
         if (state.attempt === null)
@@ -47,38 +57,26 @@ Scope {
     }
 
     function request(purpose: string): var {
-        switch (purpose) {
-        case "cancel":
-        case "cleanup":
-        case "rebuild":
+        switch (Flow.wire(purpose)) {
+        case "cancel_session":
             return {
                 type: "cancel_session"
             };
-        case "create":
+        case "create_session":
             return {
                 type: "create_session",
                 username: user
             };
-        case "answer":
-            return {
-                type: "post_auth_message_response",
-                response: pending
-            };
-        case "ack":
-            return {
-                type: "post_auth_message_response",
-                response: null
-            };
-        case "respond":
-            return {
-                type: "post_auth_message_response",
-                response: typed
-            };
-        case "start":
+        case "start_session":
             return {
                 type: "start_session",
                 cmd: session,
                 env: []
+            };
+        case "post_auth_message_response":
+            return {
+                type: "post_auth_message_response",
+                response: purpose === "answer" ? pending : purpose === "respond" ? typed : null
             };
         }
         throw new Error(`greeter: unknown request purpose ${purpose}`);
@@ -89,14 +87,36 @@ Scope {
             console.warn(`greeter: ${effect.log}`);
         } else if (effect.send !== undefined) {
             const message = request(effect.send);
+            let bytes;
+            try {
+                bytes = Flow.encode(message);
+            } catch (error) {
+                // Ends this attempt like a broken connection; neither error message carries the text.
+                console.error(`greeter: cannot encode ${message.type} (${effect.send}): ${error.message}`);
+                dispatch({
+                    type: "unsendable",
+                    detail: `${message.type} (${effect.send})`
+                });
+                return;
+            }
             console.info(`greeter: -> ${message.type} (${effect.send})`);
-            socket.write(Flow.encode(message));
-            socket.flush();
+            connection.write(bytes);
+            connection.flush();
         } else if (effect === "connect") {
             offset = 0;
-            socket.connected = true;
+            connection = socketComponent.createObject(login, {
+                serial: state.connection
+            });
+            connection.connected = true;
         } else if (effect === "disconnect") {
-            socket.connected = false;
+            const old = connection;
+            connection = null;
+            old.connected = false;
+            old.destroy();
+        } else if (effect === "fadeOut") {
+            fadeOut();
+        } else if (effect === "fadeIn") {
+            fadeIn();
         } else if (effect === "clear") {
             clearField();
         } else if (effect === "shake") {
@@ -110,11 +130,37 @@ Scope {
         }
     }
 
-    // After Socket's own handling of the end, so a new connection is not opened from inside it.
-    function closedLater(): void {
+    // After Socket's own handling of the end, so nothing is closed or opened from inside it.
+    function closedLater(serial: int): void {
         Qt.callLater(() => dispatch({
-                type: "closed"
+                type: "closed",
+                connection: serial
             }));
+    }
+
+    function received(serial: int, data: var): void {
+        if (serial !== state.connection || state.link !== "open")
+            return;
+        let result;
+        try {
+            result = Flow.frames(new Uint8Array(data), offset, Utf8.utf8);
+        } catch (error) {
+            dispatch({
+                type: "malformed",
+                detail: error.message
+            });
+            return;
+        }
+        offset = result.offset;
+        for (const reply of result.replies) {
+            if (serial !== state.connection || state.link !== "open")
+                return;
+            console.info(`greeter: <- ${reply.type}${reply.type === "error" ? ` ${reply.error_type}` : reply.type === "auth_message" ? ` ${reply.auth_message_type}` : ""}`);
+            dispatch({
+                type: "reply",
+                reply
+            });
+        }
     }
 
     // The field's text: the password in "submit", the answer to greetd's question in "respond".
@@ -134,68 +180,55 @@ Scope {
         trail = [state.ui];
         if (socketPath === "")
             console.error("greeter: GREETD_SOCK is not set, greetd cannot be reached");
-        console.info(`greeter: users log in as ${JSON.stringify(session)}; attempts time out after ${timeoutSeconds} s`);
+        console.info(`greeter: users log in as ${JSON.stringify(session)}; requests time out after ${timeoutSeconds} s`);
         dispatch({
             type: "start"
         });
     }
 
-    Socket {
-        id: socket
+    Component {
+        id: socketComponent
 
-        path: login.socketPath
-        onConnectedChanged: {
-            if (connected) {
-                console.info("greeter: connected to greetd");
-                login.dispatch({
-                    type: "connected"
-                });
-            } else {
-                console.info("greeter: the connection to greetd ended");
-                // Socket would connect again on its own while connected stays true; it has no socket left here, so this only clears that.
-                socket.connected = false;
-                login.closedLater();
+        Socket {
+            id: socket
+
+            required property int serial
+
+            path: login.socketPath
+            onConnectedChanged: {
+                if (socket.connected) {
+                    console.info(`greeter: connection ${socket.serial} to greetd open`);
+                    login.dispatch({
+                        type: "connected",
+                        connection: socket.serial
+                    });
+                } else {
+                    console.info(`greeter: connection ${socket.serial} to greetd ended`);
+                    // Socket would connect again on its own while connected stays true.
+                    socket.connected = false;
+                    login.closedLater(socket.serial);
+                }
             }
-        }
-        // Socket goes on using its socket after emitting error (socket.cpp, onSocketError), so nothing here may close it; a connected one reports its end next.
-        onError: error => {
-            console.error(`greeter: greetd socket error ${error}`);
-            if (!socket.connected)
-                login.closedLater();
-        }
+            // Socket goes on using its socket after emitting error (socket.cpp, onSocketError), so nothing here may close it; a connected one reports its end next.
+            onError: error => {
+                console.error(`greeter: connection ${socket.serial} to greetd: socket error ${error}`);
+                if (!socket.connected)
+                    login.closedLater(socket.serial);
+            }
 
-        parser: StdioCollector {
-            waitForEnd: false
-            onDataChanged: {
-                const bytes = new Uint8Array(this.data);
-                let result;
-                try {
-                    result = Flow.frames(bytes, login.offset);
-                } catch (error) {
-                    login.dispatch({
-                        type: "malformed",
-                        detail: error.message
-                    });
-                    return;
-                }
-                login.offset = result.offset;
-                for (const reply of result.replies) {
-                    console.info(`greeter: <- ${reply.type}${reply.type === "error" ? ` ${reply.error_type}` : reply.type === "auth_message" ? ` ${reply.auth_message_type}` : ""}`);
-                    login.dispatch({
-                        type: "reply",
-                        reply
-                    });
-                }
+            parser: StdioCollector {
+                waitForEnd: false
+                onDataChanged: login.received(socket.serial, this.data)
             }
         }
     }
 
     Timer {
-        id: timeout
+        id: deadlineTimer
 
         interval: login.timeoutSeconds * 1000
         onTriggered: login.dispatch({
-            type: "timeout"
+            type: "deadline"
         })
     }
 

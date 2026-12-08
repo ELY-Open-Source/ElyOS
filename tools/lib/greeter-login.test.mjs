@@ -1,7 +1,22 @@
 // The greeter's login flow (greeter/login.mjs) against a model of greetd 0.10.3 (greetd/src/context.rs, server.rs, greetd_ipc codec) at the byte level.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALREADY_CONFIGURING, MAX_REPLY_BYTES, MAX_REQUEST_BYTES, encode, faded, frames, initial, retrying, step, waiting } from "../../greeter/login.mjs";
+import {
+  ALREADY_CONFIGURING,
+  ALREADY_SCHEDULED,
+  MAX_ANSWER_LENGTH,
+  MAX_CONNECTION_BYTES,
+  MAX_REPLY_BYTES,
+  MAX_REQUEST_BYTES,
+  deadlineKey,
+  encode,
+  frames,
+  initial,
+  retrying,
+  step,
+  wire,
+} from "../../greeter/login.mjs";
+import { utf8 } from "../../shell/modules/ai-panel/utf8.mjs";
 
 const USER = "ely";
 const SESSION = ["/run/current-system/sw/bin/ely-session"];
@@ -19,12 +34,16 @@ function generator(seed) {
   };
 }
 
-const CHARACTERS = ["a", "Z", "0", " ", '"', "\\", "\n", "\u0000", "\u007f", "é", "ß", "密", "码", "😀", "🔑", " "];
+const CHARACTERS = ["a", "Z", "0", " ", '"', "\\", "\n", "\u0000", "\u0001", "\u007f", "é", "ß", "密", "码", "😀", "🔑", " "];
 
+// Valid Unicode of at most length UTF-16 code units, never splitting a surrogate pair.
 function text(next, length) {
   let result = "";
-  while (result.length < length) result += CHARACTERS[next(CHARACTERS.length)];
-  return result;
+  for (;;) {
+    const character = CHARACTERS[next(CHARACTERS.length)];
+    if (result.length + character.length > length) return result;
+    result += character;
+  }
 }
 
 /** What Quickshell's Socket.write sends for a string: QString::toUtf8. */
@@ -37,25 +56,28 @@ function greetdReads(bytes) {
   return JSON.parse(bytes.subarray(4).toString("utf8"));
 }
 
-/** How greetd writes one reply. */
-function greetdWrites(reply) {
-  const body = Buffer.from(JSON.stringify(reply), "utf8");
+const prefixed = (body) => {
   const prefix = Buffer.alloc(4);
   prefix.writeUInt32LE(body.length);
   return Buffer.concat([prefix, body]);
-}
+};
+
+/** How greetd writes one reply. */
+const greetdWrites = (reply) => prefixed(Buffer.from(JSON.stringify(reply), "utf8"));
+
+const read = (bytes, offset = 0) => frames(bytes, offset, utf8);
 
 test("every request encodes to what greetd reads back as the same JSON, with each byte of its length prefix below 0x80", () => {
   const next = generator(7);
   for (let round = 0; round < 3000; round++) {
-    const kind = next(4);
     const value = text(next, next(3) === 0 ? 1 + next(400) : next(40));
     const request = [
       { type: "create_session", username: value },
       { type: "post_auth_message_response", response: value },
       { type: "post_auth_message_response", response: null },
       { type: "start_session", cmd: [value, text(next, next(10))], env: [] },
-    ][kind];
+      { type: "cancel_session" },
+    ][next(5)];
     const encoded = encode(request);
     const bytes = written(encoded);
     for (let i = 0; i < 4; i++) assert.ok(encoded.charCodeAt(i) < 0x80, `prefix character ${i} of ${JSON.stringify(encoded.slice(0, 4))}`);
@@ -76,6 +98,20 @@ test("bodies whose unpadded length has a byte at or above 0x80 are padded past i
   assert.throws(() => encode(body(MAX_REQUEST_BYTES + 1)), /over/);
 });
 
+test("any text the password field accepts (MAX_ANSWER_LENGTH code units) encodes in every request it goes into", () => {
+  const next = generator(5);
+  const worst = ["\u0001".repeat(MAX_ANSWER_LENGTH), "\\".repeat(MAX_ANSWER_LENGTH), "密".repeat(MAX_ANSWER_LENGTH), "😀".repeat(MAX_ANSWER_LENGTH / 2)];
+  for (let round = 0; round < 300; round++) worst.push(text(next, MAX_ANSWER_LENGTH - next(3)));
+  for (const value of worst) {
+    assert.ok(value.length <= MAX_ANSWER_LENGTH);
+    for (const request of [
+      { type: "post_auth_message_response", response: value },
+      { type: "create_session", username: value },
+    ])
+      assert.deepEqual(greetdReads(written(encode(request))), request);
+  }
+});
+
 test("a string that is not valid Unicode is refused instead of being dropped by JSON.stringify", () => {
   assert.throws(() => encode({ type: "post_auth_message_response", response: "a\ud800b" }), URIError);
   assert.throws(() => encode({ type: "start_session", cmd: ["\udc00"], env: [] }), URIError);
@@ -92,29 +128,40 @@ test("frames reads greetd's replies from any split of the bytes into reads, keep
       ][next(3)],
     );
     const all = Buffer.concat(replies.map(greetdWrites));
-    const read = [];
+    const got = [];
     let received = 0;
     let offset = 0;
     while (received < all.length) {
       received = Math.min(all.length, received + 1 + next(60));
-      const result = frames(all.subarray(0, received), offset);
-      read.push(...result.replies);
+      const result = read(all.subarray(0, received), offset);
+      got.push(...result.replies);
       offset = result.offset;
     }
-    assert.deepEqual(read, replies);
+    assert.deepEqual(got, replies);
     assert.equal(offset, all.length);
   }
 });
 
-test("frames refuses a length over MAX_REPLY_BYTES, bytes that are not UTF-8, JSON that does not parse and JSON that is not a greetd response", () => {
-  const prefixed = (body) => Buffer.concat([Buffer.from([body.length & 0xff, (body.length >> 8) & 0xff, 0, 0]), body]);
+test("frames refuses a length over MAX_REPLY_BYTES, bytes that are not UTF-8 (an encoded surrogate among them), JSON that does not parse and JSON that is not a greetd response", () => {
   const long = Buffer.alloc(4);
   long.writeUInt32LE(MAX_REPLY_BYTES + 1);
-  assert.throws(() => frames(long, 0), /over/);
-  assert.throws(() => frames(prefixed(Buffer.from([0x7b, 0xff, 0x7d])), 0), URIError);
-  assert.throws(() => frames(prefixed(Buffer.from("{\"type\":")), 0), SyntaxError);
+  assert.throws(() => read(long), /over/);
+  const message = (bytes) => Buffer.concat([Buffer.from('{"type":"auth_message","auth_message_type":"info","auth_message":"'), Buffer.from(bytes), Buffer.from('"}')]);
+  for (const bad of [[0xed, 0xa0, 0x80], [0xed, 0xbf, 0xbf], [0xff], [0xc0, 0x80], [0xe0, 0x80, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe5, 0xaf]])
+    assert.throws(() => read(prefixed(message(bad))), /not UTF-8/, `bytes ${bad.map((b) => b.toString(16)).join(" ")}`);
+  assert.deepEqual(read(prefixed(message([0xed, 0x9f, 0xbf]))).replies[0].auth_message, "퟿");
+  assert.throws(() => read(prefixed(Buffer.from('{"type":'))), SyntaxError);
   for (const value of [null, 3, [], { type: "hello" }, { type: "error", error_type: "auth_error" }, { type: "auth_message", auth_message_type: "loud", auth_message: "" }])
-    assert.throws(() => frames(prefixed(Buffer.from(JSON.stringify(value))), 0), /not a greetd response/);
+    assert.throws(() => read(prefixed(Buffer.from(JSON.stringify(value)))), /not a greetd response/);
+});
+
+test("frames refuses a connection that has received over MAX_CONNECTION_BYTES in all, though each reply is small", () => {
+  const one = greetdWrites({ type: "auth_message", auth_message_type: "info", auth_message: "x".repeat(2000) });
+  const count = Math.floor(MAX_CONNECTION_BYTES / one.length);
+  const within = Buffer.concat(Array.from({ length: count }, () => one));
+  assert.equal(read(within).replies.length, count);
+  const over = Buffer.concat([within, one]);
+  assert.throws(() => read(over, within.length), /over/);
 });
 
 /** greetd's one context, shared by every connection: the session being configured and the scheduled one. */
@@ -123,6 +170,8 @@ class Greetd {
     this.up = options.up ?? true;
     this.questions = options.questions ?? [{ kind: "secret", text: "Password:" }];
     this.startFailures = options.startFailures ?? 0;
+    // start_session whose reply is lost with the connection: "processed" schedules the session first, "unprocessed" does not.
+    this.lostStarts = options.lostStarts ?? [];
     this.alreadyOnce = options.alreadyOnce ?? false;
     this.configuring = null;
     this.scheduled = null;
@@ -130,18 +179,34 @@ class Greetd {
   }
 
   connect() {
-    return this.up ? { inbox: Buffer.alloc(0), outbox: [], open: true } : null;
+    return this.up ? { inbox: Buffer.alloc(0), outbox: [], open: true, ended: false, requests: 0 } : null;
   }
 
   receive(connection, bytes) {
+    assert.ok(connection.open, "a request on a closed connection");
     connection.inbox = Buffer.concat([connection.inbox, bytes]);
     while (connection.inbox.length >= 4 && connection.inbox.length - 4 >= connection.inbox.readUInt32LE(0)) {
       const length = connection.inbox.readUInt32LE(0);
       const request = greetdReads(connection.inbox.subarray(0, 4 + length));
       connection.inbox = connection.inbox.subarray(4 + length);
+      assert.equal(connection.outbox.length, 0, `${request.type} sent before the greeter read the reply to the request before it`);
+      if (connection.requests === 0) assert.equal(request.type, "cancel_session", "every connection begins with cancel_session");
+      connection.requests += 1;
       this.requests.push(request);
-      connection.outbox.push(greetdWrites(this.handle(request, connection)));
+      if (request.type === "start_session" && this.lostStarts.length > 0) {
+        if (this.lostStarts.shift() === "processed") this.handle(request);
+        this.end(connection);
+        return;
+      }
+      connection.outbox.push(greetdWrites(this.handle(request)));
     }
+  }
+
+  // greetd's end of a connection goes away; what it had not delivered is lost.
+  end(connection) {
+    connection.open = false;
+    connection.ended = true;
+    connection.outbox = [];
   }
 
   question() {
@@ -150,7 +215,7 @@ class Greetd {
     return { type: "auth_message", auth_message_type: session.script[0].kind, auth_message: session.script[0].text };
   }
 
-  handle(request, connection) {
+  handle(request) {
     const error = (description) => ({ type: "error", error_type: "error", description });
     switch (request.type) {
       case "create_session":
@@ -159,8 +224,8 @@ class Greetd {
           return error(ALREADY_CONFIGURING);
         }
         if (this.configuring !== null) return error(ALREADY_CONFIGURING);
-        if (this.scheduled !== null) return error("a session is already scheduled");
-        this.configuring = { user: request.username, script: this.questions.map((q) => ({ ...q })), first: true, failed: false, owner: connection };
+        if (this.scheduled !== null) return error(ALREADY_SCHEDULED);
+        this.configuring = { user: request.username, script: this.questions.map((q) => Object.assign({}, q)), first: true, failed: false };
         return this.question();
       case "post_auth_message_response": {
         const session = this.configuring;
@@ -183,7 +248,7 @@ class Greetd {
       case "start_session": {
         const session = this.configuring;
         this.configuring = null;
-        if (session === null) return error("no session under configuration");
+        if (session === null) return error("no session active");
         if (session.failed || session.script.length > 0) return error("session is not ready");
         if (this.startFailures > 0) {
           this.startFailures -= 1;
@@ -205,17 +270,17 @@ class Greetd {
   }
 }
 
-/** Login.qml around step(): the socket, the password between submit and greetd's first question, and the field. */
+/** Login.qml and Greeter.qml around step(): one socket object per connection, the password between submit and greetd's first question, the field and the fade animations. */
 class Greeter {
   constructor(greetd, available = true) {
     this.greetd = greetd;
     this.state = initial(available);
     this.trail = [this.state.ui];
-    this.connection = null;
-    this.connecting = false;
-    this.closingConnection = null;
-    this.bytes = Buffer.alloc(0);
-    this.offset = 0;
+    // The socket of the current connection ({ serial, phase: "connecting" | "open" | "failed", peer, bytes, offset }), null when closed.
+    this.socket = null;
+    // Ends of sockets the greeter closed itself, still to be reported with their serial.
+    this.stale = [];
+    this.animation = null;
     this.pending = "";
     this.typed = "";
     this.field = "";
@@ -242,21 +307,15 @@ class Greeter {
   }
 
   request(purpose) {
-    switch (purpose) {
-      case "cancel":
-      case "cleanup":
-      case "rebuild":
+    switch (wire(purpose)) {
+      case "cancel_session":
         return { type: "cancel_session" };
-      case "create":
+      case "create_session":
         return { type: "create_session", username: USER };
-      case "answer":
-        return { type: "post_auth_message_response", response: this.pending };
-      case "ack":
-        return { type: "post_auth_message_response", response: null };
-      case "respond":
-        return { type: "post_auth_message_response", response: this.typed };
-      case "start":
+      case "start_session":
         return { type: "start_session", cmd: SESSION, env: [] };
+      case "post_auth_message_response":
+        return { type: "post_auth_message_response", response: purpose === "answer" ? this.pending : purpose === "respond" ? this.typed : null };
       default:
         throw new Error(`unknown purpose ${purpose}`);
     }
@@ -266,18 +325,30 @@ class Greeter {
     if (effect.log !== undefined) {
       this.logs.push(effect.log);
     } else if (effect.send !== undefined) {
-      assert.ok(this.connection?.open, `${effect.send} written with no open connection`);
+      assert.ok(this.socket?.phase === "open" && this.socket.peer.open, `${effect.send} written with no open connection`);
       const request = this.request(effect.send);
+      let bytes;
+      try {
+        bytes = encode(request);
+      } catch (error) {
+        this.logs.push(`cannot encode ${request.type} (${effect.send}): ${error.message}`);
+        this.dispatch({ type: "unsendable", detail: `${request.type} (${effect.send})` });
+        return;
+      }
       this.sent.push({ purpose: effect.send, request, ui: this.state.ui, event: this.lastEvent });
-      this.greetd.receive(this.connection, written(encode(request)));
+      this.greetd.receive(this.socket.peer, written(bytes));
     } else if (effect === "connect") {
-      assert.ok(!this.connecting && this.connection === null && this.closingConnection === null, "connect while a connection is in use");
-      this.connecting = true;
+      assert.equal(this.socket, null, "connect while a connection is in use");
+      this.socket = { serial: this.state.connection, phase: "connecting", peer: null, bytes: Buffer.alloc(0), offset: 0 };
     } else if (effect === "disconnect") {
-      assert.ok(this.connection !== null, "disconnect with no connection");
-      this.connection.open = false;
-      this.closingConnection = this.connection;
-      this.connection = null;
+      assert.notEqual(this.socket, null, "disconnect with no connection");
+      if (this.socket.peer !== null) this.socket.peer.open = false;
+      this.stale.push(this.socket.serial);
+      this.socket = null;
+    } else if (effect === "fadeOut") {
+      this.animation = "out";
+    } else if (effect === "fadeIn") {
+      this.animation = "in";
     } else if (effect === "clear") {
       this.field = "";
     } else if (effect === "shake") {
@@ -302,63 +373,87 @@ class Greeter {
 
   // The socket connects, or fails to.
   settleConnect() {
-    this.connecting = false;
-    const connection = this.greetd.connect();
-    if (connection === null) {
-      this.dispatch({ type: "closed" });
+    const socket = this.socket;
+    const peer = this.greetd.connect();
+    if (peer === null) {
+      socket.phase = "failed";
+      this.dispatch({ type: "closed", connection: socket.serial });
       return;
     }
-    this.connection = connection;
-    this.bytes = Buffer.alloc(0);
-    this.offset = 0;
-    this.dispatch({ type: "connected" });
+    socket.phase = "open";
+    socket.peer = peer;
+    this.dispatch({ type: "connected", connection: socket.serial });
   }
 
-  // The socket reports the end of a connection the greeter closed.
-  settleClose() {
-    this.closingConnection = null;
-    this.dispatch({ type: "closed" });
-  }
-
-  // greetd's end of the connection goes away.
+  // greetd's end of the current connection goes away; replies it had not delivered are lost.
   drop() {
-    this.connection.open = false;
-    this.connection = null;
-    this.dispatch({ type: "closed" });
+    this.greetd.end(this.socket.peer);
+    this.reportEnd();
+  }
+
+  reportEnd() {
+    this.socket.phase = "failed";
+    this.dispatch({ type: "closed", connection: this.socket.serial });
   }
 
   // One read from the socket: everything greetd has written so far, or only its next reply.
   deliver(all = true) {
-    const connection = this.connection;
-    const chunks = all ? connection.outbox.splice(0) : connection.outbox.splice(0, 1);
-    this.bytes = Buffer.concat([this.bytes, ...chunks]);
+    const socket = this.socket;
+    const chunks = all ? socket.peer.outbox.splice(0) : socket.peer.outbox.splice(0, 1);
+    socket.bytes = Buffer.concat([socket.bytes, ...chunks]);
     let result;
     try {
-      result = frames(this.bytes, this.offset);
+      result = read(socket.bytes, socket.offset);
     } catch (error) {
       this.dispatch({ type: "malformed", detail: error.message });
       return;
     }
-    this.offset = result.offset;
+    socket.offset = result.offset;
     for (const reply of result.replies) {
-      if (this.connection !== connection) break;
+      if (this.socket !== socket || this.state.link !== "open") break;
       this.dispatch({ type: "reply", reply });
     }
   }
 
-  // Runs connections, replies and closes until nothing is left to happen without the user, the timers or the fades.
+  fadeEnds() {
+    const event = this.animation === "out" ? "fadedOut" : "fadedIn";
+    this.animation = null;
+    this.dispatch({ type: event });
+  }
+
+  // What the sockets do on their own, without the user, the timers or the fades.
+  socketChoices() {
+    const choices = [];
+    const socket = this.socket;
+    if (socket?.phase === "connecting") choices.push(() => this.settleConnect());
+    if (this.stale.length > 0) choices.push(() => this.dispatch({ type: "closed", connection: this.stale.shift() }));
+    if (socket?.phase === "open" && socket.peer.outbox.length > 0) choices.push((next) => this.deliver(next === undefined || next(2) === 0));
+    if (socket?.phase === "open" && socket.peer.ended) choices.push(() => this.reportEnd());
+    return choices;
+  }
+
   pump() {
-    for (let guard = 0; guard < 100; guard++) {
-      if (this.connecting) this.settleConnect();
-      else if (this.closingConnection !== null) this.settleClose();
-      else if (this.connection !== null && this.connection.outbox.length > 0) this.deliver();
-      else return;
+    for (let guard = 0; guard < 1000; guard++) {
+      const choices = this.socketChoices();
+      if (choices.length === 0) return;
+      choices[0]();
     }
     throw new Error("pump did not settle");
   }
 
   purposes() {
     return this.sent.map((entry) => entry.purpose);
+  }
+}
+
+// Ends the fades and fires the timers until the greeter needs the user.
+function drain(greeter) {
+  for (let guard = 0; guard < 200 && !greeter.quit; guard++) {
+    greeter.pump();
+    if (greeter.animation !== null) greeter.fadeEnds();
+    else if (retrying(greeter.state)) greeter.dispatch({ type: "retry" });
+    else if (deadlineKey(greeter.state) !== "") greeter.dispatch({ type: "deadline" });
+    else return;
   }
 }
 
@@ -375,7 +470,7 @@ test("a wrong password fails with greeter.error.auth_failed, empties the field, 
   assert.equal(greeter.state.hint, "greeter.error.auth_failed");
   assert.equal(greeter.field, "");
   assert.equal(greeter.shakes, 1);
-  assert.deepEqual(greeter.purposes(), ["cancel", "cancel", "create", "answer", "cleanup"]);
+  assert.deepEqual(greeter.purposes(), ["check", "check", "create", "answer", "cleanup"]);
   assert.equal(greetd.configuring, null);
   assert.equal(greeter.state.link, "closed");
   assert.deepEqual(greeter.trail, ["submit", "verifying", "submit"]);
@@ -388,8 +483,9 @@ test("the right password fades out, starts the session only once faded, then rem
   greeter.submit(PASSWORD);
   greeter.pump();
   assert.equal(greeter.ui, "fading");
+  assert.equal(greeter.animation, "out");
   assert.ok(!greeter.purposes().includes("start"));
-  greeter.dispatch({ type: "fadedOut" });
+  greeter.fadeEnds();
   greeter.pump();
   assert.equal(greeter.ui, "done");
   assert.deepEqual(greetd.scheduled, SESSION);
@@ -397,14 +493,42 @@ test("the right password fades out, starts the session only once faded, then rem
   assert.deepEqual(greeter.trail, ["submit", "verifying", "fading", "launching", "done"]);
 });
 
-test("a submit while the startup check is still connecting waits for it, then goes out behind its cancel_session", () => {
+test("A: a password submitted before the connection check is only held; create_session goes out after the check's reply, one request at a time", () => {
   const greetd = new Greetd();
-  greetd.configuring = { user: "left", script: [], first: false, failed: false, owner: null };
+  greetd.configuring = { user: "left", script: [], first: false, failed: false };
   const greeter = new Greeter(greetd);
   greeter.submit(PASSWORD);
   assert.equal(greeter.ui, "verifying");
+  assert.deepEqual(greeter.purposes(), []);
+  greeter.settleConnect();
+  assert.deepEqual(greeter.purposes(), ["check"]);
+  assert.notEqual(deadlineKey(greeter.state), "");
+  greeter.deliver();
+  assert.deepEqual(greeter.purposes(), ["check", "create"]);
   greeter.pump();
-  assert.deepEqual(greeter.purposes(), ["cancel", "create", "answer"]);
+  assert.deepEqual(greeter.purposes(), ["check", "create", "answer"]);
+  assert.equal(greeter.ui, "fading");
+});
+
+test("A: a connection check greetd never answers ends at its deadline: the connection closes, unreachable retries, and a later login works", () => {
+  const greetd = new Greetd();
+  const greeter = new Greeter(greetd);
+  greeter.submit(PASSWORD);
+  greeter.settleConnect();
+  greeter.socket.peer.outbox = [];
+  assert.equal(deadlineKey(greeter.state), `request ${greeter.state.inflight.id}`);
+  greeter.dispatch({ type: "deadline" });
+  assert.equal(greeter.ui, "unreachable");
+  assert.equal(greeter.state.reason, "timeout");
+  assert.equal(greeter.socket, null);
+  assert.equal(greeter.state.attempt, null);
+  assert.ok(retrying(greeter.state));
+  assert.deepEqual(greeter.purposes(), ["check"]);
+  greeter.dispatch({ type: "retry" });
+  greeter.pump();
+  assert.equal(greeter.ui, "submit");
+  greeter.submit(PASSWORD);
+  greeter.pump();
   assert.equal(greeter.ui, "fading");
 });
 
@@ -415,7 +539,7 @@ test("no GREETD_SOCK: unreachable from the start, never connecting", () => {
   assert.equal(retrying(greeter.state), false);
   greeter.dispatch({ type: "retry" });
   greeter.submit(PASSWORD);
-  assert.equal(greeter.connecting, false);
+  assert.equal(greeter.socket, null);
   assert.equal(greeter.ui, "unreachable");
 });
 
@@ -437,28 +561,19 @@ test("greetd not listening: unreachable at startup; once it listens, a retry's c
   assert.equal(greeter.ui, "submit");
 });
 
-test("a submit that finds greetd gone ends unreachable", () => {
-  const greetd = new Greetd();
-  const greeter = new Greeter(greetd);
-  greeter.pump();
-  greetd.up = false;
-  greeter.submit(PASSWORD);
-  greeter.pump();
-  assert.equal(greeter.ui, "unreachable");
-  assert.equal(greeter.state.reason, "unavailable");
-});
-
 test("the authentication connection ending mid-attempt is unreachable at once; reconnecting cancels the orphaned session before submit reopens, and the next login works", () => {
   const greetd = new Greetd();
   const greeter = new Greeter(greetd);
   greeter.pump();
   greeter.submit(PASSWORD);
   greeter.settleConnect();
+  greeter.deliver();
   assert.notEqual(greetd.configuring, null);
   greeter.drop();
   assert.equal(greeter.ui, "unreachable");
   assert.equal(greeter.state.reason, "disconnected");
   assert.notEqual(greetd.configuring, null, "greetd keeps a session whose connection ended");
+  greeter.pump();
   greeter.dispatch({ type: "retry" });
   greeter.pump();
   assert.equal(greeter.ui, "submit");
@@ -474,24 +589,147 @@ test("a failed session start fades back in before submit reopens with greeter.er
   greeter.pump();
   greeter.submit(PASSWORD);
   greeter.pump();
-  greeter.dispatch({ type: "fadedOut" });
+  greeter.fadeEnds();
   greeter.pump();
   assert.equal(greeter.ui, "returning");
+  assert.equal(greeter.animation, "in");
   assert.equal(greeter.state.hint, "greeter.error.session_failed");
   assert.equal(greeter.state.detail, START_FAILURE);
   const before = greeter.sent.length;
   greeter.submit(PASSWORD);
   assert.equal(greeter.ui, "returning");
   assert.equal(greeter.sent.length, before);
-  assert.equal(greeter.connecting, false);
-  greeter.dispatch({ type: "fadedIn" });
+  assert.equal(greeter.socket, null);
+  greeter.fadeEnds();
   assert.equal(greeter.ui, "submit");
   greeter.submit(PASSWORD);
   greeter.pump();
-  greeter.dispatch({ type: "fadedOut" });
+  greeter.fadeEnds();
   greeter.pump();
   assert.equal(greeter.ui, "done");
   assert.deepEqual(greeter.trail, ["submit", "verifying", "fading", "launching", "returning", "submit", "verifying", "fading", "launching", "done"]);
+});
+
+test("B: a session start that times out, then fails while the card fades back in, reopens submit only once the fade has ended", () => {
+  const greetd = new Greetd({ startFailures: 1 });
+  const greeter = new Greeter(greetd);
+  greeter.pump();
+  greeter.submit(PASSWORD);
+  greeter.pump();
+  greeter.fadeEnds();
+  assert.equal(greeter.ui, "launching");
+  greeter.dispatch({ type: "deadline" });
+  assert.equal(greeter.ui, "unreachable");
+  assert.equal(greeter.animation, "in");
+  greeter.pump();
+  assert.equal(greeter.ui, "returning");
+  greeter.submit(PASSWORD);
+  assert.equal(greeter.ui, "returning");
+  greeter.fadeEnds();
+  assert.equal(greeter.ui, "submit");
+  assert.deepEqual(greeter.trail, ["submit", "verifying", "fading", "launching", "unreachable", "returning", "submit"]);
+});
+
+test("C: a start_session greetd scheduled but whose reply was lost with the connection is found on reconnect: the user is remembered and the greeter quits", () => {
+  const greetd = new Greetd({ lostStarts: ["processed"] });
+  const greeter = new Greeter(greetd);
+  greeter.pump();
+  greeter.submit(PASSWORD);
+  greeter.pump();
+  greeter.fadeEnds();
+  greeter.pump();
+  assert.equal(greeter.ui, "unreachable");
+  assert.ok(greeter.state.startUnknown);
+  greeter.fadeEnds();
+  greeter.dispatch({ type: "retry" });
+  greeter.pump();
+  assert.equal(greeter.ui, "done");
+  assert.ok(greeter.remembered && greeter.quit);
+  assert.deepEqual(greeter.purposes().slice(-2), ["check", "probe"]);
+  assert.ok(!greeter.trail.includes("submit", 1));
+});
+
+test("C: a start_session lost before greetd took it reopens submit after the reconnect finds no scheduled session, and the next login works", () => {
+  const greetd = new Greetd({ lostStarts: ["unprocessed"] });
+  const greeter = new Greeter(greetd);
+  greeter.pump();
+  greeter.submit(PASSWORD);
+  greeter.pump();
+  greeter.fadeEnds();
+  greeter.pump();
+  greeter.fadeEnds();
+  greeter.dispatch({ type: "retry" });
+  greeter.pump();
+  assert.equal(greeter.ui, "submit");
+  assert.deepEqual(greeter.purposes().slice(-3), ["check", "probe", "unprobe"]);
+  assert.equal(greetd.configuring, null);
+  assert.equal(greeter.state.startUnknown, false);
+  greeter.submit(PASSWORD);
+  greeter.pump();
+  greeter.fadeEnds();
+  greeter.pump();
+  assert.equal(greeter.ui, "done");
+});
+
+test("D: a password that cannot be encoded ends the attempt like a broken connection, without logging it; a retry recovers and the next login works", () => {
+  for (const oversize of ["\u0001".repeat(MAX_ANSWER_LENGTH * 2), "密".repeat(11000), "a\ud800"]) {
+    const greetd = new Greetd();
+    const greeter = new Greeter(greetd);
+    greeter.pump();
+    greeter.submit(oversize);
+    greeter.pump();
+    assert.equal(greeter.ui, "unreachable");
+    assert.equal(greeter.state.reason, "protocol");
+    assert.equal(greeter.socket, null);
+    assert.ok(retrying(greeter.state));
+    assert.ok(greeter.logs.every((log) => !log.includes(oversize)));
+    drain(greeter);
+    assert.equal(greeter.ui, "submit");
+    greeter.submit(PASSWORD);
+    greeter.pump();
+    assert.equal(greeter.ui, "fading");
+  }
+});
+
+test("E: well-formed PAM messages adding up to over MAX_CONNECTION_BYTES break the connection; a retry recovers, and fewer go through", () => {
+  const info = (n) => Array.from({ length: n }, (_, i) => ({ kind: "info", text: `${i} ${"x".repeat(2000)}` }));
+  const flood = new Greetd({ questions: info(150).concat([{ kind: "secret", text: "Password:" }]) });
+  const greeter = new Greeter(flood);
+  greeter.pump();
+  greeter.submit(PASSWORD);
+  greeter.pump();
+  assert.equal(greeter.ui, "unreachable");
+  assert.equal(greeter.state.reason, "protocol");
+  assert.equal(greeter.socket, null);
+  flood.questions = [{ kind: "secret", text: "Password:" }];
+  drain(greeter);
+  greeter.submit(PASSWORD);
+  greeter.pump();
+  assert.equal(greeter.ui, "fading");
+  const many = new Greeter(new Greetd({ questions: info(100).concat([{ kind: "secret", text: "Password:" }]) }));
+  many.pump();
+  many.submit(PASSWORD);
+  many.pump();
+  assert.equal(many.ui, "fading");
+});
+
+test("F: a reply with an encoded surrogate (ED A0 80) is a protocol fault that closes the connection; a retry recovers", () => {
+  const greetd = new Greetd();
+  const greeter = new Greeter(greetd);
+  greeter.pump();
+  greeter.submit(PASSWORD);
+  greeter.settleConnect();
+  greeter.socket.peer.outbox = [
+    prefixed(Buffer.concat([Buffer.from('{"type":"success"'), Buffer.from(',"x":"'), Buffer.from([0xed, 0xa0, 0x80]), Buffer.from('"}')])),
+  ];
+  greeter.deliver();
+  assert.equal(greeter.ui, "unreachable");
+  assert.equal(greeter.state.reason, "protocol");
+  assert.equal(greeter.socket, null);
+  drain(greeter);
+  greeter.submit(PASSWORD);
+  greeter.pump();
+  assert.equal(greeter.ui, "fading");
 });
 
 test("a session greetd still configures is rebuilt under verifying with the one password, and the right password starts the session", () => {
@@ -501,9 +739,9 @@ test("a session greetd still configures is rebuilt under verifying with the one 
   greeter.field = PASSWORD;
   greeter.submit(PASSWORD);
   greeter.pump();
-  assert.deepEqual(greeter.purposes(), ["cancel", "cancel", "create", "rebuild", "create", "answer"]);
+  assert.deepEqual(greeter.purposes(), ["check", "check", "create", "rebuild", "create", "answer"]);
   assert.equal(greeter.field, PASSWORD, "the field is not emptied");
-  greeter.dispatch({ type: "fadedOut" });
+  greeter.fadeEnds();
   greeter.pump();
   assert.equal(greeter.ui, "done");
   assert.deepEqual(greetd.scheduled, SESSION);
@@ -521,47 +759,36 @@ test("a rebuilt session with a wrong password fails like any other", () => {
   assert.deepEqual(greeter.trail, ["submit", "verifying", "submit"]);
 });
 
-test("no result within the timeout is unreachable without cancelling; a late failure reopens submit and a late success logs in", () => {
-  for (const password of [WRONG, PASSWORD]) {
+test("no result by the deadline is unreachable without cancelling; a late failure reopens submit and a late success logs in; none by a second deadline closes the connection", () => {
+  for (const password of [WRONG, PASSWORD, null]) {
     const greetd = new Greetd();
     const greeter = new Greeter(greetd);
     greeter.pump();
-    greeter.submit(password);
+    greeter.submit(password ?? PASSWORD);
     greeter.settleConnect();
-    greeter.deliver(false);
-    greeter.deliver(false);
-    assert.ok(waiting(greeter.state));
-    greeter.dispatch({ type: "timeout" });
+    greeter.deliver();
+    assert.equal(greeter.state.inflight.purpose, "create");
+    greeter.dispatch({ type: "deadline" });
     assert.equal(greeter.ui, "unreachable");
     assert.equal(greeter.state.reason, "timeout");
     assert.equal(retrying(greeter.state), false, "the attempt is still in progress");
-    assert.ok(!greeter.purposes().includes("cleanup"));
+    assert.notEqual(deadlineKey(greeter.state), "", "the late reply has a deadline of its own");
+    if (password === null) {
+      greeter.dispatch({ type: "deadline" });
+      assert.equal(greeter.socket, null);
+      assert.ok(retrying(greeter.state));
+      continue;
+    }
     greeter.pump();
     if (password === WRONG) {
       assert.equal(greeter.ui, "submit");
       assert.equal(greeter.state.hint, "greeter.error.auth_failed");
     } else {
       assert.equal(greeter.ui, "fading");
-      greeter.dispatch({ type: "fadedOut" });
+      greeter.fadeEnds();
       greeter.pump();
       assert.equal(greeter.ui, "done");
     }
-  }
-});
-
-test("a session start with no reply within the timeout is unreachable; its late result is still taken", () => {
-  for (const failures of [0, 1]) {
-    const greetd = new Greetd({ startFailures: failures });
-    const greeter = new Greeter(greetd);
-    greeter.pump();
-    greeter.submit(PASSWORD);
-    greeter.pump();
-    greeter.dispatch({ type: "fadedOut" });
-    greeter.dispatch({ type: "timeout" });
-    assert.equal(greeter.ui, "unreachable");
-    assert.ok(!faded(greeter.ui));
-    greeter.pump();
-    assert.equal(greeter.ui, failures === 0 ? "done" : "submit");
   }
 });
 
@@ -581,7 +808,7 @@ test("a second question asks for a response that goes to the same authentication
   greeter.pump();
   assert.equal(greeter.ui, "respond");
   assert.equal(greeter.field, "");
-  assert.deepEqual(greeter.purposes(), ["cancel", "cancel", "create", "ack", "answer", "ack"]);
+  assert.deepEqual(greeter.purposes(), ["check", "check", "create", "ack", "answer", "ack"]);
   assert.ok(greeter.logs.includes("greetd info: Welcome") && greeter.logs.includes("greetd error: Your password expires soon"));
   greeter.submit(ANSWER);
   assert.equal(greeter.ui, "verifying");
@@ -589,35 +816,14 @@ test("a second question asks for a response that goes to the same authentication
   assert.equal(greeter.ui, "fading");
 });
 
-test("bytes that are not a greetd reply, and a cancel_session greetd does not answer in time, close the connection as unreachable; a retry recovers", () => {
-  const greetd = new Greetd();
-  const greeter = new Greeter(greetd);
-  greeter.pump();
-  greeter.submit(PASSWORD);
-  greeter.settleConnect();
-  greeter.connection.outbox.unshift(Buffer.from([0xff, 0xff, 0xff, 0x7f]));
-  greeter.deliver();
-  assert.equal(greeter.ui, "unreachable");
-  assert.equal(greeter.state.reason, "protocol");
-  greeter.pump();
-  greeter.dispatch({ type: "retry" });
-  greeter.settleConnect();
-  assert.ok(waiting(greeter.state), "the cancel_session reply is waited for with the timeout");
-  greeter.dispatch({ type: "timeout" });
-  assert.equal(greeter.state.reason, "timeout");
-  greeter.pump();
-  greeter.dispatch({ type: "retry" });
-  greeter.pump();
-  assert.equal(greeter.ui, "submit");
-});
-
-test("random runs keep the flow's promises", () => {
+test("random runs keep the flow's invariants", () => {
   const reached = new Set();
   for (let seed = 1; seed <= 3000; seed++) {
     const next = generator(seed);
     const greetd = new Greetd({
       up: next(5) !== 0,
       startFailures: next(3),
+      lostStarts: [[], ["processed"], ["unprocessed"], ["unprocessed", "processed"]][next(4)],
       alreadyOnce: next(4) === 0,
       questions: [
         [{ kind: "secret", text: "Password:" }],
@@ -628,18 +834,30 @@ test("random runs keep the flow's promises", () => {
     });
     const greeter = new Greeter(greetd);
     const submitted = [];
-    const check = () => {
-      reached.add(greeter.ui);
-      assert.notEqual(greeter.state.reason, "protocol", `seed ${seed}: greetd's replies were taken for a protocol error: ${greeter.logs.join("; ")}`);
-      for (const log of greeter.logs) for (const secret of [PASSWORD, WRONG, ANSWER]) assert.ok(!log.includes(secret), `seed ${seed}: a password in the log: ${log}`);
+    const where = () => `seed ${seed}, trail ${greeter.trail.join(" ")}, state ${JSON.stringify(greeter.state)}`;
+    const check = (before, event) => {
+      const { state } = greeter;
+      reached.add(state.ui);
+      assert.notEqual(state.reason, "protocol", `${where()}: greetd's replies were taken for a protocol error: ${greeter.logs.join("; ")}`);
+      for (const log of greeter.logs) for (const secret of [PASSWORD, WRONG, ANSWER]) assert.ok(!log.includes(secret), `${where()}: a password in the log: ${log}`);
+      // Nothing waits on nothing: a state the user cannot act in always has a deadline, the retry timer or a fade running.
+      if (!["submit", "respond", "done"].includes(state.ui))
+        assert.ok(deadlineKey(state) !== "" || retrying(state) || greeter.animation !== null, `${where()}: no timer runs`);
+      // An open connection always has a request in flight or waits on the user or the fade-out.
+      if (state.link === "open") assert.ok(state.inflight !== null || ["respond", "fading", "done"].includes(state.ui), `${where()}: an idle open connection`);
+      assert.equal(state.link === "closed", greeter.socket === null, `${where()}: link ${state.link} with socket ${greeter.socket?.phase}`);
+      assert.equal(greeter.animation, { toOut: "out", toIn: "in" }[state.fade] ?? null, `${where()}: fade ${state.fade} with animation ${greeter.animation}`);
+      if (state.ui === "submit") assert.equal(state.fade, "in", `${where()}: submit while not faded in`);
+      if (state.ui === "submit" && before.ui !== "submit") {
+        assert.ok(before.fade === "in" || event === "fadedIn", `${where()}: submit opened by ${event} before the fade-in ended`);
+        assert.equal(greetd.scheduled, null, `${where()}: submit while greetd has a session scheduled`);
+        const leftover = greetd.configuring;
+        assert.ok(leftover === null || (leftover.failed && state.inflight?.purpose === "cleanup"), `${where()}: submit while greetd still authenticates a session`);
+      }
     };
-    for (let round = 0; round < 60 && !greeter.quit; round++) {
-      const before = greeter.ui;
-      const choices = [];
-      if (greeter.connecting) choices.push(() => greeter.settleConnect());
-      if (greeter.closingConnection !== null) choices.push(() => greeter.settleClose());
-      if (greeter.connection !== null && greeter.connection.outbox.length > 0) choices.push(() => greeter.deliver(next(2) === 0));
-      if (greeter.connection !== null && next(8) === 0) choices.push(() => greeter.drop());
+    for (let round = 0; round < 80 && !greeter.quit; round++) {
+      const choices = greeter.socketChoices();
+      if (greeter.socket?.phase === "open" && greeter.socket.peer.open && next(8) === 0) choices.push(() => greeter.drop());
       choices.push(() => {
         greetd.up = !greetd.up;
       });
@@ -648,36 +866,33 @@ test("random runs keep the flow's promises", () => {
         submitted.push({ value, ui: greeter.ui });
         greeter.submit(value);
       });
-      if (greeter.ui === "fading") choices.push(() => greeter.dispatch({ type: "fadedOut" }));
-      if (greeter.ui === "returning") choices.push(() => greeter.dispatch({ type: "fadedIn" }));
-      if (waiting(greeter.state)) choices.push(() => greeter.dispatch({ type: "timeout" }));
+      if (greeter.animation !== null) choices.push(() => greeter.fadeEnds());
+      if (deadlineKey(greeter.state) !== "") choices.push(() => greeter.dispatch({ type: "deadline" }));
       if (retrying(greeter.state)) choices.push(() => greeter.dispatch({ type: "retry" }));
+      const before = greeter.state;
       const sentBefore = greeter.sent.length;
-      choices[next(choices.length)]();
-      check();
+      choices[next(choices.length)](next);
+      check(before, greeter.lastEvent);
       for (const entry of greeter.sent.slice(sentBefore)) {
-        if (entry.purpose === "start") assert.ok(entry.ui === "launching" && entry.event === "fadedOut", `seed ${seed}: start_session outside the end of the fade-out`);
-        if (entry.purpose === "answer") assert.equal(entry.request.response, submitted.filter((s) => s.ui === "submit").at(-1).value, `seed ${seed}: the answer is not the password submitted`);
-        if (entry.purpose === "respond") assert.equal(entry.request.response, submitted.at(-1).value, `seed ${seed}: a response that is not the field's text`);
-      }
-      if (greeter.ui === "submit" && before !== "submit") {
-        const leftover = greetd.configuring;
-        assert.ok(leftover === null || leftover.failed || leftover.owner !== greeter.connection || greeter.state.sent.includes("cleanup"), `seed ${seed}: submit while greetd still authenticates this greeter's session`);
+        if (entry.purpose === "start") assert.ok(entry.ui === "launching" && entry.event === "fadedOut", `${where()}: start_session outside the end of the fade-out`);
+        if (entry.purpose === "answer") assert.equal(entry.request.response, submitted.filter((s) => s.ui === "submit").at(-1).value, `${where()}: the answer is not the password submitted`);
+        if (entry.purpose === "respond") assert.equal(entry.request.response, submitted.at(-1).value, `${where()}: a response that is not the field's text`);
       }
     }
     // With greetd up, the fades ending and the timers firing, every run ends where the user can act, or in the session.
     greetd.up = true;
-    for (let guard = 0; guard < 50 && !greeter.quit; guard++) {
-      greeter.pump();
-      if (greeter.ui === "fading") greeter.dispatch({ type: "fadedOut" });
-      else if (greeter.ui === "returning") greeter.dispatch({ type: "fadedIn" });
-      else if (retrying(greeter.state)) greeter.dispatch({ type: "retry" });
-      else if (waiting(greeter.state) && !greeter.connecting && (greeter.connection === null || greeter.connection.outbox.length === 0)) greeter.dispatch({ type: "timeout" });
-      else if (greeter.ui === "unreachable" && greeter.connection !== null) greeter.drop();
-      else break;
-      check();
+    for (let guard = 0; guard < 300 && !greeter.quit; guard++) {
+      const choices = greeter.socketChoices();
+      if (choices.length === 0 && greeter.animation !== null) choices.push(() => greeter.fadeEnds());
+      if (choices.length === 0 && retrying(greeter.state)) choices.push(() => greeter.dispatch({ type: "retry" }));
+      if (choices.length === 0 && deadlineKey(greeter.state) !== "") choices.push(() => greeter.dispatch({ type: "deadline" }));
+      if (choices.length === 0) break;
+      const before = greeter.state;
+      choices[0]();
+      check(before, greeter.lastEvent);
     }
-    assert.ok(["submit", "respond", "done"].includes(greeter.ui), `seed ${seed}: stuck in ${greeter.ui} (${greeter.state.reason}); trail ${greeter.trail.join(" ")}`);
+    assert.ok(["submit", "respond", "done"].includes(greeter.ui), `${where()}: stuck in ${greeter.ui}`);
+    if (greeter.ui === "done") assert.notEqual(greetd.scheduled, null, `${where()}: done with no session scheduled`);
   }
   assert.deepEqual([...reached].sort(), ["done", "fading", "launching", "respond", "returning", "submit", "unreachable", "verifying"]);
 });

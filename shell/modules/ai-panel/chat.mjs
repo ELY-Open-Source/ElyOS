@@ -1,4 +1,5 @@
 // Pure helpers of the ai-panel: the curl request on stdin, reading curl's output (response headers, then server-sent events), and how a finished transfer ends.
+import { latin1, utf8 } from "./utf8.mjs";
 
 /** A double-quoted string for a curl config file. */
 function quote(value) {
@@ -68,24 +69,6 @@ function startsWith(bytes, prefix) {
   if (bytes.length < prefix.length) return false;
   for (let i = 0; i < prefix.length; i++) if (bytes[i] !== prefix.charCodeAt(i)) return false;
   return true;
-}
-
-/** One character per byte. A loop, as Qt's engine reads a typed array given to Function.prototype.apply as zeros. */
-function latin1(bytes) {
-  let text = "";
-  for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
-  return text;
-}
-
-/** bytes as UTF-8, strictly, or null when they are not UTF-8. decodeURIComponent rejects every malformed sequence but an encoded surrogate (ED A0-BF), checked first. */
-function utf8(bytes) {
-  for (let i = 0; i + 1 < bytes.length; i++) if (bytes[i] === 0xed && bytes[i + 1] >= 0xa0) return null;
-  try {
-    return decodeURIComponent(escape(latin1(bytes)));
-  } catch (error) {
-    if (error instanceof URIError) return null;
-    throw error;
-  }
 }
 
 /** The bytes of a line's data value (what follows "data:" and one optional space); 0 for a line that is not, or not yet known to be, a data line. */

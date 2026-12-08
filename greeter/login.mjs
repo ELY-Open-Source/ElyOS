@@ -1,15 +1,20 @@
 // The login flow of docs/design.md section 4 ("登录流程") over greetd's IPC (greetd 0.10.3 greetd_ipc: a u32 length in native byte order, then JSON),
-// as pure functions; Login.qml owns the socket, the password and the timers.
+// as pure functions; Login.qml owns the connections, the password, the timers and the fades.
 
 /** The longest greetd reply read; a longer length is a broken connection. */
 export const MAX_REPLY_BYTES = 65536;
+/** The most one connection may receive in all; more is a broken connection, so its buffer (which Quickshell never trims) stays bounded. */
+export const MAX_CONNECTION_BYTES = 262144;
 /** The longest request written: up to here padding keeps every byte of the length prefix below 0x80. */
 export const MAX_REQUEST_BYTES = 0x7f7f;
-/** greetd's description when a session is still being configured (greetd/src/context.rs, create_session). */
+/** The longest field text, in UTF-16 code units: at most 6 bytes each in JSON (\u00XX), so a response request stays under MAX_REQUEST_BYTES. */
+export const MAX_ANSWER_LENGTH = 5000;
+/** greetd's descriptions (greetd/src/context.rs, create_session) when a session is still being configured, or scheduled to start. */
 export const ALREADY_CONFIGURING = "a session is already being configured";
+export const ALREADY_SCHEDULED = "a session is already scheduled";
 
 /** The UTF-8 bytes of text; throws URIError when text is not valid Unicode (a lone surrogate). */
-export function utf8(text) {
+export function utf8Bytes(text) {
   const escaped = encodeURIComponent(text);
   const bytes = [];
   for (let i = 0; i < escaped.length; i++) {
@@ -26,12 +31,13 @@ export function utf8(text) {
 /**
  * A greetd request as the string to give Quickshell's Socket.write, which sends its UTF-8: the length prefix goes out as four
  * characters below 0x80 (one byte each), so the JSON is padded with spaces, which greetd's serde_json skips, until every byte of
- * its length is below 0x80. Throws for a string that is not valid Unicode, which Qt's JSON.stringify would drop silently.
+ * its length is below 0x80. Throws for a string that is not valid Unicode, which Qt's JSON.stringify would drop silently, and
+ * for a request over MAX_REQUEST_BYTES.
  */
 export function encode(request) {
-  for (const value of Object.values(request)) for (const text of [].concat(value)) if (typeof text === "string") utf8(text);
+  for (const value of Object.values(request)) for (const text of [].concat(value)) if (typeof text === "string") utf8Bytes(text);
   let body = JSON.stringify(request);
-  let length = utf8(body).length;
+  let length = utf8Bytes(body).length;
   while ((length & 0x80808080) !== 0) {
     body += " ";
     length += 1;
@@ -60,20 +66,22 @@ function response(value) {
 }
 
 /**
- * The whole greetd replies in bytes (indexable numbers 0–255, all a connection has received) from offset on:
- * { replies, offset } with offset past the last whole one. Throws on a length over MAX_REPLY_BYTES, a body that is not UTF-8
- * or JSON, or JSON that is not a greetd response.
+ * The whole greetd replies in bytes (a Uint8Array or Buffer of all a connection has received) from offset on: { replies, offset }
+ * with offset past the last whole one. decode is utf8 of modules/ai-panel/utf8.mjs (strict UTF-8, null otherwise). Throws once the
+ * connection has received over MAX_CONNECTION_BYTES, on a length over MAX_REPLY_BYTES, a body that is not UTF-8 or JSON, or JSON
+ * that is not a greetd response.
  */
-export function frames(bytes, offset) {
+export function frames(bytes, offset, decode) {
+  if (bytes.length > MAX_CONNECTION_BYTES) throw new Error(`login: the connection received ${bytes.length} bytes, over ${MAX_CONNECTION_BYTES}`);
   const replies = [];
   let at = offset;
   while (bytes.length - at >= 4) {
     const length = bytes[at] + bytes[at + 1] * 0x100 + bytes[at + 2] * 0x10000 + bytes[at + 3] * 0x1000000;
     if (length > MAX_REPLY_BYTES) throw new Error(`login: a greetd reply of ${length} bytes is over ${MAX_REPLY_BYTES}`);
     if (bytes.length - at - 4 < length) break;
-    let escaped = "";
-    for (let i = at + 4; i < at + 4 + length; i++) escaped += (bytes[i] < 16 ? "%0" : "%") + bytes[i].toString(16);
-    replies.push(response(JSON.parse(decodeURIComponent(escaped))));
+    const text = decode(bytes.subarray(at + 4, at + 4 + length));
+    if (text === null) throw new Error("login: a greetd reply that is not UTF-8");
+    replies.push(response(JSON.parse(text)));
     at += 4 + length;
   }
   return { replies, offset: at };
@@ -81,13 +89,16 @@ export function frames(bytes, offset) {
 
 /**
  * UI states: "submit" (可提交), "verifying" (验证中), "respond" (要求回应), "fading" (淡出中), "launching" (启动会话),
- * "returning" (fading back in after a failed session start, then "submit"), "unreachable" (连不上), "done" (greetd took the session).
- * link is the connection to greetd: "closed", "opening", "open" or "closing" (closed by the greeter, its end not yet reported).
- * sent lists the requests whose replies are due, oldest first, by purpose: "cancel" (first on every connection, so greetd has
- * no session left from an earlier one), "create", "answer" (the submitted password), "ack" (a message that needs no answer),
- * "respond" (the field's text in "respond"), "cleanup" (cancel after a failed attempt), "rebuild" (cancel before creating again)
- * and "start". attempt is the authentication greetd may still be running for this greeter, null once a final result ended it
- * or its connection is gone: answered (the password went to the first question), rebuilt (created again after ALREADY_CONFIGURING).
+ * "returning" (fading back in, then "submit"), "unreachable" (连不上), "done" (greetd has the session; the greeter quits).
+ * fade is the screen: "in", "toOut", "out" or "toIn"; "submit" only ever shows fully faded in.
+ * link is the connection to greetd: "closed", "opening" or "open"; connection numbers each one, so events of an old one are told apart.
+ * inflight is the one request whose reply is due ({ purpose, id, late }), null when none; a new request goes out only once it is answered.
+ * Purposes: "check" (cancel_session, first on every connection, so greetd has no session left from an earlier one), "create",
+ * "answer" (the submitted password), "ack" (a message that needs no answer), "respond" (the field's text in "respond"), "start",
+ * "cleanup" (cancel after a failed attempt), "rebuild" (cancel before creating again after ALREADY_CONFIGURING), and "probe"
+ * (create_session, to learn whether greetd scheduled a session whose start_session reply was lost) with "unprobe" (cancel after it).
+ * attempt is this greeter's authentication, null once a final result ended it or its connection is gone: created (create_session
+ * sent), answered (the password went to the first question), rebuilt. startUnknown: a start_session went out and its reply never came.
  */
 export function initial(available) {
   return {
@@ -96,26 +107,45 @@ export function initial(available) {
     reason: available ? "" : "unavailable",
     hint: "",
     detail: "",
+    fade: "in",
     link: "closed",
-    sent: [],
+    connection: 0,
+    inflight: null,
+    requests: 0,
     attempt: null,
+    startUnknown: false,
   };
 }
 
-/** Whether the greeter is faded out to color.wallpaper.base in this UI state. */
-export function faded(ui) {
-  return ui === "fading" || ui === "launching" || ui === "done";
+/** What the deadline timer runs for: the connection being opened or the request in flight; "" when nothing has a deadline. A new key restarts it. */
+export function deadlineKey(state) {
+  if (state.ui === "done") return "";
+  if (state.link === "opening") return `connection ${state.connection}`;
+  if (state.inflight !== null) return `request ${state.inflight.id}${state.inflight.late ? " late" : ""}`;
+  return "";
 }
 
-/** Whether the timeout runs: an attempt waits for its result, or a connection for its opening or a cancel_session for its reply. */
-export function waiting(state) {
-  if (state.ui === "verifying" || state.ui === "launching") return true;
-  return state.attempt === null && state.ui !== "done" && (state.link === "opening" || (state.link === "open" && state.sent.length > 0));
-}
-
-/** Whether the greeter, unreachable with no attempt left and no connection, should try to connect again. */
+/** Whether the greeter, unreachable with no connection, tries greetd again on the retry timer. */
 export function retrying(state) {
-  return state.available && state.ui === "unreachable" && state.attempt === null && state.link === "closed";
+  return state.available && state.ui === "unreachable" && state.link === "closed";
+}
+
+const WIRE = {
+  check: "cancel_session",
+  cleanup: "cancel_session",
+  rebuild: "cancel_session",
+  unprobe: "cancel_session",
+  create: "create_session",
+  probe: "create_session",
+  answer: "post_auth_message_response",
+  ack: "post_auth_message_response",
+  respond: "post_auth_message_response",
+  start: "start_session",
+};
+
+/** The greetd request type a purpose writes. */
+export function wire(purpose) {
+  return WIRE[purpose];
 }
 
 // A copy of base with changes; Qt's JavaScript has no object spread.
@@ -124,34 +154,53 @@ function set(base, changes) {
 }
 
 const same = (state) => ({ state, effects: [] });
+const then = (result, next) => {
+  const after = next(result.state);
+  return { state: after.state, effects: result.effects.concat(after.effects) };
+};
 
-function send(state, effects, ...purposes) {
-  return {
-    state: set(state, { sent: state.sent.concat(purposes) }),
-    effects: effects.concat(purposes.map((purpose) => ({ send: purpose }))),
-  };
+function send(state, purpose, effects = []) {
+  if (state.link !== "open" || state.inflight !== null) throw new Error(`login: ${purpose} with link ${state.link} and ${JSON.stringify(state.inflight)} in flight`);
+  const id = state.requests + 1;
+  return { state: set(state, { requests: id, inflight: { purpose, id, late: false } }), effects: effects.concat([{ send: purpose }]) };
 }
 
-// With nothing due and no attempt, the connection is closed, so a connection's buffer only ever holds one attempt's replies.
+// Moves to ui; "submit" is reached through "returning" until the screen has faded fully back in.
+function show(state, ui, changes = {}) {
+  const now = set(state, changes);
+  if (ui === "fading") return { state: set(now, { ui, fade: "toOut" }), effects: ["fadeOut"] };
+  if (ui === "launching" || ui === "done") return same(set(now, { ui }));
+  const back = now.fade === "out" || now.fade === "toOut";
+  const fade = back ? "toIn" : now.fade;
+  return { state: set(now, { ui: ui === "submit" && fade !== "in" ? "returning" : ui, fade }), effects: back ? ["fadeIn"] : [] };
+}
+
+// Any end of the connection: whatever was in flight is lost, and a lost start_session leaves its outcome unknown.
+function drop(state, reason, detail) {
+  if (state.ui === "done") return same(state);
+  const lost = set(state, {
+    link: "closed",
+    inflight: null,
+    attempt: null,
+    startUnknown: state.startUnknown || (state.inflight !== null && state.inflight.purpose === "start"),
+  });
+  const result = show(lost, "unreachable", { reason });
+  return { state: result.state, effects: (state.link !== "closed" ? ["disconnect"] : []).concat([{ log: detail }], result.effects) };
+}
+
+// With no attempt and nothing in flight the connection is closed, so a connection only ever holds one attempt's replies.
 function settle(result) {
   const { state } = result;
-  if (state.link !== "open" || state.sent.length > 0 || state.attempt !== null || state.ui === "done") return result;
-  return { state: set(state, { link: "closing" }), effects: result.effects.concat(["disconnect"]) };
+  if (state.link !== "open" || state.inflight !== null || state.attempt !== null || state.ui === "done") return result;
+  return { state: set(state, { link: "closed" }), effects: result.effects.concat(["disconnect"]) };
 }
 
-function fault(state, detail, reason) {
-  if (state.ui === "done") return same(state);
-  const ui = "unreachable";
-  // A connection still opening is closed once it opens: Qt reports no end for a connect it aborts.
-  const closing = state.link === "open" || state.link === "opening";
-  return {
-    state: set(state, { ui, reason, link: closing ? "closing" : state.link, sent: [], attempt: null }),
-    effects: (state.link === "open" ? ["disconnect"] : []).concat([{ log: detail }]),
-  };
+function create(state) {
+  return send(set(state, { attempt: set(state.attempt, { created: true }) }), "create");
 }
 
 function failed(state, hint, detail, effects) {
-  return send(set(state, { ui: "submit", reason: "", hint, detail, attempt: null }), effects, "cleanup");
+  return then(show(set(state, { attempt: null }), "submit", { reason: "", hint, detail }), (now) => send(now, "cleanup", effects));
 }
 
 // A reply to create, answer, ack or respond: greetd's next question, the end of authentication, or its failure.
@@ -159,90 +208,112 @@ function authenticated(state, reply, purpose) {
   const { attempt } = state;
   if (reply.type === "auth_message") {
     if (reply.auth_message_type === "info" || reply.auth_message_type === "error")
-      return send(state, [{ log: `greetd ${reply.auth_message_type}: ${reply.auth_message}` }], "ack");
-    if (!attempt.answered) return send(set(state, { attempt: set(attempt, { answered: true }) }), [], "answer");
-    return { state: set(state, { ui: "respond", reason: "" }), effects: ["clear"] };
+      return send(state, "ack", [{ log: `greetd ${reply.auth_message_type}: ${reply.auth_message}` }]);
+    if (!attempt.answered) return send(set(state, { attempt: set(attempt, { answered: true }) }), "answer");
+    const result = show(state, "respond", { reason: "" });
+    return { state: result.state, effects: result.effects.concat(["clear"]) };
   }
-  if (reply.type === "success") return same(set(state, { ui: "fading", reason: "" }));
+  if (reply.type === "success") return show(state, "fading", { reason: "" });
   if (reply.error_type === "auth_error") return failed(state, "greeter.error.auth_failed", "", [{ log: `authentication failed: ${reply.description}` }, "clear", "shake"]);
   if (purpose === "create" && reply.description === ALREADY_CONFIGURING && !attempt.rebuilt)
-    return send(set(state, { attempt: { answered: false, rebuilt: true } }), [{ log: "greetd is still configuring a session; cancelling it and creating again" }], "rebuild", "create");
+    return send(set(state, { attempt: set(attempt, { rebuilt: true, answered: false }) }), "rebuild", [{ log: "greetd is still configuring a session; cancelling it and creating again" }]);
   return failed(state, "greeter.error.session_failed", reply.description, [{ log: `greetd error: ${reply.description}` }]);
 }
 
+function cancelled(state, reply, purpose) {
+  if (reply.type === "auth_message") return drop(state, "protocol", "cancel_session got auth_message");
+  // greetd's cancel takes the session before telling its worker to stop (context.rs, cancel), so an error leaves no session either.
+  const effects = reply.type === "error" ? [{ log: `cancel_session: greetd dropped the session but reported: ${reply.description}` }] : [];
+  const withLog = (result) => ({ state: result.state, effects: effects.concat(result.effects) });
+  if (purpose === "check" && state.startUnknown) return withLog(send(state, "probe"));
+  if (purpose === "rebuild" || (state.attempt !== null && !state.attempt.created)) return withLog(create(state));
+  if (purpose === "unprobe") return withLog(show(set(state, { startUnknown: false }), "submit", { reason: "", hint: "", detail: "" }));
+  if (purpose === "check" && state.ui === "unreachable") return withLog(show(state, "submit", { reason: "", hint: "", detail: "" }));
+  return withLog(same(state));
+}
+
 function replied(state, reply) {
-  if (state.sent.length === 0) return fault(state, `a greetd reply nothing asked for: ${reply.type}`, "protocol");
-  const purpose = state.sent[0];
-  const now = set(state, { sent: state.sent.slice(1) });
-  if (purpose === "cancel" || purpose === "cleanup" || purpose === "rebuild") {
-    if (reply.type === "auth_message") return fault(now, "cancel_session got auth_message", "protocol");
-    // greetd's cancel takes the session before telling its worker to stop (context.rs, cancel), so an error leaves no session either.
-    const effects = reply.type === "error" ? [{ log: `cancel_session: greetd dropped the session but reported: ${reply.description}` }] : [];
-    if (purpose === "cancel" && now.attempt === null && now.ui === "unreachable") return { state: set(now, { ui: "submit", reason: "", hint: "", detail: "" }), effects };
-    return { state: now, effects };
+  const { purpose } = state.inflight;
+  const now = set(state, { inflight: null });
+  if (wire(purpose) === "cancel_session") return cancelled(now, reply, purpose);
+  if (purpose === "probe") {
+    if (reply.type === "error" && reply.description === ALREADY_SCHEDULED)
+      return { state: set(now, { ui: "done", reason: "", startUnknown: false }), effects: [{ log: "greetd has the session scheduled whose start_session reply was lost" }, "remember", "quit"] };
+    if (reply.type === "error" && reply.description === ALREADY_CONFIGURING) return drop(now, "protocol", "greetd is configuring a session right after cancel_session");
+    // create_session checks scheduled before anything else can fail (context.rs, create_session), so any other reply means none.
+    return send(now, "unprobe", [{ log: `greetd has no scheduled session (${reply.type === "error" ? reply.description : reply.type})` }]);
   }
-  if (now.attempt === null) return fault(now, `a ${reply.type} reply to ${purpose} with no attempt`, "protocol");
+  if (now.attempt === null) return drop(now, "protocol", `a ${reply.type} reply to ${purpose} with no attempt`);
   if (purpose === "start") {
     if (reply.type === "success") return { state: set(now, { ui: "done", reason: "", attempt: null }), effects: [{ log: "greetd took the session" }, "remember", "quit"] };
-    if (reply.type !== "error") return fault(now, `start_session got ${reply.type}`, "protocol");
-    const ui = now.ui === "launching" ? "returning" : "submit";
-    return { state: set(now, { ui, reason: "", hint: "greeter.error.session_failed", detail: reply.description, attempt: null }), effects: [{ log: `the session did not start: ${reply.description}` }] };
+    if (reply.type !== "error") return drop(now, "protocol", `start_session got ${reply.type}`);
+    const result = show(set(now, { attempt: null }), "submit", { reason: "", hint: "greeter.error.session_failed", detail: reply.description });
+    return { state: result.state, effects: [{ log: `the session did not start: ${reply.description}` }].concat(result.effects) };
   }
   return authenticated(now, reply, purpose);
 }
 
+const ATTEMPT_REQUESTS = ["create", "answer", "ack", "respond", "start"];
+
 /**
- * Events: start (once, at startup); submit (Enter or the button, with a non-empty field); connected; closed (the connection
- * ended or could not be made); reply { reply } (one of frames().replies); malformed { detail } (frames() threw); fadedOut and
- * fadedIn (the fade animations ended); timeout (waiting() held for the timeout); retry (retrying() held for the retry interval).
- * Effects: connect, disconnect, { send: purpose } (write that request), clear (empty the field), shake, remember (record the
- * user as the last one), quit, and { log } entries, which never carry the password or the field's text.
+ * Events: start (once, at startup); submit (Enter or the button, with a non-empty field); connected { connection }; closed
+ * { connection } (it ended or could not be made); reply { reply } (one of frames().replies); malformed { detail } (frames() threw);
+ * unsendable { detail } (encode() threw for the request just sent); deadline (deadlineKey() held its value for the timeout);
+ * retry (retrying() held for the retry interval); fadedOut and fadedIn (the fade animations ended).
+ * Effects: connect, disconnect, { send: purpose } (write that request), fadeOut, fadeIn, clear (empty the field), shake,
+ * remember (record the user as the last one), quit, and { log } entries, which never carry the password or the field's text.
  */
 export function step(state, event) {
   const { attempt } = state;
+  if (state.ui === "done") return same(state);
   switch (event.type) {
     case "start":
     case "retry":
-      if (state.available && state.link === "closed" && attempt === null && (event.type === "start" || retrying(state)))
-        return { state: set(state, { link: "opening" }), effects: ["connect"] };
+      if (state.available && state.link === "closed" && (event.type === "start" || retrying(state))) {
+        const connection = state.connection + 1;
+        return { state: set(state, { link: "opening", connection }), effects: ["connect"] };
+      }
       return same(state);
     case "submit":
-      if (state.ui === "respond") return send(set(state, { ui: "verifying" }), [], "respond");
+      if (state.ui === "respond") return send(set(state, { ui: "verifying" }), "respond");
       if (state.ui !== "submit") return same(state);
       {
-        const now = set(state, { ui: "verifying", hint: "", detail: "", attempt: { answered: false, rebuilt: false } });
-        if (now.link === "open") return send(now, [], "create");
-        if (now.link === "closed") return { state: set(now, { link: "opening" }), effects: ["connect"] };
+        const now = set(state, { ui: "verifying", hint: "", detail: "", attempt: { created: false, answered: false, rebuilt: false } });
+        if (now.link === "closed") return { state: set(now, { link: "opening", connection: now.connection + 1 }), effects: ["connect"] };
         return same(now);
       }
     case "connected":
-      if (state.link === "closing") return { state, effects: ["disconnect"] };
-      if (state.link !== "opening") return same(state);
-      return settle(send(set(state, { link: "open" }), [], ...(attempt === null ? ["cancel"] : ["cancel", "create"])));
+      if (state.link !== "opening" || event.connection !== state.connection) return same(state);
+      return send(set(state, { link: "open" }), "check");
     case "closed":
-      if (state.link === "closed") return same(state);
-      if (state.link === "closing") {
-        const now = set(state, { link: "closed" });
-        if (attempt !== null) return { state: set(now, { link: "opening" }), effects: ["connect"] };
-        return same(now);
-      }
-      return fault(set(state, { link: "closed" }), state.link === "opening" ? "cannot connect to greetd" : "the connection to greetd ended", state.link === "opening" ? "unavailable" : "disconnected");
+      if (state.link === "closed" || event.connection !== state.connection) return same(state);
+      return state.link === "opening" ? drop(state, "unavailable", "cannot connect to greetd") : drop(state, "disconnected", "the connection to greetd ended");
     case "reply":
       if (state.link !== "open") return same(state);
+      if (state.inflight === null) return drop(state, "protocol", `a greetd reply nothing asked for: ${event.reply.type}`);
       return settle(replied(state, event.reply));
     case "malformed":
-      return fault(state, `greetd sent what is not a reply: ${event.detail}`, "protocol");
+      if (state.link !== "open") return same(state);
+      return drop(state, "protocol", `greetd sent what is not a reply: ${event.detail}`);
+    case "unsendable":
+      return drop(state, "protocol", `a request could not be written: ${event.detail}`);
+    case "deadline":
+      if (state.link === "opening") return drop(state, "timeout", "connecting to greetd timed out");
+      if (state.inflight === null) return same(state);
+      if (!state.inflight.late && attempt !== null && ATTEMPT_REQUESTS.includes(state.inflight.purpose)) {
+        // The spec's timeout: unreachable without cancelling; the reply may still come within a second deadline.
+        const late = set(state, { inflight: set(state.inflight, { late: true }) });
+        const result = show(late, "unreachable", { reason: "timeout" });
+        return { state: result.state, effects: [{ log: `no reply to ${wire(state.inflight.purpose)} in time` }].concat(result.effects) };
+      }
+      return drop(state, "timeout", `no reply to ${wire(state.inflight.purpose)} in time; closing the connection`);
     case "fadedOut":
-      if (state.ui === "fading") return send(set(state, { ui: "launching" }), [], "start");
-      return same(state);
+      if (state.fade !== "toOut") return same(state);
+      if (state.ui === "fading") return send(set(state, { fade: "out", ui: "launching" }), "start");
+      return same(set(state, { fade: "out" }));
     case "fadedIn":
-      if (state.ui === "returning") return same(set(state, { ui: "submit" }));
-      return same(state);
-    case "timeout":
-      if (state.ui === "verifying" || state.ui === "launching")
-        return { state: set(state, { ui: "unreachable", reason: "timeout" }), effects: [{ log: "no result from greetd in time" }] };
-      if (waiting(state)) return fault(state, state.link === "opening" ? "connecting to greetd timed out" : "no reply to cancel_session in time", "timeout");
-      return same(state);
+      if (state.fade !== "toIn") return same(state);
+      return same(set(state, { fade: "in", ui: state.ui === "returning" ? "submit" : state.ui }));
     default:
       throw new Error(`login: unknown event ${JSON.stringify(event.type)}`);
   }

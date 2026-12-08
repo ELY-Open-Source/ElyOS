@@ -5,6 +5,7 @@
   "modules/background/Wallpaper.qml"
   "modules/background/Glow.qml"
   "modules/ai-panel/Mark.qml"
+  "modules/ai-panel/utf8.mjs"
   "modules/bar/Icon.qml"
   "modules/bar/format.mjs"
 ]
