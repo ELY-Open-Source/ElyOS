@@ -158,9 +158,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       # The only directory on PATH for a lock started by the test, so taking hyprctl out of it leaves the lock unable to start hyprctl.
       HYPRCTL_DIR = "/tmp/ely-hyprctl"
 
-      def wait_locked(node, locked):
+      def wait_locked(node, locked, shell=user_shell):
           """Wait until Hyprland itself reports the session lock as locked or not."""
-          wait_for_output(node, user_shell("hyprctl -i 0 locked"), lambda output: output == ("true\n" if locked else "false\n"))
+          wait_for_output(node, shell("hyprctl -i 0 locked"), lambda output: output == ("true\n" if locked else "false\n"))
 
       def parse(output):
           try:
@@ -187,8 +187,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           log = wait_for_output(node, shell(qs_line("log", "--no-color")), lambda log: len(lock_lines(log)) >= seen + count)
           return lock_lines(log)[seen : seen + count] if count else lock_lines(log)[seen:]
 
-      def idle_unlock(node, seen, shell=user_shell):
-          """Check the shell's lines from seen on after the password typed into an idle lock, in the order idle and the confirmed unlock came: the unlock first, then the next idle timeout locks; or idle first, then the shell locks again once the lock ends."""
+      def idle_unlock(node, password, shell=user_shell):
+          """Type password into an idle lock and check the shell's lines in the order idle and the confirmed unlock came: the unlock first, then the next idle timeout locks; or idle first, then the shell locks again once the lock ends.
+          Either way the lock screen and its unit end, and a new lock screen in a unit of a new name holds the compositor's lock."""
+          [unit] = lock_units(node, shell)
+          pids = lock_pids(node)
+          seen = len(shell_lines(node, shell=shell))
+          node.send_chars(password + "\n")
           first = shell_lines(node, seen, 2, shell)
           assert first[0] == "lock: input resumed", first
           if first[1] == UNLOCKED:
@@ -199,6 +204,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           lines = shell_lines(node, seen + 2, len(rest), shell)
           assert lines == rest, (first, lines)
           node.log(f"shell: {first + lines}")
+          for pid in pids:
+              node.wait_until_fails(f"kill -0 {pid}", timeout=60)
+          wait_for_output(node, "true", lambda _: len(lock_units(node, shell)) == 1 and lock_units(node, shell) != [unit])
+          wait_locked(node, True, shell)
+          assert len(lock_pids(node)) == 1 and lock_pids(node) != pids, (lock_pids(node), pids)
 
       def shown(state):
           card = state["card"]
@@ -208,9 +218,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           status, output = node.execute(LOCK)
           return output.split() if status == 0 else []
 
-      def lock_units(node):
+      def lock_units(node, shell=user_shell):
           """The lock units systemd runs for this user, one per locked Hyprland instance."""
-          output = node.succeed(user_shell("systemctl --user list-units --state=active --plain --no-legend 'ely-lock*'"))
+          output = node.succeed(shell("systemctl --user list-units --state=active --plain --no-legend 'ely-lock*'"))
           return [line.split()[0] for line in output.splitlines() if line.strip()]
 
       def lock_instances(node):
@@ -435,6 +445,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert lock_pids(machine) == pids, (lock_pids(machine), pids)
           unlock(machine)
           typed_nothing()
+          # The ely-lock that waited for the lock went with the old shell, and still nothing of the lock is left: no file but the instance's fixed ones, no unit, failed ones included.
+          signature = outer_signature()
+          files = machine.succeed(user_shell("find $XDG_RUNTIME_DIR -maxdepth 1 -name 'ely-lock*' -printf '%f\n'")).split()
+          assert sorted(files) == [f"ely-lock-{signature}.lock", f"ely-lock-{signature}.unread"], files
+          wait_for_output(machine, user_shell("systemctl --user list-units --all --plain --no-legend 'ely-lock*'"), lambda output: output == "")
 
       with subtest("Two Hyprland instances of the same user each lock on their own: unlocking one leaves the other locked"):
           outer = outer_signature()
@@ -512,18 +527,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_locked(idle, True)
           state = lock_state(idle, shown)
           assert shell_state(idle, lambda state: True)["idle"]["timeout"] == 5
-          seen = len(shell_lines(idle))
-          idle.send_chars(RIGHT + "\n")
           # Whether idle comes back before the unlock completes depends on load, so the lines are checked in the order they came; either way the session ends up locked again.
           try:
-              idle_unlock(idle, seen)
+              idle_unlock(idle, RIGHT)
           except Exception:
               # What the lock saw: its state, and the logs (lock: lines and PAM).
               idle.log(idle.succeed(user_shell("env -u QS_CONFIG_PATH " + qs_line("ipc", "-p", "/etc/ely/lock", "call", "--", "lock", "state"))))
               for path in idle.succeed(user_shell("find /run/user/$(id -u)/quickshell -type f -name '*.qslog'")).split():
                   idle.log(idle.succeed(user_shell("env -u QS_CONFIG_PATH " + qs_line("log", "--no-color", path))))
               raise
-          wait_locked(idle, True)
           lock_state(idle, shown)
 
       with subtest("An unlock that outlasts idleSeconds with no input after the password locks the session again once it completes, also while something keeps the ended lock unit loaded, and the password unlocks it"):
@@ -546,15 +558,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_locked(idle, True)
           lock_state(idle, shown)
           assert len(lock_pids(idle)) == 1 and lock_pids(idle) != pids, (lock_pids(idle), pids)
+          assert len(lock_units(idle)) == 1 and lock_units(idle) != [unit], (lock_units(idle), unit)
           lines = shell_lines(idle, seen + 3, 2)
           assert lines == [UNLOCKED, "lock: still idle after the unlock, starting the lock screen again"], lines
-          # The ended unit is still loaded, held by the reference.
-          assert idle.succeed(user_shell(f"systemctl --user show -p LoadState -p ActiveState {unit}")) == "LoadState=loaded\nActiveState=inactive\n"
+          # The ended unit is still loaded, held by the reference; failed, as the lock screen ends with unlockedExitCode.
+          assert idle.succeed(user_shell(f"systemctl --user show -p LoadState -p ActiveState {unit}")) == "LoadState=loaded\nActiveState=failed\n"
           idle.succeed(f"kill {holder} && rm {PAM_GATE} {PAM_FILE} /tmp/ely-ref && mv {PAM_FILE}.ely-test {PAM_FILE}")
-          seen = len(shell_lines(idle))
-          idle.send_chars(RIGHT + "\n")
-          idle_unlock(idle, seen)
-          wait_locked(idle, True)
+          idle_unlock(idle, RIGHT)
           lock_state(idle, shown)
 
       with subtest("A lock unit stopped before any unlock (SIGTERM) leaves the session locked and is no unlock, so the shell does not lock again after it"):
@@ -616,9 +626,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
           delivery.wait_until_succeeds(ely_shell("hyprctl -i 0 layers") + " | grep -q 'namespace: ely-background'", timeout=300)
           wait_for_output(delivery, ely_shell("hyprctl -i 0 locked"), lambda output: output == "true\n", timeout=120)
-          seen = len(shell_lines(delivery, shell=ely_shell))
-          delivery.send_chars("ely\n")
-          idle_unlock(delivery, seen, ely_shell)
+          idle_unlock(delivery, "ely", ely_shell)
     '';
   }
 else

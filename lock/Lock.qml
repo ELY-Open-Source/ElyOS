@@ -144,17 +144,6 @@ Scope {
         }
     }
 
-    // ely-lock (modules/nixos/ely-desktop/lock.nix) takes this file, written once Hyprland reports the unlock, as the only sign of one.
-    FileView {
-        id: confirmedFile
-
-        path: Quickshell.env("ELY_LOCK_CONFIRMED") ?? ""
-        preload: false
-        printErrors: true
-        onSaved: Qt.quit()
-        onSaveFailed: error => unlocked.giveUp(`cannot write ${path}: ${FileViewError.toString(error)}`)
-    }
-
     // Quits only once Hyprland reports the session unlocked: a lock client that exits before its unlock reaches the compositor leaves the session locked for good.
     // "true" (not yet confirmed) is asked again; a failed query or any other answer exits with an error.
     Process {
@@ -186,12 +175,9 @@ Scope {
             if (code !== 0) {
                 giveUp(`hyprctl locked exited with ${code} (${status})`);
             } else if (answer === "false") {
-                if (confirmedFile.path === "") {
-                    giveUp("ELY_LOCK_CONFIRMED is not set");
-                    return;
-                }
                 console.info("lock: the session is unlocked, exiting");
-                confirmedFile.setText("unlocked\n");
+                // ely-lock (modules/nixos/ely-desktop/lock.nix) takes only this status as an unlock.
+                Qt.exit(root.config.unlockedExitCode);
             } else if (answer !== "true") {
                 giveUp(`hyprctl locked answered "${answer}"`);
             } else {
