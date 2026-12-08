@@ -166,3 +166,85 @@ export function cornerCoverage(r, k) {
   if (k + 1 <= r && (r - k - 1) * Math.SQRT2 >= r) return "none";
   return "partial";
 }
+
+const bezier = (a, b, u) => 3 * (1 - u) ** 2 * u * a + 3 * (1 - u) * u * u * b + u ** 3;
+
+/** Progress of a design.md motion token at t ms: its cubic bezier over its duration, then the drawerOut rebound ({nudgePx, ms, curve}) past the end and back, in fractions of the travel passed as the second argument. `peakOver` is the curve's largest progress less 1. */
+export function tokenMotion({ curve: [x1, y1, x2, y2], ms, rebound }) {
+  const at = (curve, x) => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (bezier(curve[0], curve[2], mid) < x) lo = mid; else hi = mid; }
+    return bezier(curve[1], curve[3], (lo + hi) / 2);
+  };
+  const motion = (t, travel) => {
+    if (t <= ms || !rebound) return at([x1, y1, x2, y2], t / ms);
+    const half = rebound.ms / 2, u = t - ms;
+    if (u >= rebound.ms) return 1;
+    const out = u <= half ? at(rebound.curve, u / half) : 1 - at(rebound.curve, (u - half) / half);
+    return 1 + (out * rebound.nudgePx) / travel;
+  };
+  let peak = 0;
+  for (let i = 0; i <= 4000; i++) peak = Math.max(peak, bezier(y1, y2, i / 4000));
+  motion.peakOver = peak - 1;
+  return motion;
+}
+
+/** Frames of a synthetic recording: one at phase − interval before the motion starts at 0, then one every interval from the phase until untilMs; the edge is the travel times the progress, in whole pixels. */
+export function sampleEdge(motion, travel, intervalMs, phaseMs, untilMs = 1500) {
+  const frames = [];
+  for (let k = -1; phaseMs + k * intervalMs <= untilMs; k++) {
+    const ms = phaseMs + k * intervalMs;
+    frames.push({ ms, edge: Math.round(motion(ms, travel) * travel) });
+  }
+  return frames;
+}
+
+/** Longest median frame interval a recording may have before rule 6 sets it aside: 40 ms for caelestia's reference captures, 20 ms for ElyOS's own (design.md 1.8); any gap over STALL_GAP_MS from the start to the end events sets it aside too. */
+export const STALL_MEDIAN_MS = { reference: 40, elyos: 20 };
+const STALL_GAP_MS = 100;
+
+/** design.md 1.8 measures of one recording ({ms, edge} frames; frame 0 holds the start position, the last the end). Each moment is the interval [event frame's previous frame − start frame, event frame − start frame's previous frame]. */
+export function motionMeasures(frames, { thresholdPx, stallMedianMs }) {
+  const base = frames[0].edge, final = frames.at(-1).edge, dir = Math.sign(final - base), travel = Math.abs(final - base);
+  if (travel === 0) throw new Error("the edge ends where it started");
+  const s = frames.findIndex((f) => Math.abs(f.edge - base) > thresholdPx);
+  if (s < 1) throw new Error(s < 0 ? "the edge never leaves its start" : "the first frame has already moved");
+  const from = (pred) => { const i = frames.findIndex((f, j) => j >= s && pred(f)); if (i < 0) throw new Error("the edge never reaches its end"); return i; };
+  const h = from((f) => (f.edge - base) * dir * 2 >= travel), c = from((f) => (f.edge - final) * dir >= 0);
+  let k = frames.length - 1;
+  while (k > s && Math.abs(frames[k - 1].edge - final) <= 1) k--;
+  const span = (i) => [frames[i - 1].ms - frames[s].ms, frames[i].ms - frames[s - 1].ms];
+  let gap = 0;
+  for (let i = s; i <= Math.max(k, c); i++) gap = Math.max(gap, frames[i].ms - frames[i - 1].ms);
+  const extreme = frames.reduce((e, f) => ((f.edge - e) * dir > 0 ? f.edge : e), base);
+  const between = new Set(frames.slice(s, c + 1).filter((f) => (f.edge - base) * dir > 0 && (final - f.edge) * dir > 0).map((f) => f.edge)).size;
+  const stalled = median(frames.slice(1).map((f, i) => f.ms - frames[i].ms)) > stallMedianMs || gap > STALL_GAP_MS;
+  return { travel, t50: span(h), cross: span(c), settle: span(k), overPx: Math.max(0, (extreme - final) * dir), between, stalled };
+}
+
+/** A token's own moments for a travel, measured exactly like a recording (whole pixels, the same events) on frames 0.01 ms apart; each is the middle of its 0.02 ms interval. */
+export function predictMotion(motion, travel, { thresholdPx = 5, untilMs = 1500 } = {}) {
+  const m = motionMeasures(sampleEdge(motion, travel, 0.01, 0, untilMs), { thresholdPx, stallMedianMs: Infinity });
+  const mid = ([lo, hi]) => (lo + hi) / 2;
+  return { t50: mid(m.t50), cross: mid(m.cross), settle: mid(m.settle) };
+}
+
+/** design.md 1.8 rule 6 over recordings of one action. Recordings with a median frame interval over stallMedianMs or a gap over 100 ms are set aside; fewer than minRecordings left throws. Medians of the interval ends must meet each moment's range and contain the token's predicted moment; the overshoot must meet its px or ratio range (ratio with 0.5 px of quantisation, or at most 1 px when peakOver × travel is under 1 px); every recording must pass the edge through at least 2 positions on the way. */
+export function judgeMotion(recordings, { t50, cross, settle, overPx, overRatio, peakOver, predicted, thresholdPx = 5, stallMedianMs = STALL_MEDIAN_MS.elyos, minRecordings = 5 }) {
+  const kept = recordings.map((frames) => motionMeasures(frames, { thresholdPx, stallMedianMs })).filter((m) => !m.stalled);
+  if (kept.length < minRecordings) throw new Error(`only ${kept.length} of ${recordings.length} recordings are usable, rule 6 needs ${minRecordings}`);
+  const failures = [];
+  for (const [name, [lo, hi]] of Object.entries({ t50, cross, settle })) {
+    const low = median(kept.map((m) => m[name][0])), high = median(kept.map((m) => m[name][1]));
+    if (high < lo || low > hi) failures.push(name);
+    if (predicted[name] < low || predicted[name] > high) failures.push(`token ${name}`);
+  }
+  const travel = median(kept.map((m) => m.travel)), over = median(kept.map((m) => m.overPx));
+  if (overPx) { if (over < overPx[0] || over > overPx[1]) failures.push("over"); }
+  else if (peakOver * travel < 1) { if (kept.some((m) => m.overPx > 1)) failures.push("over"); }
+  else if (over / travel < overRatio[0] - 0.5 / travel || over / travel > overRatio[1] + 0.5 / travel) failures.push("over");
+  if (kept.some((m) => m.between < 2)) failures.push("between");
+  return { failures, excluded: recordings.length - kept.length };
+}
