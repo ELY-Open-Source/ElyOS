@@ -170,7 +170,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 | dashboard 切换标签（`dashboard/tab-media`、`dashboard/tab-performance`、`dashboard/tab-weather`） | 抽屉宽高同时变化（媒体页下沿 430、左沿 149；性能页 499 / 169；天气页 678 / 229） | 约 300 ms | 减速，无明显过冲 |
 | 壁纸切换（`background/wallpaper-change`） | — | 约 450 ms | 新旧壁纸交叉淡变，伴随轻微缩放 |
 
-不同抽屉量到的时长不同（150–450 ms），但形态一致：展开在前一半时长到位、略过冲后慢慢回落；收回先快后慢、末尾越过边框再弹回。外沿位移越小，最后 1 px 以内的尾巴越早“看不出变化”，所以小抽屉量到的时长短；这些数据与“所有抽屉同一条曲线、同一时长”相容。
+不同抽屉量到的时长不同（150–450 ms），但形态一致：展开在前一半时长到位、略过冲后慢慢回落；收回先快后慢、末尾越过边框再弹回。外沿位移越小，最后 1 px 以内的尾巴越早“看不出变化”，所以小抽屉量到的时长短；这些数据与“所有抽屉同一条曲线、同一时长”相容。表中时长出自 T23 期间此前的采集，不是现存这一次；软件渲染下不同采集之间有出入，例如 `osd/close-ipc` 在现存采集里约 140–170 ms，表中是 115–150 ms。定值待 T24「对照动效时长复测」，表中数值本轮不改。
 
 **ElyOS 的做法**：所有抽屉用同一对展开 / 收回动效，形状是“抽屉在长大、缩回”，不是卡片平移或缩放淡入（2.8）。
 
@@ -376,7 +376,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
   - 形状：一个 QML `Shape`，贴边框的一边向外延伸 `size.frame.thickness` 盖住边框（看不出接缝），两侧与边框相接处画半径 `radius.frame` 的内凹圆角，外角 `radius.frame`；填充 `color.bg`；阴影 `shadow.frame`。
   - 位置：各节“ElyOS 的做法”写明依附的边和对齐方式，沿用上表 caelestia 的位置。
   - 动效：1.8 规则 1：展开时贴边的那条边不动，形状沿展开方向长大；内容按最终尺寸布局、随形状裁切显出。
-- **控制中心的悬停展开**：跟随 caelestia。指针在上边框中段（dashboard 抽屉的宽度范围内）停留 `motion.duration.tooltipDelay` 后，先把这段边框加厚到 `size.frame.hoverHint`（新增，观察值 30），再展开；指针离开抽屉区域即收回。点击侧栏时钟、状态区和 `SUPER + N` 仍然可以打开（2.2），用这些方式打开时，指针离开不收回，按 `Esc` 或点抽屉外收回。悬停延迟取 `motion.duration.tooltipDelay` 是偏离：caelestia 的延迟在本机量不准（见上），取 ElyOS 已有的悬停延迟。
+- **控制中心的悬停展开**：跟随 caelestia。指针在上边框中段（dashboard 抽屉的宽度范围内）停留 `motion.duration.tooltipDelay` 后，先把这段边框加厚到 `size.frame.hoverHint`（新增，观察值 30；出自此前一次采集，现存采集未录到，待 T24），再展开；指针离开抽屉区域即收回。点击侧栏时钟、状态区和 `SUPER + N` 仍然可以打开（2.2），用这些方式打开时，指针离开不收回，按 `Esc` 或点抽屉外收回。悬停延迟取 `motion.duration.tooltipDelay` 是偏离：caelestia 的延迟在本机量不准（见上），取 ElyOS 已有的悬停延迟。
 - 互斥：control-center 与 ai-panel 的互斥（2.1）保留：组件逻辑不变，抽屉形态只改视觉。
 
 ### 2.9 窗口与工作区（Hyprland）
@@ -659,7 +659,7 @@ T16 必须以测试覆盖的场景：
 
 #### 动效
 
-- 入场（依据 `lock/lock-super-l`）：①模糊与压暗从 0 到目标值，`motion.duration.base` + `motion.curve.decelerate`；同时正中出现边长 `size.lock.seed`（新增，300，观察值）、`radius.frame`、`color.bg` 的方块，里面是 `lock` 图标（`size.icon.xl`、`color.fg`），从旋转 45° 转正，`motion.duration.base` + `motion.curve.decelerate`。②锁图标淡出（`motion.duration.fast`），方块展开成大卡，`motion.duration.handoff` + `motion.curve.decelerate`（观察值约 660 ms，取最近的 `motion.duration.handoff`）。③卡内各卡片以 `motion.duration.stagger` 间隔淡入，单项 `motion.duration.base`。密码胶囊从①开始就能接收输入。
+- 入场（依据 `lock/lock-super-l`）：①模糊与压暗从 0 到目标值，`motion.duration.base` + `motion.curve.decelerate`；同时正中出现边长 `size.lock.seed`（新增，300，观察值）、`radius.frame`、`color.bg` 的方块，里面是 `lock` 图标（`size.icon.xl`、`color.fg`），从旋转 45° 转正，`motion.duration.base` + `motion.curve.decelerate`。②锁图标淡出（`motion.duration.fast`），方块展开成大卡，`motion.duration.handoff` + `motion.curve.decelerate`（观察值约 660 ms，取最近的 `motion.duration.handoff`；两次采集数值不同：此前一次转正约 220 ms、展开约 660 ms，现存采集方块阶段约 0.64–0.96 s、展开约 0.96–1.2 s；时长待 T24 多次采集后定值）。③卡内各卡片以 `motion.duration.stagger` 间隔淡入，单项 `motion.duration.base`。密码胶囊从①开始就能接收输入。
 - 输入：圆点逐个出现，`motion.duration.fast` 放大淡入；提交按钮底色在 `color.surface` 与 `color.focus` 之间 `motion.duration.fast` 过渡。
 - 验证中：密码胶囊宽度收窄到“形变图形 + `lock.verifying`”的宽度，`motion.duration.base` + `motion.curve.standard`；形变图形是 `size.icon.md` 的 `color.focus` 圆角多边形，在 5 边形、6 边形、圆之间循环变形，每次 `motion.duration.slow`，`motion.curve.standard`（ElyOS 自己的实现）。这是 1.8 规则 5 的“加载指示”在锁屏与登录界面里的形态。
 - 输错：验证结果为失败后，胶囊淡回占位文字并恢复宽度（`motion.duration.base`），提示行 `motion.duration.base` 淡入。不抖动。
@@ -1283,7 +1283,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 | 静音 | 音量圆钮图标 `volume_off`，填充段 `color.fgDisabled` |
 | 音量超过 100% | 填充段到满为止 |
 | 读不到背光设备 | 亮度滑条 `opacity.disabled`，填充段为 0，圆钮为空心（`color.fgDisabled` 描边）；`osd showBrightness` 不展开 OSD，并在日志记录一次 |
-| 连续变化 | 不重新展开，只更新填充段并重置停留计时 |
+| 连续变化 | 不重新展开，只更新填充段并重置停留计时（未取得对照证据，待 T24 补场景后核对；在此之前按不重新展开实现） |
 
 #### 动效
 
@@ -1400,7 +1400,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `motion.distance.dismiss` | — | 不再使用 | 第 9 节 |
 | `motion.scale.window` | 0.85 | 新增 | 2.9，观察值 |
 | `size.frame.thickness` | 10 | 新增 | 2.8，README：`border.thickness` |
-| `size.frame.hoverHint` | 30 | 新增 | 2.8，观察值 |
+| `size.frame.hoverHint` | 30 | 新增 | 2.8，观察值（出自此前一次采集，现存采集未录到，待 T24） |
 | `size.bar.width` | 60 | 新增 | 第 7 节，观察值 |
 | `size.bar.height` | — | 删除（被 `size.bar.width` 取代） | 第 7 节 |
 | `size.bar.workspacesShown` / `size.bar.workspaceSlot` | 5 / 36 | 新增 | README：`bar.workspaces.shown`；观察值 |
@@ -1669,6 +1669,13 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 现有实现以主分支 063f5a0（已含 T16b 登录界面、T11b、T7b、T19）的 `shell/modules/*`、`lock/*`、`greeter/*`、`design/default.nix`、`modules/nixos/ely-desktop/hyprland.nix` 与 `checks/test/*.nix` 为准（2026-12-08）；未合入的 T15（`failed/T15`）与 T15b 只引用其已核对的契约。每条写现状、目标（本稿的节）、可在虚拟机里独立核对的判据，以及会动到的现有 VM 测试断言（“无”表示只需新增断言）。判据里的 `state()` 指各模块现有的测试读取函数（2.1 末尾的约定），字段名由实现任务定；`W`、`H` 是屏幕宽高；位置都按 1280 × 800、缩放 1 写，换算按比例。动效的判据统一用 1.8 规则 6 的方法：在虚拟机里像 `tools/reference.mjs --capture` 一样录制，逐帧取外沿位置换算成进度，与令牌曲线比较。
 
+**待 T24 复测的条目**（T24「对照动效时长复测」：多次采集取范围，补 OSD 连续变化与边框悬停加厚两个场景；这些条目的判据或依据可能随之调整）：
+- O3：依据“连续变化不重新展开”未取得对照证据。
+- K3：大卡展开时长（`handoff`）两次采集数值不同。
+- B14、C2：悬停先加厚到 `size.frame.hoverHint`（观察值 30）出自此前一次采集，现存采集未录到。
+- B13、L4、C7、A2、A3：按 1.8 规则 6 与 `drawerIn` / `drawerOut` 比较，时长出自 1.8 表。
+- W1：判据“约 450 ms”即 `motion.duration.wallpaperFade`，出自 1.8 表。
+
 圆角的判据（凡是圆角改变的条目：N1、C4、A1、A3、G1）只用覆盖率确定的像素，不用反走样后的部分覆盖像素。元素外接矩形左上角为 (x, y)、宽 w、高 h，圆角半径 r；角上对角线的像素 [x + k, x + k + 1] × [y + k, y + k + 1]：
 - 覆盖 100%（颜色 == 填充色）当且仅当它离圆心 (x + r, y + r) 最远的点 (x + k, y + k) 在弧内：(r − k)·√2 ≤ r，或 k ≥ r（已在直边上）；
 - 覆盖 0%（颜色 ≠ 填充色）当且仅当最近的点 (x + k + 1, y + k + 1) 在弧外：(r − k − 1)·√2 ≥ r；
@@ -1747,7 +1754,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | --- | --- | --- | --- | --- |
 | O1 | 只有 `shown` 开关，没有界面（`shell/modules/osd/Osd.qml`） | 右边框中段的窄抽屉，音量、亮度两根竖向滑条，无数字 | 按音量键后 `hyprctl -j layers` 有 `ely-osd`；`state()` 的抽屉：右沿 == W、垂直中心 == H / 2（±1）；两根滑条，音量填充比例 == 当前音量；亮度滑条（虚拟机无背光）`available` 为假 | 无 |
 | O2 | 原稿停留 1500 | `motion.duration.osdHold` 2000 | 最后一次按键后约 2000 ms（±1 帧）`shown` 变假 | 无 |
-| O3 | 无 | 展开 / 收回按抽屉；连续变化不重新展开 | 连按两次音量键：录制里只有一次展开 | 无 |
+| O3 | 无 | 展开 / 收回按抽屉；连续变化不重新展开 | 连按两次音量键：录制里只有一次展开（判据保留，其依据“连续变化不重新展开”未取得对照证据，待 T24） | 无 |
 
 ### session（第 13 节）
 
@@ -1762,7 +1769,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | --- | --- | --- | --- | --- |
 | K1 | 时钟在上部（屏高 1/6），输入卡在下部，未读数在左下角 | 正中大卡（屏宽 78%、屏高 70%），三栏：媒体卡空态 / 时钟、日期、六边形头像、密码胶囊 / 通知数量 | `state()` 的大卡矩形 == (W × 0.11, H × 0.15, W × 0.78, H × 0.7)（±2）；右栏文字只有数量，不含任何通知标题或正文；有 MPRIS 播放器在播时左栏文字仍只有 `control.media.empty`，且左栏没有可聚焦或可点击的控件 | `lock.nix` 的截图（`machine.screenshot("lock")`）；读取 `state["card"]` 的字段（`hint`、`length`）保留 |
 | K2 | 壁纸 + `color.scrim` 遮罩，不模糊 | 壁纸经 `blur.lock` 模糊再压暗 | 截图：锁屏前壁纸上相距 30 px 的两点颜色差 > 锁屏后同两点的差 | 无 |
-| K3 | 入场：时钟落下、输入卡升起（`slow`） | 正中方块转正（`base`）后展开成大卡（`handoff` + `decelerate`，第 5 节） | 录制 `lock lock`：第一处变化里正中出现约 300 见方的 `color.bg` 方块；之后大卡外沿进度按 1.8 规则 6 的方法与 `motion.curve.decelerate` 在 `motion.duration.handoff` 内比较，每帧偏差 ≤ 0.08，单调不减且最大进度 == 1（不过冲） | 无 |
+| K3 | 入场：时钟落下、输入卡升起（`slow`） | 正中方块转正（`base`）后展开成大卡（`handoff` + `decelerate`，第 5 节） | 录制 `lock lock`：第一处变化里正中出现约 300 见方的 `color.bg` 方块；之后大卡外沿进度按 1.8 规则 6 的方法与 `motion.curve.decelerate` 在 `motion.duration.handoff` 内比较，每帧偏差 ≤ 0.08，单调不减且最大进度 == 1（不过冲）；曲线形态判据（单调、无过冲）不变，时长一项待 T24（两次采集数值不同，见第 5 节） | 无 |
 | K4 | 输错时输入卡左右抖动 | 胶囊收窄 + 形变图形；失败后恢复宽度、提示行淡入，不抖动 | 提交错误密码：验证中 `state()` 的胶囊宽 < `size.auth.fieldWidth`；结束后 == `size.auth.fieldWidth`，提示行 == `lock.error.auth_failed` | `lock.nix:250–251` 的错误文案断言保留；没有读取抖动位移的断言（`lock/AuthCard.qml` 的 `shake` 随实现删除） |
 | K5 | 无输入 `motion.duration.lockIdleFade` 后输入卡淡出 | 大卡一直显示（令牌删除） | 锁定 15 s 不操作：`state()` 的大卡不透明度仍为 1 | 无（没有读取 `lockIdleFade` 的断言；`lock.nix:142` 要求 `card["visible"]`，大卡一直显示时仍成立，保留） |
 | K6 | 解锁：整体淡出 `handoff` | 大卡缩回方块（`base`），再淡出（`fast`） | 录制解锁：大卡外沿进度单调减到方块大小 | 无 |
