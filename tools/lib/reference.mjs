@@ -77,7 +77,7 @@ export function intervalStats(times) {
   return { count: gaps.length, meanMs: round(gaps.reduce((a, b) => a + b, 0) / gaps.length), medianMs: round(median), maxMs: round(sorted.at(-1)) };
 }
 
-/** Frames of ffmpeg's framemd5 output for stream 0: ms since the first frame, whether the picture differs from the one before, and its hash. */
+/** Frames of ffmpeg's framemd5 output for stream 0: ms since the first frame, and whether the picture differs from the one before. */
 export function framesFromMd5(text) {
   const tb = /^#tb 0: (\d+)\/(\d+)$/m.exec(text);
   if (!tb) throw new Error(`no #tb 0 line in framemd5 output: ${text.slice(0, 500)}`);
@@ -86,7 +86,6 @@ export function framesFromMd5(text) {
   return rows.map(([, , pts, , , hash], i) => ({
     ms: Math.round((Number(pts) - Number(rows[0][2])) * msPerTick * 10) / 10,
     changed: i === 0 || hash !== rows[i - 1][5],
-    hash,
   }));
 }
 
@@ -113,41 +112,6 @@ export function ipcTargets(text) {
 }
 
 /**
- * The frame an observation names, from the frames of the region it watches: { restMs, withinMs } is the first frame that starts at least restMs of the region
- * unchanged and different from frame 0, before the action, and it must begin no later than withinMs after actionEndMs, so a picture that comes to rest only after a
- * drawer hid again fails rather than passes; { afterFirstChangeMs } is the last frame shown at or before that many ms after the first change, which must fall before
- * the last change. Times rather than frame numbers, so a re-capture names the same state.
- */
-export function observedFrame(frames, rule, { actionEndMs } = {}) {
-  const changes = frames.filter((frame, i) => i > 0 && frame.changed);
-  if (!changes.length) throw new Error("no change after the first frame to observe");
-  if (typeof rule.restMs === "number") {
-    if (typeof rule.withinMs !== "number" || typeof actionEndMs !== "number") throw new Error("a rest needs withinMs and the action's end");
-    const end = frames.at(-1).ms;
-    const rest = changes.find((frame) => {
-      if (frame.hash === frames[0].hash) return false;
-      const next = changes.find((later) => later.ms > frame.ms);
-      return (next?.ms ?? end) - frame.ms >= rule.restMs;
-    });
-    if (!rest) throw new Error(`no stretch of ${rule.restMs} ms in the region that differs from before the action`);
-    const latest = actionEndMs + rule.withinMs;
-    if (rest.ms > latest) throw new Error(`the region came to rest at ${rest.ms} ms, past ${latest} ms (${rule.withinMs} ms after the action ended)`);
-    return rest;
-  }
-  if (typeof rule.afterFirstChangeMs === "number") {
-    const at = changes[0].ms + rule.afterFirstChangeMs;
-    if (at >= changes.at(-1).ms) throw new Error(`${rule.afterFirstChangeMs} ms after the first change is past the last change at ${changes.at(-1).ms} ms`);
-    return frames.findLast((frame) => frame.ms <= at);
-  }
-  throw new Error(`unknown observation rule ${JSON.stringify(rule)}`);
-}
-
-/** The number, counting from 0, of the file changedSelects' export writes for the picture frames[i] shows: the changed frames up to it, less one. */
-export function exportedFrameNumber(frames, i) {
-  return frames.slice(0, i + 1).filter((frame) => frame.changed).length - 1;
-}
-
-/**
  * How much of the pixel [k, k + 1]² in from both edges of a corner rounded with radius r the shape covers: "full" when its far corner (k, k) is within the arc,
  * "none" when its near corner (k + 1, k + 1) is outside it, else "partial", whose antialiased colour a check cannot rely on.
  */
@@ -155,19 +119,4 @@ export function cornerCoverage(r, k) {
   if (k >= r || (r - k) * Math.SQRT2 <= r) return "full";
   if (k + 1 <= r && (r - k - 1) * Math.SQRT2 >= r) return "none";
   return "partial";
-}
-
-/** The windows of `hyprctl clients -j` that can be drawn over region: mapped, not hidden, on a monitor's active or special workspace or pinned, and meeting it. */
-export function windowsOverRegion(clients, monitors, region) {
-  const shown = new Set(monitors.flatMap((monitor) => [monitor.activeWorkspace.address, monitor.specialWorkspace.address]).filter((address) => address !== ""));
-  return clients.filter(
-    (client) =>
-      client.mapped &&
-      !client.hidden &&
-      (client.pinned || shown.has(client.workspace.address)) &&
-      client.at[0] < region.x + region.w &&
-      region.x < client.at[0] + client.size[0] &&
-      client.at[1] < region.y + region.h &&
-      region.y < client.at[1] + client.size[1],
-  );
 }

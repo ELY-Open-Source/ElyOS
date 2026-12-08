@@ -31,8 +31,7 @@ async function windows(stage) {
   await stage.sequence("windows", "special-open", () => stage.keys([SUPER, "s"]));
   await stage.shot("windows", "special");
   await stage.sequence("windows", "special-close", () => stage.keys([SUPER, "s"]));
-  // The left tile, where the closed window was, with only the scene's own foot windows over it, so nothing else there can be taken for the first change.
-  await stage.sequence("windows", "close-one", () => stage.keys([SUPER, "q"]), { observe: { closing: { region: { x: 70, y: 20, w: 560, h: 760 }, windows: ["foot"], afterFirstChangeMs: 180 } } });
+  await stage.sequence("windows", "close-one", () => stage.keys([SUPER, "q"]));
 }
 
 async function bar(stage) {
@@ -143,13 +142,10 @@ async function utilities(stage) {
 }
 
 async function osd(stage) {
-  // On the empty workspace 2, so no window is under the OSD; reset lets the switch settle.
+  // On the empty workspace 2, so the OSD sequences show it over the wallpaper alone; reset lets the switch settle.
   await stage.keys([SUPER, "2"]);
   await reset(stage);
-  // Region: the OSD's x 1217–1270, y 228–572 (design.md section 12) with about 17 px to spare; restMs 600 is past the longest frame gap (about 310 ms); withinMs 1000 is past the 450 ms opening and short of the 2000 ms stay.
-  await stage.sequence("osd", "volume-in", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6"), {
-    observe: { shown: { region: { x: 1200, y: 210, w: 80, h: 380 }, windows: [], restMs: 600, withinMs: 1000 } },
-  });
+  await stage.sequence("osd", "volume-in", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6"));
   // Long enough after the change to include the hide that follows it.
   await stage.sequence("osd", "volume-change", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.3"), { afterMs: 3500 });
   await stage.sequence("osd", "open-ipc", toggle(stage, "osd"));
