@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the OSD (docs/design.md section 12) and the session menu (section 13) as the session user: volume changes show the ely-osd capsule with the new value and it leaves again, mute and more than 100%, no brightness OSD without a backlight, the last of several brightness requests read, none while the control center is open; the menu opened by mouse and by its shortcuts over the whole screen with the keyboard, its focus keys, an action in flight across closing and reopening that fails, a lock that cannot start and one that never locks, then lock, log out, reboot and power off from it.
+# Boots ely.desktop and checks the OSD (docs/design.md section 12) and the session menu (section 13) as the session user: volume changes show the ely-osd capsule with the new value and it leaves again, mute and more than 100%, no brightness OSD without a backlight, the last of several brightness requests read, none while the control center is open; the menu opened by mouse and by its shortcuts over the whole screen with the keyboard, its focus keys, an action in flight across closing and reopening that fails, a lock that cannot start, one that never locks and one whose hyprctl hangs ignoring TERM, then lock, log out, reboot and power off from it.
 {
   pkgs,
   lib,
@@ -25,25 +25,43 @@ in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
     name = "osd-session";
-    nodes.machine = {
-      imports = [
-        desktop.node
-        desktop.promptNode
-      ];
-      # The VM has no sound card; a null sink gives the shell a default sink.
-      services.pipewire.extraConfig.pipewire."90-ely-test-sink"."context.objects" = [
-        {
-          factory = "adapter";
-          args = {
-            "factory.name" = "support.null-audio-sink";
-            "node.name" = "ely-test-sink";
-            "media.class" = "Audio/Sink";
-            "audio.position" = "FL,FR";
-          };
-        }
-      ];
-    };
+    nodes.machine =
+      { config, ... }:
+      {
+        # Comes before the system's hyprctl in the session's PATH: while HYPRCTL_HANGS exists it hangs ignoring TERM under a name of its own.
+        users.users.alice.packages = [
+          (pkgs.writeShellScriptBin "hyprctl" ''
+            if [ -e /tmp/ely-test-hyprctl-hangs ]; then
+              exec ${pkgs.writeShellScript "ely-test-hyprctl-hang" ''
+                trap "" TERM
+                while :; do
+                  ${lib.getExe' pkgs.coreutils "sleep"} 86399
+                done
+              ''}
+            fi
+            exec ${lib.getExe' config.programs.hyprland.package "hyprctl"} "$@"
+          '')
+        ];
+        imports = [
+          desktop.node
+          desktop.promptNode
+        ];
+        # The VM has no sound card; a null sink gives the shell a default sink.
+        services.pipewire.extraConfig.pipewire."90-ely-test-sink"."context.objects" = [
+          {
+            factory = "adapter";
+            args = {
+              "factory.name" = "support.null-audio-sink";
+              "node.name" = "ely-test-sink";
+              "media.class" = "Audio/Sink";
+              "audio.position" = "FL,FR";
+            };
+          }
+        ];
+      };
     testScript = ''
+      import datetime
+      import time
       from typing import Any
 
       ${desktop.pythonHelpers}
@@ -54,6 +72,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
       WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
       SLEEP = "${lib.getExe' pkgs.coreutils "sleep"}"
       OSD_WATCH = "${osdWatch}"
+      HYPRCTL_HANGS = "/tmp/ely-test-hyprctl-hangs"
+      # Processes a lock confirmation starts: confirm-lock.sh, timeout around it or a query, and the hanging hyprctl stand-in with its sleep; brackets keep pgrep's own shell out, and the driver's own timeout runs bash first.
+      CONFIRM_PROCESSES = "confirm-lock[.]sh|^timeout --(signal|kill-after)|ely-test-hyprctl-han[g]|sleep 8639[9]"
+      # The session menu's deadline for a lock confirmation and one query's time limit within it (Session.qml).
+      LOCK_CONFIRM_SECONDS = 15
+      LOCK_QUERY_SECONDS = 2
       BACKLIGHT = "/sys/class/backlight/ely-test"
       BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
       NO_BACKLIGHT = "osd: no backlight device, the brightness OSD stays hidden"
@@ -325,6 +349,30 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # Keys move the focus again, which they do only with no action in flight.
           machine.send_key("right")
           wait_session(lambda state: state["focused"] == "logout" and state["busy"] == "")
+          machine.send_key("esc")
+          wait_session(closed)
+
+      with subtest("Lock fails at its deadline when hyprctl hangs ignoring TERM, and nothing the confirmation started outlives the deadline and one query's limit, on two retries too"):
+          machine.succeed(user_shell(f"systemd-run --user --unit={unit} {SLEEP} infinity"))
+          machine.succeed(f"touch {HYPRCTL_HANGS}")
+          open_menu()
+          for attempt in range(3):
+              pressed = time.monotonic()
+              machine.send_key("l")
+              wait_session(lambda state: state["busy"] == "lock")
+              machine.wait_until_succeeds("pgrep -f ely-test-hyprctl-han[g]")
+              state = wait_session(lambda state: state["busy"] == "" and state["error"])
+              assert ready(state) and state["hint"] == fill("session.error.action_failed", action=STRINGS["session.lock"], detail=""), state
+              # The driver retries once a second, so the last check may come a second after the limit.
+              left = LOCK_CONFIRM_SECONDS + LOCK_QUERY_SECONDS + 1 - (time.monotonic() - pressed)
+              assert left > 0, left
+              machine.wait_until_fails(f"pgrep -fa '{CONFIRM_PROCESSES}'", timeout=datetime.timedelta(seconds=left))
+              machine.log(f"attempt {attempt}: nothing left {time.monotonic() - pressed:.1f} s after L")
+          # Quickshell reports the deadline as a crash with code 9, for this subtest's three tries and the earlier one whose unit only ran.
+          shell_log = machine.succeed(user_shell(qs_line("log", "--no-color")))
+          assert shell_log.count(f"reached its deadline of {LOCK_CONFIRM_SECONDS} s") == 4, shell_log
+          machine.succeed(f"rm {HYPRCTL_HANGS}")
+          machine.succeed(user_shell(f"systemctl --user stop {unit}"))
           machine.send_key("esc")
           wait_session(closed)
 

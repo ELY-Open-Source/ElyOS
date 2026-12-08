@@ -58,9 +58,11 @@ Scope {
         action: Strings.text(actions[menu.error.action].key),
         detail: menu.error.detail
     })
-    // The wait for Hyprland to report the session locked after lock lock: its deadline, the time a stuck check gets after it, and the pause between checks.
+    // The wait for Hyprland to report the session locked after lock lock: its deadline, the time one query gets, and the pause between checks.
     readonly property int lockConfirmSeconds: 15
-    readonly property int lockConfirmGraceSeconds: 1
+    readonly property int lockQuerySeconds: 2
+    // QProcess::CrashExit, the status Process.exited gives a process a signal ended.
+    readonly property int crashExit: 1
     readonly property real lockConfirmIntervalSeconds: 0.2
     readonly property var keyCodes: ({
             escape: Qt.Key_Escape,
@@ -233,7 +235,7 @@ Scope {
         }
     }
 
-    // Confirms lock lock once: confirm-lock.sh checks every lockConfirmIntervalSeconds, and timeout ends it with 124 at the deadline, a stuck check included.
+    // Confirms lock lock once: confirm-lock.sh checks every lockConfirmIntervalSeconds with each query under SIGKILL after lockQuerySeconds, and SIGKILL ends it at the deadline.
     Process {
         id: lockCheck
 
@@ -247,7 +249,7 @@ Scope {
             running = true;
         }
 
-        command: ["timeout", `--kill-after=${root.lockConfirmGraceSeconds}`, String(root.lockConfirmSeconds), Quickshell.shellPath("modules/session/confirm-lock.sh"), `/proc/${Quickshell.processId}/exe`, String(root.lockConfirmIntervalSeconds)]
+        command: ["timeout", "--signal=KILL", String(root.lockConfirmSeconds), Quickshell.shellPath("modules/session/confirm-lock.sh"), `/proc/${Quickshell.processId}/exe`, String(root.lockConfirmIntervalSeconds), String(root.lockQuerySeconds)]
         stderr: StdioCollector {
             id: lockCheckErrors
         }
@@ -257,16 +259,19 @@ Scope {
                 root.apply(action, Menu.confirmed(root.menu, action, {
                     began: false,
                     code: 0,
+                    crashed: false,
                     errors: ""
                 }), `cannot start ${command[0]} to confirm the lock`);
         }
         onExited: (code, status) => {
-            const errors = lockCheckErrors.text.trim();
-            root.apply(action, Menu.confirmed(root.menu, action, {
+            const outcome = {
                 began: true,
                 code: code,
-                errors: errors
-            }), code === 0 ? "Hyprland reports the session locked" : `${command.join(" ")} exited with ${code} (${status})${errors !== "" ? `: ${errors}` : ""}`);
+                crashed: status === root.crashExit,
+                errors: lockCheckErrors.text.trim()
+            };
+            const why = Menu.atDeadline(outcome) ? `${command.join(" ")} reached its deadline of ${root.lockConfirmSeconds} s` : `${command.join(" ")} exited with ${code} (${status})${outcome.errors !== "" ? `: ${outcome.errors}` : ""}`;
+            root.apply(action, Menu.confirmed(root.menu, action, outcome), code === 0 && !outcome.crashed ? "Hyprland reports the session locked" : why);
         }
     }
 

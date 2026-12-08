@@ -29,13 +29,15 @@ export function exited(state, action, outcome, confirm) {
   return { state, effect: confirm ? "confirm" : "wait" };
 }
 
-// timeout's exit code once the confirmation's deadline has passed.
-const DEADLINE_EXIT = 124;
+// Whether a confirmation's outcome is its deadline: timeout --signal=KILL ends itself with SIGKILL too, which Quickshell reports as a crash with code 9.
+export function atDeadline(outcome) {
+  return outcome.began && outcome.crashed && outcome.code === 9;
+}
 
-// The one confirmation of action has ended: outcome {began, code, errors}. Exit 0 succeeded; any other end failed, with its stderr as the detail except at the deadline.
+// The one confirmation of action has ended: outcome {began, code, crashed, errors}. A normal exit 0 succeeded; any other end failed, with its stderr as the detail except at the deadline.
 export function confirmed(state, action, outcome) {
-  if (outcome.began && outcome.code === 0) return { state: Object.assign({}, state, { busy: -1, error: null }), effect: "close" };
-  return fail(state, action, outcome.began && outcome.code !== DEADLINE_EXIT ? outcome.errors : "");
+  if (outcome.began && !outcome.crashed && outcome.code === 0) return { state: Object.assign({}, state, { busy: -1, error: null }), effect: "close" };
+  return fail(state, action, outcome.began && !atDeadline(outcome) ? outcome.errors : "");
 }
 
 // The error's display time is over; a newer error stays.

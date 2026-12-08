@@ -10,16 +10,20 @@ const LETTERS = [76, 79, 82, 80];
 // Which actions are confirmed after their command succeeds (lock: the compositor must report the session locked).
 const CONFIRMED = [true, false, false, false];
 const COUNT = LETTERS.length;
-// Ways a confirmation can end: the deadline (timeout's 124), other exit codes with and without stderr, and a process that never started.
+// Ways a confirmation can end: the deadline (timeout --signal=KILL ending itself, a crash with code 9), other signals, exit codes with and without stderr, and a process that never started.
 const OUTCOMES = [
-  { began: true, code: 0, errors: "" },
-  { began: true, code: 0, errors: "a warning" },
-  { began: true, code: 124, errors: "" },
-  { began: true, code: 124, errors: "hyprctl: cannot connect" },
-  { began: true, code: 1, errors: "the lock screen unit is failed and the session is not locked" },
-  { began: true, code: 1, errors: "" },
-  { began: true, code: 125, errors: "timeout: invalid time interval" },
-  { began: false, code: 0, errors: "" },
+  { began: true, code: 0, crashed: false, errors: "" },
+  { began: true, code: 0, crashed: false, errors: "a warning" },
+  { began: true, code: 9, crashed: true, errors: "" },
+  { began: true, code: 9, crashed: true, errors: "hyprctl: cannot connect" },
+  { began: true, code: 15, crashed: true, errors: "terminated" },
+  { began: true, code: 0, crashed: true, errors: "" },
+  { began: true, code: 124, crashed: false, errors: "timeout: monitored command timed out" },
+  { began: true, code: 1, crashed: false, errors: "the lock screen unit is failed and the session is not locked" },
+  { began: true, code: 1, crashed: false, errors: "" },
+  { began: true, code: 9, crashed: false, errors: "" },
+  { began: true, code: 125, crashed: false, errors: "timeout: invalid time interval" },
+  { began: false, code: 0, crashed: false, errors: "" },
 ];
 
 function random(seed) {
@@ -61,7 +65,7 @@ function simulate(seed, steps) {
         const outcome = ok ? { began: true, code: 0, errors: "" } : [{ began: false, code: 0, errors: "" }, { began: true, code: 1, errors: "denied" }, { began: true, code: 0, errors: "qs: no target" }][pick(3)];
         result = Menu.exited(state, flight.action, outcome, CONFIRMED[flight.action]);
       } else {
-        result = Menu.confirmed(state, flight.action, ok ? { began: true, code: 0, errors: "" } : OUTCOMES[pick(OUTCOMES.length)]);
+        result = Menu.confirmed(state, flight.action, ok ? { began: true, code: 0, crashed: false, errors: "" } : OUTCOMES[pick(OUTCOMES.length)]);
       }
       state = result.state;
       const action = flight.action;
@@ -100,7 +104,7 @@ test("closing and reopening while a command runs keeps it, and its failure is re
   assert.equal(result.state.busy, -1);
 });
 
-test("a confirmation is one result: it always ends the action, success only on exit 0, the failure's detail its stderr but none at the deadline", () => {
+test("a confirmation is one result: it always ends the action, success only on a normal exit 0, the failure's detail its stderr but none at the deadline (SIGKILL)", () => {
   for (let seed = 1; seed <= 300; seed++) {
     const pick = random(seed);
     // Whatever the menu went through while the confirmation ran.
@@ -111,12 +115,12 @@ test("a confirmation is one result: it always ends the action, success only on e
     const result = Menu.confirmed(state, 0, outcome);
     assert.equal(result.state.busy, -1, JSON.stringify(outcome));
     assert.equal(result.state.open, state.open);
-    if (outcome.began && outcome.code === 0) {
+    if (outcome.began && !outcome.crashed && outcome.code === 0) {
       assert.equal(result.effect, "close");
       assert.equal(result.state.error, null);
     } else {
       assert.equal(result.effect, "fail");
-      assert.deepEqual(result.state.error, { action: 0, detail: outcome.began && outcome.code !== 124 ? outcome.errors : "" });
+      assert.deepEqual(result.state.error, { action: 0, detail: outcome.began && !(outcome.crashed && outcome.code === 9) ? outcome.errors : "" });
     }
     // The conclusion depends on this result alone: the same result from the plain in-flight state concludes the same.
     const plain = Menu.confirmed(Menu.exited(Menu.run(Menu.open(Menu.initial()), 0).state, 0, { began: true, code: 0, errors: "" }, true).state, 0, outcome);
