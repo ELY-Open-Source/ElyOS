@@ -1,5 +1,5 @@
 // The shell's side of the lock screen (docs/design.md section 5): lock lock over IPC (SUPER+L) and the idle timeout start it, and an unlock with no input since the idle timeout starts it again (relock.mjs).
-// The lock screen is a process of its own (lock/, the user unit ely-lock-<instance>.service started by `ely-lock`), so a shell crash, restart or reload never touches the lock.
+// The lock screen is a process of its own (lock/, a user unit ely-lock-<instance>-<id>.service started by `ely-lock`), so a shell crash, restart or reload never touches the lock.
 // The unread count goes to $XDG_RUNTIME_DIR/ely-lock-<instance>.unread, which the lock follows while it runs.
 import QtQuick
 import Quickshell
@@ -92,7 +92,7 @@ Scope {
         onSaveFailed: error => console.error(`lock: cannot write ${path}: ${FileViewError.toString(error)}`)
     }
 
-    // ely-lock asks systemd for this Hyprland instance's unit, which exists at most once, and runs until that unit ends: a lock started elsewhere makes it fail at once, which is logged.
+    // ely-lock runs until its unit ends and exits 0 only when its lock screen confirmed the unlock; a lock screen already running for this Hyprland instance makes it fail at once, which is logged.
     Process {
         id: starter
 

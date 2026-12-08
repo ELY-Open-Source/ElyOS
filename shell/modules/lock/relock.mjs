@@ -10,7 +10,7 @@ export function request(state) {
     return { state: { running: true }, start: true };
 }
 
-// ely-lock ended: started is false when it could not start, code is its exit status (0 once its lock screen ended by an unlock), idle whether no input came since the idle timeout.
+// ely-lock ended: started is false when it could not start, code is its exit status (0 only once its lock screen confirmed the unlock), idle whether no input came since the idle timeout.
 // Only an unlock locks again, so a lock that fails at once is never started over and over.
 export function end(state, started, code, idle) {
     if (!state.running)
