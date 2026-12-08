@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statfsSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, test } from "node:test";
@@ -171,8 +171,18 @@ for (const reader of ["stops reading", "closes"]) {
     await pollUntil(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"), { timeoutMs: 20000, intervalMs: 20, what: "the VM to start" });
     const pid = Number(readFileSync(pidFile, "utf8"));
     const log = vmLayout(worktree, "preview").log;
-    // Under way once its writes wait (the output is a pipe nobody empties) or 4 KiB, more than a pipe takes in one write, has reached a file.
-    await pollUntil(() => processState(pid) === "S" || (existsSync(log) && statSync(log).size >= 4096), { timeoutMs: 20000, intervalMs: 20, what: "the VM's writes to be under way" });
+    // Under way once its writes wait (the output is a pipe nobody empties) or the run of its bytes that ends the log grew between two looks, however slowly the log's disk takes writes.
+    let written = 0;
+    await pollUntil(
+      () => {
+        if (processState(pid) === "S") return true;
+        const run = existsSync(log) ? /y*$/.exec(readFileSync(log, "latin1"))[0].length : 0;
+        const grew = written > 0 && run > written;
+        written = run;
+        return grew;
+      },
+      { timeoutMs: 20000, intervalMs: 20, what: "the VM's writes to be under way" },
+    );
     tool.stdin.end();
     await lockFree(vmLayout(worktree, "preview").lock);
     assert.equal(groupAlive(pid), false);
