@@ -1,11 +1,12 @@
-// The shell's side of the lock screen (docs/design.md section 5): lock lock over IPC (SUPER+L) and the idle timeout start it.
-// The lock screen is a process of its own (lock/, the user unit ely-lock-<instance>.service started by `ely-lock`), so a shell crash, restart or reload never touches the lock.
+// The shell's side of the lock screen (docs/design.md section 5): lock lock over IPC (SUPER+L) and the idle timeout start it, and an unlock with no input since the idle timeout starts it again (relock.mjs).
+// The lock screen is a process of its own (lock/, a user unit ely-lock-<instance>-<id>.service started by `ely-lock`), so a shell crash, restart or reload never touches the lock.
 // The unread count goes to $XDG_RUNTIME_DIR/ely-lock-<instance>.unread, which the lock follows while it runs.
 import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.state
+import "relock.mjs" as Relock
 
 Scope {
     id: root
@@ -15,6 +16,7 @@ Scope {
     // Tells shell instances apart across reloads (test reader).
     readonly property string instance: Math.random().toString(36).slice(2)
     readonly property int unread: NotificationState.unreadCount
+    property var locks: Relock.stopped
 
     onUnreadChanged: unreadFile.setText(String(unread))
     Component.onCompleted: unreadFile.setText(String(unread))
@@ -24,11 +26,24 @@ Scope {
             console.error("lock: /etc/ely/lock.json is missing, the session is not locked");
             return;
         }
-        if (starter.running) {
-            console.info("lock: the lock screen is already being started");
+        const asked = Relock.request(locks);
+        locks = asked.state;
+        if (!asked.start) {
+            console.info("lock: the lock screen is already starting or running");
             return;
         }
         console.info("lock: starting the lock screen");
+        starter.began = false;
+        starter.running = true;
+    }
+
+    // ely-lock ended with the lock screen it started, or could not start.
+    function ended(started: bool, code: int): void {
+        const settled = Relock.end(locks, started, code, idleMonitor.isIdle);
+        locks = settled.state;
+        if (!settled.start)
+            return;
+        console.info("lock: still idle after the unlock, starting the lock screen again");
         starter.began = false;
         starter.running = true;
     }
@@ -45,11 +60,11 @@ Scope {
             Qt.callLater(() => Quickshell.reload(false));
         }
 
-        // Test reader: this shell instance, whether it is starting the lock screen, and the idle monitor; the lock itself answers lock state over its own IPC.
+        // Test reader: this shell instance, whether the ely-lock it started runs (its lock screen starting or running), and the idle monitor; the lock itself answers lock state over its own IPC.
         function state(): string {
             return JSON.stringify({
                 instance: root.instance,
-                starting: starter.running,
+                running: starter.running,
                 // enabled reads back whether the compositor's idle notification exists.
                 idle: {
                     enabled: idleMonitor.enabled,
@@ -77,7 +92,7 @@ Scope {
         onSaveFailed: error => console.error(`lock: cannot write ${path}: ${FileViewError.toString(error)}`)
     }
 
-    // ely-lock asks systemd for this Hyprland instance's unit, which exists at most once: while the lock screen runs, starting it again fails and is logged.
+    // ely-lock runs until its unit ends and exits 0 only when its lock screen confirmed the unlock; a lock screen already running for this Hyprland instance makes it fail at once, which is logged.
     Process {
         id: starter
 
@@ -94,14 +109,17 @@ Scope {
         }
         onStarted: began = true
         onRunningChanged: {
-            if (!running && !began)
+            if (!running && !began) {
                 console.error("lock: cannot start ely-lock, the session is not locked");
+                root.ended(false, -1);
+            }
         }
         onExited: (code, status) => {
             if (code === 0)
-                console.info("lock: the lock screen is running");
+                console.info("lock: the lock screen ended with an unlock");
             else
-                console.warn(`lock: ely-lock exited with ${code} (${status})`);
+                console.warn(`lock: ely-lock exited with ${code} (${status}), not locking again`);
+            root.ended(true, code);
         }
     }
 
@@ -112,10 +130,12 @@ Scope {
         enabled: (root.config?.idleSeconds ?? null) !== null
         Component.onCompleted: timeout = root.config?.idleSeconds ?? 0
         onIsIdleChanged: {
-            if (isIdle) {
-                console.info("lock: idle timeout reached");
-                root.lock();
+            if (!isIdle) {
+                console.info("lock: input resumed");
+                return;
             }
+            console.info("lock: idle timeout reached");
+            root.lock();
         }
     }
 }

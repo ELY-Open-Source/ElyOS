@@ -1,4 +1,4 @@
-# The lock screen (docs/design.md section 5): its PAM service and timeouts in /etc/ely/lock.json, and the lock screen itself, a Quickshell config of its own (lock/) at /etc/ely/lock that `ely-lock` starts as the user unit ely-lock-<Hyprland instance>.service.
+# The lock screen (docs/design.md section 5): its PAM service and timeouts in /etc/ely/lock.json, and the lock screen itself, a Quickshell config of its own (lock/) at /etc/ely/lock that `ely-lock` starts as a user unit ely-lock-<Hyprland instance>-<id>.service.
 {
   config,
   lib,
@@ -8,6 +8,8 @@
 let
   cfg = config.ely.desktop.lock;
   pamService = "ely-lock";
+  # The lock screen's exit status once Hyprland reported its unlock (lock/Lock.qml reads it from /etc/ely/lock.json); not 0, since a unit stopped by a signal also ends with 0.
+  unlockedExitCode = 42;
   design = import ../../../design {
     inherit pkgs lib;
     inherit (config.ely.desktop) tokens;
@@ -26,19 +28,39 @@ let
     '') (import ../../../lock/shared.nix)}
   '';
   # Quickshell's PAM debug output quotes PAM's messages: --no-detailed-logs makes it follow the log rules, and the last rule switches it off whatever QT_LOGGING_RULES says.
+  # Holding the Hyprland instance's lock file on fd 9 for the lock screen's whole life makes a second lock of the instance fail at once.
   run = pkgs.writeShellScript "ely-lock-run" ''
     export QML_IMPORT_PATH=${design.qmlModule}
+    exec 9>"$XDG_RUNTIME_DIR/ely-lock-$HYPRLAND_INSTANCE_SIGNATURE.lock"
+    if ! ${lib.getExe' pkgs.util-linux "flock"} -n 9; then
+      echo "ely-lock: this Hyprland instance already has a lock screen" >&2
+      exit 1
+    fi
     exec ${lib.getExe pkgs.quickshell} --no-detailed-logs --log-rules quickshell.service.pam.debug=false --path /etc/ely/lock
   '';
-  # The unit is transient so each start carries the session's Wayland and Hyprland environment; named after the Hyprland instance, so systemd refuses a second lock of the same instance while one exists, and stopping it ends its whole cgroup.
+  # The unit is transient so each start carries the session's Wayland and Hyprland environment, and named anew each time, so an ended unit that something still keeps loaded never blocks the next lock; stopping it ends its whole cgroup.
+  # --wait keeps ely-lock until the unit ends and returns the lock screen's exit status; ending ely-lock early leaves the unit running. ely-lock exits 0 only for the unlocked status.
   start = pkgs.writeShellScriptBin "ely-lock" ''
     if [ -z "''${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
       echo "ely-lock: HYPRLAND_INSTANCE_SIGNATURE is not set, no Hyprland session to lock" >&2
       exit 1
     fi
-    exec ${lib.getExe' pkgs.systemd "systemd-run"} --user --unit="ely-lock-$HYPRLAND_INSTANCE_SIGNATURE" --collect --quiet --service-type=exec \
+    if ! read -r id < /proc/sys/kernel/random/uuid; then
+      echo "ely-lock: cannot read a unit id" >&2
+      exit 1
+    fi
+    ${lib.getExe' pkgs.systemd "systemd-run"} --user --unit="ely-lock-$HYPRLAND_INSTANCE_SIGNATURE-$id" --collect --quiet --wait --service-type=exec \
       --setenv=WAYLAND_DISPLAY --setenv=HYPRLAND_INSTANCE_SIGNATURE --setenv=PATH \
       ${run}
+    status=$?
+    if [ "$status" -eq ${toString unlockedExitCode} ]; then
+      exit 0
+    fi
+    if [ "$status" -eq 0 ]; then
+      echo "ely-lock: the lock screen ended without confirming an unlock" >&2
+      exit 1
+    fi
+    exit "$status"
   '';
 in
 {
@@ -64,7 +86,7 @@ in
     security.pam.services.${pamService} = { };
     environment = {
       etc."ely/lock.json".text = builtins.toJSON {
-        inherit pamService;
+        inherit pamService unlockedExitCode;
         inherit (cfg) idleSeconds authTimeoutSeconds;
       };
       etc."ely/lock".source = configRoot;

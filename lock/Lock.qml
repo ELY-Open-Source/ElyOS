@@ -176,7 +176,8 @@ Scope {
                 giveUp(`hyprctl locked exited with ${code} (${status})`);
             } else if (answer === "false") {
                 console.info("lock: the session is unlocked, exiting");
-                Qt.quit();
+                // ely-lock (modules/nixos/ely-desktop/lock.nix) takes only this status as an unlock.
+                Qt.exit(root.config.unlockedExitCode);
             } else if (answer !== "true") {
                 giveUp(`hyprctl locked answered "${answer}"`);
             } else {
