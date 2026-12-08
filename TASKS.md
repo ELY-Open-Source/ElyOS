@@ -394,6 +394,7 @@
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
   - 依赖：T3, T6d
   - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
+  - 第 1 轮 PASS（1ca3781）：Actions 运行 47976511186 成功，只有 linux 一个 job（58 分 34 秒），KVM 已启用，SKIP 结论 0。
   - 进展：Linux job 成功（约 43.5 分钟，全部环节 ok，无 SKIP 结论）；macOS job 成功（14 项不适用）；Windows runner 有嵌套 KVM，但 7 项 VM 测试因虚拟机太慢超时。
   - 用户决定（2026-12-08）：ElyOS 只面向自己的系统，不要 Windows 和 macOS 的 CI。范围改为只在 Linux 上跑：工作流只留 linux job；完成标准改为该 job 成功且没有任何一项结论是 SKIP；为 Windows CI 加的参数撤回。AGENTS.md「门禁」一句同步改为“CI 只在 Linux 上跑 verify”。上面的“内容”“完成标准”中关于 Windows、macOS 的部分作废。
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
@@ -411,11 +412,11 @@
   - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
   - 依赖：T14c
   - 文件：modules/nixos/ely-desktop/hyprland.nix, checks/test/*
-- [ ] T23 对照 caelestia 重定设计稿并列出差距（来源：D13）
+- [>] T23 对照 caelestia 重定设计稿并列出差距（来源：D13；dev-1）
   - 内容：新增一台只用于对照的虚拟机配置（不进交付模块、不进 verify 的默认环节），按 caelestia 官方说明运行它的 shell；逐界面（顶栏、各弹出面板与仪表盘、启动器、通知、OSD、会话菜单、锁屏、壁纸层、窗口与工作区动效）导出静态截图和开合过程的逐帧序列到 `.cache/reference/`。据此修订 `docs/design.md`：每个界面写明 caelestia 的布局、尺寸比例、形状、层级、交互和动效（时长、曲线形态、先后次序），以及 ElyOS 的对应做法；AI 面板、登录界面、开机动画写明沿用哪一套形态与动效。只观察运行表现和公开文档，不复制其源码与素材。末尾给出“差距清单”：逐模块列出现有实现与修订后设计稿的每一处不同，供 lead 拆返工任务。
   - 完成标准：对照虚拟机一条命令能起并进入 caelestia 桌面（回报里给命令与截图说明）；`docs/design.md` 每个界面一节含“caelestia 的表现（附 `.cache/reference/` 里的帧文件名）”与“ElyOS 的做法”；差距清单按模块分条、每条可独立验收；verify 退出 0。
   - 依赖：T5
-  - 文件：docs/design.md, hosts/reference/*, tools/reference.mjs, flake.nix, flake.lock
+  - 文件：docs/design.md, reference/*（独立的 flake，自带 lock，不进主 flake 的输入）, tools/reference.mjs, README.md 一处说明
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
