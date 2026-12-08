@@ -109,13 +109,19 @@ export function ipcTargets(text) {
 }
 
 /**
- * The frame an observation names: { settled: true } is the last changed frame, where the action has come to rest; { afterFirstChangeMs } is the last frame shown at or
- * before that many ms after the first change, which must fall before the last change. Times rather than frame numbers, so a re-capture names the same state.
+ * The frame an observation names: { restMs } is the changed frame that starts the first stretch of at least that many ms without change after the first change, so an
+ * expanded drawer rather than the screen after it hides again; { afterFirstChangeMs } is the last frame shown at or before that many ms after the first change, which
+ * must fall before the last change. Times rather than frame numbers, so a re-capture names the same state.
  */
 export function observedFrame(frames, rule) {
   const changes = frames.filter((frame, i) => i > 0 && frame.changed);
   if (!changes.length) throw new Error("no change after the first frame to observe");
-  if (rule.settled === true) return changes.at(-1);
+  if (typeof rule.restMs === "number") {
+    const end = frames.at(-1).ms;
+    const rest = changes.find((frame, i) => (changes[i + 1]?.ms ?? end) - frame.ms >= rule.restMs);
+    if (!rest) throw new Error(`no still stretch of ${rule.restMs} ms after the first change`);
+    return rest;
+  }
   if (typeof rule.afterFirstChangeMs === "number") {
     const at = changes[0].ms + rule.afterFirstChangeMs;
     if (at >= changes.at(-1).ms) throw new Error(`${rule.afterFirstChangeMs} ms after the first change is past the last change at ${changes.at(-1).ms} ms`);
@@ -127,4 +133,14 @@ export function observedFrame(frames, rule) {
 /** The number, counting from 0, of the file changedSelect's export writes for the picture frames[i] shows: the changed frames up to it, less one. */
 export function exportedFrameNumber(frames, i) {
   return frames.slice(0, i + 1).filter((frame) => frame.changed).length - 1;
+}
+
+/**
+ * How much of the pixel [k, k + 1]² in from both edges of a corner rounded with radius r the shape covers: "full" when its far corner (k, k) is within the arc,
+ * "none" when its near corner (k + 1, k + 1) is outside it, else "partial", whose antialiased colour a check cannot rely on.
+ */
+export function cornerCoverage(r, k) {
+  if (k >= r || (r - k) * Math.SQRT2 <= r) return "full";
+  if (k + 1 <= r && (r - k - 1) * Math.SQRT2 >= r) return "none";
+  return "partial";
 }

@@ -85,15 +85,48 @@ test("an observation names one frame by a rule that holds across re-captures, an
     { file: "d", ms: 520, changed: true },
     { file: "d", ms: 900, changed: false },
   ];
-  assert.equal(R.observedFrame(frames, { settled: true }).file, "d");
+  assert.equal(R.observedFrame(frames, { restMs: 300 }).file, "d");
   assert.equal(R.observedFrame(frames, { afterFirstChangeMs: 150 }).file, "c");
   assert.equal(R.observedFrame(frames, { afterFirstChangeMs: 0 }).file, "b");
   assert.throws(() => R.observedFrame(frames, { afterFirstChangeMs: 220 }), /220 ms after the first change is past the last change at 520 ms/);
-  assert.throws(() => R.observedFrame(frames.slice(0, 2), { settled: true }), /no change after the first frame/);
+  assert.throws(() => R.observedFrame(frames.slice(0, 2), { restMs: 300 }), /no change after the first frame/);
+  assert.throws(() => R.observedFrame(frames, { settled: true }), /unknown observation rule/);
   assert.throws(() => R.observedFrame(frames, {}), /unknown observation rule/);
 });
 
 test("an observed frame maps to the number ffmpeg gave the changed frame it shows", () => {
   const frames = [{ changed: true }, { changed: false }, { changed: true }, { changed: false }, { changed: true }];
   assert.deepEqual([0, 1, 2, 3, 4].map((i) => R.exportedFrameNumber(frames, i)), [0, 0, 1, 1, 2]);
+});
+
+test("a rest picks the frame that starts the first still stretch after the first change: the expanded drawer, not the screen after it hides again", () => {
+  const at = (ms, changed, file) => ({ ms, changed, file });
+  const expandStayHide = [
+    at(0, true, "before"), at(40, false, "before"),
+    at(500, true, "opening-1"), at(540, true, "opening-2"), at(600, true, "expanded"),
+    at(900, false, "expanded"), at(1500, false, "expanded"), at(2600, false, "expanded"),
+    at(2700, true, "hiding-1"), at(2760, true, "hidden"), at(3500, false, "hidden"), at(4400, false, "hidden"),
+  ];
+  assert.equal(R.observedFrame(expandStayHide, { restMs: 600 }).file, "expanded");
+  assert.equal(R.observedFrame(expandStayHide, { restMs: 2050 }).file, "expanded");
+  assert.equal(R.observedFrame(expandStayHide, { restMs: 2100 }).file, "expanded", "the still stretch may run to the next change exactly");
+  const restless = [at(0, true, "a"), at(100, true, "b"), at(300, true, "c"), at(500, true, "d"), at(700, false, "d")];
+  assert.throws(() => R.observedFrame(restless, { restMs: 600 }), /no still stretch of 600 ms after the first change/);
+});
+
+test("corner coverage of the pixel k in from both edges is full, none or partial for radius r", () => {
+  assert.equal(R.cornerCoverage(16, 3), "none");
+  assert.equal(R.cornerCoverage(8, 3), "full");
+  assert.equal(R.cornerCoverage(16, 4), "partial");
+  assert.equal(R.cornerCoverage(16, 5), "full");
+  assert.equal(R.cornerCoverage(25, 7), "partial");
+  assert.equal(R.cornerCoverage(35, 9), "none");
+  assert.equal(R.cornerCoverage(25, 8), "full");
+  assert.equal(R.cornerCoverage(16, 20), "full", "past the arc the pixel is on the straight edge");
+  for (let r = 1; r <= 60; r++) for (let k = 0; k < 60; k++) {
+    const kind = R.cornerCoverage(r, k);
+    const far = Math.hypot(r - k, r - k) <= r || k >= r;
+    const near = Math.hypot(r - k - 1, r - k - 1) >= r && k + 1 <= r;
+    assert.equal(kind, far ? "full" : near ? "none" : "partial", `r ${r} k ${k}`);
+  }
 });

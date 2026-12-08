@@ -142,8 +142,8 @@ async function utilities(stage) {
 }
 
 async function osd(stage) {
-  // A screenshot after the sequence comes after the OSD has hidden again, so the shown state is taken from the sequence.
-  await stage.sequence("osd", "volume-in", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6"), { observe: { shown: { settled: true } } });
+  // Shown is the first 600 ms without change: past the longest frame gap recorded (about 310 ms), short of the OSD's 2000 ms stay; a later screenshot misses it.
+  await stage.sequence("osd", "volume-in", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6"), { observe: { shown: { restMs: 600 } } });
   // Long enough after the change to include the hide that follows it.
   await stage.sequence("osd", "volume-change", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.3"), { afterMs: 3500 });
   await stage.sequence("osd", "open-ipc", toggle(stage, "osd"));
