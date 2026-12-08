@@ -114,8 +114,10 @@ async function notifications(stage) {
   await stage.shot("notifications", "toast-critical");
   await stage.sequence("notifications", "history-open-super-n", () => stage.keys([SUPER, "n"]), { afterMs: 2000 });
   await stage.shot("notifications", "history");
+  // Cleared while the history is on screen, so the sequence shows the groups leaving.
+  await stage.sequence("notifications", "clear", () => stage.user("caelestia shell notifs clear"), { afterMs: 2500 });
+  await stage.shot("notifications", "history-cleared");
   await stage.sequence("notifications", "history-close-super-n", () => stage.keys([SUPER, "n"]));
-  await stage.sequence("notifications", "clear", () => stage.user("caelestia shell notifs clear"));
   await stage.sequence("notifications", "history-empty-open", () => stage.keys([SUPER, "n"]));
   await stage.shot("notifications", "history-empty");
   await reset(stage);
@@ -142,8 +144,8 @@ async function utilities(stage) {
 async function osd(stage) {
   await stage.sequence("osd", "volume-in", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6"));
   await stage.shot("osd", "volume");
-  await stage.sequence("osd", "volume-change", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.3"));
-  await stage.sequence("osd", "hide-after-delay", () => stage.wait(1), { afterMs: 3000 });
+  // Long enough after the change to include the hide that follows it.
+  await stage.sequence("osd", "volume-change", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.3"), { afterMs: 3500 });
   await stage.sequence("osd", "open-ipc", toggle(stage, "osd"));
   await stage.shot("osd", "ipc");
   await stage.sequence("osd", "close-ipc", toggle(stage, "osd"));

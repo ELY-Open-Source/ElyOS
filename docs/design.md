@@ -176,15 +176,15 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 
 | 令牌 | 值 | 用在 |
 | --- | --- | --- |
-| `motion.duration.drawerIn` | 450（新增，观察值） | 所有抽屉展开：dashboard（控制中心）、侧边栏（AI 面板）、启动器、通知弹出、OSD、会话菜单、侧栏弹出小窗；锁屏大卡展开 |
+| `motion.duration.drawerIn` | 450（新增，观察值） | 所有抽屉展开：dashboard（控制中心）、侧边栏（AI 面板）、启动器、通知弹出、OSD、会话菜单、侧栏弹出小窗。锁屏与登录界面的大卡不是抽屉，不用这一对（见 `motion.duration.handoff`） |
 | `motion.curve.drawerIn` | `[0.6, 1, 0.15, 1.08]`（新增，拟合值） | 同上 |
 | `motion.duration.drawerOut` | 225（新增，拟合值） | 所有抽屉收回 |
 | `motion.curve.drawerOut` | `[0, 0.1, 0.55, 1]`（新增，拟合值） | 同上；收回到底后再做一次 `motion.distance.nudge` 的回弹（越过边框再回来），`motion.duration.fast` + `motion.curve.decelerate` |
 | `motion.duration.fast` | 120 〔Ely〕 | 悬停、按下、开关拨动、行选中移动 |
 | `motion.duration.base` | 200 〔Ely〕 | 弹出小窗在侧栏项之间切换（`motion.curve.emphasized`）；小部件状态变化 |
-| `motion.duration.slow` | 320 〔Ely〕 | 抽屉内容换页导致的尺寸变化（dashboard 切标签，`motion.curve.decelerate`）；锁屏输错抖动 |
+| `motion.duration.slow` | 320 〔Ely〕 | 抽屉内容换页导致的尺寸变化（dashboard 切标签，`motion.curve.decelerate`）；加载指示每次变形 |
 | `motion.duration.wallpaperFade` | 450（新增，观察值） | 壁纸交叉淡变（第 6 节） |
-| `motion.duration.handoff` | 600 〔ElyOS〕 | 开机到登录的交接、登录成功后的淡出 |
+| `motion.duration.handoff` | 600 〔ElyOS〕 | 开机到登录的交接、登录成功后的淡出；锁屏与登录界面的大卡从方块展开（`motion.curve.decelerate`，单调、不过冲，第 5 节） |
 | `motion.duration.stagger` | 24 〔ElyOS〕 | 列表逐项入场的间隔（只用于前 7 项） |
 | `motion.duration.caretBlink` | 530 〔ElyOS〕 | AI 流式回复末尾的光标闪烁半周期 |
 | `motion.duration.osdHold` | 2000（改，原 1500；README：`osd.hideDelay = 2000`） | OSD 最后一次变化后停留多久 |
@@ -206,7 +206,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 规则：
 
 1. 抽屉展开用 `motion.duration.drawerIn` + `motion.curve.drawerIn`，收回用 `motion.duration.drawerOut` + `motion.curve.drawerOut` 再加回弹；动的是抽屉沿展开方向的尺寸（形状在长大），内容随形状被裁切显出，不另做淡入。抽屉的位置不动：贴着边框的那条边始终贴着边框。
-2. 非抽屉元素进场用 `motion.curve.decelerate`，退场用 `motion.curve.accelerate`；位移距离 `motion.distance.slide`，轻推反馈（输错抖动）`motion.distance.nudge`。
+2. 非抽屉元素进场用 `motion.curve.decelerate`，退场用 `motion.curve.accelerate`；位移距离 `motion.distance.slide`，轻推反馈（开机动画里磁盘密码输错，第 3 节）`motion.distance.nudge`。
 3. 动画不阻塞输入：抽屉一开始展开就接收键盘，启动器打开即可打字。
 4. 抽屉的尺寸动画只改变一个 `Item` 的宽或高，里面的内容按最终尺寸布局一次、用裁切显出，不随每帧重排。这条取代原来“不动宽高”的规定：caelestia 的抽屉就是尺寸在变（上表）。
 5. 循环动画只有五处：开机动画、壁纸漂移、AI 等待首段（及面板关闭时仍在回复）的标志点脉动、AI 流式光标闪烁、加载指示。
@@ -360,7 +360,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | 侧边栏 | 右边 | 全高，左沿 x 839 | `sidebar/panel` |
 | utilities（提示框与工具） | 右下角 | x 840–1270，上沿 y 233 | `utilities/panel` |
 | 会话菜单 | 右边 | 垂直居中，左沿 x 1168 | `session/menu` |
-| OSD | 右边 | 垂直居中（y 约 228–572），左沿 x 约 1217 | `osd/volume-in/0037_001449.3ms.png` |
+| OSD | 右边 | 垂直居中（y 约 228–572），左沿 x 约 1217 | `osd/volume-in/0065_001187.2ms.png` |
 | 通知弹出 | 右上角 | x 840–1270，下沿 y 92（一条时） | `notifications/toast-two` |
 | 侧栏弹出小窗 | 侧栏右沿 | 与悬停的侧栏项垂直对齐，右沿随内容（活动窗口小窗到 x 485） | `bar/popout-active-window` |
 
@@ -386,7 +386,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 - 间距（`windows/one-window`、`windows/two-windows`）：窗口边框离边框内边 20 px；两个并排窗口的边框之间 10 px（每侧 5）。
 - 边框与圆角：活动窗口边框 1 px，青色（在默认配色下量到 #8ebfbb）；窗口圆角约 12（1.5）；活动窗口外有一圈约 10 px 宽的青色光晕（`windows/one-window` 第 400 行：x 70–79 从 #151615 渐变到 #1b2928，第 80 列是边框）。
 - 打开窗口（`windows/open-first`、`windows/open-second`）：窗口从约 85% 大小放大到原大并淡入，约 250 ms；随后活动边框的亮段沿窗口边绕行一段（从右边经底边到左边），约 350 ms，整段约 600 ms。
-- 关闭窗口（`windows/close-one`）：被关的窗口原地缩小并淡出，约 200 ms（`windows/close-one/0038_000737.3ms.png` 中左侧只剩一个缩小的描边）；剩下的窗口同时从原平铺位置移动、放大到新位置，整段约 590 ms。
+- 关闭窗口（`windows/close-one`）：被关的窗口原地缩小并淡出，约 200 ms（`windows/close-one/0028_000652.2ms.png` 中左侧只剩一个缩小的描边）；剩下的窗口同时从原平铺位置移动、放大到新位置，整段约 590 ms。
 - 工作区切换（`windows/workspace-2`、`windows/workspace-1`）：整屏窗口水平平移，切到编号更大的工作区时向左移出，约 300 ms；侧栏上的工作区指示同时移动（第 7 节）。
 - 全屏（`windows/fullscreen-on`、`windows/fullscreen-off`）：窗口放大到整屏，盖住边框和侧栏，约 530 ms；退出时反向，约 680 ms。
 - 浮动 / 平铺切换（`windows/float-toggle`、`windows/tile-toggle`）：窗口移动并改变大小到新位置，约 540 ms。
@@ -509,7 +509,7 @@ caelestia 没有登录界面（README 不涉及；对照虚拟机由 greetd 自�
 ```
 
 - 背景：壁纸（第 6 节同一组件）经 `blur.lock` 模糊，再叠 `color.scrim` × `opacity.layer.lockScrim`，与锁屏相同。
-- 大卡：锁屏大卡（第 5 节）的中栏单独成卡，屏幕正中；宽 `size.auth.fieldWidth` + 2 × `space.xl`，高随内容；`color.bg` 不透明、`radius.lock`、内边距 `space.xl`、`shadow.modal`。不显示锁屏大卡的左右两栏（媒体、资源、通知）：登录前没有用户会话，这些内容没有来源。这是相对锁屏形态的唯一偏离。
+- 大卡：锁屏大卡（第 5 节）的中栏单独成卡，屏幕正中；宽 `size.auth.fieldWidth` + 2 × `space.xl`，高随内容；`color.bg` 不透明、`radius.lock`、内边距 `space.xl`、`shadow.modal`。不显示锁屏大卡的左右两栏（媒体卡空态、通知数量）：登录前没有用户会话，这些内容没有来源。这是相对锁屏形态的唯一偏离。
 - 卡内自上而下，间距 `space.lg`：标志（`size.mark.greeter`）；时钟与日期（写法同第 5 节中栏）；头像（同第 5 节的六边形，用户没有 `~/.face` 时六边形里画用户名首字，`font.size.xl`、`color.fgMuted`）；用户名（`font.size.lg`、`font.weight.medium`）；密码胶囊（同第 5 节，占位 `greeter.password.placeholder`）；提示行（`font.size.sm`：错误 `color.danger`，大写锁定 `color.warning` + `keyboard_capslock`）。
 - 多于一个可登录用户时，头像左右 `space.lg` 处出现 `chevron_left` / `chevron_right` 按钮；只有一个时不显示。默认选上次登录的用户。
 - 右下角距边框内边 `space.xl`：重启、关机两个方形按钮（`restart_alt`、`power_settings_new`；边长 `size.control.height` + `space.sm`，`radius.xxl`，`color.bg` 底，形态同第 13 节会话菜单按钮的缩小版）。
@@ -524,7 +524,7 @@ caelestia 没有登录界面（README 不涉及；对照虚拟机由 greetd 自�
 | 加载用户 | 输入卡位置显示加载指示，不显示输入框 |
 | 正常 | 如布局 |
 | 验证中 | 密码框只读、`opacity.disabled`；提交按钮变成加载指示；提示行 `greeter.verifying`（`color.fgSubtle`）。进入与退出见下面“登录流程” |
-| 密码错误 | 清空密码框并保持焦点，输入卡抖动；提示行 `greeter.error.auth_failed`。何时可再提交见下面“登录流程” |
+| 密码错误 | 清空密码框并保持焦点，输错反馈（“动效”：胶囊恢复宽度、提示行淡入，不抖动）；提示行 `greeter.error.auth_failed`。何时可再提交见下面“登录流程” |
 | 大写锁定 | 提示行 `greeter.caps_lock`；有错误时错误优先，大写锁定提示放在错误下一行 |
 | 没有可登录用户 | 不显示输入卡，原位显示 `greeter.error.no_users`（`color.danger`）；电源按钮仍可用 |
 | 会话启动失败 | 按下面“登录流程”回到可提交，提示行 `greeter.error.session_failed` |
@@ -548,7 +548,7 @@ caelestia 没有登录界面（README 不涉及；对照虚拟机由 greetd 自�
 要求：
 
 1. **每个等待状态都有出口。** “验证中”“要求回应”之后的等待、“淡出中”“启动会话”都必须在下列情况退出等待，不得停留：
-   - 认证失败 → 回到“可提交”：密码框清空，输入卡抖动，提示行 `greeter.error.auth_failed`。
+   - 认证失败 → 回到“可提交”：密码框清空，输错反馈（“动效”），提示行 `greeter.error.auth_failed`。
    - 会话启动失败 → 若界面已淡出，先以 `motion.duration.base` + `motion.curve.decelerate` 淡回；然后回到“可提交”，提示行 `greeter.error.session_failed`（`{detail}` 填能取得的失败描述，取不到时为空字符串）。
    - 与 greetd 的连接失败（启动时连不上，或提交时才发现连不上）或中途断开 → 若界面已淡出先淡回；然后进入“连不上”。
    - 长时间无响应（“验证中”或“启动会话”超过超时仍无结果）→ 不请求取消；若界面已淡出先淡回，然后进入“连不上”。这次尝试仍算进行中。超时时长由 T16 定并写进测试，本稿不设令牌（合适的时长取决于 PAM 的失败延迟配置）。
@@ -573,7 +573,7 @@ T16 必须以测试覆盖的场景：
 - 启动成功的答复晚于超时：仍完成交接，进入桌面。
 - 失败的答复晚于超时：回到“可提交”，之后可再次登录成功。
 
-视觉用语的对应：上表和“登录流程”里的“输入卡”指大卡里的密码胶囊与提示行；“抖动”指本节“动效”里的输错反馈；“加载指示”指密码胶囊里的形变图形；“错误条”画在大卡里密码胶囊的位置。
+视觉用语的对应：上表和“登录流程”里的“输入卡”指大卡里的密码胶囊与提示行；“输错反馈”指本节“动效”里“验证中与输错”一段（胶囊恢复宽度、提示行淡入，不抖动）；“加载指示”指密码胶囊里的形变图形；“错误条”画在大卡里密码胶囊的位置。
 
 #### 动效
 
@@ -621,12 +621,12 @@ T16 必须以测试覆盖的场景：
 │  （壁纸，经 blur.lock 模糊 + 压暗）                          │
 │   ╭────────────────────────────────────────────────────╮ │
 │   │ ┌──────────┐        14   32          ┌──────────┐ │ │
-│   │ │ 资源      │                          │ 通知      │ │ │
-│   │ │ CPU 内存  │     12月8日 星期二        │  🔔 3     │ │ │
-│   │ │ 存储      │                          │          │ │ │
-│   │ ├──────────┤        ⬡ 头像 ⬡          │          │ │ │
-│   │ │ 媒体      │                          │          │ │ │
-│   │ │ ⏮ ⏯ ⏭    │   ( 🔒 ••••       → )    │          │ │ │
+│   │ │ ♪        │                          │ 通知      │ │ │
+│   │ │ 媒体空态  │     12月8日 星期二        │  🔔 3     │ │ │
+│   │ │          │                          │          │ │ │
+│   │ │          │        ⬡ 头像 ⬡          │          │ │ │
+│   │ │          │                          │          │ │ │
+│   │ │          │   ( 🔒 ••••       → )    │          │ │ │
 │   │ └──────────┘        提示行             └──────────┘ │ │
 │   ╰────────────────────────────────────────────────────╯ │
 └──────────────────────────────────────────────────────────┘
@@ -640,7 +640,7 @@ T16 必须以测试覆盖的场景：
   - 头像：六边形框（尖角朝左右，宽 `size.lock.avatarWidth` 新增 230，高 160，观察值），`color.surface` 底，里面是用户的 `~/.face` 裁成六边形；没有时画用户名首字（`font.size.xxl`、`color.fgMuted`）。
   - 密码胶囊：宽 `size.auth.fieldWidth`、高 `size.auth.fieldHeight`、`radius.full`、`color.sunken` 底；左端 `lock` 图标（`size.icon.sm`、`color.fgSubtle`）；中间是占位 `lock.password.placeholder` 或圆点（每个字符一个直径 `size.control.statusDot` × 2 的实心圆，`color.fg`）；右端圆形提交按钮（`arrow_forward`，空输入时 `color.surface` 底、`color.fgMuted` 图标，有输入时 `color.focus` 底、`color.onAccent` 图标）。
   - 提示行：胶囊下 `space.sm`，`font.size.sm`：错误 `color.danger`；大写锁定 `color.warning` + `keyboard_capslock`。
-- 左栏：资源卡（CPU、内存、存储三个百分比，同第 10 节性能页的数据和环形样式，缩小到 `size.icon.xl` 见方）；媒体卡（同第 10 节媒体卡：封面、曲名、艺术家、三个按钮；无播放器时 `control.media.empty`）。偏离 2：不放天气卡和系统信息卡。天气需要把位置发给外部天气服务（第 10 节同样不做）；系统信息卡显示用户名、主机与运行时长，锁屏不对未解锁的人展示这些。
+- 左栏：媒体卡，只取形态（依据 `lock/locked` 的空媒体态）：`color.surface` 底、`radius.xxl`，`music_note` 图标（`size.icon.xl`、`color.fgSubtle`）+ `control.media.empty`（`font.size.sm`、`color.fgSubtle`），不读当前媒体、不放任何控制。原锁屏（T14c）不提供媒体与资源信息，T23 只改视觉与动效：锁屏上显示实时曲目、艺术家、封面或资源读数，以及媒体控制，都是新的数据读取与交互，须另行确认后由单独的任务加入；在那之前不放资源卡。偏离 2：不放天气卡和系统信息卡。天气需要把位置发给外部天气服务（第 10 节同样不做）；系统信息卡显示用户名、主机与运行时长，锁屏不对未解锁的人展示这些。
 - 右栏：通知卡，只显示 `NotificationState.unreadCount`（2.1）：大于 0 时 `notifications` 图标 + 该数量（`font.size.headline`、`color.fg`），为 0 时 `notifications_off` 图标 + `notifications.empty`（`color.fgSubtle`）；不显示通知内容。偏离 3：caelestia 默认在锁屏显示通知（README：`lock.hideNotifs = false`），ElyOS 保持“只显示数量”的隐私规则。
 - 不放会话控制（README 的 `lock.enableSessionControls`，本机也没有看到）：避免不知道密码的人结束别人的会话。
 
@@ -938,12 +938,13 @@ T16 必须以测试覆盖的场景：
 
 ### caelestia 的表现
 
-证据：`notifications/toast-one`、`notifications/toast-two`、`notifications/toast-hovered`、`notifications/toast-critical`、`notifications/history`、`notifications/history-empty`，序列 `notifications/toast-in`、`notifications/toast-second-in`、`notifications/toast-hover`、`notifications/toast-expire`、`notifications/toast-critical-in`、`notifications/history-open-super-n`、`notifications/history-close-super-n`、`notifications/history-empty-open`、`notifications/clear`；另有 `utilities/*`（caelestia 自己的提示框）。
+证据：`notifications/toast-one`、`notifications/toast-two`、`notifications/toast-hovered`、`notifications/toast-critical`、`notifications/history`、`notifications/history-cleared`、`notifications/history-empty`，序列 `notifications/toast-in`、`notifications/toast-second-in`、`notifications/toast-hover`、`notifications/toast-expire`、`notifications/toast-critical-in`、`notifications/history-open-super-n`、`notifications/clear`、`notifications/history-close-super-n`、`notifications/history-empty-open`；另有 `utilities/*`（caelestia 自己的提示框）。
 
 - 弹出：从右上角长出的抽屉（2.8），x 840–1270（宽约 430），一条时下沿 y 92。内容是一张卡（`color.surface` 角色，圆角约 16）：左边圆形图标底（primary container 色，里面是通知图标），右边标题 · 时间（“now”）一行、正文一行，最右一个展开箭头。紧急通知的图标底是 error 色（红）（`notifications/toast-critical`）。
 - 多条：新通知到来时替换显示的那条，抽屉先变矮再长高，约 360 ms（`notifications/toast-second-in`）。
 - 超时：默认 5000 ms（README：`notifs.defaultExpireTimeout = 5000`），悬停时不消失（`notifications/toast-hover`），指针离开后约 5 s 收起，收起约 200 ms（`notifications/toast-expire`）。
 - 历史：在右侧全高的侧边栏抽屉里（Super + N，`notifications/history`）：顶部标题“N notifications”，下面按应用分组，组头是应用图标（紧急为红色圆底）、应用名、时间和一个红色计数徽章，组内每条一行“标题 正文”（最多显示 3 条，README：`notifs.groupPreviewNum = 3`）；右下角一个清除按钮。分隔线下面是工具区：保持唤醒、屏幕录制、快捷开关（Wi-Fi、蓝牙、麦克风、设置、游戏模式、录屏、勿扰）。无通知时是插画和“All up to date!”（`notifications/history-empty`）。
+- 清除（`notifications/clear`，在打开的历史侧边栏上执行 `notifs clear`）：组卡和清除按钮整体淡出，约 140 ms（第一处变化 1461.5 ms，到 1599.9 ms 只剩空态），空态插画同时淡入；侧边栏尺寸不变。之后到约 2414 ms 的变化帧是空态插画自己的动画，不属于清除。只有一组，看不出组与组之间有无间隔。
 - 侧边栏开合：从右边框长出，约 400 ms，过冲约 5 px；收回约 300–400 ms（`notifications/history-open-super-n`、`notifications/history-close-super-n`）。
 - README：拖动超过卡宽 30% 清除（`notifs.clearThreshold = 0.3`），下拉 20 px 展开（`notifs.expandThreshold = 20`）。
 
@@ -976,14 +977,15 @@ T16 必须以测试覆盖的场景：
  3 条通知                                   
  ┌────────────────────────────────────────┐
  │ (●图) 应用名            刚刚  [3 ⌄]    │  组头：应用图标、应用名、时间、计数徽章
- │       标题  正文…                       │  组内最多 3 行
- │       标题  正文…                       │
+ │       标题  正文…                    ✕  │  组内最多 3 行，每行一个关闭按钮
+ │       标题  正文…                    ✕  │
  └────────────────────────────────────────┘
                                    [清除全部]
 ```
 
 - 标题：`notifications.history.count`（新增，`{count}`），`font.size.lg`、`color.fgMuted`。
 - 按应用分组（偏离原稿的“不合并”，跟随 caelestia）；组卡 `color.surface` 底、`radius.xxl`、内边距 `space.md`；组头：应用图标（圆形底，紧急组用 `color.danger`）、应用名（`font.size.md`）、最新一条的时间、计数徽章（`color.danger` 底、`color.onAccent` 字、`radius.full`，`font.size.sm`）+ `expand_more`；组内最多 `size.notification.groupPreview`（新增，3）行“标题 正文”，点徽章展开全部。组按最新一条的时间倒序。
+- 逐条删除（保留现有的已验收操作）：每行右端一个关闭按钮（`close` 字形，`size.icon.sm`、`color.fgSubtle`，工具提示与屏幕阅读器名称 `notifications.close`），行悬停或按钮获得键盘焦点时显示；按下只从历史删除这一条，不改变 `NotificationState.unreadCount`。键盘焦点顺序：“清除全部”，然后按显示顺序逐组：该组各可见行的关闭按钮，再是该组的展开（徽章）按钮。
 - 清除全部：组列表右下角一个方形按钮（`clear_all` 字形，`color.focus` 底、`color.onAccent` 图标、`radius.xxl`），工具提示 `notifications.clear_all`。
 - 时间：`notifications.time.just_now`（1 分钟内）、`notifications.time.minutes_ago`、`notifications.time.hours_ago`（今天内）、`notifications.time.yesterday`，更早用 `common.format.date_short`。
 - 历史只保存在内存里，注销后清空；上限 100 条，超出丢最旧的。
@@ -1008,7 +1010,7 @@ T16 必须以测试覆盖的场景：
 - 收起（超时、点击、关闭）：该卡所占的高度按 `motion.duration.drawerOut` + `motion.curve.drawerOut` 收掉，下面的卡上移补位；最后一条收起时整个抽屉缩回拐角。
 - 展开正文：卡高度 `motion.duration.slow` + `motion.curve.decelerate`。
 - 拖动清除：拖动时卡跟手横移，不透明度随距离线性降低；松手时超过卡宽 × `motion.distance.dismissRatio`（新增，0.3；README：`notifs.clearThreshold = 0.3`）就继续滑出关闭，否则 `motion.duration.base` 弹回。`motion.distance.dismiss` 不再使用。
-- 历史组删除：高度收起 + 淡出，`motion.duration.base`。清除全部：组以 `motion.duration.stagger` 间隔依次淡出（最多前 7 组有间隔，其余同时）。
+- 历史条目或组删除：该行（或组）高度收起 + 淡出，`motion.duration.base`；组内删掉一行后，组里下一条（若有）补进预览。清除全部：组以 `motion.duration.stagger` 间隔依次淡出（最多前 7 组有间隔，其余同时）。
 
 #### 操作
 
@@ -1020,7 +1022,9 @@ T16 必须以测试覆盖的场景：
 | 悬停卡 | 暂停超时 |
 | 中键单击 | 收起（仍在历史） |
 | 横向拖动超过卡宽 × `motion.distance.dismissRatio` | 收起 |
+| 历史行的关闭按钮：单击，或 `Tab` 到它后按 `Space` / `Enter` | 从历史删除这一条，未读数不变 |
 | 历史组上横向拖动超过阈值 | 从历史删除该组 |
+| `Tab` / `SHIFT + Tab`（历史里） | 按上面的焦点顺序移动 |
 | 历史“清除全部” | `notifications clearAll` |
 | `SUPER + SHIFT + N` | 切换勿扰 |
 
@@ -1239,10 +1243,10 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 ### caelestia 的表现
 
-证据：`osd/volume-in/0037_001449.3ms.png`（静态图 `osd/volume` 截在 OSD 收起之后，画面里没有 OSD），序列 `osd/volume-in`、`osd/volume-change`、`osd/hide-after-delay`、`osd/open-ipc`、`osd/close-ipc`、`osd/ipc`。
+证据：`osd/volume-in/0065_001187.2ms.png`（静态图 `osd/volume` 截在 OSD 收起之后，画面里没有 OSD），序列 `osd/volume-in`、`osd/volume-change`（含之后的自动收回）、`osd/open-ipc`、`osd/close-ipc`、`osd/ipc`。
 
 - 位置与形态：从右边框中段长出的窄抽屉（2.8），x 约 1217–1270、y 约 228–572，垂直居中。里面两根竖向滑条上下排列（宽约 30、各高约 150，全圆角）：上面音量，下面亮度。滑条从下往上填充（primary 色的浅一级），填充段顶端是一个白色圆钮；音量圆钮里画音量图标，亮度圆钮在没有背光设备时是空心圆。没有数字。
-- 唤起：改音量时出现（本例用 `wpctl` 改 null sink 的音量），两根滑条同时出现；最后一次变化后约 2000 ms 收回（README：`osd.hideDelay = 2000`）；README：`osd.enableBrightness = true`、`osd.enableMicrophone = false`。
+- 唤起：改音量时出现（本例用 `wpctl` 改 null sink 的音量），两根滑条同时出现；最后一次变化后约 2000 ms 收回（README：`osd.hideDelay = 2000`；`osd/volume-change` 里改音量在 819 ms 前结束，收回从 3016 ms 开始）；README：`osd.enableBrightness = true`、`osd.enableMicrophone = false`。
 - 动效：展开约 220–250 ms，收回约 115–150 ms（1.8）；连续改音量时 OSD 不重新展开，只有填充段变化（`osd/volume-change`）。
 
 ### ElyOS 的做法
@@ -1340,7 +1344,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | 执行中 | 被点按钮的图标换成加载指示，四个按钮都不可点 |
 | 执行失败 | 按钮恢复；抽屉左侧出现一张错误卡（`color.dangerSubtle` 底、`radius.xxl`、内边距 `space.md`），内容 `session.error.action_failed`（`{action}` 为按钮标签文案，`{detail}` 为命令的错误输出），`motion.duration.errorHold` 后消失 |
 
-执行的命令：锁定 = `qs ipc call lock lock`（随后菜单关闭）；注销 = `hyprctl dispatch 'hl.dsp.exit()'`（锁定版本 `example/hyprland.lua` 里的写法）；重启 = `systemctl reboot`；关机 = `systemctl poweroff`。不再弹确认框：菜单本身就是一次确认，且默认焦点在锁定。
+执行的命令与结果判定沿用 T15 已核对的契约（TASKS.md 的 T15、T15b 条目），T23 不改：锁定 = 主 shell 的 `lock lock`，IPC 成功后等合成器确认会话已锁定（限时的确认脚本），确认成功才收回菜单；确认失败或到时限时菜单保留，按“执行失败”显示 `session.error.action_failed`（`{action}` 为锁定）。注销 = `loginctl terminate-session -- $XDG_SESSION_ID`（结束这个 logind 会话）；重启 = `systemctl reboot`；关机 = `systemctl poweroff`。不再弹确认框：菜单本身就是一次确认，且默认焦点在锁定。
 
 #### 动效
 
@@ -1348,7 +1352,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 - 关闭：`motion.duration.drawerOut` + `motion.curve.drawerOut`，末尾回弹。
 - 焦点移动：焦点底色在 `motion.duration.fast` 内从旧按钮滑到新按钮，`motion.curve.standard`。
 - 错误卡：从抽屉左沿向左长出，`motion.duration.base` + `motion.curve.decelerate`。
-- 选中锁定：菜单收回与锁屏入场同时开始。
+- 选中锁定：锁屏入场照第 5 节进行；菜单在合成器确认会话已锁定之后才按“关闭”收回（在锁屏表面之下，看不到），确认失败时不收回。
 
 #### 操作
 
@@ -1464,7 +1468,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 - 新增：`common.format.hour`、`common.format.minute`、`notifications.history.count`、`control.tab.overview`、`control.tab.media`、`control.tab.performance`、`control.tab.notifications`、`control.resource.cpu`、`control.resource.memory`、`control.resource.storage`、`control.resource.battery`、`control.media.position`。下面各组表里标“T23 新增”。
 - 需要改写：`launcher.search.placeholder`（同时提示 `?` 前缀，因为提示行去掉了，第 8 节）。
 - 用途改变：`bar.*.tooltip` 改为侧栏弹出小窗里的文字（第 7 节）；`session.lock`、`session.logout`、`session.reboot`、`session.poweroff` 改为工具提示和屏幕阅读器名称（第 13 节）；`osd.volume.muted` 只作屏幕阅读器名称（第 12 节）；`lock.notifications.count` 仍是屏幕阅读器名称，数量在锁屏右栏显示（第 5 节）。
-- 不再使用（实现删掉引用后，由 lead 决定是否从 `zh_CN.json` 删除）：`launcher.hint.open`、`launcher.hint.ask_ai`、`launcher.hint.prefix`、`launcher.hint.ask_ai_prefix_mode`、`launcher.hint.close`、`session.greeting`、`session.hint`、`notifications.close`、`bar.workspace.tooltip`、`bar.control_center.tooltip`、`common.format.weekday_short`（侧栏时钟只有时、分）、`notifications.history.title`（被 `notifications.history.count` 取代）。
+- 不再使用（实现删掉引用后，由 lead 决定是否从 `zh_CN.json` 删除）：`launcher.hint.open`、`launcher.hint.ask_ai`、`launcher.hint.prefix`、`launcher.hint.ask_ai_prefix_mode`、`launcher.hint.close`、`session.greeting`、`session.hint`、`bar.workspace.tooltip`、`bar.control_center.tooltip`、`common.format.weekday_short`（侧栏时钟只有时、分）、`notifications.history.title`（被 `notifications.history.count` 取代）。
 
 ### common（多处复用）
 
@@ -1551,7 +1555,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | key | 用途 |
 | --- | --- |
-| `notifications.close` | 气泡和历史条目关闭按钮的工具提示 |
+| `notifications.close` | 历史条目关闭按钮的工具提示和屏幕阅读器名称（T23 起气泡上没有关闭按钮） |
 | `notifications.more` | 气泡超出可见数量时的胶囊；变量 `{count}` |
 | `notifications.app.unknown` | 通知没有应用名时的替代 |
 | `notifications.history.title` | 历史区标题 |
@@ -1663,7 +1667,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 ## 17. 差距清单（现有实现 → 本稿）
 
-现有实现以本仓库当前的 `shell/modules/*`、`design/default.nix`、`modules/nixos/ely-desktop/hyprland.nix` 与 `checks/test/*.nix` 为准（2026-12-08）。每条写现状、目标（本稿的节）、可在虚拟机里独立核对的判据，以及会动到的现有 VM 测试断言（“无”表示只需新增断言）。判据里的 `state()` 指各模块现有的测试读取函数（2.1 末尾的约定），字段名由实现任务定；`W`、`H` 是屏幕宽高；位置都按 1280 × 800、缩放 1 写，换算按比例。动效的判据统一用 1.8 规则 6 的方法：在虚拟机里像 `tools/reference.mjs --capture` 一样录制，逐帧取外沿位置换算成进度，与令牌曲线比较。
+现有实现以主分支 063f5a0（已含 T16b 登录界面、T11b、T7b、T19）的 `shell/modules/*`、`lock/*`、`greeter/*`、`design/default.nix`、`modules/nixos/ely-desktop/hyprland.nix` 与 `checks/test/*.nix` 为准（2026-12-08）；未合入的 T15（`failed/T15`）与 T15b 只引用其已核对的契约。每条写现状、目标（本稿的节）、可在虚拟机里独立核对的判据，以及会动到的现有 VM 测试断言（“无”表示只需新增断言）。判据里的 `state()` 指各模块现有的测试读取函数（2.1 末尾的约定），字段名由实现任务定；`W`、`H` 是屏幕宽高；位置都按 1280 × 800、缩放 1 写，换算按比例。动效的判据统一用 1.8 规则 6 的方法：在虚拟机里像 `tools/reference.mjs --capture` 一样录制，逐帧取外沿位置换算成进度，与令牌曲线比较。
 
 ### bar（第 7 节、2.8）
 
@@ -1702,7 +1706,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | N3 | 紧急通知：`color.danger` 描边 | 圆形图标底换成 `color.danger`，图标 `error` | `state()` 的 `critical` 为真且图标底颜色 == `color.danger` | `notifications.nix:78` 的 `critical` 断言保留，描边相关的读取改为图标底 |
 | N4 | 拖动超过 `motion.distance.dismiss`（80 px）关闭 | 超过卡宽 × `motion.distance.dismissRatio`（0.3 × 430 = 129 px）关闭 | 拖 6 × 20 = 120 px 松手 → 弹回；拖 7 × 20 = 140 px → 关闭 | `notifications.nix:116–117`（“Six steps of 20 px: 120 px, past motion.distance.dismiss”）在新阈值下不再关闭，步数要改 |
 | N5 | 图标 `size.notification.image`（40）方形图 | 直径 42 的圆形图标底，图片裁成圆 | `state()` 的图标底宽 == 42 且是圆（截图四角是卡片底色） | `notifications.nix:175` 的 `icon` 路径断言保留 |
-| N6 | 历史：按时间倒序、不合并，条目带关闭按钮；只在测试窗口 `ely-test-history` 里挂载 | 按应用分组、计数徽章、每组最多 3 行、组头大写数量标题（`notifications.history.count`）；挂进控制中心“通知”页（C5） | 同一应用发 4 条：`state()` 的组数 == 1、徽章 == 4、可见行 == 3 | `notifications.nix:237–239` 的焦点顺序（`clearAll` → `close`）与按条删除的步骤 |
+| N6 | 历史：按时间倒序、不合并，条目带关闭按钮；只在测试窗口 `ely-test-history` 里挂载 | 按应用分组、计数徽章、每组最多 3 行、组头数量标题（`notifications.history.count`）；每行保留关闭按钮与逐条删除；挂进控制中心“通知”页（C5） | 同一应用发 4 条：`state()` 的组数 == 1、徽章 == 4、可见行 == 3；`Tab` 依次到 `clearAll`、第一行的 `close`，按 `Space` 后 `historyCount` 减 1、`unreadCount` 不变、组徽章 == 3 | `notifications.nix:233–242` 的键盘断言（`Tab` → `clearAll` → `close`，`Space` 只删一条且未读数不变）原样保留；只是条目改为在组内显示 |
 | N7 | 历史为空：`notifications_off` + `notifications.empty` | 不变（不用插画） | — | 无 |
 
 ### control-center / dashboard（第 10 节）
@@ -1713,7 +1717,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | C2 | 只能点击或 `SUPER + N` 打开 | 另可悬停上边框中段打开，离开即收回（2.8） | 指针移到 (640, 3) 停 `motion.duration.tooltipDelay` + 1 帧：`state()` 的 `open` 为真；移到 (640, 780)：收回；用 `SUPER + N` 打开后移开指针：不收回 | 无 |
 | C3 | 无标签 | 四个标签（概览、媒体、性能、通知），切换时抽屉变形 | `state()` 的标签 == [overview, media, performance, notifications]；切到性能页后抽屉宽高 == 该页内容尺寸，录制显示宽高同时变化 | 无 |
 | C4 | 磁贴：`radius.lg` 方块，关 `color.overlay`、开 `color.focus` | 全圆角胶囊，关 `color.active`、开 `color.focus` | `state()` 的磁贴字段不变；截图核对胶囊形状 | `control-center.nix:203`、`:260` 的 `tiles` 字典断言保留 |
-| C5 | 媒体卡、月历、通知历史在设计里有，实现里没有（只有磁贴与滑块） | 概览页：媒体竖卡、时钟竖卡、月历、资源环；媒体页；性能页；通知页挂通知历史 | 播放一个 MPRIS 测试播放器后 `state()` 的媒体曲名 == 其曲名；月历今天 == `date +%-d`；资源环 CPU ∈ [0, 100]，每 `motion.duration.resourcePoll` 刷新；通知页条数 == `NotificationState` 的历史数 | 无 |
+| C5 | 媒体卡、月历、通知历史在设计里有，实现里没有（只有磁贴与滑块） | 概览页：媒体竖卡、时钟竖卡、月历、资源环；媒体页；性能页；通知页挂通知历史 | 播放一个 MPRIS 测试播放器后 `state()` 的媒体曲名 == 其曲名；月历今天 == `date +%-d`；资源环 CPU ∈ [0, 100]，每 `motion.duration.resourcePoll` 刷新；发 3 条通知后打开通知页：页内各组计数之和 == notifications 模块测试读取的 `historyCount`（`shell/modules/notifications/Notifications.qml:39`，即 `NotificationStore.history.count`；不用 `unreadCount`，打开控制中心时它被置 0） | 无 |
 | C6 | 键盘焦点顺序 wifi → dnd → volume → wifi | 标签排加入焦点顺序 | `Tab` 依次经过标签排与当前页控件 | `control-center.nix:163` 的 `seen == ["wifi", "dnd", "volume", "wifi"]` |
 | C7 | 从右侧滑入（`slow` + `decelerate`） | 从上边框长出（`drawerIn` / `drawerOut`） | 录制打开：下沿进度符合 1.8 规则 6，出现过冲 | `control-center.nix` 的 `settled` 等待保留 |
 
@@ -1729,18 +1733,18 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| S1 | 只有 `shown` 开关，没有界面（`shell/modules/session/Session.qml`） | 右边框中段的抽屉，竖排 4 个 80 见方的按钮（锁定、注销、关机、重启），无遮罩、无文字 | 打开后 `hyprctl -j layers` 有 `ely-session`；`state()` 的按钮 == [lock, logout, poweroff, reboot]，焦点 == lock；`Down` 后焦点 == logout；截图 (100, 400) 与打开前相同 | 无（`session.nix` 测的是登录会话，不受影响） |
-| S2 | 无 | 执行失败时抽屉左侧出错误卡 | 让 `systemctl reboot` 失败（测试里替换命令）：`state()` 的错误卡文字 == `session.error.action_failed` 填好的值，`motion.duration.errorHold` 后消失 | 无 |
+| S1 | 主分支只有 `shown` 开关，没有界面（`shell/modules/session/Session.qml`）；菜单逻辑在 `failed/T15`（61901ee），由 T15b 接替，未合入 | 右边框中段的抽屉，竖排 4 个 80 见方的按钮（锁定、注销、关机、重启），无遮罩、无文字 | 打开后 `hyprctl -j layers` 有 `ely-session`；`state()` 的按钮 == [lock, logout, poweroff, reboot]，焦点 == lock；`Down` 后焦点 == logout；截图 (100, 400) 与打开前相同；点锁定后，在 `hyprctl locked` 报告已锁定之前 `state()` 的 `open` 一直为真 | 以 T15b 合入后的 `osd-session.nix` 为准，其断言全部保留（本条只改外观与动效）；`session.nix` 测的是登录会话，不受影响 |
+| S2 | 无 | 执行失败时抽屉左侧出错误卡 | 让 `systemctl reboot` 失败（测试里替换命令）：`state()` 的错误卡文字 == `session.error.action_failed` 填好的值，`motion.duration.errorHold` 后消失；锁屏单元被屏蔽时点锁定：菜单仍打开、错误卡 `{action}` == `session.lock` | T15 / T15b 的 `osd-session.nix` 断言全部保留（锁定确认、注销走 logind、失败时菜单保留），本条只改错误卡的外观 |
 
 ### lock（第 5 节）
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| K1 | 时钟在上部（屏高 1/6），输入卡在下部，未读数在左下角 | 正中大卡（屏宽 78%、屏高 70%），三栏：资源 + 媒体 / 时钟、日期、六边形头像、密码胶囊 / 通知数量 | `state()` 的大卡矩形 == (W × 0.11, H × 0.15, W × 0.78, H × 0.7)（±2）；右栏文字只有数量，不含任何通知标题或正文 | `lock.nix` 的截图（`machine.screenshot("lock")`）；读取 `state["card"]` 的字段（`hint`、`length`）保留 |
+| K1 | 时钟在上部（屏高 1/6），输入卡在下部，未读数在左下角 | 正中大卡（屏宽 78%、屏高 70%），三栏：媒体卡空态 / 时钟、日期、六边形头像、密码胶囊 / 通知数量 | `state()` 的大卡矩形 == (W × 0.11, H × 0.15, W × 0.78, H × 0.7)（±2）；右栏文字只有数量，不含任何通知标题或正文；有 MPRIS 播放器在播时左栏文字仍只有 `control.media.empty`，且左栏没有可聚焦或可点击的控件 | `lock.nix` 的截图（`machine.screenshot("lock")`）；读取 `state["card"]` 的字段（`hint`、`length`）保留 |
 | K2 | 壁纸 + `color.scrim` 遮罩，不模糊 | 壁纸经 `blur.lock` 模糊再压暗 | 截图：锁屏前壁纸上相距 30 px 的两点颜色差 > 锁屏后同两点的差 | 无 |
-| K3 | 入场：时钟落下、输入卡升起（`slow`） | 正中方块转正后展开成大卡（`base` + `handoff`） | 录制 `lock lock`：第一处变化里正中出现约 300 见方的 `color.bg` 方块；大卡外沿进度单调到 1 | 无 |
-| K4 | 输错时输入卡左右抖动 | 胶囊收窄 + 形变图形；失败后恢复宽度、提示行淡入，不抖动 | 提交错误密码：验证中 `state()` 的胶囊宽 < `size.auth.fieldWidth`；结束后 == `size.auth.fieldWidth`，提示行 == `lock.error.auth_failed` | `lock.nix:247` 的错误文案断言保留；若有读取抖动位移的断言要删 |
-| K5 | 无输入 `motion.duration.lockIdleFade` 后输入卡淡出 | 大卡一直显示（令牌删除） | 锁定 15 s 不操作：`state()` 的大卡不透明度仍为 1 | 读取 `lockIdleFade` 或卡片淡出状态的断言（`lock.nix` 若有） |
+| K3 | 入场：时钟落下、输入卡升起（`slow`） | 正中方块转正（`base`）后展开成大卡（`handoff` + `decelerate`，第 5 节） | 录制 `lock lock`：第一处变化里正中出现约 300 见方的 `color.bg` 方块；之后大卡外沿进度按 1.8 规则 6 的方法与 `motion.curve.decelerate` 在 `motion.duration.handoff` 内比较，每帧偏差 ≤ 0.08，单调不减且最大进度 == 1（不过冲） | 无 |
+| K4 | 输错时输入卡左右抖动 | 胶囊收窄 + 形变图形；失败后恢复宽度、提示行淡入，不抖动 | 提交错误密码：验证中 `state()` 的胶囊宽 < `size.auth.fieldWidth`；结束后 == `size.auth.fieldWidth`，提示行 == `lock.error.auth_failed` | `lock.nix:250–251` 的错误文案断言保留；没有读取抖动位移的断言（`lock/AuthCard.qml` 的 `shake` 随实现删除） |
+| K5 | 无输入 `motion.duration.lockIdleFade` 后输入卡淡出 | 大卡一直显示（令牌删除） | 锁定 15 s 不操作：`state()` 的大卡不透明度仍为 1 | 无（没有读取 `lockIdleFade` 的断言；`lock.nix:142` 要求 `card["visible"]`，大卡一直显示时仍成立，保留） |
 | K6 | 解锁：整体淡出 `handoff` | 大卡缩回方块（`base`），再淡出（`fast`） | 录制解锁：大卡外沿进度单调减到方块大小 | 无 |
 | K7 | 时钟一行 `font.size.hero` | 小时 `font.size.lockHour`、分钟 `font.size.hero`，24 小时制 | `state()` 的时、分文本与 `date +%H`、`%M` 一致 | 无 |
 
@@ -1757,15 +1761,15 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | --- | --- | --- | --- | --- |
 | A1 | 右侧浮动面板，宽 `size.aiPanel.width`（440），离屏幕边与顶栏 `space.sm`，半透明、`radius.xl`、`shadow.floating` | 右边框的全高抽屉，宽 432，不透明；标题栏、消息区、输入区各一张卡 | `state()` 的抽屉：右沿 == W、上沿 == 0、下沿 == H、左沿 == W − `size.frame.thickness` − `size.aiPanel.width`；截图卡片底 == `color.surface` | `ai-panel.nix:410` 的 `reserved` 不变断言保留；截图（`machine.screenshot("ai-panel")`）重新核对 |
 | A2 | 从右侧滑入（`slow`） | 按抽屉展开 / 收回 | 录制 `ai-panel open`：左沿进度符合 1.8 规则 6 | `ai-panel.nix` 的 `settled` 等待保留 |
-| A3 | 下拉菜单 `color.overlay`、`radius.lg`、`shadow.floating`；发送按钮 `color.accent` | 下拉是小抽屉（`color.bg`、`radius.xxl`）；发送按钮 `color.focus` | 截图：发送按钮像素 == `color.focus` | 无 |
+| A3 | 下拉菜单 `color.overlay`、`radius.lg`、`shadow.floating`；发送按钮 `color.accent` | 下拉是小抽屉（`color.bg`、`radius.xxl`）；发送按钮 `color.focus` | 截图：发送按钮像素 == `color.focus`；点开提供方选择器后：`state()` 的下拉菜单上沿 == 选择器下沿，菜单内部（离四边各 `radius.xxl` 以内的中部）像素 == `color.bg`，菜单外接矩形的四个角像素不等于 `color.bg`（圆角 `radius.xxl`，不是 `radius.lg`）；录制打开：下沿进度符合 1.8 规则 6 | `ai-panel.nix` 读取 `menuOpen`、`selected` 的断言（`:514` 起）保留，只改外观 |
 
 ### greeter（第 4 节）
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| G1 | 登录界面由 T16b 实现中；按原稿是“标志 + 时钟 + 输入卡”单列 | 锁屏大卡的中栏单独成卡，模糊压暗的壁纸 | `state()` 的卡：水平、垂直中心 == 屏幕中心（±2）；卡内顺序 标志、时钟、日期、头像、用户名、密码胶囊 | 由 T16b 新增；登录流程的场景测试（第 4 节列出的 8 个）不变 |
+| G1 | T16b 已合入（a724828，`greeter/Greeter.qml`、`greeter/Card.qml`）：未模糊的壁纸上一列“标志、时钟（`common.format.time`）、日期、输入卡”，整列中心在屏高 3/8；输入卡是半透明 `color.surface` × `opacity.layer.panel`、`radius.xxl` 的卡，里面圆形头像、用户名、`radius.md` 的密码框；右下角重启、关机 | 锁屏大卡的中栏单独成卡（`color.bg` 不透明、`radius.lock`），标志、时钟、日期都在卡内，屏幕正中；壁纸经 `blur.lock` 模糊再压暗；六边形头像、全圆角密码胶囊 | `greeter_state()` 的卡：水平、垂直中心 == 屏幕中心（±2）；卡内顺序 标志、时钟、日期、头像、用户名、密码胶囊；截图卡内部像素 == `color.bg` | `greeter.nix:129` 的截图（`machine.screenshot("greeter")`）重新核对；`greeter.nix:122` 的 `state["handoff"] == ["halo", "mark"]`（首帧）保留；`:123`、`:135–137` 读取 `state["card"]` 的 `maximumLength`、`hint`、`length`、`focused` 保留；登录流程各场景（`greeter.nix:233` 起的桩用例与 `tools/lib/greeter-login.test.mjs`）不变 |
 | G2 | 原稿交接：标志上移缩小 | 交接后正中方块转正、展开成大卡（2.6 第 4 条） | 首帧仍逐项等于交接帧（2.6 的验收不变）；录制交接：方块出现在首帧之后 | 2.6 的交接帧比对保留 |
-| G3 | 原稿输错抖动 | 胶囊收窄 + 形变图形，不抖动（同 K4） | 同 K4 | 无 |
+| G3 | T16b 输错时输入卡左右抖动（`greeter/Card.qml` 的 `shake`，`motion.distance.nudge`） | 胶囊收窄 + 形变图形；失败后恢复宽度、提示行淡入，不抖动（第 4 节“动效”） | 提交错误密码：验证中 `greeter_state()` 的胶囊宽 < `size.auth.fieldWidth`；回到可提交后 == `size.auth.fieldWidth`，`card.hint` == `greeter.error.auth_failed`；录制这段：卡的左右沿位置不变 | `greeter.nix:135–137`（`hint` == `greeter.error.auth_failed`、`length` == 0、`focused`、trail `["verifying", "submit"]`）保留；没有读取抖动位移的断言 |
 
 ### boot（第 3 节）
 
@@ -1791,4 +1795,4 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | T1 | `design/tokens.json` 为原稿取值 | 14 节“新增与修改的令牌”表：新增 33 项、修改 16 项、删除或不再使用 15 项 | 令牌生成器输出含新路径；verify 的令牌检查通过；QML `Theme` 单例里能读到新路径 | 所有读取 `TOKENS["size"]["bar"]["height"]`、`TOKENS["blur"]`、`TOKENS["shadow"]["floating"]`、`motion.distance.dismiss` 的断言（见 B1、H3、H4、N4） |
 | T2 | `zh_CN.json` 没有 16 节新增的 12 个 key | 由 lead 找 writer 补文案、改写 `launcher.search.placeholder` | 文案检查：16 节每个 key 在 `zh_CN.json` 里都有 | 无 |
 
-条目统计：bar 14、launcher 4、notifications 7、control-center 7、osd 3、session 2、lock 7、background 2、ai-panel 3、greeter 3、boot 1、Hyprland 6、tokens 2，共 61 条。要改动现有 VM 测试断言或重新核对截图的 23 条：B1、B4、B5、B6、B7、B9、B10、N1、N2、N3、N4、N6、C1、C6、K1、K4、K5、A1、H1、H2、H3、H4、T1；其余各条只需新增断言。
+条目统计：bar 14、launcher 4、notifications 7、control-center 7、osd 3、session 2、lock 7、background 2、ai-panel 3、greeter 3、boot 1、Hyprland 6、tokens 2，共 61 条。要改动现有 VM 测试断言或重新核对截图的 21 条：B1、B4、B5、B6、B7、B9、B10、N1、N2、N3、N4、C1、C6、K1、A1、G1、H1、H2、H3、H4、T1；其余各条只需新增断言。

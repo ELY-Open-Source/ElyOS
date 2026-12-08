@@ -7,13 +7,15 @@ import { pollUntil } from "./poll.mjs";
 import { connectAgent, STEPS, startVm, withVm } from "./preview-run.mjs";
 import { vmLayout } from "./preview.mjs";
 import { Qmp } from "./qmp.mjs";
-import { button, changedSelect, chord, frameName, framesFromMd5, intervalStats, pointerTo, referenceUser, typing } from "./reference.mjs";
+import { button, changedSelect, changesOf, chord, frameName, framesFromMd5, intervalStats, ipcTargets, pointerTo, referenceUser, typing } from "./reference.mjs";
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 /** How long the shell may take to answer IPC after boot: the first start compiles its QML on a software-rendered display. */
 const SHELL_TIMEOUT_MS = 300000;
 /** The recording in guest RAM. */
 const RECORDING = "/dev/shm/reference.nut";
+// The IPC targets the scenes call; the shell is ready once `caelestia shell -s` succeeds and lists all of them.
+const TARGETS = ["drawers", "idleInhibitor", "lock", "notifs", "toaster"];
 
 function log(message) {
   console.log(`[reference] ${message}`);
@@ -47,9 +49,14 @@ export class Stage {
     return this.#size;
   }
 
+  /** Runs a shell command as the session user; returns { code, signal, stdout } whatever the exit. */
+  run(command, { timeoutMs = 60000 } = {}) {
+    return this.#agent.exec(referenceUser(command), { timeoutMs, signal: this.#signal });
+  }
+
   /** Runs a shell command as the session user; returns its output, and throws on a non-zero exit unless allowFail. */
   async user(command, { allowFail = false, timeoutMs = 60000 } = {}) {
-    const result = await this.#agent.exec(referenceUser(command), { timeoutMs, signal: this.#signal });
+    const result = await this.run(command, { timeoutMs });
     if (result.code !== 0 && !allowFail) throw new Error(`${command} exited with ${result.code ?? result.signal} in the guest: ${result.stdout.slice(-2000)}`);
     return result.stdout;
   }
@@ -93,6 +100,7 @@ export class Stage {
       { timeoutMs: 120000 },
     );
     const frames = framesFromMd5(md5);
+    changesOf(frames, `${surface}/${name}`);
     const frameDir = `frames-${++this.#handed}`;
     await this.user(
       `mkdir /tmp/xchg/${frameDir} && ffmpeg -v error -i ${RECORDING} -vf "${changedSelect(frames)}" -fps_mode passthrough -start_number 0 /tmp/xchg/${frameDir}/%04d.png && rm -f ${RECORDING}`,
@@ -189,8 +197,10 @@ export function reference(vm, worktree, { capture, scenes }) {
       try {
         await pollUntil(
           async () => {
-            last = await probe.user("caelestia shell -s", { allowFail: true, timeoutMs: 30000 });
-            return last.includes("target");
+            const result = await probe.run("caelestia shell -s", { timeoutMs: 30000 });
+            last = result.stdout;
+            const listed = ipcTargets(last);
+            return result.code === 0 && TARGETS.every((target) => listed.includes(target));
           },
           { timeoutMs: SHELL_TIMEOUT_MS, intervalMs: 2000, what: "the caelestia shell to list its IPC targets (caelestia shell -s)", signal: vmGone.signal },
         );

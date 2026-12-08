@@ -60,3 +60,18 @@ test("the select filter keeps exactly the changed frames, its commas inside the 
   assert.equal(R.changedSelect([{ changed: true }, { changed: false }, { changed: true }]), "select='eq(n,0)+eq(n,2)'");
   assert.throws(() => R.changedSelect([]), /no changed frame/);
 });
+
+test("a sequence whose frames after the first never change fails instead of passing as evidence", () => {
+  const still = [{ ms: 0, changed: true }, { ms: 40, changed: false }, { ms: 80, changed: false }];
+  assert.throws(() => R.changesOf(still, "notifications/clear"), /notifications\/clear: nothing on screen changed in 3 frames/);
+  assert.throws(() => R.changesOf([{ ms: 0, changed: true }], "x"), /nothing on screen changed/);
+  const moving = [{ ms: 0, changed: true }, { ms: 40, changed: true }, { ms: 80, changed: false }, { ms: 120, changed: true }];
+  assert.deepEqual(R.changesOf(moving, "x"), [moving[1], moving[3]]);
+});
+
+test("IPC targets are read from target lines only, not from an error that mentions the word", () => {
+  const listing = "target drawers\n  function toggle(drawer: string): void\ntarget lock\n  function lock(): void\n";
+  assert.deepEqual(R.ipcTargets(listing), ["drawers", "lock"]);
+  assert.deepEqual(R.ipcTargets("No running instances for target caelestia\n"), []);
+  assert.deepEqual(R.ipcTargets(""), []);
+});

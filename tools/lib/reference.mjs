@@ -95,3 +95,15 @@ export function changedSelect(frames) {
   if (!kept.length) throw new Error("no changed frame to keep");
   return `select='${kept.join("+")}'`;
 }
+
+/** The frames after the first that differ from the one before; throws when there are none, so a sequence whose action showed nothing fails instead of passing as evidence. */
+export function changesOf(frames, what) {
+  const changed = frames.filter((frame, i) => i > 0 && frame.changed);
+  if (!changed.length) throw new Error(`${what}: nothing on screen changed in ${frames.length} frames`);
+  return changed;
+}
+
+/** IPC target names from `qs ipc show` output (`caelestia shell -s`): one `target <name>` line each. */
+export function ipcTargets(text) {
+  return text.split("\n").flatMap((line) => /^target (\S+)$/.exec(line.trim())?.slice(1) ?? []);
+}
