@@ -401,11 +401,12 @@
   - 登记：start_session 的回执恰好在断线时丢失，登录界面会停在“暂时无法登录”，需重启才能恢复（即使会话其实已排定）。
 - [>] T17 开机动画（dev-1）
   - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
-  - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从来宾首次出图到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同、没有一帧是纯黑、没有一帧露出控制台文字。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
+  - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从来宾首次出图到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同；开机动画首帧之前不得出现控制台文字或光标（允许纯黑）；开机动画首帧到登录界面出现之间没有纯黑帧、没有控制台帧。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
   - 依赖：T5, T16b, T22（greeter.nix）
   - 文件：docs/design.md（2.6 交接顺序）, modules/nixos/ely-desktop/greeter.nix, boot/plymouth/*, modules/nixos/ely-desktop/boot.nix, checks/test/boot.nix, docs/screenshots/boot-*.png
   - 登记：开机动画的“需要磁盘密码”状态不做。设计稿第 3 节缺 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长与形状、2 倍缩放素材、圆点上限），验收里也没有加密盘。lead 决定不在 T17 范围内；查明的行为（Plymouth 26.134.222 源码）：默认画面上没有可见提示，可以盲打密码解锁，按 Esc 才看得到提示。由 T37 补做。
   - dev-1 回报 BLOCKED：按设计稿 2.6 的顺序（先 `plymouth quit --retain-splash` 再起登录用 Hyprland）必然闪黑——Plymouth 退出时释放扫描缓冲、CRTC 被关，`--retain-splash` 只是不清屏；另外登录用 Hyprland 的输出打到 tty1。lead 的决定：交接顺序改为 greetd 前 deactivate、登录界面首帧之后才 quit，设计稿 2.6 由 T17 按实测改写；不用 sleep；QEMU 出图前的画面不计入；末帧与登录界面首帧的像素比对归 T33；tty1 文字在 greeter.nix，等 T22 合并后做。
+  - 补充决定：开机动画出现前约 0.3 s 是内核控制台的黑底加光标（Plymouth 晚于 fbcon 启动），改为只隐藏光标，这段允许纯黑；截帧排期用的 sleep 接受（采样时钟）。登记给 T33：登录界面首帧时 Hyprland 自带 logo 仍在画面中央（disable_hyprland_logo 在配置生效前已画出）。
 - [ ] T18 GTK/Qt 配色、光标、图标主题
   - 内容：从令牌生成 GTK3、GTK4、Qt 配色；光标和图标用 nixpkgs 里许可证可随 MIT 项目分发的开源主题。
   - 完成标准：`test-apps-theme` 通过，会话里各开一个 GTK3、GTK4、Qt 测试窗口，断言三张窗口截图的背景取样色等于令牌背景色（给定容差）；光标主题和图标主题的生效值等于模块设定值。导出 `docs/screenshots/apps-gtk3.png`、`apps-gtk4.png`、`apps-qt.png`；verify 退出 0。
