@@ -44,7 +44,8 @@ Scope {
                 noUsers: surface.noUsersText,
                 power: surface.power.snapshot(),
                 faded: surface.content.opacity === 0,
-                settled: surface.settled
+                settled: surface.settled,
+                handoff: surface.handoff
             });
         }
     }
@@ -78,7 +79,7 @@ Scope {
         user: root.account?.name ?? ""
         session: root.config.session
         timeoutSeconds: root.config.timeoutSeconds
-        onLaunching: lastUserFile.setText(`${user}\n`)
+        onRemember: lastUserFile.setText(`${user}\n`)
     }
 
     PanelWindow {
@@ -91,7 +92,9 @@ Scope {
         readonly property string noUsersText: root.users.length === 0 ? Strings.text("greeter.error.no_users") : ""
         // False until the first frame is up; the handoff of section 2.6 starts from there.
         property bool entered: false
-        readonly property bool settled: entered && !mark.moving
+        // Test reader: what the first frame draws over color.wallpaper.base, recorded before the handoff starts.
+        property list<string> handoff
+        readonly property bool settled: entered && !mark.moving && powerItem.opacity === 1 && powerItem.lift === 0
         readonly property list<real> standard: [...Theme.motion.curve.standard, 1, 1]
         readonly property list<real> decelerate: [...Theme.motion.curve.decelerate, 1, 1]
 
@@ -107,7 +110,10 @@ Scope {
         WlrLayershell.namespace: "ely-greeter"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
         color: Theme.color.wallpaper.base
-        Component.onCompleted: entered = true
+        Component.onCompleted: {
+            handoff = [["wallpaper", wallpaper], ["halo", halo], ["mark", mark], ["clock", clockItem], ["date", dateItem], ["card", cardItem], ["previous", previousItem], ["next", nextItem], ["power", powerItem]].filter(([, item]) => item.visible && item.opacity > 0).map(([name]) => name);
+            entered = true;
+        }
 
         // The whole screen fades to color.wallpaper.base before greetd starts the session, and back when the session does not start.
         Item {
@@ -152,10 +158,15 @@ Scope {
                 duration: Theme.motion.duration.base
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: surface.decelerate
+                onFinished: flow.dispatch({
+                    type: "fadedIn"
+                })
             }
 
             // The handoff frame has nothing over color.wallpaper.base but the halo and the mark; the wallpaper comes in with the handoff.
             Wallpaper {
+                id: wallpaper
+
                 anchors.fill: parent
                 opacity: surface.entered ? 1 : 0
 
@@ -169,6 +180,8 @@ Scope {
             }
 
             Glow {
+                id: halo
+
                 glowColor: Theme.color.wallpaper.glowLocal
                 glowOpacity: 1
                 centerX: content.width / 2
@@ -203,6 +216,8 @@ Scope {
                 }
 
                 Staggered {
+                    id: clockItem
+
                     order: 0
                     entered: surface.entered
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -225,6 +240,8 @@ Scope {
                 }
 
                 Staggered {
+                    id: dateItem
+
                     order: 1
                     entered: surface.entered
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -243,6 +260,8 @@ Scope {
                 }
 
                 Staggered {
+                    id: cardItem
+
                     order: 2
                     entered: surface.entered
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -303,24 +322,38 @@ Scope {
                 }
             }
 
-            Chevron {
+            Staggered {
+                id: previousItem
+
+                order: 2
+                entered: surface.entered
                 visible: root.users.length > 1 && cardLoader.item !== null
-                glyph: "chevron_left"
-                label: Strings.text("greeter.user.previous")
                 anchors.right: column.left
                 anchors.rightMargin: Theme.space.lg
                 y: column.y + column.height - (surface.card?.height ?? 0) / 2 - height / 2
-                onActivated: root.switchUser(-1)
+
+                Chevron {
+                    glyph: "chevron_left"
+                    label: Strings.text("greeter.user.previous")
+                    onActivated: root.switchUser(-1)
+                }
             }
 
-            Chevron {
+            Staggered {
+                id: nextItem
+
+                order: 2
+                entered: surface.entered
                 visible: root.users.length > 1 && cardLoader.item !== null
-                glyph: "chevron_right"
-                label: Strings.text("greeter.user.next")
                 anchors.left: column.right
                 anchors.leftMargin: Theme.space.lg
                 y: column.y + column.height - (surface.card?.height ?? 0) / 2 - height / 2
-                onActivated: root.switchUser(1)
+
+                Chevron {
+                    glyph: "chevron_right"
+                    label: Strings.text("greeter.user.next")
+                    onActivated: root.switchUser(1)
+                }
             }
 
             // The mark starts as the handoff frame's ring and dot at size.mark.boot in the middle of the screen, then moves into the column at size.mark.greeter.
@@ -358,12 +391,18 @@ Scope {
                 }
             }
 
-            Power {
-                id: power
+            Staggered {
+                id: powerItem
 
+                order: 3
+                entered: surface.entered
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.margins: Theme.space.xl
+
+                Power {
+                    id: power
+                }
             }
         }
 

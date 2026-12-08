@@ -22,6 +22,48 @@
     };
   };
 
+  # With the login screen off, greetd's agreety prompts on tty1; kernel messages go to tty12 so they cannot hide the prompt.
+  promptNode =
+    { pkgs, ... }:
+    {
+      ely.desktop.greeter.enable = false;
+      systemd.services.ely-test-kmsg-console = {
+        requiredBy = [ "greetd.service" ];
+        before = [ "greetd.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${pkgs.busybox}/bin/setlogcons 12";
+        };
+      };
+    };
+
+  # After pythonHelpers, for promptNode: login types one agreety login on tty1; fail_logins_until_greetd_restarts fails logins until agreety gives up and greetd restarts.
+  agreetyHelpers = ''
+    def wait_for_prompt(machine, prompt):
+        machine.wait_until_tty_matches("1", rf"{prompt}\s*$", timeout=60)
+
+    def login(machine, password, then):
+        wait_for_prompt(machine, "login: ")
+        machine.send_chars(f"{USER}\n")
+        wait_for_prompt(machine, "Password: ")
+        machine.send_chars(f"{password}\n")
+        if then:
+            wait_for_prompt(machine, then)
+
+    def greetd_restarts(machine):
+        return int(machine.succeed("systemctl show -p NRestarts --value greetd.service"))
+
+    def fail_logins_until_greetd_restarts(machine, failures):
+        restarts = greetd_restarts(machine)
+        for attempt in range(1, failures + 1):
+            login(machine, "wrong", "login: " if attempt < failures else None)
+        machine.wait_until_succeeds(f"test $(systemctl show -p NRestarts --value greetd.service) -gt {restarts}", timeout=60)
+        machine.wait_for_unit("greetd.service")
+        wait_for_prompt(machine, "login: ")
+        assert owners(machine, "agreety") == ["greeter"], owners(machine, "agreety")
+        machine.fail(HYPRLAND)
+  '';
+
   # user_shell runs a command in the user's Wayland session; wait_for_output waits for a command's output to satisfy a Python check; owners lists who runs an executable; wait_for_shell waits for the user's session with its background.
   pythonHelpers = ''
     import datetime as dt

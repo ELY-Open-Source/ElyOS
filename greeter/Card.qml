@@ -20,7 +20,7 @@ Item {
     readonly property string ui: login.ui
     readonly property bool editable: ui === "submit" || ui === "respond"
     readonly property bool busy: ui === "verifying" || ui === "fading" || ui === "launching"
-    readonly property string hint: busy ? Strings.text("greeter.verifying") : ui === "submit" && login.state.hint !== "" ? Format.fill(Strings.text(login.state.hint), {
+    readonly property string hint: busy ? Strings.text("greeter.verifying") : (ui === "submit" || ui === "returning") && login.state.hint !== "" ? Format.fill(Strings.text(login.state.hint), {
         detail: login.state.detail
     }) : ""
 

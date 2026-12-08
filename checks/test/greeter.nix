@@ -1,5 +1,6 @@
-# The login screen (docs/design.md section 4): the delivery host cold-boots to it and logs in after a wrong password; autoLogin.user skips it;
-# a greeter talking to a scripted greetd (lib/greetd-stub.py) on a 1920 × 1440 screen covers scale 2, greetd unreachable, a lost connection, a failed session start, a rebuilt session, late answers and the power buttons.
+# The login screen (docs/design.md section 4): the delivery host cold-boots to it and logs in through the real greetd after a wrong password; autoLogin.user skips it;
+# a greeter talking to a scripted greetd (lib/greetd-stub.py) on a 1920 × 1440 screen with two users covers scale 2, greetd unreachable and back, a dropped authentication connection,
+# greetd restarting, a failed session start, the last user, a rebuilt session, late answers and the power buttons.
 {
   pkgs,
   lib,
@@ -55,6 +56,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
         {
           imports = [ delivery ];
           ely.desktop.greeter.timeoutSeconds = 5;
+          # Sorted before ely, so the greeter starts on bob until a login is remembered.
+          users.users.bob.isNormalUser = true;
           services.greetd.settings.default_session.command = lib.mkForce (
             toString (
               pkgs.writeShellScript "ely-greeter-stubbed" ''
@@ -107,11 +110,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert state["trail"][: len(before)] == before, (state["trail"], before)
           return state["trail"][len(before) :]
 
-      with subtest("The delivery host cold-boots to the login screen: the ely-greeter layer, no user session, scale 1"):
+      # Long enough that its request needs padding: the unpadded length has a byte at or above 0x80 (greeter/login.mjs, encode).
+      LONG_WRONG = "wrong-" + "p" * 100
+      assert len(json.dumps({"type": "post_auth_message_response", "response": LONG_WRONG}, separators=(",", ":"))) & 0x80
+
+      with subtest("The delivery host cold-boots to the login screen: the ely-greeter layer, no user session, scale 1, a first frame of only the halo and the mark"):
           machine.start()
           machine.wait_for_unit("greetd.service")
           state = greeter_state(machine, ready, timeout=300)
           assert state["users"] == ["ely"] and state["user"] == "ely", state
+          assert state["handoff"] == ["halo", "mark"], state
           assert "namespace: ely-greeter" in layers(machine), layers(machine)
           assert owners_now(machine, "Hyprland") == ["greeter"], owners(machine, "Hyprland")
           assert monitor(machine)["scale"] == 1.0, monitor(machine)
@@ -119,20 +127,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert errors == "", f"the login Hyprland's config errors: {errors}"
           machine.screenshot("greeter")
 
-      with subtest("A wrong password shows greeter.error.auth_failed and starts no session"):
+      with subtest("A wrong password, sent to greetd as a padded request, shows greeter.error.auth_failed and starts no session"):
           before = state["trail"]
-          machine.send_chars("wrong-password\n")
+          machine.send_chars(f"{LONG_WRONG}\n")
           state = greeter_state(machine, lambda state: state["ui"] == "submit" and state["card"]["hint"] != "")
           assert state["card"]["hint"] == STRINGS["greeter.error.auth_failed"], state
           assert state["card"]["length"] == 0 and state["card"]["focused"], state
           assert since(state, before) == ["verifying", "submit"], state
           assert owners_now(machine, "Hyprland") == ["greeter"], owners(machine, "Hyprland")
+          assert "pam_authenticate: AUTH_ERR" in machine.succeed("journalctl --no-pager -o cat -u greetd")
 
       with subtest("The right password starts Hyprland as ely with the ely-background layer, and the greeter is gone"):
           machine.send_chars("ely\n")
           wait_for_shell(machine)
           machine.fail(GREETER)
           assert machine.succeed("cat /var/lib/ely-greeter/last-user") == "ely\n"
+          journal = machine.succeed("journalctl --no-pager -o cat")
+          assert "greeter: -> post_auth_message_response (answer)" in journal and LONG_WRONG not in journal, "the greeter's log of the delivery host"
 
       machine.shutdown()
 
@@ -149,27 +160,41 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def requests():
           return [entry for entry in stub_log() if "request" in entry]
 
+      def attempt():
+          """The requests from the first create_session on; before it the greeter only cancels (each connection starts with cancel_session)."""
+          sent = [entry["request"] for entry in requests()]
+          first = sent.index("create_session")
+          assert set(sent[:first]) <= {"cancel_session"}, sent
+          return sent[first:]
+
+      def start_stub(scenario):
+          stub.succeed(f"echo {scenario} > {STUB}/scenario && systemctl restart ely-greetd-stub")
+          wait_for_output(stub, f"cat {STUB}/log", lambda output: output.startswith('{"listening"'))
+
       def restart_greeter(scenario):
-          """End the running greeter, so greetd starts a new one, against the stub playing scenario (None: no stub at all)."""
+          """End the running greeter, so greetd starts a new one, against the stub playing scenario."""
           # After a launch greetd restarts and starts the next greeter on its own.
           old = wait_for_output(stub, GREETER, lambda output: output.strip() != "", timeout=120).strip()
-          if scenario is None:
-              stub.succeed("systemctl stop ely-greetd-stub")
-          else:
-              stub.succeed(f"echo {scenario} > {STUB}/scenario && systemctl restart ely-greetd-stub")
-              wait_for_output(stub, f"cat {STUB}/log", lambda output: output.startswith('{"listening"'))
+          start_stub(scenario)
           stub.succeed(f"kill {old}")
           stub.wait_until_fails(f"kill -0 {old}", timeout=60)
           wait_for_output(stub, GREETER, lambda output: output.strip() not in ["", old], timeout=120)
 
+      def logged_in():
+          """The greeter took the session: greetd got start_session and the greeter quit."""
+          old = stub.succeed(GREETER).strip()
+          stub.wait_until_fails(f"kill -0 {old}", timeout=60)
+          assert [entry["request"] for entry in requests()][-1] == "start_session", requests()
+
       def release():
           stub.succeed(f"echo go > {STUB}/release")
 
-      with subtest("Without greetd's socket the greeter starts as unreachable, with the error bar instead of the card, and a typed password goes nowhere"):
+      with subtest("Without greetd listening the greeter starts as unreachable, with the error bar instead of the card, and a typed password goes nowhere"):
           stub.start()
           stub.wait_for_unit("greetd.service")
           state = greeter_state(stub, lambda state: state["settled"] and state["ui"] == "unreachable", timeout=300)
           assert state["unreachable"] == STRINGS["greeter.error.greetd_unavailable"] and state["card"] is None, state
+          assert state["reason"] == "unavailable", state
           stub.send_chars("stub-right\n")
           state = greeter_state(stub, lambda state: state["ui"] == "unreachable")
           assert "verifying" not in state["trail"], state
@@ -178,47 +203,71 @@ if pkgs.stdenv.hostPlatform.isLinux then
           screen = monitor(stub)
           assert screen["height"] == 1440 and screen["scale"] == 2.0, screen
 
-      with subtest("A connection greetd closes during authentication leaves verifying for unreachable at once, not after the timeout"):
-          restart_greeter("disconnect")
+      with subtest("Once greetd listens, the same greeter process connects, has greetd cancel any session, and only then opens submit; its login is remembered"):
+          pid = stub.succeed(GREETER).strip()
+          start_stub("normal")
+          state = greeter_state(stub, ready)
+          assert state["trail"] == ["submit", "unreachable", "submit"], state
+          assert [entry["request"] for entry in requests()][0] == "cancel_session", requests()
+          assert stub.succeed(GREETER).strip() == pid
+          assert state["users"] == ["bob", "ely"] and state["user"] == "bob", state
           greeter_login(stub, "stub-right")
-          state = greeter_state(stub, lambda state: state["ui"] == "unreachable")
-          assert state["reason"] == "disconnected" and state["trail"] == ["submit", "verifying", "unreachable"], state
-          assert state["unreachable"] == STRINGS["greeter.error.greetd_unavailable"], state
+          logged_in()
+          assert stub.succeed("cat /var/lib/ely-greeter/last-user") == "bob\n"
 
-      with subtest("A failed session start fades back to submit with greeter.error.session_failed and greetd's description; the next login launches"):
-          restart_greeter("session-fails-once")
+      with subtest("greetd closing only the authentication connection is unreachable at once; the greeter reconnects to the listening greetd, cancels, reopens submit and logs in"):
+          restart_greeter("drop-auth")
           greeter_login(stub, "stub-right")
-          state = greeter_state(stub, lambda state: state["ui"] == "submit" and state["card"]["hint"] != "" and not state["faded"])
+          state = greeter_state(stub, lambda state: state["ui"] == "submit" and "unreachable" in state["trail"])
+          assert state["trail"] == ["submit", "verifying", "unreachable", "submit"], state
+          assert attempt() == ["create_session", "post_auth_message_response", "cancel_session"], requests()
+          assert {"dropped": True} in stub_log()
+          stub.send_chars("stub-right\n")
+          logged_in()
+
+      with subtest("greetd restarting during authentication, while the greeter runs on, is unreachable; the greeter reopens submit on the new greetd and logs in"):
+          restart_greeter("hold-auth")
+          pid = stub.succeed(GREETER).strip()
+          greeter_login(stub, "stub-right")
+          wait_for_output(stub, f"cat {STUB}/log", lambda output: '{"held": "post_auth_message_response"}' in output)
+          start_stub("normal")
+          state = greeter_state(stub, lambda state: state["ui"] == "submit" and "unreachable" in state["trail"])
+          assert state["trail"] == ["submit", "verifying", "unreachable", "submit"], state
+          assert [entry["request"] for entry in requests()] == ["cancel_session"], requests()
+          assert stub.succeed(GREETER).strip() == pid
+          stub.send_chars("stub-right\n")
+          logged_in()
+
+      with subtest("A failed session start fades back in before submit reopens, with greeter.error.session_failed and greetd's description; the last user stays until a login starts"):
+          restart_greeter("session-fails-once")
+          state = greeter_state(stub, ready)
+          assert state["user"] == "bob", state
+          stub.send_key("right")
+          state = greeter_state(stub, lambda state: state["user"] == "ely")
+          greeter_login(stub, "stub-right")
+          state = greeter_state(stub, lambda state: state["ui"] == "submit" and state["card"]["hint"] != "")
           assert state["card"]["hint"] == fill("greeter.error.session_failed", "ely-test: the session did not start"), state
-          assert state["trail"] == ["submit", "verifying", "fading", "launching", "submit"], state
-          old = stub.succeed(GREETER).strip()
+          assert state["trail"] == ["submit", "verifying", "fading", "launching", "returning", "submit"], state
+          assert not state["faded"], state
+          assert stub.succeed("cat /var/lib/ely-greeter/last-user") == "bob\n"
           stub.send_chars("\n")
-          stub.wait_until_fails(f"kill -0 {old}", timeout=60)
+          logged_in()
           starts = [entry for entry in requests() if entry["request"] == "start_session"]
           assert len(starts) == 2 and starts[1]["cmd"] == starts[0]["cmd"] and starts[0]["cmd"][0].endswith("-ely-session"), starts
           assert stub.succeed("cat /var/lib/ely-greeter/last-user") == "ely\n"
 
-      with subtest("A session greetd rebuilds after 'a session is already being configured' stays verifying with the one password, then ends right"):
+      with subtest("A session greetd still configures is rebuilt under verifying with the one password: a wrong one fails, the right one starts the session"):
           restart_greeter("rebuild")
           greeter_login(stub, "wrong-password")
           state = greeter_state(stub, lambda state: state["ui"] == "submit" and state["card"]["hint"] != "")
           assert state["trail"] == ["submit", "verifying", "submit"], state
           assert state["card"]["hint"] == STRINGS["greeter.error.auth_failed"], state
-          sent = [entry["request"] for entry in requests()]
-          assert sent[:4] == ["create_session", "cancel_session", "create_session", "post_auth_message_response"], sent
+          assert attempt() == ["create_session", "cancel_session", "create_session", "post_auth_message_response", "cancel_session"], requests()
           assert [entry["response"] for entry in requests() if entry["request"] == "post_auth_message_response"] == ["wrong-password"], requests()
-          old = stub.succeed(GREETER).strip()
-          stub.send_chars("stub-right\n")
-          stub.wait_until_fails(f"kill -0 {old}", timeout=60)
-          assert [entry["request"] for entry in requests()][-1] == "start_session", requests()
-
-      with subtest("Quickshell 0.3.2 drops the success of a rebuilt session with the right password: the greeter stays verifying, then shows greetd as unreachable, never submit"):
           restart_greeter("rebuild")
           greeter_login(stub, "stub-right")
-          state = greeter_state(stub, lambda state: state["ui"] == "unreachable")
-          assert state["trail"] == ["submit", "verifying", "unreachable"] and state["reason"] == "timeout", state
-          sent = [entry["request"] for entry in requests()]
-          assert sent == ["create_session", "cancel_session", "create_session", "post_auth_message_response", "cancel_session"], sent
+          logged_in()
+          assert attempt() == ["create_session", "cancel_session", "create_session", "post_auth_message_response", "start_session"], requests()
 
       with subtest("No answer within the timeout makes verifying unreachable, not submit; a late failure then reopens submit and a late success launches"):
           restart_greeter("hold-auth")

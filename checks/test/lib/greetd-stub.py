@@ -17,12 +17,11 @@ ALREADY = "a session is already being configured"
 
 with open(f"{DIR}/scenario") as file:
     SCENARIO = file.read().strip()
-SCENARIOS = {"normal", "session-fails-once", "rebuild", "disconnect", "hold-auth", "hold-start"}
+SCENARIOS = {"normal", "session-fails-once", "rebuild", "drop-auth", "hold-auth", "hold-start"}
 assert SCENARIO in SCENARIOS, SCENARIO
 
 lock = threading.Lock()
-clients = []
-counts = {"create_session": 0, "start_session": 0}
+counts = {"create_session": 0, "post_auth_message_response": 0, "start_session": 0}
 
 
 def log(entry):
@@ -63,17 +62,13 @@ def hold(what):
     log({"released": what})
 
 
-def drop(listener):
-    """Stop listening and close every connection, as greetd going away would."""
+def drop(conn):
+    """Close the connection that carries the authentication, still listening for new ones."""
     log({"dropped": True})
-    os.unlink(SOCKET)
-    listener.shutdown(socket.SHUT_RDWR)
-    with lock:
-        for conn in clients:
-            conn.shutdown(socket.SHUT_RDWR)
+    conn.shutdown(socket.SHUT_RDWR)
 
 
-def reply(conn, request, listener):
+def reply(conn, request):
     kind = request["type"]
     with lock:
         if kind in counts:
@@ -84,8 +79,8 @@ def reply(conn, request, listener):
             return error("error", ALREADY)
         return {"type": "auth_message", "auth_message_type": "secret", "auth_message": "Password: "}
     if kind == "post_auth_message_response":
-        if SCENARIO == "disconnect":
-            drop(listener)
+        if SCENARIO == "drop-auth" and count == 1:
+            drop(conn)
             return None
         if SCENARIO == "hold-auth":
             hold(kind)
@@ -103,7 +98,7 @@ def reply(conn, request, listener):
     raise ValueError(kind)
 
 
-def serve(conn, listener):
+def serve(conn):
     while True:
         try:
             request = read(conn)
@@ -118,7 +113,7 @@ def serve(conn, listener):
         if "cmd" in request:
             entry["cmd"] = request["cmd"]
         log(entry)
-        message = reply(conn, request, listener)
+        message = reply(conn, request)
         if message is None:
             return
         send(conn, message)
@@ -142,9 +137,7 @@ def main():
             conn, _ = listener.accept()
         except OSError:
             return
-        with lock:
-            clients.append(conn)
-        threading.Thread(target=serve, args=(conn, listener), daemon=True).start()
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
 
 
 main()
