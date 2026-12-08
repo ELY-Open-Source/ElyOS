@@ -106,6 +106,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       LATENCY = 1
       CONFIRM_TIMES = "${confirmTimes}"
       TIMES = "/tmp/ely-test-confirm-times"
+      DEADLINE = f"session: lock failed: .* reached its deadline of {LOCK_CONFIRM_SECONDS} s"
       BACKLIGHT = "/sys/class/backlight/ely-test"
       BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
       NO_BACKLIGHT = "osd: no backlight device, the brightness OSD stays hidden"
@@ -173,6 +174,24 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def closed(state):
           return not state["shown"] and not state["visible"]
+
+      def start_confirm_times():
+          machine.succeed(f"rm -f {TIMES} && systemd-run --collect --unit=ely-test-confirm-times --property=StandardOutput=file:{TIMES} --property=StandardError=file:{TIMES} {CONFIRM_TIMES} '{CONFIRM_PROCESSES}'")
+
+      def assert_deadline_failure(number, what):
+          """Assert on the guest's clock that the lock confirmation ended at its deadline, that the shell's number-th deadline failure reached the journal no earlier than that deadline and less than LATENCY after it, and that nothing the confirmation started outlived one query's limit after it.
+
+          /proc/<pid>/stat's start, /proc/uptime and the journal's __MONOTONIC_TIMESTAMP (taken when journald receives the line from ely-shell's systemd-cat) all count from boot; a VM that never suspends keeps CLOCK_BOOTTIME and CLOCK_MONOTONIC equal.
+          """
+          ticks, per_second, ended, cleared = map(float, wait_for_output(machine, f"cat {TIMES}", lambda output: len(output.split()) == 4).split())
+          started = ticks / per_second
+          entries = wait_for_output(machine, f"journalctl -b -t ely-shell -o json -g {shlex.quote(DEADLINE)}", lambda output: len(output.splitlines()) >= number).splitlines()
+          logged = int(json.loads(entries[number - 1])["__MONOTONIC_TIMESTAMP"]) / 1e6
+          machine.log(f"{what}: the confirmation ended {ended - started:.2f} s after it started, the menu's failure was logged {logged - started:.2f} s after, nothing of it left {cleared - started:.2f} s after")
+          assert LOCK_CONFIRM_SECONDS <= ended - started < LOCK_CONFIRM_SECONDS + LATENCY, (started, ended)
+          # ended is read once waitpid wakes, after the exit, so the log's lower bound is the deadline timeout kills at.
+          assert LOCK_CONFIRM_SECONDS <= logged - started < LOCK_CONFIRM_SECONDS + LATENCY, (started, ended, logged)
+          assert cleared - started < LOCK_CONFIRM_SECONDS + LOCK_QUERY_SECONDS + LATENCY, (started, cleared)
 
       def boot_id():
           return machine.succeed("cat /proc/sys/kernel/random/boot_id").strip()
@@ -369,9 +388,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           open_menu()
           machine.send_key("l")
           wait_session(lambda state: state["busy"] == "lock")
+          machine.wait_until_succeeds("pgrep -f confirm-lock[.]sh")
+          start_confirm_times()
           state = wait_session(lambda state: state["error"])
           assert ready(state) and state["busy"] == "" and state["hint"] == fill("session.error.action_failed", action=STRINGS["session.lock"], detail=""), state
           assert all(not item["waiting"] for item in state["buttons"]), state
+          assert_deadline_failure(1, "the unit that never locks")
           assert machine.succeed(user_shell(f"systemctl --user is-active {unit}")) == "active\n"
           assert machine.succeed(user_shell("hyprctl -i 0 locked")) == "false\n"
           machine.succeed(user_shell(f"systemctl --user stop {unit}"))
@@ -390,18 +412,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
               machine.send_key("l")
               wait_session(lambda state: state["busy"] == "lock")
               machine.wait_until_succeeds("pgrep -f ely-test-hyprctl-han[g]")
-              machine.succeed(f"rm -f {TIMES} && systemd-run --collect --unit=ely-test-confirm-times --property=StandardOutput=file:{TIMES} --property=StandardError=file:{TIMES} {CONFIRM_TIMES} '{CONFIRM_PROCESSES}'")
+              start_confirm_times()
               state = wait_session(lambda state: state["busy"] == "" and state["error"])
               assert ready(state) and state["hint"] == fill("session.error.action_failed", action=STRINGS["session.lock"], detail=""), state
               # The error shows at the deadline; a query started before it lives at most its own limit after it, and the driver retries once a second.
               machine.wait_until_fails(f"pgrep -fa '{CONFIRM_PROCESSES}'", timeout=datetime.timedelta(seconds=LOCK_QUERY_SECONDS + 1))
               machine.log(f"attempt {attempt}: nothing left {time.monotonic() - pressed:.1f} s after L")
-              # The guest's own times: the confirmation ended, which is when the menu fails, at its deadline, and what it started was gone one query's limit later.
-              ticks, per_second, ended, cleared = map(float, wait_for_output(machine, f"cat {TIMES}", lambda output: len(output.split()) == 4).split())
-              started = ticks / per_second
-              machine.log(f"attempt {attempt}: the confirmation ended {ended - started:.2f} s after it started, nothing of it left {cleared - started:.2f} s after")
-              assert LOCK_CONFIRM_SECONDS <= ended - started < LOCK_CONFIRM_SECONDS + LATENCY, (started, ended)
-              assert cleared - started < LOCK_CONFIRM_SECONDS + LOCK_QUERY_SECONDS + LATENCY, (started, cleared)
+              # The subtest before this one logged the first deadline failure.
+              assert_deadline_failure(attempt + 2, f"attempt {attempt}")
           # Quickshell reports the deadline as a crash with code 9, for this subtest's three tries and the earlier one whose unit only ran.
           shell_log = machine.succeed(user_shell(qs_line("log", "--no-color")))
           assert shell_log.count(f"reached its deadline of {LOCK_CONFIRM_SECONDS} s") == 4, shell_log
