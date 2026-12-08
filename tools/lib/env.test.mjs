@@ -13,6 +13,7 @@ const DISTRO_DIR = "E:\\ELYOS\\.env\\wsl";
 const SWAP = "E:\\ELYOS\\.env\\swap.vhdx";
 const GOOD_SWAP = { activeSwaps: 1, fileExists: true, fileBusy: true, defaultBusy: [] };
 const IMAGE_CONFIG = '{ ... }: { imports = [ <nixos-wsl/modules> ]; wsl.defaultUser = "nixos"; }\n';
+const MEASURED = "MemTotal:        7097916 kB\nSwapTotal:      8388608 kB\n2\n";
 const ORIGINAL_WSLCONFIG = "[wsl2]\nmemory=8GB\n";
 const EXPECTED_WSLCONFIG = "[wsl2]\nswapFile=E:\\\\ELYOS\\\\.env\\\\swap.vhdx\nmemory=8GB\n";
 
@@ -25,6 +26,7 @@ function fakeHost({ registered, files = {}, rebuildFails = false, swap = GOOD_SW
       h.files[a[3]] = opts.input;
       return;
     }
+    if (cmd === "sh" && a[1].includes("/proc/meminfo")) return MEASURED;
     if (cmd === "sh" && a[1].includes("/dev/kvm")) return kvm === "absent" ? "absent\n" : "present\n";
     if (cmd === "test" || (cmd === "sudo" && a.includes("/dev/kvm"))) {
       if (kvm !== "rw") throw new Error("test exited with 1");
@@ -69,7 +71,8 @@ function fakeHost({ registered, files = {}, rebuildFails = false, swap = GOOD_SW
     assert.equal(argv[0], "-d");
     return sh(argv.slice(argv.indexOf("-e") + 3), opts);
   };
-  h.deps = (dirs, fs = realFs) => ({
+  h.deps = (dirs, fs = realFs, wslMemory = null) => ({
+    wslMemory,
     wsl: h.wsl,
     distros: () => (h.registered ? [{ DistributionName: "elyos", BasePath: DISTRO_DIR }] : []),
     download: async () => "E:\\cache\\nixos.wsl",
@@ -199,6 +202,31 @@ test("writing .wslconfig creates no other file in the user's directory", async (
     assert.deepEqual(realFs.readdirSync(dirs.env), []);
     assert.equal(realFs.readFileSync(file, "utf8"), EXPECTED_WSLCONFIG);
   });
+});
+
+test("--wsl-memory is the only argument; without it setup-env takes no memory value", () => {
+  assert.deepEqual(S.parseSetupArgs([]), { wslMemory: null });
+  assert.deepEqual(S.parseSetupArgs(["--wsl-memory", "7GB"]), { wslMemory: "7GB" });
+  assert.deepEqual(S.parseSetupArgs(["--wsl-memory", "6144MB"]), { wslMemory: "6144MB" });
+  assert.throws(() => S.parseSetupArgs(["--wsl-memory"]), /--wsl-memory needs a value/);
+  assert.throws(() => S.parseSetupArgs(["--wsl-memory", "7"]), /like 7GB or 6144MB/);
+  assert.throws(() => S.parseSetupArgs(["--wsl-memory", "7GB", "--wsl-memory", "6GB"]), /more than once/);
+  assert.throws(() => S.parseSetupArgs(["--memory", "7GB"]), /unknown argument --memory/);
+});
+
+test("with --wsl-memory setup writes [wsl2] memory= next to swapFile; without it the memory line stays as it was", async () => {
+  await withDirs(async (dirs) => {
+    const file = path.join(dirs.home, ".wslconfig");
+    realFs.writeFileSync(file, ORIGINAL_WSLCONFIG);
+    await S.setupEnv(fakeHost({ registered: true }).deps(dirs, realFs, "7GB"));
+    assert.equal(realFs.readFileSync(file, "utf8"), EXPECTED_WSLCONFIG.replace("memory=8GB", "memory=7GB"));
+  });
+});
+
+test("setup logs the distro's measured MemTotal, SwapTotal and processor count", async () => {
+  const h = fakeHost({ registered: true });
+  await runSetup(h);
+  assert.ok(h.logs.includes("measured in elyos: MemTotal 7097916 kB, SwapTotal 8388608 kB, nproc 2"), h.logs.join("\n"));
 });
 
 test("an interrupted backup write never leaves a partial backup; the next run continues with .wslconfig intact", async () => {

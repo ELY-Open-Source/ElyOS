@@ -44,20 +44,35 @@ export function assertSwapInUse(file, state) {
   }
 }
 
+/** Parses setup-env's arguments: only `--wsl-memory <size>`, which also sets [wsl2] memory= in .wslconfig. */
+export function parseSetupArgs(argv) {
+  let wslMemory = null;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== "--wsl-memory") throw new Error(`unknown argument ${argv[i]}`);
+    if (wslMemory !== null) throw new Error("--wsl-memory given more than once");
+    const value = argv[++i];
+    if (value === undefined) throw new Error("--wsl-memory needs a value");
+    if (!/^[1-9][0-9]*(MB|GB)$/.test(value)) throw new Error(`--wsl-memory takes a size like 7GB or 6144MB, got ${value}`);
+    wslMemory = value;
+  }
+  return { wslMemory };
+}
+
 /**
  * Provisions the distro. d supplies the side effects:
  * wsl(argv, opts), distros(), download(), swapState(exec), log(msg),
- * wslConfig {file, backup, fs}, name, user, distroDir, swapFile, stateVersion.
+ * wslConfig {file, backup, fs}, name, user, distroDir, swapFile, stateVersion, and wslMemory ([wsl2] memory=, or null to leave it).
  */
 export async function setupEnv(d) {
   const { file, backup, fs } = d.wslConfig;
   if (recoverWslConfig({ file, backup, fs })) d.log(`restored ${file} from ${backup} left by an interrupted run`);
   const existed = fs.existsSync(file);
   const before = existed ? fs.readFileSync(file, "utf8") : "";
-  const after = setIniValue(before, "wsl2", "swapFile", encodeWslPath(d.swapFile));
+  let after = setIniValue(before, "wsl2", "swapFile", encodeWslPath(d.swapFile));
+  if (d.wslMemory) after = setIniValue(after, "wsl2", "memory", d.wslMemory);
   if (after !== before) {
     writeWslConfig({ file, backup, existed, before, text: after, fs });
-    d.log(`${file}: set [wsl2] swapFile=${d.swapFile}`);
+    d.log(`${file}: set [wsl2] swapFile=${d.swapFile}${d.wslMemory ? `, memory=${d.wslMemory}` : ""}`);
   }
 
   const existing = d.distros().find((x) => x.DistributionName === d.name);
@@ -100,6 +115,9 @@ export async function setupEnv(d) {
   } else {
     throw new Error(`unexpected answer to whether /dev/kvm exists: ${kvm}`);
   }
+  const measured = exec(d.user, ["sh", "-c", "grep -E '^(MemTotal|SwapTotal):' /proc/meminfo; nproc"], { capture: true }).trim().split("\n");
+  const kb = (key) => measured.find((l) => l.startsWith(`${key}:`))?.split(/\s+/)[1];
+  d.log(`measured in ${d.name}: MemTotal ${kb("MemTotal")} kB, SwapTotal ${kb("SwapTotal")} kB, nproc ${measured.at(-1)}`);
   const features = exec(d.user, ["nix", "config", "show", "experimental-features"], { capture: true }).trim();
   for (const f of ["nix-command", "flakes"]) {
     if (!features.split(/\s+/).includes(f)) throw new Error(`nix experimental feature ${f} not enabled: ${features}`);

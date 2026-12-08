@@ -7,6 +7,8 @@
  * and runs `nixos-rebuild boot`, so any run converges to the same state. A failed rebuild exits with an
  * error and leaves the running generation unchanged; fix the cause and re-run. This script never runs
  * `wsl --shutdown`.
+ *
+ * `--wsl-memory <size>` (e.g. 7GB) also sets [wsl2] memory= in .wslconfig; without it that line is left as it is.
  */
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -16,7 +18,7 @@ import { downloadVerified } from "./lib/download.mjs";
 import { withLock } from "./lib/env.mjs";
 import { cacheDir, DEV_USER, DISTRO, distroDir, envDir, mainRepoRoot, swapFile } from "./lib/paths.mjs";
 import { log, run } from "./lib/run.mjs";
-import { setupEnv } from "./lib/setup.mjs";
+import { parseSetupArgs, setupEnv } from "./lib/setup.mjs";
 import { lxssDistros, swapState } from "./lib/wsl.mjs";
 
 const NIXOS_WSL_RELEASE = "2611.7.3";
@@ -26,6 +28,7 @@ if (process.platform !== "win32") {
   throw new Error("setup-env.mjs provisions the WSL distro and only runs on Windows; on Linux/macOS install Nix with flakes enabled directly");
 }
 
+const { wslMemory } = parseSetupArgs(process.argv.slice(2));
 fs.mkdirSync(envDir, { recursive: true });
 const lockName = `elyos-setup-${createHash("sha256").update(mainRepoRoot.toLowerCase()).digest("hex").slice(0, 16)}`;
 await withLock(lockName, () =>
@@ -40,6 +43,7 @@ await withLock(lockName, () =>
     user: DEV_USER,
     distroDir,
     swapFile,
+    wslMemory,
     stateVersion: "26.11",
   }),
 );
