@@ -91,8 +91,10 @@ export function frames(bytes, offset, decode) {
  * "returning" (fading back in, then "submit"), "unreachable" (连不上), "done" (greetd has the session; the greeter quits).
  * fade is the screen: "in", "toOut", "out" or "toIn"; "submit" only ever shows fully faded in.
  * link is the connection to greetd: "closed", "opening" or "open"; connection numbers each one, so events of an old one are told apart.
- * inflight is the one request whose reply is due ({ purpose, id, late }), null when none; a new request goes out only once it is answered;
- * late: its deadline passed, and for an attempt's request the greeter goes on waiting for it with no further deadline.
+ * inflight is the one request whose reply is due ({ purpose, id, first, late }), null when none; a new request goes out only once it is
+ * answered. first: the connection's first request (its check); past its deadline it ends the connection. Any later request past its
+ * deadline is late: the screen turns unreachable, and the greeter goes on waiting for its reply with no further deadline.
+ * sent counts the requests on the current connection.
  * Purposes: "check" (cancel_session, first on every connection, so greetd has no session left from an earlier one), "create",
  * "answer" (the submitted password), "ack" (a message that needs no answer), "respond" (the field's text in "respond"), "start",
  * "cleanup" (cancel after a failed attempt) and "rebuild" (cancel before creating again after ALREADY_CONFIGURING).
@@ -113,6 +115,7 @@ export function initial(available) {
     connection: 0,
     inflight: null,
     requests: 0,
+    sent: 0,
     attempt: null,
     startUnknown: false,
   };
@@ -161,7 +164,8 @@ const then = (result, next) => {
 function send(state, purpose, effects = []) {
   if (state.link !== "open" || state.inflight !== null) throw new Error(`login: ${purpose} with link ${state.link} and ${JSON.stringify(state.inflight)} in flight`);
   const id = state.requests + 1;
-  return { state: set(state, { requests: id, inflight: { purpose, id, late: false } }), effects: effects.concat([{ send: purpose }]) };
+  const inflight = { purpose, id, first: state.sent === 0, late: false };
+  return { state: set(state, { requests: id, sent: state.sent + 1, inflight }), effects: effects.concat([{ send: purpose }]) };
 }
 
 // Moves to ui; "submit" is reached through "returning" until the screen has faded fully back in.
@@ -222,7 +226,8 @@ function cancelled(state, reply, purpose) {
   const effects = reply.type === "error" ? [{ log: `cancel_session: greetd dropped the session but reported: ${reply.description}` }] : [];
   const withLog = (result) => ({ state: result.state, effects: effects.concat(result.effects) });
   if (purpose === "rebuild" || (state.attempt !== null && !state.attempt.created)) return withLog(create(state));
-  if (purpose === "check" && state.ui === "unreachable") return withLog(show(state, "submit", { reason: "", hint: "", detail: "" }));
+  // The connection check, or a late cleanup, ends an unreachable spell with no attempt left; a late cleanup keeps its failure's hint.
+  if (state.ui === "unreachable" && state.attempt === null) return withLog(show(state, "submit", purpose === "check" ? { reason: "", hint: "", detail: "" } : { reason: "" }));
   return withLog(same(state));
 }
 
@@ -240,8 +245,6 @@ function replied(state, reply) {
   return authenticated(now, reply, purpose);
 }
 
-const ATTEMPT_REQUESTS = ["create", "answer", "ack", "respond", "start"];
-
 /**
  * Events: start (once, at startup); submit (Enter or the button, with a non-empty field); connected { connection }; closed
  * { connection } (it ended or could not be made); reply { reply } (one of frames().replies); malformed { detail } (frames() threw);
@@ -251,7 +254,6 @@ const ATTEMPT_REQUESTS = ["create", "answer", "ack", "respond", "start"];
  * remember (record the user as the last one), quit, and { log } entries, which never carry the password or the field's text.
  */
 export function step(state, event) {
-  const { attempt } = state;
   if (state.ui === "done") return same(state);
   switch (event.type) {
     case "start":
@@ -271,7 +273,7 @@ export function step(state, event) {
       }
     case "connected":
       if (state.link !== "opening" || event.connection !== state.connection) return same(state);
-      return send(set(state, { link: "open" }), "check");
+      return send(set(state, { link: "open", sent: 0 }), "check");
     case "closed":
       if (state.link === "closed" || event.connection !== state.connection) return same(state);
       return state.link === "opening" ? drop(state, "unavailable", "cannot connect to greetd") : drop(state, "disconnected", "the connection to greetd ended");
@@ -287,13 +289,13 @@ export function step(state, event) {
     case "deadline":
       if (state.link === "opening") return drop(state, "timeout", "connecting to greetd timed out");
       if (state.inflight === null || state.inflight.late) return same(state);
-      if (attempt !== null && ATTEMPT_REQUESTS.includes(state.inflight.purpose)) {
-        // The spec's timeout: unreachable, but the attempt goes on and its late result is taken whenever it comes.
+      if (state.inflight.first) return drop(state, "timeout", `no reply to the connection check (${wire(state.inflight.purpose)}) in time; closing the connection`);
+      {
+        // The spec's timeout: unreachable, but the connection and the request stay and the late reply is taken whenever it comes.
         const late = set(state, { inflight: set(state.inflight, { late: true }) });
         const result = show(late, "unreachable", { reason: "timeout" });
-        return { state: result.state, effects: [{ log: `no reply to ${wire(state.inflight.purpose)} in time` }].concat(result.effects) };
+        return { state: result.state, effects: [{ log: `no reply to ${wire(state.inflight.purpose)} (${state.inflight.purpose}) in time` }].concat(result.effects) };
       }
-      return drop(state, "timeout", `no reply to ${wire(state.inflight.purpose)} in time; closing the connection`);
     case "fadedOut":
       if (state.fade !== "toOut") return same(state);
       if (state.ui === "fading") return send(set(state, { fade: "out", ui: "launching" }), "start");

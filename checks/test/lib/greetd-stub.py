@@ -8,7 +8,6 @@ import os
 import socket
 import struct
 import threading
-import time
 
 DIR = "/run/ely-greetd-stub"
 SOCKET = f"{DIR}/greetd.sock"
@@ -19,7 +18,7 @@ SCHEDULED = "a session is already scheduled"
 
 with open(f"{DIR}/scenario") as file:
     SCENARIO = file.read().strip()
-SCENARIOS = {"normal", "session-fails-once", "rebuild", "drop-auth", "hold-auth", "hold-start", "start-unknown", "start-in-flight", "late-auth", "bad-utf8", "flood"}
+SCENARIOS = {"normal", "session-fails-once", "rebuild", "drop-auth", "hold-auth", "hold-start", "start-unknown", "start-in-flight", "bad-utf8", "flood"}
 assert SCENARIO in SCENARIOS, SCENARIO
 
 lock = threading.Lock()
@@ -32,7 +31,7 @@ scheduled = []
 INFO = {"type": "auth_message", "auth_message_type": "info", "auth_message": "x" * 2000}
 
 
-# Three of the stub host's 5-second request deadlines: how long late-auth takes to answer and start-in-flight to schedule.
+# Three of the stub host's 5-second request deadlines: how long start-in-flight takes to schedule after dropping the connection.
 LATE = 15
 
 
@@ -114,10 +113,6 @@ def reply(conn, request):
             return None
         if SCENARIO == "hold-auth":
             hold(kind)
-        if SCENARIO == "late-auth":
-            log({"late": kind})
-            time.sleep(LATE)
-            log({"answered late": kind})
         if request.get("response") == RIGHT:
             return {"type": "success"}
         return error("auth_error", "Authentication failure")

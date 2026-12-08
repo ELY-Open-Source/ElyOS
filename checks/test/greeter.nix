@@ -335,21 +335,24 @@ if pkgs.stdenv.hostPlatform.isLinux then
           release()
           logged_in(greeter)
 
-      with subtest("No result long after the deadline, on a connection that stays open, is still taken: a late failure reopens submit, a late success starts the session, and greetd gets no cancel_session meanwhile"):
-          restart_greeter("late-auth")
+      with subtest("A result held until the greeter shows the timeout comes on the same connection with no cancel_session before it: a late failure reopens submit, a late success starts the session"):
+          # The release follows the observed timeout; that no second deadline follows is the node test's.
+          restart_greeter("hold-auth")
           login("wrong-password")
           state = greeter_state(stub, lambda state: state["ui"] == "unreachable")
           assert state["reason"] == "timeout" and state["trail"] == ["submit", "verifying", "unreachable"], state
-          state = greeter_state(stub, lambda state: state["ui"] != "unreachable", timeout=60)
+          release()
+          state = greeter_state(stub, lambda state: state["ui"] != "unreachable")
           assert state["trail"] == ["submit", "verifying", "unreachable", "submit"], state
           assert state["card"]["hint"] == STRINGS["greeter.error.auth_failed"], state
           assert attempt() == ["create_session", "post_auth_message_response", "cancel_session"], requests()
           entries = stub_log()
-          assert entries.index({"answered late": "post_auth_message_response"}) < entries.index({"request": "cancel_session"}, entries.index({"request": "create_session"})), entries
-          restart_greeter("late-auth")
+          assert entries.index({"released": "post_auth_message_response"}) < entries.index({"request": "cancel_session"}, entries.index({"request": "create_session"})), entries
+          restart_greeter("hold-auth")
           greeter = login("stub-right")
           state = greeter_state(stub, lambda state: state["ui"] == "unreachable")
           assert state["reason"] == "timeout", state
+          release()
           logged_in(greeter)
           assert attempt() == ["create_session", "post_auth_message_response", "start_session"], requests()
 

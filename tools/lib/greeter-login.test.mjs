@@ -709,6 +709,46 @@ test("results that come long after the deadline on a connection that stays open 
   }
 });
 
+test("a cancel_session past its deadline on an established connection (rebuild, cleanup) keeps the connection and the request; its late reply carries on", () => {
+  for (const [late, password] of [
+    ["rebuild", PASSWORD],
+    ["rebuild", WRONG],
+    ["cleanup", WRONG],
+  ]) {
+    const greetd = new Greetd({ alreadyOnce: late === "rebuild" });
+    const greeter = new Greeter(greetd);
+    greeter.pump();
+    greeter.submit(password);
+    greeter.settleConnect();
+    const where = `${late} ${password}`;
+    for (let guard = 0; greeter.state.inflight?.purpose !== late; guard++) {
+      assert.ok(guard < 20, where);
+      greeter.deliver(false);
+    }
+    const sent = greetd.requests.length;
+    const held = greeter.socket.peer.outbox.splice(0);
+    assert.equal(held.length, 1, where);
+    for (let round = 0; round < 5 && deadlineKey(greeter.state) !== ""; round++) greeter.dispatch({ type: "deadline" });
+    assert.equal(greeter.ui, "unreachable", where);
+    assert.equal(greeter.state.reason, "timeout", where);
+    assert.equal(greeter.socket?.phase, "open", `${where}: the connection is kept`);
+    assert.equal(retrying(greeter.state), false, where);
+    greeter.socket.peer.outbox.push(...held);
+    greeter.pump();
+    if (password === PASSWORD) {
+      assert.equal(greeter.ui, "fading", `${where}: trail ${greeter.trail.join(" ")}`);
+      greeter.fadeEnds();
+      greeter.pump();
+      assert.equal(greeter.ui, "done", where);
+    } else {
+      assert.equal(greeter.ui, "submit", `${where}: trail ${greeter.trail.join(" ")}`);
+      assert.equal(greeter.state.hint, "greeter.error.auth_failed", where);
+    }
+    const meanwhile = greetd.requests.slice(sent).map((request) => request.type);
+    assert.deepEqual(meanwhile, { rebuild: password === PASSWORD ? ["create_session", "post_auth_message_response", "start_session"] : ["create_session", "post_auth_message_response", "cancel_session"], cleanup: [] }[late], `${where}: ${meanwhile}`);
+  }
+});
+
 test("D: a password that cannot be encoded ends the attempt like a broken connection, without logging it; a retry recovers and the next login works", () => {
   for (const oversize of ["\u0001".repeat(MAX_ANSWER_LENGTH * 2), "密".repeat(11000), "a\ud800"]) {
     const greetd = new Greetd();
