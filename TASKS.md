@@ -358,7 +358,7 @@
   - 完成标准：用例：hyprctl 替身忽略 TERM 并挂住时，菜单在总时限内读到 action_failed(锁定)、busy 清空；总时限加单条时限过后，没有任何由这次确认派生的进程存活；连续两次重试后同样没有。原有用例不减；verify 退出 0；flake check 通过。
   - 依赖：T5, T14c
   - 文件：shell/modules/session/*, checks/test/osd-session.nix, tools/lib/session-menu.test.mjs, docs/screenshots/osd.png, docs/screenshots/session-menu.png
-- [>] T16 登录界面（dev-5）
+- [!] T16 登录界面（dev-5，3 轮未过，最后提交存为 failed/T16 = fd05959；由 T16b 接替）
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
   - 依赖：T5
@@ -366,11 +366,20 @@
   - 第 1 轮 FAIL（efaafcc）：冷启动、正确密码进桌面、自动登录旁路已有 VM 证据；2 阻断（自动重建认证后正确密码进不了桌面——Quickshell 0.3.2 把取消旧会话的 Success 当成认证成功；断线判据来自另一条连接，认证连接单独断开时无法可靠退出或恢复）、4 待修（淡回未完成就可再次提交；启动成功前就写上次登录用户；交接首帧就画了电源按钮；删掉了 agreety 认证失败后恢复的 VM 回归）。已发回；lead 补充：两条阻断出在 Quickshell 的 Greetd 对象本身，需要自己实现 greetd 协议或给 quickshell 打补丁时先报方案。
   - lead 的决定：Quickshell 0.3.2 的 Greetd 对象不区分 cancel 与认证的 Success、也不暴露连接断开，greeter 改为用 Quickshell 的 Socket 自己按 greetd IPC 协议说话（四种请求、三种回复）；长度前缀靠在 JSON 末尾补空格使各字节 < 0x80。开机先显示可提交、同时做连接检查。
   - 第 2 轮 FAIL（76871f9）：上轮 6 项均已修复并核对；5 阻断（丢失 start_session 回执后重连仍开放提交；提前提交时连接检查超时后无恢复路径；超长密码编码失败后永久连不上；一条连接的累计缓冲无上限；QV4 接受非法 UTF-8 的编码代理）、1 待修（超时触发的淡回期间收到失败回执会过早开放提交）。lead 读 diff 后的判断：状态机逐分支写、缺全局规则；改为六条规则各配不变式（一次一个在途请求且都有截止；开放提交只经淡回完成；启动结果未知时按 greetd 源码能区分的方式判定；编码失败即本次尝试终点并限制输入长度；累计接收上限；UTF-8 校验复用 T13c 的按字节实现）。已发回。
+  - 第 3 轮 FAIL（fd05959）：上轮的逐条发请求与连接检查截止、淡回后开放、编码失败恢复、累计接收上限、严格 UTF-8 均已核对；2 阻断（重连后用 create_session 探测，会把仍在处理中的 start_session 误判为未排定而开放提交；第二次截止会丢弃同一连接上的迟到结果并经重连取消旧认证，违反设计稿“超时只改变界面、该尝试仍在进行”）、1 待修（测试的 logged_in 在提交后才找 greeter 的 PID，可能跟错进程）。其间一次偶发失败已定位为测试辅助函数把 pgrep 的两行输出拼进命令，greeter 并未退出。
+  - lead 的误判：第 2 轮定的规则 A 写了“每个在途请求到截止就断开连接”，对认证阶段的请求与设计稿冲突，第二条阻断由此而来；规则 C 让 dev 用现有请求去探测，greetd 在处理 start_session 的途中没有任何请求能探到。
+  - 重拆理由：协议实现与其余规则都已核对通过，剩余只在“结果未知时怎么办”这一处。改法是删机制：不探测；start_session 发出后未收到回执就断线，本进程此后一直保持连不上、不再开放提交；认证阶段请求的截止只改变界面，不断开、不取消，迟到的结果照常处理。拆成 T16b 在 fd05959 之上做。
   - 登记：tools/lib/preview-run.test.mjs:101 的 WSL 用例对并行 VM 负载敏感（等替身 VM 开始写入 20 s 超时，重跑通过）。
+- [>] T16b 登录界面：结果未知时的收口（dev-5，接替 T16，基于 failed/T16）
+  - 内容：(1) 删除重连后的 probe/unprobe：start_session 已发出而回执未到就断线时，本 greeter 进程此后保持连不上，不重连后开放提交，原因写日志。(2) create_session、post_auth_message_response、start_session 这三类请求的截止只把界面切到连不上，连接与请求都保留，不设第二次截止；迟到的失败经淡回重新开放提交，迟到的成功照常继续。只有新连接上的连接检查（cancel_session）到截止才断开重连。属性测试的不变式相应改为：界面不是可提交时，要么有计时器在走，要么有一个在途请求挂在打开的连接上。(3) 测试的 logged_in 在提交前从就绪的 greeter 取得进程身份，之后只等该实例退出。
+  - 完成标准：用例（先在 fd05959 上失败）：start_session 处理途中断线（桩在收到后不排定、不回执、断开，之后再排定）→ 重连后界面保持连不上、不出现 submit；连接一直正常而结果晚于截止很久才到 → 迟到成功进桌面、迟到失败回到可提交，期间没有 cancel_session 发出；T16 原有用例与不变式不减；`test-greeter` 通过；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：greeter/*, checks/test/greeter.nix, tools/lib/greeter-login.test.mjs, docs/screenshots/greeter.png
+  - 登记：start_session 的回执恰好在断线时丢失，登录界面会停在“暂时无法登录”，需重启才能恢复（即使会话其实已排定）。
 - [ ] T17 开机动画
   - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
   - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从加电到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同、没有一帧是纯黑。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
-  - 依赖：T5, T16
+  - 依赖：T5, T16b
   - 文件：boot/plymouth/*, modules/nixos/ely-desktop/boot.nix, checks/test/boot.nix, docs/screenshots/boot-*.png
 - [ ] T18 GTK/Qt 配色、光标、图标主题
   - 内容：从令牌生成 GTK3、GTK4、Qt 配色；光标和图标用 nixpkgs 里许可证可随 MIT 项目分发的开源主题。
@@ -410,5 +419,5 @@
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T14d, T15b, T16, T17, T18, T19, T21, T22, T23 及其拆出的返工任务
+  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T14d, T15b, T16b, T17, T18, T19, T21, T22, T23 及其拆出的返工任务
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
