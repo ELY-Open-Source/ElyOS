@@ -404,6 +404,7 @@
   - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从加电到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同、没有一帧是纯黑。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
   - 依赖：T5, T16b
   - 文件：boot/plymouth/*, modules/nixos/ely-desktop/boot.nix, checks/test/boot.nix, docs/screenshots/boot-*.png
+  - 登记：开机动画的“需要磁盘密码”状态不做。设计稿第 3 节缺 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长与形状、2 倍缩放素材、圆点上限），验收里也没有加密盘。lead 决定不在 T17 范围内；dev-1 查明主题未实现该提示时 Plymouth 的实际行为后记在这里。
 - [ ] T18 GTK/Qt 配色、光标、图标主题
   - 内容：从令牌生成 GTK3、GTK4、Qt 配色；光标和图标用 nixpkgs 里许可证可随 MIT 项目分发的开源主题。
   - 完成标准：`test-apps-theme` 通过，会话里各开一个 GTK3、GTK4、Qt 测试窗口，断言三张窗口截图的背景取样色等于令牌背景色（给定容差）；光标主题和图标主题的生效值等于模块设定值。导出 `docs/screenshots/apps-gtk3.png`、`apps-gtk4.png`、`apps-qt.png`；verify 退出 0。
