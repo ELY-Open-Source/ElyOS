@@ -44,35 +44,20 @@ export function assertSwapInUse(file, state) {
   }
 }
 
-/** Parses setup-env's arguments: only `--wsl-memory <size>`, which also sets [wsl2] memory= in .wslconfig. */
-export function parseSetupArgs(argv) {
-  let wslMemory = null;
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] !== "--wsl-memory") throw new Error(`unknown argument ${argv[i]}`);
-    if (wslMemory !== null) throw new Error("--wsl-memory given more than once");
-    const value = argv[++i];
-    if (value === undefined) throw new Error("--wsl-memory needs a value");
-    if (!/^[1-9][0-9]*(MB|GB)$/.test(value)) throw new Error(`--wsl-memory takes a size like 7GB or 6144MB, got ${value}`);
-    wslMemory = value;
-  }
-  return { wslMemory };
-}
-
 /**
  * Provisions the distro. d supplies the side effects:
  * wsl(argv, opts), distros(), download(), swapState(exec), log(msg),
- * wslConfig {file, backup, fs}, name, user, distroDir, swapFile, stateVersion, and wslMemory ([wsl2] memory=, or null to leave it).
+ * wslConfig {file, backup, fs}, name, user, distroDir, swapFile, stateVersion.
  */
 export async function setupEnv(d) {
   const { file, backup, fs } = d.wslConfig;
   if (recoverWslConfig({ file, backup, fs })) d.log(`restored ${file} from ${backup} left by an interrupted run`);
   const existed = fs.existsSync(file);
   const before = existed ? fs.readFileSync(file, "utf8") : "";
-  let after = setIniValue(before, "wsl2", "swapFile", encodeWslPath(d.swapFile));
-  if (d.wslMemory) after = setIniValue(after, "wsl2", "memory", d.wslMemory);
+  const after = setIniValue(before, "wsl2", "swapFile", encodeWslPath(d.swapFile));
   if (after !== before) {
     writeWslConfig({ file, backup, existed, before, text: after, fs });
-    d.log(`${file}: set [wsl2] swapFile=${d.swapFile}${d.wslMemory ? `, memory=${d.wslMemory}` : ""}`);
+    d.log(`${file}: set [wsl2] swapFile=${d.swapFile}`);
   }
 
   const existing = d.distros().find((x) => x.DistributionName === d.name);
@@ -106,18 +91,8 @@ export async function setupEnv(d) {
 
   const user = exec(null, ["id", "-un"], { capture: true }).trim();
   if (user !== d.user) throw new Error(`default user of ${d.name} is ${user}, expected ${d.user}`);
-  const kvm = exec(d.user, ["sh", "-c", "if [ -e /dev/kvm ]; then echo present; else echo absent; fi"], { capture: true }).trim();
-  if (kvm === "present") {
-    exec(d.user, ["test", "-r", "/dev/kvm", "-a", "-w", "/dev/kvm"]);
-    exec("root", ["sudo", "-u", "nixbld1", "test", "-r", "/dev/kvm", "-a", "-w", "/dev/kvm"]);
-  } else if (kvm === "absent") {
-    d.log(`资源缺失: /dev/kvm does not exist in ${d.name}, this host offers WSL2 no nested virtualization; verify reports the VM checks as 资源缺失`);
-  } else {
-    throw new Error(`unexpected answer to whether /dev/kvm exists: ${kvm}`);
-  }
-  const measured = exec(d.user, ["sh", "-c", "grep -E '^(MemTotal|SwapTotal):' /proc/meminfo; nproc"], { capture: true }).trim().split("\n");
-  const kb = (key) => measured.find((l) => l.startsWith(`${key}:`))?.split(/\s+/)[1];
-  d.log(`measured in ${d.name}: MemTotal ${kb("MemTotal")} kB, SwapTotal ${kb("SwapTotal")} kB, nproc ${measured.at(-1)}`);
+  exec(d.user, ["test", "-r", "/dev/kvm", "-a", "-w", "/dev/kvm"]);
+  exec("root", ["sudo", "-u", "nixbld1", "test", "-r", "/dev/kvm", "-a", "-w", "/dev/kvm"]);
   const features = exec(d.user, ["nix", "config", "show", "experimental-features"], { capture: true }).trim();
   for (const f of ["nix-command", "flakes"]) {
     if (!features.split(/\s+/).includes(f)) throw new Error(`nix experimental feature ${f} not enabled: ${features}`);
@@ -125,5 +100,5 @@ export async function setupEnv(d) {
   const version = exec(d.user, ["nix", "--version"], { capture: true }).trim();
   exec(d.user, ["git", "--version"], { capture: true });
   assertSwapInUse(d.swapFile, d.swapState(exec));
-  d.log(`ok: default user ${user}, /dev/kvm ${kvm === "present" ? `read/write for ${user} and nixbld1` : "absent"}, experimental-features = ${features}, ${version}, swap in use ${d.swapFile}`);
+  d.log(`ok: default user ${user}, /dev/kvm read/write for ${user} and nixbld1, experimental-features = ${features}, ${version}, swap in use ${d.swapFile}`);
 }
