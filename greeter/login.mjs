@@ -9,9 +9,8 @@ export const MAX_CONNECTION_BYTES = 262144;
 export const MAX_REQUEST_BYTES = 0x7f7f;
 /** The longest field text, in UTF-16 code units: at most 6 bytes each in JSON (\u00XX), so a response request stays under MAX_REQUEST_BYTES. */
 export const MAX_ANSWER_LENGTH = 5000;
-/** greetd's descriptions (greetd/src/context.rs, create_session) when a session is still being configured, or scheduled to start. */
+/** greetd's description (greetd/src/context.rs, create_session) when a session is still being configured. */
 export const ALREADY_CONFIGURING = "a session is already being configured";
-export const ALREADY_SCHEDULED = "a session is already scheduled";
 
 /** The UTF-8 bytes of text; throws URIError when text is not valid Unicode (a lone surrogate). */
 export function utf8Bytes(text) {
@@ -92,13 +91,15 @@ export function frames(bytes, offset, decode) {
  * "returning" (fading back in, then "submit"), "unreachable" (连不上), "done" (greetd has the session; the greeter quits).
  * fade is the screen: "in", "toOut", "out" or "toIn"; "submit" only ever shows fully faded in.
  * link is the connection to greetd: "closed", "opening" or "open"; connection numbers each one, so events of an old one are told apart.
- * inflight is the one request whose reply is due ({ purpose, id, late }), null when none; a new request goes out only once it is answered.
+ * inflight is the one request whose reply is due ({ purpose, id, late }), null when none; a new request goes out only once it is answered;
+ * late: its deadline passed, and for an attempt's request the greeter goes on waiting for it with no further deadline.
  * Purposes: "check" (cancel_session, first on every connection, so greetd has no session left from an earlier one), "create",
  * "answer" (the submitted password), "ack" (a message that needs no answer), "respond" (the field's text in "respond"), "start",
- * "cleanup" (cancel after a failed attempt), "rebuild" (cancel before creating again after ALREADY_CONFIGURING), and "probe"
- * (create_session, to learn whether greetd scheduled a session whose start_session reply was lost) with "unprobe" (cancel after it).
+ * "cleanup" (cancel after a failed attempt) and "rebuild" (cancel before creating again after ALREADY_CONFIGURING).
  * attempt is this greeter's authentication, null once a final result ended it or its connection is gone: created (create_session
- * sent), answered (the password went to the first question), rebuilt. startUnknown: a start_session went out and its reply never came.
+ * sent), answered (the password went to the first question), rebuilt.
+ * startUnknown: a start_session went out and its connection ended before the reply; greetd may still be starting that session
+ * (it schedules it only once the session worker answers, context.rs start), and no request can tell, so the greeter stays unreachable.
  */
 export function initial(available) {
   return {
@@ -121,22 +122,20 @@ export function initial(available) {
 export function deadlineKey(state) {
   if (state.ui === "done") return "";
   if (state.link === "opening") return `connection ${state.connection}`;
-  if (state.inflight !== null) return `request ${state.inflight.id}${state.inflight.late ? " late" : ""}`;
+  if (state.inflight !== null && !state.inflight.late) return `request ${state.inflight.id}`;
   return "";
 }
 
-/** Whether the greeter, unreachable with no connection, tries greetd again on the retry timer. */
+/** Whether the greeter, unreachable with no connection, tries greetd again on the retry timer; never once a session start is unknown. */
 export function retrying(state) {
-  return state.available && state.ui === "unreachable" && state.link === "closed";
+  return state.available && state.ui === "unreachable" && state.link === "closed" && !state.startUnknown;
 }
 
 const WIRE = {
   check: "cancel_session",
   cleanup: "cancel_session",
   rebuild: "cancel_session",
-  unprobe: "cancel_session",
   create: "create_session",
-  probe: "create_session",
   answer: "post_auth_message_response",
   ack: "post_auth_message_response",
   respond: "post_auth_message_response",
@@ -175,17 +174,14 @@ function show(state, ui, changes = {}) {
   return { state: set(now, { ui: ui === "submit" && fade !== "in" ? "returning" : ui, fade }), effects: back ? ["fadeIn"] : [] };
 }
 
-// Any end of the connection: whatever was in flight is lost, and a lost start_session leaves its outcome unknown.
+// Any end of the connection: whatever was in flight is lost, and a lost start_session leaves its outcome unknown for good.
 function drop(state, reason, detail) {
   if (state.ui === "done") return same(state);
-  const lost = set(state, {
-    link: "closed",
-    inflight: null,
-    attempt: null,
-    startUnknown: state.startUnknown || (state.inflight !== null && state.inflight.purpose === "start"),
-  });
+  const startLost = state.inflight !== null && state.inflight.purpose === "start";
+  const lost = set(state, { link: "closed", inflight: null, attempt: null, startUnknown: state.startUnknown || startLost });
   const result = show(lost, "unreachable", { reason });
-  return { state: result.state, effects: (state.link !== "closed" ? ["disconnect"] : []).concat([{ log: detail }], result.effects) };
+  const logs = [{ log: detail }].concat(startLost ? [{ log: "start_session got no reply before the connection ended; greetd may still start that session, so this greeter stays unreachable" }] : []);
+  return { state: result.state, effects: (state.link !== "closed" ? ["disconnect"] : []).concat(logs, result.effects) };
 }
 
 // With no attempt and nothing in flight the connection is closed, so a connection only ever holds one attempt's replies.
@@ -225,9 +221,7 @@ function cancelled(state, reply, purpose) {
   // greetd's cancel takes the session before telling its worker to stop (context.rs, cancel), so an error leaves no session either.
   const effects = reply.type === "error" ? [{ log: `cancel_session: greetd dropped the session but reported: ${reply.description}` }] : [];
   const withLog = (result) => ({ state: result.state, effects: effects.concat(result.effects) });
-  if (purpose === "check" && state.startUnknown) return withLog(send(state, "probe"));
   if (purpose === "rebuild" || (state.attempt !== null && !state.attempt.created)) return withLog(create(state));
-  if (purpose === "unprobe") return withLog(show(set(state, { startUnknown: false }), "submit", { reason: "", hint: "", detail: "" }));
   if (purpose === "check" && state.ui === "unreachable") return withLog(show(state, "submit", { reason: "", hint: "", detail: "" }));
   return withLog(same(state));
 }
@@ -236,13 +230,6 @@ function replied(state, reply) {
   const { purpose } = state.inflight;
   const now = set(state, { inflight: null });
   if (wire(purpose) === "cancel_session") return cancelled(now, reply, purpose);
-  if (purpose === "probe") {
-    if (reply.type === "error" && reply.description === ALREADY_SCHEDULED)
-      return { state: set(now, { ui: "done", reason: "", startUnknown: false }), effects: [{ log: "greetd has the session scheduled whose start_session reply was lost" }, "remember", "quit"] };
-    if (reply.type === "error" && reply.description === ALREADY_CONFIGURING) return drop(now, "protocol", "greetd is configuring a session right after cancel_session");
-    // create_session checks scheduled before anything else can fail (context.rs, create_session), so any other reply means none.
-    return send(now, "unprobe", [{ log: `greetd has no scheduled session (${reply.type === "error" ? reply.description : reply.type})` }]);
-  }
   if (now.attempt === null) return drop(now, "protocol", `a ${reply.type} reply to ${purpose} with no attempt`);
   if (purpose === "start") {
     if (reply.type === "success") return { state: set(now, { ui: "done", reason: "", attempt: null }), effects: [{ log: "greetd took the session" }, "remember", "quit"] };
@@ -299,9 +286,9 @@ export function step(state, event) {
       return drop(state, "protocol", `a request could not be written: ${event.detail}`);
     case "deadline":
       if (state.link === "opening") return drop(state, "timeout", "connecting to greetd timed out");
-      if (state.inflight === null) return same(state);
-      if (!state.inflight.late && attempt !== null && ATTEMPT_REQUESTS.includes(state.inflight.purpose)) {
-        // The spec's timeout: unreachable without cancelling; the reply may still come within a second deadline.
+      if (state.inflight === null || state.inflight.late) return same(state);
+      if (attempt !== null && ATTEMPT_REQUESTS.includes(state.inflight.purpose)) {
+        // The spec's timeout: unreachable, but the attempt goes on and its late result is taken whenever it comes.
         const late = set(state, { inflight: set(state.inflight, { late: true }) });
         const result = show(late, "unreachable", { reason: "timeout" });
         return { state: result.state, effects: [{ log: `no reply to ${wire(state.inflight.purpose)} in time` }].concat(result.effects) };

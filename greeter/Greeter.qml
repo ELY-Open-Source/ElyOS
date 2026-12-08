@@ -45,7 +45,8 @@ Scope {
                 power: surface.power.snapshot(),
                 faded: surface.content.opacity === 0,
                 settled: surface.settled,
-                handoff: surface.handoff
+                handoff: surface.handoff,
+                pid: Quickshell.processId
             });
         }
     }

@@ -8,6 +8,7 @@ import os
 import socket
 import struct
 import threading
+import time
 
 DIR = "/run/ely-greetd-stub"
 SOCKET = f"{DIR}/greetd.sock"
@@ -18,17 +19,21 @@ SCHEDULED = "a session is already scheduled"
 
 with open(f"{DIR}/scenario") as file:
     SCENARIO = file.read().strip()
-SCENARIOS = {"normal", "session-fails-once", "rebuild", "drop-auth", "hold-auth", "hold-start", "start-unknown", "bad-utf8", "flood"}
+SCENARIOS = {"normal", "session-fails-once", "rebuild", "drop-auth", "hold-auth", "hold-start", "start-unknown", "start-in-flight", "late-auth", "bad-utf8", "flood"}
 assert SCENARIO in SCENARIOS, SCENARIO
 
 lock = threading.Lock()
 counts = {"create_session": 0, "post_auth_message_response": 0, "start_session": 0}
-# The session start-unknown scheduled without replying.
+# The session start-unknown (at once) or start-in-flight (LATE seconds on) scheduled without replying.
 scheduled = []
 
 
 # PAM messages each well under the reply limit that the first attempt of flood sends without end.
 INFO = {"type": "auth_message", "auth_message_type": "info", "auth_message": "x" * 2000}
+
+
+# Three of the stub host's 5-second request deadlines: how long late-auth takes to answer and start-in-flight to schedule.
+LATE = 15
 
 
 def log(entry):
@@ -78,6 +83,12 @@ def drop(conn):
     conn.shutdown(socket.SHUT_RDWR)
 
 
+def schedule(cmd):
+    """What greetd does once its session worker answers: the session start-in-flight took is scheduled."""
+    scheduled.append(cmd)
+    log({"scheduled": True})
+
+
 def reply(conn, request):
     kind = request["type"]
     with lock:
@@ -103,6 +114,10 @@ def reply(conn, request):
             return None
         if SCENARIO == "hold-auth":
             hold(kind)
+        if SCENARIO == "late-auth":
+            log({"late": kind})
+            time.sleep(LATE)
+            log({"answered late": kind})
         if request.get("response") == RIGHT:
             return {"type": "success"}
         return error("auth_error", "Authentication failure")
@@ -113,6 +128,11 @@ def reply(conn, request):
             return error("error", "ely-test: the session did not start")
         if SCENARIO == "hold-start":
             hold(kind)
+        if SCENARIO == "start-in-flight" and count == 1:
+            log({"start": "in flight"})
+            threading.Timer(LATE, schedule, [request["cmd"]]).start()
+            drop(conn)
+            return None
         if SCENARIO == "start-unknown" and count == 1:
             scheduled.append(request["cmd"])
             drop(conn)

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ALREADY_CONFIGURING,
-  ALREADY_SCHEDULED,
   MAX_ANSWER_LENGTH,
   MAX_CONNECTION_BYTES,
   MAX_REPLY_BYTES,
@@ -24,6 +23,7 @@ const PASSWORD = "pw-right-密码";
 const WRONG = "pw-wrong-x";
 const ANSWER = "pw-second-🔑";
 const START_FAILURE = "ely-test: the session did not start";
+const ALREADY_SCHEDULED = "a session is already scheduled";
 
 /** A fixed-seed generator: next(n) is an integer in [0, n). */
 function generator(seed) {
@@ -170,8 +170,10 @@ class Greetd {
     this.up = options.up ?? true;
     this.questions = options.questions ?? [{ kind: "secret", text: "Password:" }];
     this.startFailures = options.startFailures ?? 0;
-    // start_session whose reply is lost with the connection: "processed" schedules the session first, "unprocessed" does not.
+    // start_session whose reply is lost with the connection: "processed" schedules the session first, "unprocessed" never does,
+    // "inflight" does once finishStarts() runs (greetd still awaits the session worker while new connections are served).
     this.lostStarts = options.lostStarts ?? [];
+    this.unfinished = [];
     this.alreadyOnce = options.alreadyOnce ?? false;
     this.configuring = null;
     this.scheduled = null;
@@ -194,12 +196,18 @@ class Greetd {
       connection.requests += 1;
       this.requests.push(request);
       if (request.type === "start_session" && this.lostStarts.length > 0) {
-        if (this.lostStarts.shift() === "processed") this.handle(request);
+        const lost = this.lostStarts.shift();
+        if (lost === "processed") this.handle(request);
+        if (lost === "inflight") this.unfinished.push(request);
         this.end(connection);
         return;
       }
       connection.outbox.push(greetdWrites(this.handle(request)));
     }
+  }
+
+  finishStarts() {
+    for (const request of this.unfinished.splice(0)) this.handle(request);
   }
 
   // greetd's end of a connection goes away; what it had not delivered is lost.
@@ -630,45 +638,75 @@ test("B: a session start that times out, then fails while the card fades back in
   assert.deepEqual(greeter.trail, ["submit", "verifying", "fading", "launching", "unreachable", "returning", "submit"]);
 });
 
-test("C: a start_session greetd scheduled but whose reply was lost with the connection is found on reconnect: the user is remembered and the greeter quits", () => {
-  const greetd = new Greetd({ lostStarts: ["processed"] });
-  const greeter = new Greeter(greetd);
-  greeter.pump();
-  greeter.submit(PASSWORD);
-  greeter.pump();
-  greeter.fadeEnds();
-  greeter.pump();
-  assert.equal(greeter.ui, "unreachable");
-  assert.ok(greeter.state.startUnknown);
-  greeter.fadeEnds();
-  greeter.dispatch({ type: "retry" });
-  greeter.pump();
-  assert.equal(greeter.ui, "done");
-  assert.ok(greeter.remembered && greeter.quit);
-  assert.deepEqual(greeter.purposes().slice(-2), ["check", "probe"]);
-  assert.ok(!greeter.trail.includes("submit", 1));
+test("a start_session whose reply is lost with its connection, whatever greetd did or is still doing with it, leaves the greeter unreachable for good: submit never reopens", () => {
+  for (const lost of ["inflight", "unprocessed", "processed"]) {
+    const greetd = new Greetd({ lostStarts: [lost] });
+    const greeter = new Greeter(greetd);
+    greeter.pump();
+    greeter.submit(PASSWORD);
+    greeter.pump();
+    greeter.fadeEnds();
+    assert.equal(greeter.ui, "launching");
+    greeter.pump();
+    assert.equal(greeter.ui, "unreachable", lost);
+    const launched = greeter.trail.lastIndexOf("launching");
+    drain(greeter);
+    greetd.finishStarts();
+    drain(greeter);
+    assert.equal(greeter.ui, "unreachable", `${lost}: trail ${greeter.trail.join(" ")}`);
+    assert.ok(!greeter.trail.slice(launched).includes("submit"), `${lost}: trail ${greeter.trail.join(" ")}`);
+    assert.equal(greeter.quit, false, lost);
+    greeter.submit(PASSWORD);
+    assert.equal(greeter.ui, "unreachable", lost);
+    assert.ok(greeter.logs.some((log) => log.includes("start_session")), lost);
+  }
 });
 
-test("C: a start_session lost before greetd took it reopens submit after the reconnect finds no scheduled session, and the next login works", () => {
-  const greetd = new Greetd({ lostStarts: ["unprocessed"] });
-  const greeter = new Greeter(greetd);
-  greeter.pump();
-  greeter.submit(PASSWORD);
-  greeter.pump();
-  greeter.fadeEnds();
-  greeter.pump();
-  greeter.fadeEnds();
-  greeter.dispatch({ type: "retry" });
-  greeter.pump();
-  assert.equal(greeter.ui, "submit");
-  assert.deepEqual(greeter.purposes().slice(-3), ["check", "probe", "unprobe"]);
-  assert.equal(greetd.configuring, null);
-  assert.equal(greeter.state.startUnknown, false);
-  greeter.submit(PASSWORD);
-  greeter.pump();
-  greeter.fadeEnds();
-  greeter.pump();
-  assert.equal(greeter.ui, "done");
+test("results that come long after the deadline on a connection that stays open are taken as they are, and greetd gets no cancel_session meanwhile", () => {
+  for (const [late, password, startFailures] of [
+    ["create", PASSWORD, 0],
+    ["answer", PASSWORD, 0],
+    ["answer", WRONG, 0],
+    ["start", PASSWORD, 0],
+    ["start", PASSWORD, 1],
+  ]) {
+    const greetd = new Greetd({ startFailures });
+    const greeter = new Greeter(greetd);
+    greeter.pump();
+    greeter.submit(password);
+    greeter.settleConnect();
+    const where = `${late} ${password} ${startFailures}`;
+    for (let guard = 0; greeter.state.inflight?.purpose !== late; guard++) {
+      assert.ok(guard < 20, where);
+      if (greeter.animation !== null) greeter.fadeEnds();
+      else greeter.deliver(false);
+    }
+    const sent = greetd.requests.length;
+    const held = greeter.socket.peer.outbox.splice(0);
+    assert.equal(held.length, 1, where);
+    for (let round = 0; round < 5 && deadlineKey(greeter.state) !== ""; round++) greeter.dispatch({ type: "deadline" });
+    assert.equal(greeter.ui, "unreachable", where);
+    assert.equal(greeter.state.reason, "timeout", where);
+    if (greeter.animation !== null) greeter.fadeEnds();
+    assert.equal(greeter.socket?.phase, "open", `${where}: the connection is kept`);
+    greeter.socket.peer.outbox.push(...held);
+    greeter.pump();
+    if (greeter.animation !== null) greeter.fadeEnds();
+    greeter.pump();
+    if (password === WRONG || startFailures > 0) {
+      assert.equal(greeter.ui, "submit", where);
+      assert.equal(greeter.state.hint, password === WRONG ? "greeter.error.auth_failed" : "greeter.error.session_failed", where);
+    } else {
+      if (greeter.ui === "fading") greeter.fadeEnds();
+      greeter.pump();
+      assert.equal(greeter.ui, "done", `${where}: trail ${greeter.trail.join(" ")}`);
+      assert.deepEqual(greetd.scheduled, SESSION, where);
+    }
+    const meanwhile = greetd.requests.slice(sent).map((request) => request.type);
+    // The only cancel_session is the cleanup after a late authentication failure.
+    assert.deepEqual(meanwhile.filter((type) => type === "cancel_session"), password === WRONG ? ["cancel_session"] : [], `${where}: ${meanwhile}`);
+    if (password === WRONG) assert.equal(meanwhile.at(-1), "cancel_session", where);
+  }
 });
 
 test("D: a password that cannot be encoded ends the attempt like a broken connection, without logging it; a retry recovers and the next login works", () => {
@@ -759,8 +797,8 @@ test("a rebuilt session with a wrong password fails like any other", () => {
   assert.deepEqual(greeter.trail, ["submit", "verifying", "submit"]);
 });
 
-test("no result by the deadline is unreachable without cancelling; a late failure reopens submit and a late success logs in; none by a second deadline closes the connection", () => {
-  for (const password of [WRONG, PASSWORD, null]) {
+test("no result by the deadline is unreachable without cancelling, with no further deadline; a late failure reopens submit and a late success logs in", () => {
+  for (const password of [WRONG, PASSWORD]) {
     const greetd = new Greetd();
     const greeter = new Greeter(greetd);
     greeter.pump();
@@ -772,13 +810,7 @@ test("no result by the deadline is unreachable without cancelling; a late failur
     assert.equal(greeter.ui, "unreachable");
     assert.equal(greeter.state.reason, "timeout");
     assert.equal(retrying(greeter.state), false, "the attempt is still in progress");
-    assert.notEqual(deadlineKey(greeter.state), "", "the late reply has a deadline of its own");
-    if (password === null) {
-      greeter.dispatch({ type: "deadline" });
-      assert.equal(greeter.socket, null);
-      assert.ok(retrying(greeter.state));
-      continue;
-    }
+    assert.equal(deadlineKey(greeter.state), "", "the late reply is waited for without a deadline");
     greeter.pump();
     if (password === WRONG) {
       assert.equal(greeter.ui, "submit");
@@ -823,7 +855,7 @@ test("random runs keep the flow's invariants", () => {
     const greetd = new Greetd({
       up: next(5) !== 0,
       startFailures: next(3),
-      lostStarts: [[], ["processed"], ["unprocessed"], ["unprocessed", "processed"]][next(4)],
+      lostStarts: [[], ["processed"], ["unprocessed"], ["inflight"], ["unprocessed", "inflight"]][next(5)],
       alreadyOnce: next(4) === 0,
       questions: [
         [{ kind: "secret", text: "Password:" }],
@@ -840,9 +872,11 @@ test("random runs keep the flow's invariants", () => {
       reached.add(state.ui);
       assert.notEqual(state.reason, "protocol", `${where()}: greetd's replies were taken for a protocol error: ${greeter.logs.join("; ")}`);
       for (const log of greeter.logs) for (const secret of [PASSWORD, WRONG, ANSWER]) assert.ok(!log.includes(secret), `${where()}: a password in the log: ${log}`);
-      // Nothing waits on nothing: a state the user cannot act in always has a deadline, the retry timer or a fade running.
+      // Nothing waits on nothing: a state the user cannot act in has a deadline, the retry timer or a fade running, or a request
+      // in flight on an open connection; or a session start is unknown, which keeps the greeter unreachable for good.
       if (!["submit", "respond", "done"].includes(state.ui))
-        assert.ok(deadlineKey(state) !== "" || retrying(state) || greeter.animation !== null, `${where()}: no timer runs`);
+        assert.ok(deadlineKey(state) !== "" || retrying(state) || greeter.animation !== null || (state.inflight !== null && state.link === "open") || state.startUnknown, `${where()}: no timer runs`);
+      if (state.startUnknown) assert.ok(state.ui === "unreachable" && state.link === "closed" && !retrying(state), `${where()}: a session start is unknown`);
       // An open connection always has a request in flight or waits on the user or the fade-out.
       if (state.link === "open") assert.ok(state.inflight !== null || ["respond", "fading", "done"].includes(state.ui), `${where()}: an idle open connection`);
       assert.equal(state.link === "closed", greeter.socket === null, `${where()}: link ${state.link} with socket ${greeter.socket?.phase}`);
@@ -850,7 +884,7 @@ test("random runs keep the flow's invariants", () => {
       if (state.ui === "submit") assert.equal(state.fade, "in", `${where()}: submit while not faded in`);
       if (state.ui === "submit" && before.ui !== "submit") {
         assert.ok(before.fade === "in" || event === "fadedIn", `${where()}: submit opened by ${event} before the fade-in ended`);
-        assert.equal(greetd.scheduled, null, `${where()}: submit while greetd has a session scheduled`);
+        assert.ok(greetd.scheduled === null && greetd.unfinished.length === 0, `${where()}: submit while greetd has a session scheduled or still starting`);
         const leftover = greetd.configuring;
         assert.ok(leftover === null || (leftover.failed && state.inflight?.purpose === "cleanup"), `${where()}: submit while greetd still authenticates a session`);
       }
@@ -869,6 +903,7 @@ test("random runs keep the flow's invariants", () => {
       if (greeter.animation !== null) choices.push(() => greeter.fadeEnds());
       if (deadlineKey(greeter.state) !== "") choices.push(() => greeter.dispatch({ type: "deadline" }));
       if (retrying(greeter.state)) choices.push(() => greeter.dispatch({ type: "retry" }));
+      if (greetd.unfinished.length > 0) choices.push(() => greetd.finishStarts());
       const before = greeter.state;
       const sentBefore = greeter.sent.length;
       choices[next(choices.length)](next);
@@ -891,7 +926,7 @@ test("random runs keep the flow's invariants", () => {
       choices[0]();
       check(before, greeter.lastEvent);
     }
-    assert.ok(["submit", "respond", "done"].includes(greeter.ui), `${where()}: stuck in ${greeter.ui}`);
+    assert.ok(["submit", "respond", "done"].includes(greeter.ui) || greeter.state.startUnknown, `${where()}: stuck in ${greeter.ui}`);
     if (greeter.ui === "done") assert.notEqual(greetd.scheduled, null, `${where()}: done with no session scheduled`);
   }
   assert.deepEqual([...reached].sort(), ["done", "fading", "launching", "respond", "returning", "submit", "unreachable", "verifying"]);
