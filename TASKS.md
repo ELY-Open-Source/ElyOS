@@ -401,10 +401,11 @@
   - 登记：start_session 的回执恰好在断线时丢失，登录界面会停在“暂时无法登录”，需重启才能恢复（即使会话其实已排定）。
 - [>] T17 开机动画（dev-1）
   - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
-  - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从加电到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同、没有一帧是纯黑。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
-  - 依赖：T5, T16b
-  - 文件：boot/plymouth/*, modules/nixos/ely-desktop/boot.nix, checks/test/boot.nix, docs/screenshots/boot-*.png
-  - 登记：开机动画的“需要磁盘密码”状态不做。设计稿第 3 节缺 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长与形状、2 倍缩放素材、圆点上限），验收里也没有加密盘。lead 决定不在 T17 范围内；dev-1 查明主题未实现该提示时 Plymouth 的实际行为后记在这里。
+  - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从来宾首次出图到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同、没有一帧是纯黑、没有一帧露出控制台文字。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
+  - 依赖：T5, T16b, T22（greeter.nix）
+  - 文件：docs/design.md（2.6 交接顺序）, modules/nixos/ely-desktop/greeter.nix, boot/plymouth/*, modules/nixos/ely-desktop/boot.nix, checks/test/boot.nix, docs/screenshots/boot-*.png
+  - 登记：开机动画的“需要磁盘密码”状态不做。设计稿第 3 节缺 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长与形状、2 倍缩放素材、圆点上限），验收里也没有加密盘。lead 决定不在 T17 范围内；查明的行为（Plymouth 26.134.222 源码）：默认画面上没有可见提示，可以盲打密码解锁，按 Esc 才看得到提示。由 T37 补做。
+  - dev-1 回报 BLOCKED：按设计稿 2.6 的顺序（先 `plymouth quit --retain-splash` 再起登录用 Hyprland）必然闪黑——Plymouth 退出时释放扫描缓冲、CRTC 被关，`--retain-splash` 只是不清屏；另外登录用 Hyprland 的输出打到 tty1。lead 的决定：交接顺序改为 greetd 前 deactivate、登录界面首帧之后才 quit，设计稿 2.6 由 T17 按实测改写；不用 sleep；QEMU 出图前的画面不计入；末帧与登录界面首帧的像素比对归 T33；tty1 文字在 greeter.nix，等 T22 合并后做。
 - [ ] T18 GTK/Qt 配色、光标、图标主题
   - 内容：从令牌生成 GTK3、GTK4、Qt 配色；光标和图标用 nixpkgs 里许可证可随 MIT 项目分发的开源主题。
   - 完成标准：`test-apps-theme` 通过，会话里各开一个 GTK3、GTK4、Qt 测试窗口，断言三张窗口截图的背景取样色等于令牌背景色（给定容差）；光标主题和图标主题的生效值等于模块设定值。导出 `docs/screenshots/apps-gtk3.png`、`apps-gtk4.png`、`apps-qt.png`；verify 退出 0。
@@ -578,8 +579,13 @@
   - 依赖：T7b
   - 文件：tools/lib/preview-run.test.mjs
   - 第 1 轮 PASS（6374621）。根因：负载下 9p 写入只是变慢（约 165 B/s），旧判据要等 4096 字节；改为“输出管道阻塞，或日志末尾的写入段在两次轮询间增长”。同样负载下改前 5 次 4 次失败，改后 5/5。已合并。此前登记的“preview-run.test.mjs:101 对负载敏感”即此用例，已解决。
+- [ ] T37 开机动画：磁盘密码状态
+  - 内容：补齐 design.md 第 3 节“需要磁盘密码”状态缺的 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长曲线与形状、2 倍缩放素材、圆点上限；只用已有令牌），并在 ely 主题里实现。
+  - 完成标准：新测试用带 LUKS 加密盘的虚拟机冷启动：出现提示帧（锁图标与圆点可见）、输入正确密码后进入系统、输错后圆点清空；导出截图；verify 退出 0。
+  - 依赖：T17
+  - 文件：docs/design.md, boot/plymouth/*, checks/test/boot-luks.nix, docs/screenshots/boot-password*.png
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15c, T16b, T17, T18, T19, T21, T22, T23c, T24c, T25–T36
+  - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15c, T16b, T17, T18, T19, T21, T22, T23c, T24c, T25–T37
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
