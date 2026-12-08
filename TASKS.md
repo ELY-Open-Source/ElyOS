@@ -27,6 +27,8 @@
 - D9 本次范围对照 PRD 4.5。纳入：开机动画、登录、锁屏、顶栏、启动器、通知中心、AI 面板、控制中心（快捷设置）、窗口动效、GTK/Qt 配色、光标、字体。延期，不做：完整设置中心（`ely.*` 选项映射）、自研图标主题 ely-icons（先用开源主题）、声音主题、引导菜单主题、安装器、首次开机向导、elyd 及其后端。
 - D10 登录默认值：T16 合并后模块默认启用登录界面；`ely.desktop.autoLogin.user` 默认空。交付主机 `hosts/vm` 和预览都走登录界面，测试账号写在 README。只测某个组件的 VM 检查设自动登录。
 - D11 虚拟机没有背光和蓝牙设备。亮度、蓝牙在 VM 里只验“无设备时的呈现”，实机行为列入交付核对表的“未验证”。
+- D12 用户决定（2026-12-08）：CI 只在 Linux 上跑 verify，不要 Windows 和 macOS 的 CI。目标值 1 改为“主分支 verify 退出码 0，且同一提交在 CI 的 Linux 任务成功”。
+- D13 用户要求（2026-12-08，原话）：“Our UI must based on https://github.com/caelestia-dots/shell. All the animation, UI, must be follow that.” 现有设计稿只看过它的 README 并刻意做了多处“不借鉴”的取舍，与此不符。lead 的决定（取推荐选项）：(1) 界面的布局、组件形态、交互和全部动效以 caelestia 的实际表现为基准，偏离处逐条写理由；caelestia 没有的界面（AI 面板、登录界面、开机动画）用同一套视觉与动效语言做。(2) 用户更早的要求“不抄代码（它 GPL-3.0，我们 MIT）”未被撤回，仍然有效：用自己的代码重新实现，不复制其源码和素材。基准的取得方式：在一台只用于对照的虚拟机里运行 caelestia，导出截图与逐帧序列，加上它公开的 README 与配置说明；对照素材放 `.cache/`，不入库。(3) 颜色与字体沿用 ElyOS 令牌（只做深色），映射到 caelestia 所用的角色。(4) 已合入和在途的组件逻辑（进程启动、认证、协议、队列等）保留，在途任务照常收尾；视觉与动效的返工由 T23 给出差距清单后逐模块另开任务。提案（由人决定，lead 不做）：若改为直接在 caelestia 源码上修改，仓库许可证须改为 GPL-3.0。
 
 ## 需要你本人提供
 
@@ -280,7 +282,7 @@
 - [ ] T12 控制中心：媒体、日历、通知历史
   - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
   - 完成标准：`test-control-center` 增加断言：打开 AI 面板时控制中心关闭、打开控制中心时 AI 面板关闭（两个方向都断言）；起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
-  - 依赖：T11b
+  - 依赖：T11b, T23
   - 文件：shell/modules/control-center/*, checks/test/control-center.nix, docs/screenshots/control-center.png
 - [!] T13 AI 面板（dev-5，3 轮未过，最后提交存为 failed/T13 = f38d282；由 T13b 接替）
   - 内容：侧边对话面板，流式显示；按 D5 实现 `modules/nixos/ely-desktop/ai.nix` 的选项、密钥环取密钥、本地/云端标识、“只用本地”开关；请求失败显示错误文案。
@@ -400,8 +402,13 @@
   - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
   - 依赖：T14c
   - 文件：modules/nixos/ely-desktop/hyprland.nix, checks/test/*
+- [ ] T23 对照 caelestia 重定设计稿并列出差距（来源：D13）
+  - 内容：新增一台只用于对照的虚拟机配置（不进交付模块、不进 verify 的默认环节），按 caelestia 官方说明运行它的 shell；逐界面（顶栏、各弹出面板与仪表盘、启动器、通知、OSD、会话菜单、锁屏、壁纸层、窗口与工作区动效）导出静态截图和开合过程的逐帧序列到 `.cache/reference/`。据此修订 `docs/design.md`：每个界面写明 caelestia 的布局、尺寸比例、形状、层级、交互和动效（时长、曲线形态、先后次序），以及 ElyOS 的对应做法；AI 面板、登录界面、开机动画写明沿用哪一套形态与动效。只观察运行表现和公开文档，不复制其源码与素材。末尾给出“差距清单”：逐模块列出现有实现与修订后设计稿的每一处不同，供 lead 拆返工任务。
+  - 完成标准：对照虚拟机一条命令能起并进入 caelestia 桌面（回报里给命令与截图说明）；`docs/design.md` 每个界面一节含“caelestia 的表现（附 `.cache/reference/` 里的帧文件名）”与“ElyOS 的做法”；差距清单按模块分条、每条可独立验收；verify 退出 0。
+  - 依赖：T5
+  - 文件：docs/design.md, hosts/reference/*, tools/reference.mjs, flake.nix, flake.lock
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T14d, T15b, T16, T17, T18, T19, T21, T22
+  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T14d, T15b, T16, T17, T18, T19, T21, T22, T23 及其拆出的返工任务
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
