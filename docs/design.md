@@ -12,7 +12,7 @@
 - **文案**：本稿不写最终文案，界面上的字都以文案 key 表示（如 `launcher.empty`），清单见第 16 节，变量写作 `{名}`。图标名（如 `wifi_off`）是 Material Symbols 的字形名，不是文案。
 - **基准**：用户要求（2026-12-08）“Our UI must based on https://github.com/caelestia-dots/shell. All the animation, UI, must be follow that.”，并确认“不抄它的代码，许可证继续用 MIT。外观和动画做到一致就行，用我们自己的实现。” 因此本稿的外观与动效以 caelestia shell 为准，默认与它一致，任何偏离在该节“ElyOS 的做法”里逐条写理由。
 - **基准从哪里来（许可证边界）**：caelestia 是 GPL-3.0，ElyOS 是 MIT。本稿的基准只来自两处：(1) 在对照虚拟机里运行它并观察：截图、逐帧序列、在截图上量到的像素与帧时间；(2) 它公开的 README（shell 与 dots 两个仓库）和其中的配置项说明。没有打开它的任何源码文件（QML、C++、着色器、配置），不复制、不改写、不逐行翻译，也不使用它的任何素材（图片、图标、壁纸、字体文件、GIF）。观察不出的数值写成“观察值约 X”并注明量法；README 写明的写成“README：键 = 值”。
-- **对照虚拟机与证据文件**：`node tools/reference.mjs --capture` 在 `reference/`（独立 flake，按 caelestia README 的 Nix 安装方式：shell flake 的 `with-cli` 包、caelestia CLI、dots 仓库的 `hypr/` 配置，Hyprland 0.57.2，nixos-unstable）里启动它，自动走一遍各界面，写到 `.cache/reference/<界面>/`（不入库）。静态截图是 `<界面>/<名>.png`（grim，含指针，1280 × 800）；逐帧序列是目录 `<界面>/<名>/`，里面是与上一帧不同的帧和 `index.json`（每一帧的时间、是否与上一帧不同、动作开始与结束的时刻、第一处与最后一处变化的时刻、帧间隔统计）；帧文件名由序号与从录制第一帧算起的毫秒数组成，每次采集都不同。录制用客体内的 wf-recorder 连续取帧（`-D`），只导出与上一帧不同的帧；动作之后屏幕没有任何变化的序列让采集失败。证据只有两种：截图（固定名 `<界面>/<名>.png`）和整段序列（目录 `<界面>/<名>/` 连同其 `index.json`）。正文引用写成 `` `界面/名` ``，不引用序列里的单帧文件；要看序列里的某个状态时，正文写明那个状态的样子和它在序列里的大致时段（按 `index.json` 的帧时间），由读者在该时段的帧里找。时长写“第一处变化到最后一处变化”的帧时间差，精度受帧间隔限制（各序列的实际帧间隔见 `index.json` 的 `intervals`；本机软件渲染下中位数约 20–50 ms），所以时长都写成“约 X ms”。
+- **对照虚拟机与证据文件**：`node tools/reference.mjs --capture` 在 `reference/`（独立 flake，按 caelestia README 的 Nix 安装方式：shell flake 的 `with-cli` 包、caelestia CLI、dots 仓库的 `hypr/` 配置，Hyprland 0.57.2，nixos-unstable）里启动它，自动走一遍各界面，写到 `.cache/reference/<界面>/`（不入库）。静态截图是 `<界面>/<名>.png`（grim，含指针，1280 × 800）；逐帧序列是目录 `<界面>/<名>/`，里面是与上一帧不同的帧和 `index.json`（每一帧的时间、是否与上一帧不同、动作开始与结束的时刻、第一处与最后一处变化的时刻、帧间隔统计）；帧文件名由序号与从录制第一帧算起的毫秒数组成，每次采集都不同。录制用客体内的 wf-recorder 连续取帧（`-D`），只导出与上一帧不同的帧；首帧之后整段都没有变化时采集失败。证据只有两种：截图（固定名 `<界面>/<名>.png`）和整段序列（目录 `<界面>/<名>/` 连同其 `index.json`）。正文引用写成 `` `界面/名` ``，不引用序列里的单帧文件；要看序列里的某个状态时，正文写明那个状态的样子和它在序列里的大致时段（按 `index.json` 的帧时间），由读者在该时段的帧里找。时长写“第一处变化到最后一处变化”的帧时间差，精度受帧间隔限制（各序列的实际帧间隔见 `index.json` 的 `intervals`；本机软件渲染下中位数约 20–50 ms），所以时长都写成“约 X ms”。
 - **量法**：尺寸在 1280 × 800、缩放 1 的截图上逐像素量（`颜色变化的第一个像素` 到 `最后一个像素`），颜色是截图上的 sRGB 值。caelestia 的颜色来自它的默认配色方案（dots 安装时执行 `caelestia scheme set -n caelestia`），ElyOS 不取这些颜色值，只取“哪个元素用哪个角色”（1.2）。
 
 ## 1. 设计语言
@@ -360,12 +360,12 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | 侧边栏 | 右边 | 全高，左沿 x 839 | `sidebar/panel` |
 | utilities（提示框与工具） | 右下角 | x 840–1270，上沿 y 233 | `utilities/panel` |
 | 会话菜单 | 右边 | 垂直居中，左沿 x 1168 | `session/menu` |
-| OSD | 右边 | 垂直居中（y 约 228–572），左沿 x 约 1217 | 序列 `osd/volume-in`：约 0.59 s 起 OSD 从右边展开，约 1.07 s 起到录制结束（约 2.35 s）完全展开停稳，两根滑条，左沿 x 约 1217 |
+| OSD | 右边 | 垂直居中（y 约 228–572），左沿 x 约 1217 | 序列 `osd/volume-in`：约 0.59 s 起 OSD 从右边展开，约 0.83 s 左沿到 x 约 1217，约 1.07 s 起到录制结束（约 2.35 s）不再变化：完全展开，两根滑条 |
 | 通知弹出 | 右上角 | x 840–1270，下沿 y 92（一条时） | `notifications/toast-two` |
 | 侧栏弹出小窗 | 侧栏右沿 | 与悬停的侧栏项垂直对齐，右沿随内容（活动窗口小窗到 x 485） | `bar/popout-active-window` |
 
 - 侧边栏打开后，桌面圆角矩形的右下、右上内圆角移到侧边栏左沿（`notifications/history`：窗口在 x = 840 处被侧边栏盖住，盖住处是圆角）。
-- 唤起方式：dashboard 在指针碰到上边框中段时展开（README：`dashboard.showOnHover = true`），离开抽屉即收回（`dashboard/close-leave`）；侧栏弹出小窗在指针悬停侧栏项时出现（README：`bar.popouts.activeWindow / tray / statusIcons`）；启动器、侧边栏不随悬停展开（README：`launcher.showOnHover = false`、`sidebar.showOnHover = false`），由快捷键或点击唤起。悬停上边框时先出现一段约 30 px 高的加厚，再展开成 dashboard（`dashboard/open-hover-top-edge`；本机录到两步之间约 1.3 s，但这段帧很稀，最大帧间隔约 297 ms，这个间隔不可信）。
+- 唤起方式：dashboard 在指针碰到上边框中段时展开（README：`dashboard.showOnHover = true`），离开抽屉即收回（`dashboard/close-leave`）；侧栏弹出小窗在指针悬停侧栏项时出现（README：`bar.popouts.activeWindow / tray / statusIcons`）；启动器、侧边栏不随悬停展开（README：`launcher.showOnHover = false`、`sidebar.showOnHover = false`），由快捷键或点击唤起。悬停上边框时先出现一段约 30 px 高的加厚，再展开成 dashboard（`dashboard/open-hover-top-edge`；约 30 px 的加厚出自此前一次采集，那次两步之间约 1.3 s，但帧很稀、最大帧间隔约 297 ms，这个间隔不可信。本次采集里指针约 0.56 s 到达上边框，约 0.85 s 只有上边框 y 9–12 几行差一级的变化，约 0.93 s 的帧里 dashboard 已在展开，看不出单独的加厚一步；最大帧间隔约 75 ms）。
 - 同时打开多个抽屉时各自独立展开收回（`border/show-all-super-k`），重叠处后打开的在上。
 
 **ElyOS 的做法**（与它一致）：
@@ -604,7 +604,7 @@ T16 必须以测试覆盖的场景：
   - 左栏三张卡：天气、系统信息（终端风格的 WM / USER / UP 三行）、媒体（“无播放”时显示提示和上一首 / 播放 / 下一首三个按钮）。
   - 中栏：大时钟（小时两位数字很大、窄高，约 120 px 高；分钟较小放在右上；下面是 AM 胶囊）、日期一行（大写星期 • 日 月）、六边形头像框（约 230 × 160）、密码胶囊（锁图标 + 占位文字 + 右端圆形箭头按钮，约 265 × 44）。
   - 右栏：资源卡（三个不规则形状的百分比：CPU、内存、存储）、通知卡（无通知时是小恐龙插画和“无通知”文字）。
-- 入场（`lock/lock-super-l`，帧间隔中位约 59 ms）：壁纸先变模糊压暗，正中出现一个约 300 px 的圆角方块（底色同边框），带锁图标，倾斜约 45°；约 220 ms 内转正、锁图标变化；锁图标淡出后方块展开成大卡（约 300 × 300 → 1004 × 562），约 660 ms，前快后慢；卡内内容随后出现，到约 2.9 s 停稳。
+- 入场（`lock/lock-super-l`；本条的时长与“约 2.9 s”出自此前一次帧间隔中位约 59 ms 的采集。本次采集帧间隔中位约 20 ms：约 0.64 s 方块出现，约 0.96 s 起展开，约 1.2 s 大卡到位，约 1.51 s 卡内停稳，之后到约 3.16 s 只有右上 x 862–1015、y 168–220 一小块在变）：壁纸先变模糊压暗，正中出现一个约 300 px 的圆角方块（底色同边框），带锁图标，倾斜约 45°；约 220 ms 内转正、锁图标变化；锁图标淡出后方块展开成大卡（约 300 × 300 → 1004 × 562），约 660 ms，前快后慢；卡内内容随后出现，到约 2.9 s 停稳。
 - 输入（`lock/type`、`lock/typed`）：每输入一个字符，胶囊里多一个实心圆点；提交按钮在有输入时变成青色。
 - 输错（`lock/wrong-password`、`lock/after-wrong`）：提交后胶囊收窄，左边是一个不断变形的青色圆角多边形，右边是“Loading...”字样；约 1.5–2 s 后（PAM 的失败延迟）胶囊淡回占位文字并恢复宽度，下方出现一行红色错误文字。卡片不抖动。
 - 解锁（`lock/unlock`）：大卡在约 160 ms 内缩回正中约 330 × 300 的方块，随后整个锁屏表面消失（约 80 ms），回到桌面。
@@ -944,7 +944,7 @@ T16 必须以测试覆盖的场景：
 - 多条：新通知到来时替换显示的那条，抽屉先变矮再长高，约 360 ms（`notifications/toast-second-in`）。
 - 超时：默认 5000 ms（README：`notifs.defaultExpireTimeout = 5000`），悬停时不消失（`notifications/toast-hover`），指针离开后约 5 s 收起，收起约 200 ms（`notifications/toast-expire`）。
 - 历史：在右侧全高的侧边栏抽屉里（Super + N，`notifications/history`）：顶部标题“N notifications”，下面按应用分组，组头是应用图标（紧急为红色圆底）、应用名、时间和一个红色计数徽章，组内每条一行“标题 正文”（最多显示 3 条，README：`notifs.groupPreviewNum = 3`）；右下角一个清除按钮。分隔线下面是工具区：保持唤醒、屏幕录制、快捷开关（Wi-Fi、蓝牙、麦克风、设置、游戏模式、录屏、勿扰）。无通知时是插画和“All up to date!”（`notifications/history-empty`）。
-- 清除（`notifications/clear`，在打开的历史侧边栏上执行 `notifs clear`）：组卡和清除按钮整体淡出，约 140 ms（第一处变化 1461.5 ms，到 1599.9 ms 只剩空态），空态插画同时淡入；侧边栏尺寸不变。之后到约 2414 ms 的变化帧是空态插画自己的动画，不属于清除。只有一组，看不出组与组之间有无间隔。
+- 清除（`notifications/clear`，在打开的历史侧边栏上执行 `notifs clear`）：组卡和清除按钮整体淡出，约 140 ms（第一处变化约 0.93 s，到约 1.07 s 只剩空态），空态插画同时淡入；侧边栏尺寸不变。之后到约 1.90 s 的变化帧是空态插画自己的动画，不属于清除。只有一组，看不出组与组之间有无间隔。
 - 侧边栏开合：从右边框长出，约 400 ms，过冲约 5 px；收回约 300–400 ms（`notifications/history-open-super-n`、`notifications/history-close-super-n`）。
 - README：拖动超过卡宽 30% 清除（`notifs.clearThreshold = 0.3`），下拉 20 px 展开（`notifs.expandThreshold = 20`）。
 
@@ -1243,11 +1243,11 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 ### caelestia 的表现
 
-证据：序列 `osd/volume-in`（约 0.59 s 起 OSD 从右边展开，约 1.07 s 起到录制结束约 2.35 s 完全展开停稳：两根滑条，左沿 x 约 1217；序列结束后再截的静态图会落在 OSD 收起之后，所以不另截）、`osd/volume-change`（约 0.54 s 起展开，约 1.08 s 停稳，约 2.56 s 起自动收回，约 3.03 s 收完）、`osd/open-ipc`、`osd/close-ipc`、`osd/ipc`。收回后的画面不一定与改音量之前逐像素相同：`osd/volume-change` 里收回后 OSD 所在区域与第 0 帧有一列像素不同：在终端窗口上方录的那次是 380 个（x = 1269，紧挨右边框内沿，(19, 22, 22) 对 (20, 21, 21)），切到空工作区后录的这次仍在同一列、67 个（(18, 21, 21) 对 (19, 22, 22)），都只差一级，与窗口无关，来源未查明。
+证据：序列 `osd/volume-in`（约 0.59 s 起 OSD 从右边展开，约 0.83 s 左沿到 x 约 1217，之后到约 1.07 s 只有抽屉内小范围变化，约 1.07 s 起到录制结束约 2.35 s 不再变化：完全展开，两根滑条；序列结束后再截的静态图会落在 OSD 收起之后，所以不另截）、`osd/volume-change`（录制开始时上一次的 OSD 已收起；约 0.54 s 起展开，约 0.78 s 左沿到 x 约 1217，约 1.08 s 起不再变化；约 2.54–2.56 s 之间开始向右收回，约 2.69 s 抽屉主体已退出，之后到约 2.79 s 右边框内沿还有一条窄边在变，最后一处变化在约 3.03 s，只在 x = 1269 一列）、`osd/open-ipc`、`osd/close-ipc`、`osd/ipc`。收回后的画面不一定与改音量之前逐像素相同：本次采集里 `osd/volume-change` 最后一帧（约 3.03 s）与第 0 帧在 OSD 所在区域（x 1200–1280、y 210–590）只有 x = 1269 一列的 3 个像素不同，只差一级（(24, 27, 27) 对 (24, 28, 27)）；此前两次采集同一列分别是 380 个（在终端窗口上方录，(19, 22, 22) 对 (20, 21, 21)）和 67 个（切到空工作区后录，(18, 21, 21) 对 (19, 22, 22)），也都只差一级。来源未查明。
 
 - 位置与形态：从右边框中段长出的窄抽屉（2.8），x 约 1217–1270、y 约 228–572，垂直居中。里面两根竖向滑条上下排列（宽约 30、各高约 150，全圆角）：上面音量，下面亮度。滑条从下往上填充（primary 色的浅一级），填充段顶端是一个白色圆钮；音量圆钮里画音量图标，亮度圆钮在没有背光设备时是空心圆。没有数字。
-- 唤起：改音量时出现（本例用 `wpctl` 改 null sink 的音量），两根滑条同时出现；最后一次变化后约 2000 ms 收回（README：`osd.hideDelay = 2000`；`osd/volume-change` 里改音量在 819 ms 前结束，收回从 3016 ms 开始）；README：`osd.enableBrightness = true`、`osd.enableMicrophone = false`。
-- 动效：展开约 220–250 ms，收回约 115–150 ms（1.8）；连续改音量时 OSD 不重新展开，只有填充段变化（`osd/volume-change`）。
+- 唤起：改音量时出现（本例用 `wpctl` 改 null sink 的音量），两根滑条同时出现；最后一次变化后约 2000 ms 收回（README：`osd.hideDelay = 2000`；`osd/volume-change` 里 OSD 约 0.54 s 起展开、`wpctl` 在约 0.68 s 返回，收回在约 2.54–2.56 s 之间开始，距开始展开约 2.0 s）；README：`osd.enableBrightness = true`、`osd.enableMicrophone = false`。
+- 动效：展开约 220–250 ms，收回约 115–150 ms（1.8；`osd/volume-change` 里左沿约 240 ms 到位，抽屉主体约 135–150 ms 退出）。连续改音量时是否重新展开，本次 `osd/volume-change` 看不出：录制开始时上一次的 OSD 已收起，序列里是一次完整的展开、停留、收回。
 
 ### ElyOS 的做法
 
