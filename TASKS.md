@@ -362,6 +362,8 @@
   - 依赖：T5
   - 文件：greeter/*, modules/nixos/ely-desktop/greeter.nix, checks/test/greeter.nix, 需要显式自动登录的既有 checks/test/*.nix, docs/screenshots/greeter.png
   - 第 1 轮 FAIL（efaafcc）：冷启动、正确密码进桌面、自动登录旁路已有 VM 证据；2 阻断（自动重建认证后正确密码进不了桌面——Quickshell 0.3.2 把取消旧会话的 Success 当成认证成功；断线判据来自另一条连接，认证连接单独断开时无法可靠退出或恢复）、4 待修（淡回未完成就可再次提交；启动成功前就写上次登录用户；交接首帧就画了电源按钮；删掉了 agreety 认证失败后恢复的 VM 回归）。已发回；lead 补充：两条阻断出在 Quickshell 的 Greetd 对象本身，需要自己实现 greetd 协议或给 quickshell 打补丁时先报方案。
+  - lead 的决定：Quickshell 0.3.2 的 Greetd 对象不区分 cancel 与认证的 Success、也不暴露连接断开，greeter 改为用 Quickshell 的 Socket 自己按 greetd IPC 协议说话（四种请求、三种回复）；长度前缀靠在 JSON 末尾补空格使各字节 < 0x80。开机先显示可提交、同时做连接检查。
+  - 第 2 轮 FAIL（76871f9）：上轮 6 项均已修复并核对；5 阻断（丢失 start_session 回执后重连仍开放提交；提前提交时连接检查超时后无恢复路径；超长密码编码失败后永久连不上；一条连接的累计缓冲无上限；QV4 接受非法 UTF-8 的编码代理）、1 待修（超时触发的淡回期间收到失败回执会过早开放提交）。lead 读 diff 后的判断：状态机逐分支写、缺全局规则；改为六条规则各配不变式（一次一个在途请求且都有截止；开放提交只经淡回完成；启动结果未知时按 greetd 源码能区分的方式判定；编码失败即本次尝试终点并限制输入长度；累计接收上限；UTF-8 校验复用 T13c 的按字节实现）。已发回。
   - 登记：tools/lib/preview-run.test.mjs:101 的 WSL 用例对并行 VM 负载敏感（等替身 VM 开始写入 20 s 超时，重跑通过）。
 - [ ] T17 开机动画
   - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
