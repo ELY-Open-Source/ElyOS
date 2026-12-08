@@ -86,7 +86,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       from typing import Any
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
-      GREETER = "pgrep -u greeter -f '^[^ ]*/bin/quickshell --path /etc/ely/greeter$'"
+      # The oldest match: a child the greeter forks (hyprctl on each key) has its command line until it execs.
+      GREETER = "pgrep -o -u greeter -f '^[^ ]*/bin/quickshell --path /etc/ely/greeter$'"
       STUB = "${stubDir}"
       TEST_BIN = "${testBin}"
 
@@ -184,9 +185,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def logged_in():
           """The greeter took the session: greetd got start_session and the greeter quit."""
           old = stub.succeed(GREETER).strip()
+          started = stub.succeed(f"date -d @$(( $(date +%s) - $(ps -o etimes= -p {old}) - 1 )) '+%Y-%m-%d %H:%M:%S'").strip()
           stub.wait_until_fails(f"kill -0 {old}", timeout=60)
           if [entry["request"] for entry in requests()][-1] != "start_session":
-              stub.log(stub.execute(f"coredumpctl --no-pager info {old}; journalctl --no-pager -o short-monotonic -n 60 _PID={old} + SYSLOG_IDENTIFIER=ely-greeter")[1])
+              evidence = [
+                  "coredumpctl --no-pager list",
+                  "coredumpctl --no-pager info",
+                  f"journalctl --no-pager -o short-monotonic --since '{started}' SYSLOG_IDENTIFIER=ely-greeter",
+                  "find /run/user/$(id -u greeter)/quickshell -newermt '" + started + "'",
+                  "for log in $(find /run/user/$(id -u greeter)/quickshell -name log.qslog -newermt '" + started + "'); do runuser -u greeter -- ${lib.getExe pkgs.quickshell} log $log; done",
+              ]
+              for command in evidence:
+                  stub.log(command)
+                  stub.log(stub.execute(command)[1])
           assert [entry["request"] for entry in requests()][-1] == "start_session", requests()
 
       def cursor():
@@ -275,8 +286,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert attempt() == ["create_session", "cancel_session", "create_session", "post_auth_message_response", "cancel_session"], requests()
           assert [entry["response"] for entry in requests() if entry["request"] == "post_auth_message_response"] == ["wrong-password"], requests()
           restart_greeter("rebuild")
+          # A process with the greeter's command line, like the child it forks before exec, does not pass for the greeter.
+          stub.succeed("systemd-run --unit=ely-test-decoy --uid=greeter --setenv=PATH=/run/current-system/sw/bin bash -c 'sleep 600 | exec -a \"/decoy/bin/quickshell --path /etc/ely/greeter\" bash'")
+          wait_for_output(stub, GREETER.replace("-o ", ""), lambda output: len(output.split()) == 2)
           greeter_login(stub, "stub-right")
           logged_in()
+          stub.succeed("systemctl stop ely-test-decoy")
           assert attempt() == ["create_session", "cancel_session", "create_session", "post_auth_message_response", "start_session"], requests()
 
       with subtest("No answer within the timeout makes verifying unreachable, not submit; a late failure then reopens submit and a late success launches"):
