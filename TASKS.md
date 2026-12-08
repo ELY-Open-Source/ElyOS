@@ -364,6 +364,7 @@
   - 登记（T14d 第 2 轮审查）：T14d 之后锁单元名是每次不同的 ely-lock-<实例>-<UUID>，confirm-lock.sh 与测试夹具里按固定单元名查状态、做 mask 的地方要随之改。
   - 第 1 轮 FAIL（20ed0f3，dev-5）。T14d 的适配、退出形态（CrashExit + 9）已核对通过。阻断 1 条：挂住查询的用例没有断言 15 s 的上界，把总时限改成 20 s 仍能通过。已原样发回，并要求新断言先在该对照下失败。
   - 第 2 轮 FAIL（f5eaaf1）。进程侧的时限已用客体时钟断言并通过对照。阻断 1 条：菜单变为失败的时刻仍没有上界（把结果交给菜单延后 5 s 仍能通过）。lead 读后的判断：缺的是菜单状态应用为失败那一刻的客体时间；改为在状态应用之后记日志、取其客体时间戳与进程启动时刻比较。已发回 dev-5。
+  - dev-5 回报 BLOCKED：主 shell 的输出没接到 journal（由 Hyprland exec_cmd 启动，fd 指向 /dev/null），qs log 的时间戳只有 1 秒分辨率，取不到够细的客体时间。lead 决定：批准把 modules/nixos/ely-desktop/hyprland.nix 加入文件范围，只做一处——ely-shell 启动脚本把输出接到 journal（照 greeter.nix 的做法），用 journal 的单调时间断言；不放宽上界。
 - [!] T16 登录界面（dev-5，3 轮未过，最后提交存为 failed/T16 = fd05959；由 T16b 接替）
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
