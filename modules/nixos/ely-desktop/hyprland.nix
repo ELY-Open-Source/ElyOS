@@ -17,8 +17,6 @@ let
   # Ely.Generated (Theme, compiled shaders) sits on the QML import path, so the shell runs the same from a store copy or a source checkout.
   elyShell = pkgs.writeShellScriptBin "ely-shell" ''
     export QML_IMPORT_PATH=${design.qmlModule}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
-    # Only the main shell's output goes to the journal as ely-shell; ipc callers read stdout.
-    if [ $# -eq 0 ]; then exec > >(${config.systemd.package}/bin/systemd-cat --identifier=ely-shell) 2>&1; fi
     exec ${lib.getExe pkgs.quickshell} "$@"
   '';
   bind =

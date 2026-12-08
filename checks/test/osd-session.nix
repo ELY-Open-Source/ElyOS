@@ -95,6 +95,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
       SLEEP = "${lib.getExe' pkgs.coreutils "sleep"}"
       FLOCK = "${lib.getExe' pkgs.util-linux "flock"}"
+      SYSTEMD_CAT = "${lib.getExe' pkgs.systemd "systemd-cat"}"
       OSD_WATCH = "${osdWatch}"
       HYPRCTL_HANGS = "/tmp/ely-test-hyprctl-hangs"
       # Processes a lock confirmation starts: confirm-lock.sh, timeout around it or a query, and the hanging hyprctl stand-in with its sleep; brackets keep pgrep's own shell out, and the driver's own timeout runs bash first.
@@ -181,7 +182,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def assert_deadline_failure(number, what):
           """Assert on the guest's clock that the lock confirmation ended at its deadline, that the shell's number-th deadline failure reached the journal no earlier than that deadline and less than LATENCY after it, and that nothing the confirmation started outlived one query's limit after it.
 
-          /proc/<pid>/stat's start, /proc/uptime and the journal's __MONOTONIC_TIMESTAMP (taken when journald receives the line from ely-shell's systemd-cat) all count from boot; a VM that never suspends keeps CLOCK_BOOTTIME and CLOCK_MONOTONIC equal.
+          /proc/<pid>/stat's start, /proc/uptime and the journal's __MONOTONIC_TIMESTAMP (taken when journald receives the line from the main shell, started under systemd-cat) all count from boot; a VM that never suspends keeps CLOCK_BOOTTIME and CLOCK_MONOTONIC equal.
           """
           ticks, per_second, ended, cleared = map(float, wait_for_output(machine, f"cat {TIMES}", lambda output: len(output.split()) == 4).split())
           started = ticks / per_second
@@ -197,6 +198,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           return machine.succeed("cat /proc/sys/kernel/random/boot_id").strip()
 
       machine.start(allow_reboot=True)
+      wait_for_shell(machine)
+      machine.succeed(QUICKSHELL.replace("pgrep", "pkill", 1))
+      machine.wait_until_fails(QUICKSHELL, timeout=60)
+      # Only for the journal's timestamps of the shell's log (assert_deadline_failure): this test's main shell writes to the journal as ely-shell.
+      dispatch(f'hl.dsp.exec_cmd("{SYSTEMD_CAT} --identifier=ely-shell /run/current-system/sw/bin/ely-shell")')
       wait_for_shell(machine)
       machine.wait_until_succeeds(user_shell(f"{WPCTL} inspect @DEFAULT_AUDIO_SINK@"), timeout=60)
       wait_bar(lambda state: state["status"]["volume"]["ready"])
