@@ -2,7 +2,7 @@
 
 完成的唯一证据是 verify 通过。命令：`node tools/verify.mjs`
 
-verify 在 Windows、macOS、Linux 上是同一条命令：用项目自己的语言或任务运行器写，不用 shell 脚本，不写死路径分隔符和系统命令。CI 在这三个系统上各跑一遍 verify。
+verify 在开发机（Windows + WSL）和 Linux 上是同一条命令：用项目自己的语言或任务运行器写，不用 shell 脚本，不写死路径分隔符和系统命令。CI 只在 Linux 上跑 verify。
 
 verify 的完整形态依次跑：格式和 lint、类型检查、构建、测试、一次真实运行（启动应用或示例，走通主流程后关掉，只连本地或测试资源）、本仓库的机械规则；不适用的环节跳过。退出码非 0 就是没完成。它要能在多个 worktree 里同时跑：端口和数据目录不写死，不扫描 `.cindy-worktrees/`。
 

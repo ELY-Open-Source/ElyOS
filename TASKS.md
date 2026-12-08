@@ -378,11 +378,13 @@
 
 ### 阶段 E 集成
 
-- [>] T19 CI：三个系统各跑 verify（dev-1）
+- [>] T19 CI：Linux 上跑 verify（dev-1）
   - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑 `node tools/verify.mjs`。Linux 任务有 KVM，设 `ELY_VERIFY_NO_SKIP=1`，一项都不许跳。Windows 任务用同一个 `tools/setup-env.mjs` 建 `elyos`。macOS 上 x86_64-linux 的构建和 VM 检查属不适用，日志逐项列出。Windows runner 若没有嵌套虚拟化，VM 环节同样逐项列出并注明是资源缺失。
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
   - 依赖：T3, T6d
   - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
+  - 进展：Linux job 成功（约 43.5 分钟，全部环节 ok，无 SKIP 结论）；macOS job 成功（14 项不适用）；Windows runner 有嵌套 KVM，但 7 项 VM 测试因虚拟机太慢超时。
+  - 用户决定（2026-12-08）：ElyOS 只面向自己的系统，不要 Windows 和 macOS 的 CI。范围改为只在 Linux 上跑：工作流只留 linux job；完成标准改为该 job 成功且没有任何一项结论是 SKIP；为 Windows CI 加的参数撤回。AGENTS.md「门禁」一句同步改为“CI 只在 Linux 上跑 verify”。上面的“内容”“完成标准”中关于 Windows、macOS 的部分作废。
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
