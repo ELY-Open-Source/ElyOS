@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as R from "./reference.mjs";
+
+test("reference takes --capture and the --vm the Windows side passes, nothing else", () => {
+  assert.deepEqual(R.parseReferenceArgs([]), { capture: false, vm: null });
+  assert.deepEqual(R.parseReferenceArgs(["--capture", "--vm", "/nix/store/x-vm"]), { capture: true, vm: "/nix/store/x-vm" });
+  assert.throws(() => R.parseReferenceArgs(["--selftest"]), /unknown argument --selftest/);
+  assert.throws(() => R.parseReferenceArgs(["--vm"]), /unknown argument --vm/);
+});
+
+test("a command for the session user runs as that user with the session's Wayland and Hyprland environment", () => {
+  const argv = R.referenceUser("caelestia shell -s");
+  assert.equal(argv[0], "/run/current-system/sw/bin/bash");
+  assert.match(argv[2], /setpriv --reuid=ely /);
+  assert.match(argv[2], /WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=\$\(ls \/run\/user\/\$\(id -u ely\)\/hypr \| head -n 1\);/);
+  assert.match(argv[2], /caelestia shell -s' 2>&1$/);
+});
+
+test("the pointer maps the screen's first and last pixel to the tablet's 0 and 0x7fff", () => {
+  assert.deepEqual(R.pointerTo(0, 799, 1280, 800), [
+    { type: "abs", data: { axis: "x", value: 0 } },
+    { type: "abs", data: { axis: "y", value: 0x7fff } },
+  ]);
+  assert.equal(R.pointerTo(640, 0, 1280, 800)[0].data.value, Math.round((640 * 0x7fff) / 1279));
+});
+
+test("typing presses shift for capitals and symbols and refuses characters it has no key for", () => {
+  const steps = R.typing(">A1");
+  assert.deepEqual(
+    steps.map((events) => events.map((e) => `${e.data.down ? "+" : "-"}${e.data.key.data}`).join(" ")),
+    ["+shift +dot -dot -shift", "+shift +a -a -shift", "+1 -1"],
+  );
+  assert.throws(() => R.typing("é"), /no key for "é"/);
+});
+
+test("frame names sort by index and carry the time since the step began", () => {
+  assert.equal(R.frameName(7, 123.456), "0007_000123.5ms.png");
+  const names = [R.frameName(10, 1000), R.frameName(2, 16.7)];
+  assert.deepEqual(names.toSorted(), [R.frameName(2, 16.7), R.frameName(10, 1000)]);
+});
+
+test("interval statistics give count, mean, median and the largest gap", () => {
+  assert.equal(R.intervalStats([5]), null);
+  assert.deepEqual(R.intervalStats([0, 10, 30, 40]), { count: 3, meanMs: 13.3, medianMs: 10, maxMs: 20 });
+  assert.deepEqual(R.intervalStats([0, 10, 30]), { count: 2, meanMs: 15, medianMs: 15, maxMs: 20 });
+});
+
+test("framemd5 output becomes each frame's time since the first frame and whether it differs from the frame before", () => {
+  const text = ["#format: frame checksums", "#version: 2", "#hash: MD5", "#tb 0: 1/1000000", "#media_type 0: video", "#stream#, dts, pts, duration, size, hash", "0, 2000000, 2000000, 1, 4096000, aa", "0, 2045500, 2045500, 1, 4096000, bb", "0, 2100000, 2100000, 1, 4096000, bb", ""].join("\n");
+  assert.deepEqual(R.framesFromMd5(text), [
+    { ms: 0, changed: true },
+    { ms: 45.5, changed: true },
+    { ms: 100, changed: false },
+  ]);
+  assert.throws(() => R.framesFromMd5("0, 1, 1, 1, 1, aa\n"), /no #tb 0/);
+});
+
+test("the select filter keeps exactly the changed frames, its commas inside the quotes", () => {
+  assert.equal(R.changedSelect([{ changed: true }, { changed: false }, { changed: true }]), "select='eq(n,0)+eq(n,2)'");
+  assert.throws(() => R.changedSelect([]), /no changed frame/);
+});

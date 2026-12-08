@@ -59,7 +59,7 @@ function runScript(vm) {
 }
 
 /** The file system steps before the VM starts; tests replace them to make a step fail. */
-const STEPS = { rmSync, mkdirSync, runScript };
+export const STEPS = { rmSync, mkdirSync, runScript };
 
 /**
  * Runs body(run) while a VM supervisor holds layout.lock. However body ends, by returning, by throwing or after an
@@ -69,7 +69,7 @@ const STEPS = { rmSync, mkdirSync, runScript };
  * exit code. Only then, so that no output that is slow to take it can delay freeing the lock. timeouts replaces how
  * long the supervisor waits on a process group after SIGTERM and after SIGKILL.
  */
-async function withVm(layout, mode, body, timeouts = {}) {
+export async function withVm(layout, mode, body, timeouts = {}) {
   log(`output of the VM and its supervisor: ${layout.log}`);
   let run;
   let code = 1;
@@ -96,7 +96,7 @@ async function withVm(layout, mode, body, timeouts = {}) {
  * Starts the VM under its supervisor. run.stop(), or this process ending in any way, makes the supervisor end every
  * process of the VM; run.exited() resolves after that.
  */
-async function startVm(run, vm, layout, shellDir, headless, steps) {
+export async function startVm(run, vm, layout, shellDir, headless, steps) {
   steps.rmSync(layout.tmp, { recursive: true, force: true });
   steps.mkdirSync(layout.tmp, { recursive: true });
   const script = steps.runScript(vm);
@@ -107,7 +107,7 @@ async function startVm(run, vm, layout, shellDir, headless, steps) {
 }
 
 /** Waits for the guest agent's socket and for the agent to answer; fails at once when signal is aborted. */
-async function connectAgent(layout, signal) {
+export async function connectAgent(layout, signal) {
   await pollUntil(() => existsSync(layout.agentSocket), {
     timeoutMs: 300000,
     intervalMs: 100,
