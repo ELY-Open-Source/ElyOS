@@ -22,10 +22,11 @@
     };
   };
 
-  # For tests that read agreety's prompt on tty1: kernel messages go to tty12 instead, the serial console still gets them.
+  # With the login screen off, greetd's agreety prompts on tty1; kernel messages go to tty12 so they cannot hide the prompt.
   promptNode =
     { pkgs, ... }:
     {
+      ely.desktop.greeter.enable = false;
       systemd.services.ely-test-kmsg-console = {
         requiredBy = [ "greetd.service" ];
         before = [ "greetd.service" ];
@@ -36,7 +37,34 @@
       };
     };
 
-  # user_shell runs a command in the user's Wayland session; wait_for_output waits for a command's output to satisfy a Python check; owners lists who runs an executable; login types one agreety login on tty1.
+  # After pythonHelpers, for promptNode: login types one agreety login on tty1; fail_logins_until_greetd_restarts fails logins until agreety gives up and greetd restarts.
+  agreetyHelpers = ''
+    def wait_for_prompt(machine, prompt):
+        machine.wait_until_tty_matches("1", rf"{prompt}\s*$", timeout=60)
+
+    def login(machine, password, then):
+        wait_for_prompt(machine, "login: ")
+        machine.send_chars(f"{USER}\n")
+        wait_for_prompt(machine, "Password: ")
+        machine.send_chars(f"{password}\n")
+        if then:
+            wait_for_prompt(machine, then)
+
+    def greetd_restarts(machine):
+        return int(machine.succeed("systemctl show -p NRestarts --value greetd.service"))
+
+    def fail_logins_until_greetd_restarts(machine, failures):
+        restarts = greetd_restarts(machine)
+        for attempt in range(1, failures + 1):
+            login(machine, "wrong", "login: " if attempt < failures else None)
+        machine.wait_until_succeeds(f"test $(systemctl show -p NRestarts --value greetd.service) -gt {restarts}", timeout=60)
+        machine.wait_for_unit("greetd.service")
+        wait_for_prompt(machine, "login: ")
+        assert owners(machine, "agreety") == ["greeter"], owners(machine, "agreety")
+        machine.fail(HYPRLAND)
+  '';
+
+  # user_shell runs a command in the user's Wayland session; wait_for_output waits for a command's output to satisfy a Python check; owners lists who runs an executable; wait_for_shell waits for the user's session with its background.
   pythonHelpers = ''
     import datetime as dt
     import os
@@ -79,30 +107,6 @@
             if os.path.basename(args.split()[0]) == executable:
                 found.add(owner)
         return sorted(found)
-
-    def wait_for_prompt(machine, prompt):
-        machine.wait_until_tty_matches("1", rf"{prompt}\s*$", timeout=60)
-
-    def login(machine, password, then):
-        wait_for_prompt(machine, "login: ")
-        machine.send_chars(f"{USER}\n")
-        wait_for_prompt(machine, "Password: ")
-        machine.send_chars(f"{password}\n")
-        if then:
-            wait_for_prompt(machine, then)
-
-    def greetd_restarts(machine):
-        return int(machine.succeed("systemctl show -p NRestarts --value greetd.service"))
-
-    def fail_logins_until_greetd_restarts(machine, failures):
-        restarts = greetd_restarts(machine)
-        for attempt in range(1, failures + 1):
-            login(machine, "wrong", "login: " if attempt < failures else None)
-        machine.wait_until_succeeds(f"test $(systemctl show -p NRestarts --value greetd.service) -gt {restarts}", timeout=60)
-        machine.wait_for_unit("greetd.service")
-        wait_for_prompt(machine, "login: ")
-        assert owners(machine, "agreety") == ["greeter"], owners(machine, "agreety")
-        machine.fail(HYPRLAND)
 
     def wait_for_shell(machine):
         machine.wait_until_succeeds(HYPRLAND, timeout=300)
@@ -155,5 +159,31 @@
     def dispatch(lua):
         reply = machine.succeed(user_shell(f"hyprctl -i 0 dispatch {shlex.quote(lua)}")).strip()
         assert reply == "ok", f"{lua}: {reply}"
+  '';
+
+  # The login screen (greeter/), after ipcHelpers: greeter_shell runs a command as the greeter user in its runtime directory, greeter_state waits for the greeter's state (its IPC reader) to satisfy a check, greeter_login types a password once the card has the keyboard.
+  greeterHelpers = ''
+    def greeter_shell(command):
+        return f"runuser -u greeter -- env -u DISPLAY XDG_RUNTIME_DIR=/run/user/$(id -u greeter) WAYLAND_DISPLAY=wayland-1 {command}"
+
+    def greeter_json(output):
+        try:
+            return json.loads(one_line(output))
+        except (AssertionError, json.JSONDecodeError):
+            return None
+
+    def greeter_state(node, predicate, timeout=120):
+        """Wait for the greeter's state to satisfy predicate; while no greeter runs, `qs ipc` answers with an error, which never matches."""
+        command = greeter_shell(qs_line("ipc", "-p", "/etc/ely/greeter", "call", "--", "greeter", "state"))
+        state = greeter_json(wait_for_output(node, command, lambda output: greeter_json(output) is not None and predicate(greeter_json(output)), timeout))
+        node.log(f"greeter: {json.dumps(state, ensure_ascii=False)}")
+        return state
+
+    def ready(state):
+        return state["ui"] == "submit" and state["settled"] and state["card"] is not None and state["card"]["focused"]
+
+    def greeter_login(node, password):
+        greeter_state(node, ready, timeout=300)
+        node.send_chars(f"{password}\n")
   '';
 }
