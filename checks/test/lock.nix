@@ -140,6 +140,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def shell_state(node, predicate):
           return json.loads(wait_for_output(node, user_shell(ipc_line("lock", "state")), lambda output: parse(output) is not None and predicate(parse(output))))
 
+      def lock_lines(log):
+          return [line.split("qml: ", 1)[1] for line in log.splitlines() if "qml: lock: " in line]
+
+      def shell_lines(node, seen=0, count=0):
+          """The main shell's lock: lines after its first seen ones, waiting for count of them; its idle monitor logs each change of isIdle."""
+          log = wait_for_output(node, user_shell(qs_line("log", "--no-color")), lambda log: len(lock_lines(log)) >= seen + count)
+          return lock_lines(log)[seen : seen + count] if count else lock_lines(log)[seen:]
+
       def shown(state):
           card = state["card"]
           return state["locked"] and state["secure"] and card is not None and card["visible"] and card["focused"] and card["windowActive"]
@@ -443,6 +451,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_locked(idle, True)
           state = lock_state(idle, shown)
           assert shell_state(idle, lambda state: True)["idle"]["timeout"] == 5
+          seen = len(shell_lines(idle))
           idle.send_chars(RIGHT + "\n")
           try:
               wait_locked(idle, False)
@@ -452,6 +461,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
               for path in idle.succeed(user_shell("find /run/user/$(id -u)/quickshell -type f -name '*.qslog'")).split():
                   idle.log(idle.succeed(user_shell("env -u QS_CONFIG_PATH " + qs_line("log", "--no-color", path))))
               raise
+          # The typing ended idle before the quick unlock did, so the lock ended with no relock, and only the next idle timeout locks again.
+          lines = shell_lines(idle, seen, 4)
+          assert lines == ["lock: input resumed", "lock: the lock screen ended with an unlock", "lock: idle timeout reached", "lock: starting the lock screen"], lines
           wait_locked(idle, True)
           lock_state(idle, shown)
 
@@ -459,23 +471,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
           idle.succeed(f"mkfifo -m 666 {PAM_GATE}")
           idle.succeed(f"mv {PAM_FILE} {PAM_FILE}.ely-test && cat > {PAM_FILE} <<'EOF'\n{GATED}EOF")
           pids = lock_pids(idle)
+          seen = len(shell_lines(idle))
           idle.send_chars(RIGHT + "\n")
           lock_state(idle, lambda state: state["phase"] == "verifying")
-          # The typing resumed the shell's idle monitor; PAM stays at the gate until it reports idle again under the lock.
-          try:
-              shell_state(idle, lambda state: not state["idle"]["isIdle"])
-              shell_state(idle, lambda state: state["idle"]["isIdle"])
-          except Exception:
-              # What the shell and the lock logged (lock: lines and PAM).
-              for path in idle.succeed(user_shell("find /run/user/$(id -u)/quickshell -type f -name '*.qslog'")).split():
-                  idle.log(idle.succeed(user_shell("env -u QS_CONFIG_PATH " + qs_line("log", "--no-color", path))))
-              raise
+          # The typing resumed the shell's idle monitor for idleSeconds only, which a poll of isIdle can miss, so its log is read; PAM stays at the gate until the monitor is idle again under the lock.
+          lines = shell_lines(idle, seen, 3)
+          assert lines == ["lock: input resumed", "lock: idle timeout reached", "lock: the lock screen is already starting or running"], lines
+          assert shell_state(idle, lambda state: True)["idle"]["isIdle"]
           wait_locked(idle, True)
           idle.succeed(f"echo > {PAM_GATE}")
           idle.wait_until_fails(f"kill -0 {pids[0]}", timeout=60)
           wait_locked(idle, True)
           lock_state(idle, shown)
           assert len(lock_pids(idle)) == 1 and lock_pids(idle) != pids, (lock_pids(idle), pids)
+          lines = shell_lines(idle, seen + 3, 2)
+          assert lines == ["lock: the lock screen ended with an unlock", "lock: still idle after the unlock, starting the lock screen again"], lines
           idle.succeed(f"rm {PAM_GATE} {PAM_FILE} && mv {PAM_FILE}.ely-test {PAM_FILE}")
           idle.send_chars(RIGHT + "\n")
           wait_locked(idle, False)
