@@ -31,12 +31,13 @@ let
     exec ${lib.getExe pkgs.quickshell} --no-detailed-logs --log-rules quickshell.service.pam.debug=false --path /etc/ely/lock
   '';
   # The unit is transient so each start carries the session's Wayland and Hyprland environment; named after the Hyprland instance, so systemd refuses a second lock of the same instance while one exists, and stopping it ends its whole cgroup.
+  # --wait keeps ely-lock until the unit ends, exiting with the lock screen's status; ending ely-lock early leaves the unit running.
   start = pkgs.writeShellScriptBin "ely-lock" ''
     if [ -z "''${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
       echo "ely-lock: HYPRLAND_INSTANCE_SIGNATURE is not set, no Hyprland session to lock" >&2
       exit 1
     fi
-    exec ${lib.getExe' pkgs.systemd "systemd-run"} --user --unit="ely-lock-$HYPRLAND_INSTANCE_SIGNATURE" --collect --quiet --service-type=exec \
+    exec ${lib.getExe' pkgs.systemd "systemd-run"} --user --unit="ely-lock-$HYPRLAND_INSTANCE_SIGNATURE" --collect --quiet --wait --service-type=exec \
       --setenv=WAYLAND_DISPLAY --setenv=HYPRLAND_INSTANCE_SIGNATURE --setenv=PATH \
       ${run}
   '';

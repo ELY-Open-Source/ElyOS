@@ -9,7 +9,7 @@ let
   desktop = import ./lib/desktop.nix { inherit self user; };
   # Spaces, capitals and punctuation, so a password split or echoed anywhere would show.
   password = "Ely lock-4471";
-  node = idleSeconds: {
+  node = idleSeconds: authTimeoutSeconds: {
     imports = [ desktop.node ];
     environment.systemPackages = [
       pkgs.foot
@@ -20,10 +20,7 @@ let
     # PAM debugging switched on for the lock unit, which must still keep PAM's messages out of its logs.
     systemd.user.settings.Manager.DefaultEnvironment =
       "QT_LOGGING_RULES=quickshell.service.pam.debug=true";
-    ely.desktop.lock = {
-      inherit idleSeconds;
-      authTimeoutSeconds = 5;
-    };
+    ely.desktop.lock = { inherit idleSeconds authTimeoutSeconds; };
   };
   # hyprctl that fails `hyprctl locked` and passes everything else on, for a lock started with it first on PATH.
   failingHyprctl = pkgs.writeShellScriptBin "hyprctl" ''
@@ -62,6 +59,8 @@ let
         $CC -shared -fPIC -o $out/lib/security/pam_ely_test.so $source -lpam
       '';
   testPam = "${testModule}/lib/security/pam_ely_test.so";
+  # A PAM step that waits until the test writes to its FIFO.
+  pamGate = pkgs.writeShellScript "pam-ely-gate" "read -r _ < /tmp/ely-pam-gate";
 in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
@@ -69,8 +68,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
     # hosts/vm takes the flake as a module argument.
     node.specialArgs = { inherit self; };
     nodes = {
-      machine = node null;
-      idle = node 5;
+      machine = node null 5;
+      # Long enough for PAM held at a gate to outlast idleSeconds.
+      idle = node 5 60;
       # The delivery VM as shipped, with idle locking after a few seconds.
       delivery = {
         # hosts/vm as shipped, minus nixpkgs.hostPlatform, which the test framework sets itself.
@@ -107,6 +107,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       # A module that fails with a diagnostic of its own.
       DIAGNOSES = "auth required ${testPam} diagnose\naccount required ${pamModule "pam_unix"}\n"
       DIAGNOSTIC = "ely-test diagnostic"
+      PAM_GATE = "/tmp/ely-pam-gate"
+      # The password checked as usual, then held at PAM_GATE.
+      GATED = "auth required ${pamModule "pam_unix"}\nauth required ${pamModule "pam_exec"} ${pamGate}\naccount required ${pamModule "pam_unix"}\n"
       NOTIFY_SEND = "${lib.getExe' pkgs.libnotify "notify-send"}"
       FAILING_HYPRCTL = "${failingHyprctl}/bin"
       HYPRCTL = "${lib.getExe' pkgs.hyprland "hyprctl"}"
@@ -224,14 +227,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert state["card"]["hint"] == "" and state["card"]["length"] == 0, state
           # The shell's unread count as the lock was started (NotificationState has none yet).
           assert state["unread"] == 0, state
-          shell_state(machine, lambda state: not state["starting"])
+          shell_state(machine, lambda state: state["running"])
           pids = lock_pids(machine)
           assert len(pids) == 1, pids
           assert len(lock_units(machine)) == 1, lock_units(machine)
 
       with subtest("lock lock while locked starts no second lock process"):
           ipc_void("lock", "lock")
-          shell_state(machine, lambda state: not state["starting"])
+          shell_state(machine, lambda state: state["running"])
           assert lock_pids(machine) == pids, (lock_pids(machine), pids)
           lock_state(machine, shown)
 
@@ -339,7 +342,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           typed_nothing()
           dispatch('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")')
           machine.wait_until_succeeds(SHELL, timeout=60)
-          shell_state(machine, lambda state: not state["starting"])
+          shell_state(machine, lambda state: not state["running"])
 
       with subtest("A shell reload while locked never unlocks, and the password still unlocks after it"):
           ipc_void("lock", "lock")
@@ -404,7 +407,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.wait_until_succeeds(f"test $({SHELL.replace('pgrep', 'pgrep -c', 1)}) = 1", timeout=60)
 
       with subtest("A lock that cannot confirm its unlock through hyprctl exits with an error, and the session locks again after it"):
-          machine.succeed(user_shell(f"export HYPRLAND_INSTANCE_SIGNATURE={outer_signature()} PATH={FAILING_HYPRCTL}:$PATH; ely-lock"))
+          machine.succeed(user_shell(f"export HYPRLAND_INSTANCE_SIGNATURE={outer_signature()} PATH={FAILING_HYPRCTL}:$PATH; nohup ely-lock > /dev/null 2>&1 &"))
           wait_locked(machine, True)
           lock_state(machine, shown)
           machine.send_chars(RIGHT + "\n")
@@ -419,7 +422,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A lock that cannot start hyprctl to confirm its unlock exits with an error, and the session locks again after it"):
           machine.succeed(f"mkdir -p {HYPRCTL_DIR} && ln -sf {HYPRCTL} {HYPRCTL_DIR}/hyprctl")
-          machine.succeed(user_shell(f"export HYPRLAND_INSTANCE_SIGNATURE={outer_signature()} PATH={HYPRCTL_DIR}; /run/current-system/sw/bin/ely-lock"))
+          machine.succeed(user_shell(f"export HYPRLAND_INSTANCE_SIGNATURE={outer_signature()} PATH={HYPRCTL_DIR}; /run/current-system/sw/bin/nohup /run/current-system/sw/bin/ely-lock > /dev/null 2>&1 &"))
           wait_locked(machine, True)
           lock_state(machine, shown)
           machine.succeed(f"rm {HYPRCTL_DIR}/hyprctl")
@@ -448,6 +451,31 @@ if pkgs.stdenv.hostPlatform.isLinux then
               raise
           wait_locked(idle, True)
           lock_state(idle, shown)
+
+      with subtest("An unlock that outlasts idleSeconds with no input after the password locks the session again once it completes, and the password unlocks it"):
+          idle.succeed(f"mkfifo -m 666 {PAM_GATE}")
+          idle.succeed(f"mv {PAM_FILE} {PAM_FILE}.ely-test && cat > {PAM_FILE} <<'EOF'\n{GATED}EOF")
+          pids = lock_pids(idle)
+          idle.send_chars(RIGHT + "\n")
+          lock_state(idle, lambda state: state["phase"] == "verifying")
+          # The typing resumed the shell's idle monitor; PAM stays at the gate until it reports idle again under the lock.
+          try:
+              shell_state(idle, lambda state: not state["idle"]["isIdle"])
+              shell_state(idle, lambda state: state["idle"]["isIdle"])
+          except Exception:
+              # What the shell and the lock logged (lock: lines and PAM).
+              for path in idle.succeed(user_shell("find /run/user/$(id -u)/quickshell -type f -name '*.qslog'")).split():
+                  idle.log(idle.succeed(user_shell("env -u QS_CONFIG_PATH " + qs_line("log", "--no-color", path))))
+              raise
+          wait_locked(idle, True)
+          idle.succeed(f"echo > {PAM_GATE}")
+          idle.wait_until_fails(f"kill -0 {pids[0]}", timeout=60)
+          wait_locked(idle, True)
+          lock_state(idle, shown)
+          assert len(lock_pids(idle)) == 1 and lock_pids(idle) != pids, (lock_pids(idle), pids)
+          idle.succeed(f"rm {PAM_GATE} {PAM_FILE} && mv {PAM_FILE}.ely-test {PAM_FILE}")
+          idle.send_chars(RIGHT + "\n")
+          wait_locked(idle, False)
 
       with subtest("Screenshot of the lock screen"):
           ipc_void("lock", "lock")
