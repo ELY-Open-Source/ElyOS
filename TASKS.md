@@ -30,6 +30,8 @@
 - D12 用户决定（2026-12-08）：CI 只在 Linux 上跑 verify，不要 Windows 和 macOS 的 CI。目标值 1 改为“主分支 verify 退出码 0，且同一提交在 CI 的 Linux 任务成功”。
 - D13 用户要求（2026-12-08，原话）：“Our UI must based on https://github.com/caelestia-dots/shell. All the animation, UI, must be follow that.” 现有设计稿只看过它的 README 并刻意做了多处“不借鉴”的取舍，与此不符。lead 的决定（取推荐选项）：(1) 界面的布局、组件形态、交互和全部动效以 caelestia 的实际表现为基准，偏离处逐条写理由；caelestia 没有的界面（AI 面板、登录界面、开机动画）用同一套视觉与动效语言做。(2) 用户更早的要求“不抄代码（它 GPL-3.0，我们 MIT）”未被撤回，仍然有效：用自己的代码重新实现，不复制其源码和素材。基准的取得方式：在一台只用于对照的虚拟机里运行 caelestia，导出截图与逐帧序列，加上它公开的 README 与配置说明；对照素材放 `.cache/`，不入库。(3) 颜色与字体沿用 ElyOS 令牌（只做深色），映射到 caelestia 所用的角色。(4) 已合入和在途的组件逻辑（进程启动、认证、协议、队列等）保留，在途任务照常收尾；视觉与动效的返工由 T23 给出差距清单后逐模块另开任务。用户同日确认：不抄它的代码，许可证继续用 MIT，外观和动画做到一致，用自己的实现。
 - D14 用户决定（2026-12-08）：开发者从 5 个降为 3 个，同时进行的任务最多 3 条。保留 dev-1（T23）、dev-3（T9b）、dev-5（T16b）；dev-2（T15b）、dev-4（T14d）提交现状后停止并归档，这两条任务回到待做，由空出来的 dev 在其最后提交之上接手。
+- D15 lead 决定（2026-12-08，取推荐项）：动效的验收不做逐帧曲线比较（软件渲染下帧时刻抖动即可差出约 0.1，T24 实测 5 次采集中单条曲线逐帧偏差多数超过 0.08）。改为对同一动作录制不少于 5 次，按设计稿 §1.8 的量法，断言“首次越过终点”“停稳”的中位数与过冲幅度都落在 caelestia 5 次采集的范围内。令牌里的曲线与时长取拟合值作实现起点。侧栏弹出小窗单独一对时长与曲线令牌。
+  - 补充（同日）：共用一对展开/收回令牌的抽屉，三项与本组全部序列的并集范围比（caelestia 各抽屉之间有差别，共用令牌无法逐个复现，设计稿里列出对比表，记为已知偏离）；有专用令牌的侧栏小窗、锁屏与登录大卡与各自的序列比；大卡按 caelestia 实测允许过冲。令牌值按这三项量选，不按逐帧拟合。
 
 ## 需要你本人提供
 
@@ -280,7 +282,7 @@
   - 第 1 轮 FAIL（8763469）：脚本可执行位、/bin/sh、busctl 路径已核对；1 阻断（队列只按百分比去重，背光静默更换后相同百分比的最新请求被丢掉）。已发回。
   - 第 2 轮 PASS（3f6bea2）。已合并。合并后主分支第一次 verify 在 test-lock 的“解锁后再次空闲锁定”子测试超时：那次解锁耗时约 7.7 s，超过测试的 5 s 空闲阈值，空闲事件在仍锁定时到达被忽略，之后不再锁定；单独重跑 test-lock 通过，完整重跑 verify 退出 0。lead 判断：这是 T14c 合入的锁屏空闲逻辑的缺口，与 T11b 无关，合并保留，另开 T14d 修。
   - 登记：控制中心与 AI 面板互斥的反向断言尚缺，并入 T12 的完成标准。
-- [ ] T12 控制中心：媒体、日历、通知历史
+- [~] T12 控制中心：媒体、日历、通知历史（不单独做：控制中心整体改为 dashboard，并入 T29）
   - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
   - 完成标准：`test-control-center` 增加断言：打开 AI 面板时控制中心关闭、打开控制中心时 AI 面板关闭（两个方向都断言）；起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
   - 依赖：T11b, T23c
@@ -354,7 +356,7 @@
   - 第 3 轮 FAIL（61901ee）：上轮待修已修复，确认成功、inactive 诊断、单元持续 active 的超时都已核对；1 阻断（总时限到时确认脚本被 TERM 结束，timeout 随即返回，忽略 TERM 而挂住的那条查询进程留了下来，每次重试可能再留一个）。
   - 登记：docs/design.md 第 13 节注销命令仍写 hyprctl，实际按派发用 logind，设计稿待同步。
   - 重拆理由：OSD、会话菜单四个动作、在途操作、修饰键、背光读取、确认结果的状态机都已核对通过；剩余只在“确认脚本里挂住的查询怎么收尾”。lead 上轮定的结构只给整个脚本设了时限，没有管它派生的查询。改法：脚本里每条外部查询各自带不可忽略的时限（`timeout --signal=KILL`），外层时限也用 KILL；留下的进程至多活到单条查询的时限。拆成 T15b 在 61901ee 之上做。
-- [>] T15b 会话菜单：锁定确认里的查询收尾（接替 T15，基于 failed/T15；原 dev-2，按 D14 暂停，待接手）（dev-5 接手）
+- [!] T15b 会话菜单：锁定确认里的查询收尾（接替 T15，基于 failed/T15；原 dev-2，按 D14 暂停，待接手）（dev-5 接手）
   - 内容：confirm-lock.sh 里每条外部查询（hyprctl、qs ipc、systemctl）各自经 `timeout --signal=KILL <单条时限>` 运行；外层总时限同样以 KILL 结束；单条查询超时按“这次没查到”继续循环，直到总时限。主 shell `lock state` 的字段若已随 T14d 改名，按主分支当时的名字读取。
   - 完成标准：用例：hyprctl 替身忽略 TERM 并挂住时，菜单在总时限内读到 action_failed(锁定)、busy 清空；总时限加单条时限过后，没有任何由这次确认派生的进程存活；连续两次重试后同样没有。原有用例不减；verify 退出 0；flake check 通过。
   - 依赖：T5, T14c
@@ -365,6 +367,16 @@
   - 第 1 轮 FAIL（20ed0f3，dev-5）。T14d 的适配、退出形态（CrashExit + 9）已核对通过。阻断 1 条：挂住查询的用例没有断言 15 s 的上界，把总时限改成 20 s 仍能通过。已原样发回，并要求新断言先在该对照下失败。
   - 第 2 轮 FAIL（f5eaaf1）。进程侧的时限已用客体时钟断言并通过对照。阻断 1 条：菜单变为失败的时刻仍没有上界（把结果交给菜单延后 5 s 仍能通过）。lead 读后的判断：缺的是菜单状态应用为失败那一刻的客体时间；改为在状态应用之后记日志、取其客体时间戳与进程启动时刻比较。已发回 dev-5。
   - dev-5 回报 BLOCKED：主 shell 的输出没接到 journal（由 Hyprland exec_cmd 启动，fd 指向 /dev/null），qs log 的时间戳只有 1 秒分辨率，取不到够细的客体时间。lead 决定：批准把 modules/nixos/ely-desktop/hyprland.nix 加入文件范围，只做一处——ely-shell 启动脚本把输出接到 journal（照 greeter.nix 的做法），用 journal 的单调时间断言；不放宽上界。
+  - 第 3 轮 FAIL（54cdd82）。菜单时限的断言已解决并通过对照。阻断 1 条：产品里新加的日志管道有背压——读日志的一端停住时主 shell 的主线程会卡在写管道上，整个 shell 无响应。登记：记录端退出或起不来后的恢复归 T22。三轮未过，标 [!]，最后提交存为 failed/T15b（54cdd82）。
+  - lead 的误判：为了给测试取时间戳，批准了改产品的启动脚本，没考虑同步管道的背压；登录界面（greeter.nix）早先合入的同一写法有同样的风险，登记到 T22。
+  - 重拆理由：会话菜单的逻辑、T14d 适配、各时限断言都已审过，只剩把日志改道移出产品；由 T15c 在同一分支上做。
+- [x] T15c 会话菜单收尾：日志改道只留在测试节点（接替 T15b；dev-5，在 54cdd82 之上继续）
+  - 内容：撤回 modules/nixos/ely-desktop/hyprland.nix 里 ely-shell 启动脚本的改道（恢复为主分支的内容）；osd-session 测试节点自己以输出接到 journal 的方式启动主 shell，供时限断言取单调时间。其余不变。
+  - 完成标准：`git diff origin/main -- modules/nixos/ely-desktop/hyprland.nix` 为空；T15b 的完成标准全部仍满足（含菜单失败时刻的上界断言与延后 5 s 的对照失败）；verify 退出 0；flake check 通过。
+  - 依赖：T5, T14c
+  - 文件：shell/modules/session/*, checks/test/osd-session.nix, tools/lib/session-menu.test.mjs, docs/screenshots/osd.png, docs/screenshots/session-menu.png
+  - dev-5 回报（888c7ee）：改动完成，hyprland.nix 与主分支无差别，test-osd-session 通过、对照失败于新断言；verify 因无关的 node-test-wsl 用例超时退出 1。lead 决定不重跑过关，新开 T36 修根因，两条一起送审。
+  - 第 1 轮 PASS（6374621，与 T36 同审）。已合并，主分支 verify 退出 0。
 - [!] T16 登录界面（dev-5，3 轮未过，最后提交存为 failed/T16 = fd05959；由 T16b 接替）
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
@@ -410,7 +422,7 @@
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
-  - 依赖：T8, T9b, T10b, T12, T13c, T15b
+  - 依赖：T8, T9b, T10b, T13c, T15c, T29
   - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [x] T14d 锁屏：空闲到点时正在锁定或解锁，解锁后仍应锁定（dev-5 接手；原 dev-4）
   - 内容：空闲超时在会话已锁（或锁屏正在启动、正在解锁）时到达，目前被忽略；解锁完成后若此后一直没有输入，会话不会再锁。改为：解锁完成时若仍处于空闲，就再次锁定。来源：T11b 合并后主分支 verify 的一次失败。
@@ -424,7 +436,8 @@
   - 第 1 轮 FAIL（4adbc7d）。阻断：(1) systemd-run --wait 以 0 退出不等于已解锁（主进程被 SIGTERM 也算成功），会误记解锁并重锁；(2) 单元仍被引用时同名瞬态单元不能立即再建，唯一一次重锁会丢；(3) “正常解锁不立刻重锁”断言把 5 s 内解锁完当成前提，负载下会误判。已原样发回 dev-5。
   - 第 2 轮 FAIL（a2498ed）。上轮 3 条已解决（确认文件 + 每次新单元名 + flock；测试按日志先后分支）。阻断 2 条：锁定期间主 shell 热重载后，正常解锁会留下 .unlocked 文件（等待者已死没人清）；交付 VM 子测试只剩日志断言，没证明随后确实重锁。lead 读 diff 后的判断：根因是回执放在要靠等待者清理的文件里；改为回执走退出码（锁进程确认解锁后以专用非 0 码退出，包装脚本把该码映射为 0、把 0 判为未确认），去掉文件；已知代价是每次解锁单元记为 failed 一行日志。已附改法发回 dev-5。
   - 第 3 轮 PASS（6846b46）。已合并，主分支 verify 退出 0。登记：解锁回执用退出码 42，每次正常解锁该单元在 systemd 里短暂记为 failed（日志多两行；单元被引用期间用户管理器显示 degraded，释放后恢复）；锁单元名改为每次不同的 ely-lock-<实例>-<UUID>。
-- [ ] T22 Shell 受监督运行
+- [>] T22 Shell 受监督运行（dev-5）
+  - 登记（T15b 第 3 轮审查）：登录界面的启动脚本把输出经同步管道接到 journal（greeter.nix），读端停住时会卡住登录界面的主线程；本任务一并解决主 shell 与登录界面的日志进 journal（与主线程解耦），以及记录端退出或起不来后的恢复。
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14c），主 shell 重启不涉及接回锁。
   - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
   - 依赖：T14c
@@ -457,15 +470,94 @@
   - 第 1 轮 FAIL（0198fe6）。选帧机制已删净并核对通过。阻断 1 条：§12 同一段序列的时刻混用了两次采集的数值。登记：§0 一句对失败条件的描述强于实际检查。已原样发回 dev-1，只改文档。
   - dev-1 改文档时发现（6c6d351）：文中多处时长出自更早的采集，与现存采集出入较大（软件渲染下每次采集的时刻不同）——锁屏入场时长、边框悬停加厚、§1.8 动效表；OSD“连续变化不重新展开”没有对照证据。lead 决定：T23c 里只如实标注“待 T24”，不在本任务补采集。
   - 第 2 轮 PASS（81303ea）。已合并，主分支 verify 退出 0。登记：§12 像素说明的两处细节（最后变化帧与录制末帧的区别、另两个像素的 RGB）可校准。对照虚拟机命令：`node tools/reference.mjs`（`--capture` 采集全部界面）。
-- [ ] W2 文案：T23c 设计稿 16 节新增的 12 个 key 与改写 launcher.search.placeholder（writer）
+- [x] W2 文案：T23c 设计稿 16 节新增的 12 个 key 与改写 launcher.search.placeholder（writer）
   - 状态：2026-12-08 两次发给 writer 都返回 AGENT_NOT_READY（插件引擎无法恢复该会话）。按规则停下报告，等用户决定换 writer 或恢复。依赖这些文案的返工任务（侧栏时钟、控制中心标签与资源环、媒体页、通知历史标题、启动器占位文字）在文案到位前不派发。
+  - 2026-12-08 用户要求重建 writer：原 writer 已归档，新建 writer-2（acp，gemini-4-neon），W2 已发出。
+  - 文案（writer-2 交付，派发返工任务时原样引用；由用到它的任务写入 zh_CN.json）：
+    - `common.format.hour = HH`
+    - `common.format.minute = mm`
+    - `notifications.history.count = 通知（{count}）`
+    - `control.tab.overview = 概览`
+    - `control.tab.media = 媒体`
+    - `control.tab.performance = 性能`
+    - `control.tab.notifications = 通知`
+    - `control.resource.cpu = CPU {percent}%`
+    - `control.resource.memory = 内存 {percent}%`
+    - `control.resource.storage = 存储 {percent}%`
+    - `control.resource.battery = 电池 {percent}%`
+    - `control.media.position = {position} / {length}`
+    - `launcher.search.placeholder = 搜索应用，或先输入 ? 问AI`
 - [>] T24 对照动效时长复测（dev-1）
   - 内容：对照虚拟机的动效时长改为多次采集（不少于 5 次）取范围与中位数，写回 design.md §1.8 动效表及引用它的各节；补两个场景：OSD 显示期间再次改变音量（是否重新展开）、指针停在上边框时的加厚一步；据结果定 handoff 等令牌的时长并更新 §17 里标注“待 T24”的条目判据。
   - 完成标准：design.md 里不再有“待 T24”字样；§1.8 每项时长写明采集次数、范围、中位数；两个新场景有序列证据并在对应节写明所见；`node tools/reference.mjs --capture` 退出 0；verify 退出 0。
   - 依赖：T23c
   - 文件：docs/design.md, tools/lib/reference*.mjs, tools/reference.mjs
+  - 第 1 轮 FAIL（0a85455）。5 次采集、汇总、两个新场景已核对（OSD 连续变化不重新展开有证据；边框悬停加厚未复现，设计稿去掉这一步）。阻断 4 条：多次采集在取锁前就删旧结果；“到位”的文字口径与实际算法不同；旧的 450 ms 曲线与新数据偏差超过 0.08；锁屏大卡取 600 ms 的理由不成立（实测中位数 443）。lead 决定：曲线用新数据重新拟合；大卡展开取接近实测的值，handoff 600 留给原有交接用途。已发回 dev-1。
+  - dev-1 回报（0fe962c）：一度因 WSL 启动超时跑不了 verify（lead 核对时已恢复，未执行 shutdown）；重新拟合后单条曲线仍做不到逐帧 0.08 以内，提了三项提案，lead 的决定见 D15。锁屏与登录大卡展开新增 cardExpand 385 ms。
+  - 第 2 轮 FAIL（f8e6faf）。上轮 4 条已解决。阻断 2 条：大卡表的计时起点与过冲比例算法和文字说明不一致（重算后现选值落在范围外）；登录卡行程只有 34 px，却套用了锁屏大卡的绝对时间与比例范围，按令牌实现也过不了。登记 2 条：三项并集拦不住瞬移式的跳变；令牌选值方法写得不够别人照做。lead 读后要求四条都改：分清基准帧与计时起点并逐次按行程重算；小行程的项只要求越过终点不超过 1 px；规则 6 增加行程 50% 时刻的检查；选值写明是启发式并给出精度。verify 在该分支上因 T36 的用例失败，等 T36 合入后再跑。已发回 dev-1。
+- [ ] T25 返工：令牌与窗口动效（差距清单 T1、H1–H5）
+  - 内容：按 design.md 14 节更新 design/tokens.json（新增与修改；仍被现有模块引用的旧令牌本任务不删）；Hyprland 的间距、边框、关闭模糊、活动窗口光晕、动画叶子按 2.9。
+  - 完成标准：差距清单 T1、H1–H5 各条判据；`test-theme` 相应断言更新并通过；读取被改令牌的其他测试同步；verify 退出 0。
+  - 依赖：T24, T15c, T22（都改 hyprland.nix）
+  - 文件：design/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, 读取被改令牌的 checks/test/*.nix
+- [ ] T26 返工：边框、抽屉公共形态与侧栏骨架（B1–B3、B13、W2）
+  - 内容：四周边框与左侧竖栏（独占区 [60,10,10,10]）、内圈圆角与阴影；供各面板复用的抽屉形态（与边框相接的内凹圆角、按 drawerIn/drawerOut 展开收回）；侧栏从左侧长出。现有顶栏内容先原样竖排放入，细节留给 T27。
+  - 完成标准：B1–B3、B13、W2 各条判据；`test-bar` 相应断言更新并通过；更新截图；verify 退出 0。
+  - 依赖：T25
+  - 文件：shell/modules/bar/*, shell/ 下新增的公共抽屉组件, checks/test/bar.nix, docs/screenshots/bar.png
+- [ ] T27 返工：侧栏内容（B4–B12）
+  - 内容：竖排 AI 入口、5 槽工作区胶囊与切换动效、竖排标题、系统托盘、竖排时钟、悬停小窗（含活动窗口缩略图、托盘菜单）、会话按钮颜色。
+  - 完成标准：B4–B12 各条判据；`test-bar` 通过；更新截图；verify 退出 0。
+  - 依赖：T26, W2（时钟的两个格式 key）
+  - 文件：shell/modules/bar/*, checks/test/bar.nix, docs/screenshots/bar.png
+- [ ] T28 返工：通知（N1–N7）
+  - 内容：弹出改为右上角抽屉卡、去掉关闭按钮改展开、紧急样式、拖动阈值、圆形图标底；历史按应用分组并保留逐条删除。
+  - 完成标准：N1–N7 各条判据；`test-notifications` 与 `test-notifications-race` 通过；更新截图；verify 退出 0。
+  - 依赖：T26, W2（notifications.history.count）
+  - 文件：shell/modules/notifications/*, checks/test/notifications*.nix, docs/screenshots/notifications.png
+- [ ] T29 返工：控制中心改 dashboard（C1–C7、B14；并入 T12 的媒体、月历、通知历史）
+  - 内容：上边框中段的抽屉、四个标签页与变形、胶囊磁贴、概览/媒体/性能/通知页、悬停上边框展开、焦点顺序；T12 的完成标准并入（含控制中心与 AI 面板互斥的双向断言）。
+  - 完成标准：C1–C7、B14 各条判据与 T12 的完成标准；`test-control-center` 与 `test-control-center-race` 通过；更新截图；verify 退出 0。
+  - 依赖：T26, T28, T11b, W2（标签、资源、媒体进度文案）
+  - 文件：shell/modules/control-center/*, checks/test/control-center*.nix, docs/screenshots/control-center.png
+- [ ] T30 返工：OSD 与会话菜单外观（O1–O3、S1–S2）
+  - 内容：OSD 为右边框中段的窄抽屉（两根竖向滑条）；会话菜单为右边框中段的抽屉（竖排按钮、错误卡）；T15b 的逻辑与断言全部保留。
+  - 完成标准：O1–O3、S1–S2 各条判据；`test-osd-session` 通过；更新截图；verify 退出 0。
+  - 依赖：T26, T15c
+  - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
+- [ ] T31 返工：启动器外观（L1–L4、H6）
+  - 内容：下边框中段的抽屉、搜索胶囊在下、列表自下而上、“问 AI”行位置、去掉提示行、单击 SUPER 打开；T9b 的启动逻辑保留。
+  - 完成标准：L1–L4、H6 各条判据；`test-launcher` 通过；更新截图；verify 退出 0。
+  - 依赖：T26, T9b, W2（占位文字）
+  - 文件：shell/modules/launcher/*, checks/test/launcher.nix, modules/nixos/ely-desktop/hyprland.nix（仅单击 SUPER 的绑定）, docs/screenshots/launcher.png
+- [ ] T32 返工：锁屏（K1–K7）
+  - 内容：正中三栏大卡、壁纸模糊压暗、方块展开入场、输错不抖动、大卡常显、解锁缩回、时钟样式；认证与空闲重锁逻辑（T14c、T14d）保留。
+  - 完成标准：K1–K7 各条判据；`test-lock` 通过；更新截图；verify 退出 0。
+  - 依赖：T25
+  - 文件：lock/*, checks/test/lock.nix, docs/screenshots/lock.png
+- [ ] T33 返工：登录界面与开机衔接（G1–G3、P1）
+  - 内容：登录界面改为锁屏大卡的中栏形态、交接后方块展开、输错不抖动；登录流程（T16b）保留。
+  - 完成标准：G1–G3、P1 各条判据；`test-greeter` 通过；更新截图；verify 退出 0。
+  - 依赖：T32, T17
+  - 文件：greeter/*, checks/test/greeter.nix, docs/screenshots/greeter.png
+- [ ] T34 返工：AI 面板（A1–A3）
+  - 内容：右边框的全高抽屉、三张卡、下拉小抽屉、发送按钮颜色；对话逻辑（T13c）保留。
+  - 完成标准：A1–A3 各条判据；`test-ai-panel` 通过；更新截图；verify 退出 0。
+  - 依赖：T26
+  - 文件：shell/modules/ai-panel/*, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
+- [ ] T35 返工：壁纸首次出现动效（W1）
+  - 内容：光团淡入同时整层 102% → 100%，时长取 wallpaperFade。
+  - 完成标准：W1 判据；`test-theme` 里壁纸的现有断言保留并通过；verify 退出 0。
+  - 依赖：T25
+  - 文件：shell/modules/background/*, checks/test/theme.nix
+- [x] T36 预览测试：“调用方停止读输出”用例不依赖 9p 写入速率（自进化：同一用例第二次让 verify 失败；dev-5，与 T15c 同分支、单独提交、一起送审）
+  - 内容：tools/lib/preview-run.test.mjs:154 的用例在 2026-12-07 与 T15c 的 verify 中各超时一次（等 VM 替身的写入“已在进行”超过 20 s），平时 2–6 s。先在并行负载下复现并证实根因（推测是替身逐字节写到 /mnt/e 的 9p，负载下吞吐下降），再把判据改成与写入速率无关；不调大超时、不加重试、不跳过。同文件 :101 附近已登记的另一处若同因一并改。
+  - 完成标准：有负载下改前失败、改后通过的记录；无负载与有负载各不少于 5 次全部通过；verify 退出 0；flake check 通过。
+  - 依赖：T7b
+  - 文件：tools/lib/preview-run.test.mjs
+  - 第 1 轮 PASS（6374621）。根因：负载下 9p 写入只是变慢（约 165 B/s），旧判据要等 4096 字节；改为“输出管道阻塞，或日志末尾的写入段在两次轮询间增长”。同样负载下改前 5 次 4 次失败，改后 5/5。已合并。此前登记的“preview-run.test.mjs:101 对负载敏感”即此用例，已解决。
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T14d, T15b, T16b, T17, T18, T19, T21, T22, T23c 及其拆出的返工任务
+  - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15c, T16b, T17, T18, T19, T21, T22, T23c, T24–T35
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
