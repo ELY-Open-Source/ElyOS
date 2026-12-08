@@ -2,7 +2,7 @@
 # Confirms lock lock for the session menu (docs/design.md section 13): exits 0 once Hyprland reports the session locked; the menu ends the whole wait with SIGKILL at its deadline.
 # Usage: confirm-lock.sh QS INTERVAL QUERY_SECONDS, QS the shell's own qs (for lock state), INTERVAL the seconds between checks, QUERY_SECONDS the time one query gets.
 # Each query runs under timeout --signal=KILL, so nothing it starts outlives QUERY_SECONDS; a query that runs out counts as not answered this time.
-# Exits non-zero at once with the reason on stderr when Hyprland says the session is not locked and the lock screen can no longer come: the shell no longer starts it and its unit is neither active nor activating.
+# Exits non-zero at once with the reason on stderr when Hyprland says the session is not locked and the lock screen can no longer come: the shell no longer runs ely-lock and no lock unit of this Hyprland instance (ely-lock-<instance>-<id>.service) is active or activating.
 set -eu
 
 if [ $# -ne 3 ]; then
@@ -12,7 +12,7 @@ fi
 qs=$1
 interval=$2
 query_seconds=$3
-unit="ely-lock-$HYPRLAND_INSTANCE_SIGNATURE.service"
+units="ely-lock-$HYPRLAND_INSTANCE_SIGNATURE-*.service"
 # timeout's status once it has ended a query with SIGKILL, which ends timeout itself too.
 ran_out=137
 
@@ -34,16 +34,13 @@ while :; do
         fi
         if ask "$qs" ipc call -- lock state; then
             case $answer in
-            *'"starting":true'*) ;;
+            *'"running":true'*) ;;
             *)
-                if ask systemctl --user show --property=ActiveState --value -- "$unit"; then
-                    case $answer in
-                    active | activating) ;;
-                    *)
-                        echo "the lock screen unit $unit is $answer and the session is not locked" >&2
+                if ask systemctl --user list-units --state=active,activating --plain --no-legend -- "$units"; then
+                    if [ -z "$answer" ]; then
+                        echo "no lock screen unit $units is active or activating and the session is not locked" >&2
                         exit 1
-                        ;;
-                    esac
+                    fi
                 fi
                 ;;
             esac

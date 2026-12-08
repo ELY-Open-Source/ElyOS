@@ -66,11 +66,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.agreetyHelpers}
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
       SLEEP = "${lib.getExe' pkgs.coreutils "sleep"}"
+      FLOCK = "${lib.getExe' pkgs.util-linux "flock"}"
       OSD_WATCH = "${osdWatch}"
       HYPRCTL_HANGS = "/tmp/ely-test-hyprctl-hangs"
       # Processes a lock confirmation starts: confirm-lock.sh, timeout around it or a query, and the hanging hyprctl stand-in with its sleep; brackets keep pgrep's own shell out, and the driver's own timeout runs bash first.
@@ -321,22 +323,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("Lock fails with session.error.action_failed and the check's reason when the lock screen cannot start, and the menu stays"):
           [signature] = machine.succeed(user_shell("ls $XDG_RUNTIME_DIR/hypr")).split()
-          unit = f"ely-lock-{signature}.service"
-          # systemd refuses to start a masked unit, so ely-lock fails.
-          machine.succeed(user_shell(f"systemctl --user mask --runtime {unit}"))
+          # Holding the instance's lock file makes the lock screen's unit fail at once, under a name that is no lock unit's.
+          holder = f"{FLOCK} $XDG_RUNTIME_DIR/ely-lock-{signature}.lock {SLEEP} infinity"
+          machine.succeed(user_shell(f"systemd-run --user --unit=ely-test-lock-holder {holder}"))
           open_menu()
           machine.send_key("l")
           state = wait_session(lambda state: state["error"])
-          reason = f"the lock screen unit {unit} is inactive and the session is not locked"
+          reason = f"no lock screen unit ely-lock-{signature}-*.service is active or activating and the session is not locked"
           assert ready(state) and state["busy"] == "" and state["hint"] == fill("session.error.action_failed", action=STRINGS["session.lock"], detail=reason), state
           assert machine.succeed(user_shell("hyprctl -i 0 locked")) == "false\n"
-          machine.succeed(user_shell(f"systemctl --user unmask --runtime {unit}"))
+          machine.succeed(user_shell("systemctl --user stop ely-test-lock-holder"))
           machine.send_key("esc")
           wait_session(closed)
 
       with subtest("Lock fails with session.error.action_failed at its deadline when the lock screen unit runs but the session never locks, and the other actions work again"):
-          # A stand-in that only sleeps holds the lock screen's unit name: ely-lock cannot start its own, and nothing locks.
-          machine.succeed(user_shell(f"systemd-run --user --unit={unit} {SLEEP} infinity"))
+          # A stand-in named as a lock unit of this instance only sleeps, holding the lock file: the lock screen's own unit fails at once, and nothing locks.
+          unit = f"ely-lock-{signature}-stand-in.service"
+          machine.succeed(user_shell(f"systemd-run --user --unit={unit} {holder}"))
           open_menu()
           machine.send_key("l")
           wait_session(lambda state: state["busy"] == "lock")
@@ -353,7 +356,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_session(closed)
 
       with subtest("Lock fails at its deadline when hyprctl hangs ignoring TERM, and nothing the confirmation started outlives the deadline and one query's limit, on two retries too"):
-          machine.succeed(user_shell(f"systemd-run --user --unit={unit} {SLEEP} infinity"))
+          machine.succeed(user_shell(f"systemd-run --user --unit={unit} {holder}"))
           machine.succeed(f"touch {HYPRCTL_HANGS}")
           open_menu()
           for attempt in range(3):
@@ -363,10 +366,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
               machine.wait_until_succeeds("pgrep -f ely-test-hyprctl-han[g]")
               state = wait_session(lambda state: state["busy"] == "" and state["error"])
               assert ready(state) and state["hint"] == fill("session.error.action_failed", action=STRINGS["session.lock"], detail=""), state
-              # The driver retries once a second, so the last check may come a second after the limit.
-              left = LOCK_CONFIRM_SECONDS + LOCK_QUERY_SECONDS + 1 - (time.monotonic() - pressed)
-              assert left > 0, left
-              machine.wait_until_fails(f"pgrep -fa '{CONFIRM_PROCESSES}'", timeout=datetime.timedelta(seconds=left))
+              # The error shows at the deadline; a query started before it lives at most its own limit after it, and the driver retries once a second.
+              machine.wait_until_fails(f"pgrep -fa '{CONFIRM_PROCESSES}'", timeout=datetime.timedelta(seconds=LOCK_QUERY_SECONDS + 1))
               machine.log(f"attempt {attempt}: nothing left {time.monotonic() - pressed:.1f} s after L")
           # Quickshell reports the deadline as a crash with code 9, for this subtest's three tries and the earlier one whose unit only ran.
           shell_log = machine.succeed(user_shell(qs_line("log", "--no-color")))
