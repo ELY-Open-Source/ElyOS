@@ -21,6 +21,28 @@ let
       esac
     done
   '';
+  # Prints the guest's own times for the running lock confirmation (timeout around confirm-lock.sh): its start in clock ticks since boot (/proc/<pid>/stat field 22) and the ticks per second, then in seconds since boot when it ended and when no process matching $1 was left after it.
+  confirmTimes = pkgs.writeShellScript "ely-test-confirm-times" ''
+    set -eu
+    pgrep=${lib.getExe' pkgs.procps "pgrep"}
+    waitpid=${lib.getExe' pkgs.util-linux "waitpid"}
+    outer=$($pgrep -f '^[^ ]*timeout --signal=KILL [0-9]+ [^ ]*confirm-lock[.]sh')
+    ticks=$(${lib.getExe' pkgs.getconf "getconf"} CLK_TCK)
+    read -r stat < "/proc/$outer/stat"
+    read -r -a fields <<< "''${stat##*) }"
+    started=''${fields[19]}
+    $waitpid "$outer"
+    read -r ended _ < /proc/uptime
+    status=0
+    left=$($pgrep -f "$1") || status=$?
+    if [ "$status" -eq 0 ]; then
+      $waitpid --exited $left
+    elif [ "$status" -ne 1 ]; then
+      exit "$status"
+    fi
+    read -r cleared _ < /proc/uptime
+    echo "$started $ticks $ended $cleared"
+  '';
 in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
@@ -80,6 +102,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
       # The session menu's deadline for a lock confirmation and one query's time limit within it (Session.qml).
       LOCK_CONFIRM_SECONDS = 15
       LOCK_QUERY_SECONDS = 2
+      # What the guest may take beyond a limit to start timeout and deliver its SIGKILL, measured on the guest's clock.
+      LATENCY = 1
+      CONFIRM_TIMES = "${confirmTimes}"
+      TIMES = "/tmp/ely-test-confirm-times"
       BACKLIGHT = "/sys/class/backlight/ely-test"
       BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
       NO_BACKLIGHT = "osd: no backlight device, the brightness OSD stays hidden"
@@ -364,11 +390,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
               machine.send_key("l")
               wait_session(lambda state: state["busy"] == "lock")
               machine.wait_until_succeeds("pgrep -f ely-test-hyprctl-han[g]")
+              machine.succeed(f"rm -f {TIMES} && systemd-run --collect --unit=ely-test-confirm-times --property=StandardOutput=file:{TIMES} --property=StandardError=file:{TIMES} {CONFIRM_TIMES} '{CONFIRM_PROCESSES}'")
               state = wait_session(lambda state: state["busy"] == "" and state["error"])
               assert ready(state) and state["hint"] == fill("session.error.action_failed", action=STRINGS["session.lock"], detail=""), state
               # The error shows at the deadline; a query started before it lives at most its own limit after it, and the driver retries once a second.
               machine.wait_until_fails(f"pgrep -fa '{CONFIRM_PROCESSES}'", timeout=datetime.timedelta(seconds=LOCK_QUERY_SECONDS + 1))
               machine.log(f"attempt {attempt}: nothing left {time.monotonic() - pressed:.1f} s after L")
+              # The guest's own times: the confirmation ended, which is when the menu fails, at its deadline, and what it started was gone one query's limit later.
+              ticks, per_second, ended, cleared = map(float, wait_for_output(machine, f"cat {TIMES}", lambda output: len(output.split()) == 4).split())
+              started = ticks / per_second
+              machine.log(f"attempt {attempt}: the confirmation ended {ended - started:.2f} s after it started, nothing of it left {cleared - started:.2f} s after")
+              assert LOCK_CONFIRM_SECONDS <= ended - started < LOCK_CONFIRM_SECONDS + LATENCY, (started, ended)
+              assert cleared - started < LOCK_CONFIRM_SECONDS + LOCK_QUERY_SECONDS + LATENCY, (started, cleared)
           # Quickshell reports the deadline as a crash with code 9, for this subtest's three tries and the earlier one whose unit only ran.
           shell_log = machine.succeed(user_shell(qs_line("log", "--no-color")))
           assert shell_log.count(f"reached its deadline of {LOCK_CONFIRM_SECONDS} s") == 4, shell_log
