@@ -75,3 +75,25 @@ test("IPC targets are read from target lines only, not from an error that mentio
   assert.deepEqual(R.ipcTargets("No running instances for target caelestia\n"), []);
   assert.deepEqual(R.ipcTargets(""), []);
 });
+
+test("an observation names one frame by a rule that holds across re-captures, and fails when the rule finds none", () => {
+  const frames = [
+    { file: "a", ms: 0, changed: true },
+    { file: "a", ms: 40, changed: false },
+    { file: "b", ms: 300, changed: true },
+    { file: "c", ms: 420, changed: true },
+    { file: "d", ms: 520, changed: true },
+    { file: "d", ms: 900, changed: false },
+  ];
+  assert.equal(R.observedFrame(frames, { settled: true }).file, "d");
+  assert.equal(R.observedFrame(frames, { afterFirstChangeMs: 150 }).file, "c");
+  assert.equal(R.observedFrame(frames, { afterFirstChangeMs: 0 }).file, "b");
+  assert.throws(() => R.observedFrame(frames, { afterFirstChangeMs: 220 }), /220 ms after the first change is past the last change at 520 ms/);
+  assert.throws(() => R.observedFrame(frames.slice(0, 2), { settled: true }), /no change after the first frame/);
+  assert.throws(() => R.observedFrame(frames, {}), /unknown observation rule/);
+});
+
+test("an observed frame maps to the number ffmpeg gave the changed frame it shows", () => {
+  const frames = [{ changed: true }, { changed: false }, { changed: true }, { changed: false }, { changed: true }];
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => R.exportedFrameNumber(frames, i)), [0, 0, 1, 1, 2]);
+});

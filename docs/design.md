@@ -12,7 +12,7 @@
 - **文案**：本稿不写最终文案，界面上的字都以文案 key 表示（如 `launcher.empty`），清单见第 16 节，变量写作 `{名}`。图标名（如 `wifi_off`）是 Material Symbols 的字形名，不是文案。
 - **基准**：用户要求（2026-12-08）“Our UI must based on https://github.com/caelestia-dots/shell. All the animation, UI, must be follow that.”，并确认“不抄它的代码，许可证继续用 MIT。外观和动画做到一致就行，用我们自己的实现。” 因此本稿的外观与动效以 caelestia shell 为准，默认与它一致，任何偏离在该节“ElyOS 的做法”里逐条写理由。
 - **基准从哪里来（许可证边界）**：caelestia 是 GPL-3.0，ElyOS 是 MIT。本稿的基准只来自两处：(1) 在对照虚拟机里运行它并观察：截图、逐帧序列、在截图上量到的像素与帧时间；(2) 它公开的 README（shell 与 dots 两个仓库）和其中的配置项说明。没有打开它的任何源码文件（QML、C++、着色器、配置），不复制、不改写、不逐行翻译，也不使用它的任何素材（图片、图标、壁纸、字体文件、GIF）。观察不出的数值写成“观察值约 X”并注明量法；README 写明的写成“README：键 = 值”。
-- **对照虚拟机与证据文件**：`node tools/reference.mjs --capture` 在 `reference/`（独立 flake，按 caelestia README 的 Nix 安装方式：shell flake 的 `with-cli` 包、caelestia CLI、dots 仓库的 `hypr/` 配置，Hyprland 0.57.2，nixos-unstable）里启动它，自动走一遍各界面，写到 `.cache/reference/<界面>/`（不入库）。静态截图是 `<界面>/<名>.png`（grim，含指针，1280 × 800）；逐帧序列是目录 `<界面>/<名>/`，帧文件名 `<序号>_<毫秒>ms.png`，毫秒从录制的第一帧算起；同目录 `index.json` 记每一帧的时间、是否与上一帧不同、动作开始与结束的时刻、帧间隔统计。录制用客体内的 wf-recorder 连续取帧（`-D`），只导出与上一帧不同的帧。正文引用证据写成 `` `界面/名` ``（目录）或 `` `界面/名/序号` ``（某一帧），时长写“第一处变化到最后一处变化”的帧时间差，精度受帧间隔限制（各序列的实际帧间隔见 `index.json` 的 `intervals`；本机软件渲染下中位数约 20–50 ms），所以时长都写成“约 X ms”。
+- **对照虚拟机与证据文件**：`node tools/reference.mjs --capture` 在 `reference/`（独立 flake，按 caelestia README 的 Nix 安装方式：shell flake 的 `with-cli` 包、caelestia CLI、dots 仓库的 `hypr/` 配置，Hyprland 0.57.2，nixos-unstable）里启动它，自动走一遍各界面，写到 `.cache/reference/<界面>/`（不入库）。静态截图是 `<界面>/<名>.png`（grim，含指针，1280 × 800）；逐帧序列是目录 `<界面>/<名>/`，帧文件名由序号与从录制第一帧算起的毫秒数组成，每次采集都不同，正文不引用；同目录 `index.json` 记每一帧的时间、是否与上一帧不同、动作开始与结束的时刻、帧间隔统计。需要引用序列里的某一帧时，采集按固定规则（“动作停稳后的最后一个变化帧”，或“第一处变化之后 N ms 时屏幕上的那一帧”，规则记在 `index.json` 的 `observations`）把它另存为同目录下的固定文件名 `<界面>/<名>/<观测点>.png`；规则选不到帧时采集失败。录制用客体内的 wf-recorder 连续取帧（`-D`），只导出与上一帧不同的帧。正文引用证据写成 `` `界面/名` ``（截图或序列目录）或 `` `界面/名/观测点.png` ``（序列里按规则存下的一帧，并写明该帧应呈现的状态），时长写“第一处变化到最后一处变化”的帧时间差，精度受帧间隔限制（各序列的实际帧间隔见 `index.json` 的 `intervals`；本机软件渲染下中位数约 20–50 ms），所以时长都写成“约 X ms”。
 - **量法**：尺寸在 1280 × 800、缩放 1 的截图上逐像素量（`颜色变化的第一个像素` 到 `最后一个像素`），颜色是截图上的 sRGB 值。caelestia 的颜色来自它的默认配色方案（dots 安装时执行 `caelestia scheme set -n caelestia`），ElyOS 不取这些颜色值，只取“哪个元素用哪个角色”（1.2）。
 
 ## 1. 设计语言
@@ -360,7 +360,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | 侧边栏 | 右边 | 全高，左沿 x 839 | `sidebar/panel` |
 | utilities（提示框与工具） | 右下角 | x 840–1270，上沿 y 233 | `utilities/panel` |
 | 会话菜单 | 右边 | 垂直居中，左沿 x 1168 | `session/menu` |
-| OSD | 右边 | 垂直居中（y 约 228–572），左沿 x 约 1217 | `osd/volume-in/0065_001187.2ms.png` |
+| OSD | 右边 | 垂直居中（y 约 228–572），左沿 x 约 1217 | `osd/volume-in/shown.png`（停稳后的最后一个变化帧：OSD 完全展开，左沿 x 约 1217） |
 | 通知弹出 | 右上角 | x 840–1270，下沿 y 92（一条时） | `notifications/toast-two` |
 | 侧栏弹出小窗 | 侧栏右沿 | 与悬停的侧栏项垂直对齐，右沿随内容（活动窗口小窗到 x 485） | `bar/popout-active-window` |
 
@@ -386,7 +386,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 - 间距（`windows/one-window`、`windows/two-windows`）：窗口边框离边框内边 20 px；两个并排窗口的边框之间 10 px（每侧 5）。
 - 边框与圆角：活动窗口边框 1 px，青色（在默认配色下量到 #8ebfbb）；窗口圆角约 12（1.5）；活动窗口外有一圈约 10 px 宽的青色光晕（`windows/one-window` 第 400 行：x 70–79 从 #151615 渐变到 #1b2928，第 80 列是边框）。
 - 打开窗口（`windows/open-first`、`windows/open-second`）：窗口从约 85% 大小放大到原大并淡入，约 250 ms；随后活动边框的亮段沿窗口边绕行一段（从右边经底边到左边），约 350 ms，整段约 600 ms。
-- 关闭窗口（`windows/close-one`）：被关的窗口原地缩小并淡出，约 200 ms（`windows/close-one/0028_000652.2ms.png` 中左侧只剩一个缩小的描边）；剩下的窗口同时从原平铺位置移动、放大到新位置，整段约 590 ms。
+- 关闭窗口（`windows/close-one`）：被关的窗口原地缩小并淡出，约 200 ms（`windows/close-one/closing.png`，第一处变化之后 180 ms 时的一帧：被关的窗口已缩小、只剩描边，还没有消失）；剩下的窗口同时从原平铺位置移动、放大到新位置，整段约 590 ms。
 - 工作区切换（`windows/workspace-2`、`windows/workspace-1`）：整屏窗口水平平移，切到编号更大的工作区时向左移出，约 300 ms；侧栏上的工作区指示同时移动（第 7 节）。
 - 全屏（`windows/fullscreen-on`、`windows/fullscreen-off`）：窗口放大到整屏，盖住边框和侧栏，约 530 ms；退出时反向，约 680 ms。
 - 浮动 / 平铺切换（`windows/float-toggle`、`windows/tile-toggle`）：窗口移动并改变大小到新位置，约 540 ms。
@@ -1243,7 +1243,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 ### caelestia 的表现
 
-证据：`osd/volume-in/0065_001187.2ms.png`（静态图 `osd/volume` 截在 OSD 收起之后，画面里没有 OSD），序列 `osd/volume-in`、`osd/volume-change`（含之后的自动收回）、`osd/open-ipc`、`osd/close-ipc`、`osd/ipc`。
+证据：`osd/volume-in/shown.png`（停稳后的最后一个变化帧：OSD 完全展开，两根滑条，左沿 x 约 1217；序列结束后再截的静态图会落在 OSD 收起之后，所以不另截），序列 `osd/volume-in`、`osd/volume-change`（含之后的自动收回）、`osd/open-ipc`、`osd/close-ipc`、`osd/ipc`。
 
 - 位置与形态：从右边框中段长出的窄抽屉（2.8），x 约 1217–1270、y 约 228–572，垂直居中。里面两根竖向滑条上下排列（宽约 30、各高约 150，全圆角）：上面音量，下面亮度。滑条从下往上填充（primary 色的浅一级），填充段顶端是一个白色圆钮；音量圆钮里画音量图标，亮度圆钮在没有背光设备时是空心圆。没有数字。
 - 唤起：改音量时出现（本例用 `wpctl` 改 null sink 的音量），两根滑条同时出现；最后一次变化后约 2000 ms 收回（README：`osd.hideDelay = 2000`；`osd/volume-change` 里改音量在 819 ms 前结束，收回从 3016 ms 开始）；README：`osd.enableBrightness = true`、`osd.enableMicrophone = false`。
@@ -1669,6 +1669,12 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 现有实现以主分支 063f5a0（已含 T16b 登录界面、T11b、T7b、T19）的 `shell/modules/*`、`lock/*`、`greeter/*`、`design/default.nix`、`modules/nixos/ely-desktop/hyprland.nix` 与 `checks/test/*.nix` 为准（2026-12-08）；未合入的 T15（`failed/T15`）与 T15b 只引用其已核对的契约。每条写现状、目标（本稿的节）、可在虚拟机里独立核对的判据，以及会动到的现有 VM 测试断言（“无”表示只需新增断言）。判据里的 `state()` 指各模块现有的测试读取函数（2.1 末尾的约定），字段名由实现任务定；`W`、`H` 是屏幕宽高；位置都按 1280 × 800、缩放 1 写，换算按比例。动效的判据统一用 1.8 规则 6 的方法：在虚拟机里像 `tools/reference.mjs --capture` 一样录制，逐帧取外沿位置换算成进度，与令牌曲线比较。
 
+圆角的判据统一用“角上对角线取点”（凡是圆角改变的条目：N1、C4、A1、A3、G1）。元素的外接矩形左上角为 (x, y)、宽 w、高 h，圆角半径 r。像素 (x + k, y + k) 的中心离两条边各 k + 0.5，到圆心 (x + r, y + r) 的距离是 (r − k − 0.5)·√2。
+- 若 r − (r − k − 0.5)·√2 ≥ √2/2（整个像素在形状内），该像素 == 填充色；成立当且仅当 r ≤ ((k + 0.5)·√2 − √2/2) / (√2 − 1)。
+- 若 (r − k − 0.5)·√2 ≥ r（像素中心在形状外，至少一半在外，反走样后也不是填充色），该像素 ≠ 填充色；成立当且仅当 r ≥ (k + 0.5)·√2 / (√2 − 1)。
+
+所以“k₁ 处 ≠ 填充色、k₂ 处 == 填充色”把 r 夹在 [(k₁ + 0.5)·√2 / (√2 − 1), ((k₂ + 0.5)·√2 − √2/2) / (√2 − 1)] 里。按令牌实际值（`radius.lg` 8、`radius.xl` 12、`radius.xxl` 16、`radius.frame` 25、`radius.lock` 35，磁贴高 `size.controlCenter.tileHeight` 56 的胶囊半径 28）取的 k 写在各条判据里；四个角都取，其余三角按对称换算：(x + w − 1 − k, y + k)、(x + k, y + h − 1 − k)、(x + w − 1 − k, y + h − 1 − k)。
+
 ### bar（第 7 节、2.8）
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
@@ -1701,7 +1707,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| N1 | 右上一列气泡，在顶栏下 `space.sm`，`radius.xl`、`shadow.floating`、半透明，从右侧滑入 | 右上角抽屉（贴上边框与右边框），不透明，卡片 `radius.xxl`，按抽屉长高 | `state()` 的抽屉：右沿 == W、上沿 == 0；卡片宽 == `size.notification.width`；截图卡片底像素 == `color.surface` | `notifications.nix` 的截图（`machine.screenshot("notifications")`）需重新核对 |
+| N1 | 右上一列气泡，在顶栏下 `space.sm`，`radius.xl`、`shadow.floating`、半透明，从右侧滑入 | 右上角抽屉（贴上边框与右边框），不透明，卡片 `radius.xxl`，按抽屉长高 | `state()` 的抽屉：右沿 == W、上沿 == 0；卡片宽 == `size.notification.width`；截图卡片底像素 == `color.surface`；圆角（见本节开头的取点）：卡片四角 k = 4 的像素 ≠ `color.surface`、k = 6 的像素 == `color.surface`，即 r ∈ [15.4, 20.5]（`radius.xxl` 16：k = 4 处 (16 − 4.5)·√2 = 16.26 ≥ 16，中心在形状外；k = 6 处 16 − 9.5·√2 = 2.56 ≥ 0.71，整像素在内。原 `radius.xl` 12：k = 4 处 12 − 7.5·√2 = 1.39 ≥ 0.71，整像素在内，不通过） | `notifications.nix` 的截图（`machine.screenshot("notifications")`）需重新核对 |
 | N2 | 气泡上悬停出现 `close` 按钮，工具提示 `notifications.close` | 去掉关闭按钮；右侧 `expand_more` 展开正文 | `state()` 的气泡没有关闭按钮；点展开后正文行数 > 1 | `notifications.nix:88` 的 `found[0]["tooltip"] == STRINGS["notifications.close"]`；用关闭按钮收起气泡的步骤 |
 | N3 | 紧急通知：`color.danger` 描边 | 圆形图标底换成 `color.danger`，图标 `error` | `state()` 的 `critical` 为真且图标底颜色 == `color.danger` | `notifications.nix:78` 的 `critical` 断言保留，描边相关的读取改为图标底 |
 | N4 | 拖动超过 `motion.distance.dismiss`（80 px）关闭 | 超过卡宽 × `motion.distance.dismissRatio`（0.3 × 430 = 129 px）关闭 | 拖 6 × 20 = 120 px 松手 → 弹回；拖 7 × 20 = 140 px → 关闭 | `notifications.nix:116–117`（“Six steps of 20 px: 120 px, past motion.distance.dismiss”）在新阈值下不再关闭，步数要改 |
@@ -1716,7 +1722,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | C1 | 右侧抽屉，宽 `size.controlCenter.width`（380），半透明、`radius.xl`、`shadow.floating` | 上边框中段的抽屉，宽高随标签页，不透明 | `state()` 的抽屉：上沿 == 0、水平中心 == W / 2（±1）；截图底色 == `color.bg` | `control-center.nix` 的 `reserved` 不变断言保留；截图（`machine.screenshot("control-center")`）重新核对 |
 | C2 | 只能点击或 `SUPER + N` 打开 | 另可悬停上边框中段打开，离开即收回（2.8） | 指针移到 (640, 3) 停 `motion.duration.tooltipDelay` + 1 帧：`state()` 的 `open` 为真；移到 (640, 780)：收回；用 `SUPER + N` 打开后移开指针：不收回 | 无 |
 | C3 | 无标签 | 四个标签（概览、媒体、性能、通知），切换时抽屉变形 | `state()` 的标签 == [overview, media, performance, notifications]；切到性能页后抽屉宽高 == 该页内容尺寸，录制显示宽高同时变化 | 无 |
-| C4 | 磁贴：`radius.lg` 方块，关 `color.overlay`、开 `color.focus` | 全圆角胶囊，关 `color.active`、开 `color.focus` | `state()` 的磁贴字段不变；截图核对胶囊形状 | `control-center.nix:203`、`:260` 的 `tiles` 字典断言保留 |
+| C4 | 磁贴：`radius.lg` 方块，关 `color.overlay`、开 `color.focus` | 全圆角胶囊，关 `color.active`、开 `color.focus` | `state()` 的磁贴字段不变；截图（磁贴关、底色 `color.active`）：四角 k = 5 的像素 ≠ `color.active`、k = 9 的像素 == `color.active`，即 r ∈ [18.8, 30.7]，56 高的胶囊 r = 28 落在其中（k = 5 处 (28 − 5.5)·√2 = 31.8 ≥ 28；k = 9 处 28 − 18.5·√2 = 1.84 ≥ 0.71）。原 `radius.lg` 8：k = 5 处 8 − 2.5·√2 = 4.46 ≥ 0.71，整像素在内，不通过 | `control-center.nix:203`、`:260` 的 `tiles` 字典断言保留 |
 | C5 | 媒体卡、月历、通知历史在设计里有，实现里没有（只有磁贴与滑块） | 概览页：媒体竖卡、时钟竖卡、月历、资源环；媒体页；性能页；通知页挂通知历史 | 播放一个 MPRIS 测试播放器后 `state()` 的媒体曲名 == 其曲名；月历今天 == `date +%-d`；资源环 CPU ∈ [0, 100]，每 `motion.duration.resourcePoll` 刷新；发 3 条通知后打开通知页：页内各组计数之和 == notifications 模块测试读取的 `historyCount`（`shell/modules/notifications/Notifications.qml:39`，即 `NotificationStore.history.count`；不用 `unreadCount`，打开控制中心时它被置 0） | 无 |
 | C6 | 键盘焦点顺序 wifi → dnd → volume → wifi | 标签排加入焦点顺序 | `Tab` 依次经过标签排与当前页控件 | `control-center.nix:163` 的 `seen == ["wifi", "dnd", "volume", "wifi"]` |
 | C7 | 从右侧滑入（`slow` + `decelerate`） | 从上边框长出（`drawerIn` / `drawerOut`） | 录制打开：下沿进度符合 1.8 规则 6，出现过冲 | `control-center.nix` 的 `settled` 等待保留 |
@@ -1759,15 +1765,15 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| A1 | 右侧浮动面板，宽 `size.aiPanel.width`（440），离屏幕边与顶栏 `space.sm`，半透明、`radius.xl`、`shadow.floating` | 右边框的全高抽屉，宽 432，不透明；标题栏、消息区、输入区各一张卡 | `state()` 的抽屉：右沿 == W、上沿 == 0、下沿 == H、左沿 == W − `size.frame.thickness` − `size.aiPanel.width`；截图卡片底 == `color.surface` | `ai-panel.nix:410` 的 `reserved` 不变断言保留；截图（`machine.screenshot("ai-panel")`）重新核对 |
+| A1 | 右侧浮动面板，宽 `size.aiPanel.width`（440），离屏幕边与顶栏 `space.sm`，半透明、`radius.xl`、`shadow.floating` | 右边框的全高抽屉，宽 432，不透明；标题栏、消息区、输入区各一张卡 | `state()` 的抽屉：右沿 == W、上沿 == 0、下沿 == H、左沿 == W − `size.frame.thickness` − `size.aiPanel.width`；截图卡片底 == `color.surface`；标题栏卡圆角：四角 k = 4 的像素 ≠ `color.surface`、k = 6 的像素 == `color.surface`，即 r ∈ [15.4, 20.5]（`radius.xxl` 16，算式同 N1；原面板 `radius.xl` 12：k = 4 处 12 − 7.5·√2 = 1.39 ≥ 0.71，整像素在内，不通过） | `ai-panel.nix:410` 的 `reserved` 不变断言保留；截图（`machine.screenshot("ai-panel")`）重新核对 |
 | A2 | 从右侧滑入（`slow`） | 按抽屉展开 / 收回 | 录制 `ai-panel open`：左沿进度符合 1.8 规则 6 | `ai-panel.nix` 的 `settled` 等待保留 |
-| A3 | 下拉菜单 `color.overlay`、`radius.lg`、`shadow.floating`；发送按钮 `color.accent` | 下拉是小抽屉（`color.bg`、`radius.xxl`）；发送按钮 `color.focus` | 截图：发送按钮像素 == `color.focus`；点开提供方选择器后：`state()` 的下拉菜单上沿 == 选择器下沿，菜单内部（离四边各 `radius.xxl` 以内的中部）像素 == `color.bg`，菜单外接矩形的四个角像素不等于 `color.bg`（圆角 `radius.xxl`，不是 `radius.lg`）；录制打开：下沿进度符合 1.8 规则 6 | `ai-panel.nix` 读取 `menuOpen`、`selected` 的断言（`:514` 起）保留，只改外观 |
+| A3 | 下拉菜单 `color.overlay`、`radius.lg`、`shadow.floating`；发送按钮 `color.accent` | 下拉是小抽屉（`color.bg`、`radius.xxl`）；发送按钮 `color.focus` | 截图：发送按钮像素 == `color.focus`；点开提供方选择器后：`state()` 的下拉菜单上沿 == 选择器下沿，菜单内部（离四边各 `radius.xxl` 以内的中部）像素 == `color.bg`；圆角：菜单外接矩形四角 k = 4 的像素 ≠ `color.bg`、k = 6 的像素 == `color.bg`，即 r ∈ [15.4, 20.5]（`radius.xxl` 16：k = 4 处 (16 − 4.5)·√2 = 16.26 ≥ 16，中心在形状外；k = 6 处 16 − 9.5·√2 = 2.56 ≥ 0.71，整像素在内。原 `radius.lg` 8：k = 4 处 8 − 3.5·√2 = 3.05 ≥ 0.71，整像素在内，== `color.bg`，不通过）；录制打开：下沿进度符合 1.8 规则 6 | `ai-panel.nix` 读取 `menuOpen`、`selected` 的断言（`:514` 起）保留，只改外观 |
 
 ### greeter（第 4 节）
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| G1 | T16b 已合入（a724828，`greeter/Greeter.qml`、`greeter/Card.qml`）：未模糊的壁纸上一列“标志、时钟（`common.format.time`）、日期、输入卡”，整列中心在屏高 3/8；输入卡是半透明 `color.surface` × `opacity.layer.panel`、`radius.xxl` 的卡，里面圆形头像、用户名、`radius.md` 的密码框；右下角重启、关机 | 锁屏大卡的中栏单独成卡（`color.bg` 不透明、`radius.lock`），标志、时钟、日期都在卡内，屏幕正中；壁纸经 `blur.lock` 模糊再压暗；六边形头像、全圆角密码胶囊 | `greeter_state()` 的卡：水平、垂直中心 == 屏幕中心（±2）；卡内顺序 标志、时钟、日期、头像、用户名、密码胶囊；截图卡内部像素 == `color.bg` | `greeter.nix:129` 的截图（`machine.screenshot("greeter")`）重新核对；`greeter.nix:122` 的 `state["handoff"] == ["halo", "mark"]`（首帧）保留；`:123`、`:135–137` 读取 `state["card"]` 的 `maximumLength`、`hint`、`length`、`focused` 保留；登录流程各场景（`greeter.nix:233` 起的桩用例与 `tools/lib/greeter-login.test.mjs`）不变 |
+| G1 | T16b 已合入（a724828，`greeter/Greeter.qml`、`greeter/Card.qml`）：未模糊的壁纸上一列“标志、时钟（`common.format.time`）、日期、输入卡”，整列中心在屏高 3/8；输入卡是半透明 `color.surface` × `opacity.layer.panel`、`radius.xxl` 的卡，里面圆形头像、用户名、`radius.md` 的密码框；右下角重启、关机 | 锁屏大卡的中栏单独成卡（`color.bg` 不透明、`radius.lock`），标志、时钟、日期都在卡内，屏幕正中；壁纸经 `blur.lock` 模糊再压暗；六边形头像、全圆角密码胶囊 | `greeter_state()` 的卡：水平、垂直中心 == 屏幕中心（±2）；卡内顺序 标志、时钟、日期、头像、用户名、密码胶囊；截图卡内部像素 == `color.bg`；圆角：卡四角 k = 7 的像素 ≠ `color.bg`、k = 12 的像素 == `color.bg`，即 r ∈ [25.6, 41.0]（`radius.lock` 35：k = 7 处 (35 − 7.5)·√2 = 38.9 ≥ 35；k = 12 处 35 − 22.5·√2 = 3.18 ≥ 0.71。T16b 现有 `radius.xxl` 16 时 k = 7 处 16 − 8.5·√2 = 3.98，整像素在内，不通过；`radius.frame` 25 也不通过） | `greeter.nix:129` 的截图（`machine.screenshot("greeter")`）重新核对；`greeter.nix:122` 的 `state["handoff"] == ["halo", "mark"]`（首帧）保留；`:123`、`:135–137` 读取 `state["card"]` 的 `maximumLength`、`hint`、`length`、`focused` 保留；登录流程各场景（`greeter.nix:233` 起的桩用例与 `tools/lib/greeter-login.test.mjs`）不变 |
 | G2 | 原稿交接：标志上移缩小 | 交接后正中方块转正、展开成大卡（2.6 第 4 条） | 首帧仍逐项等于交接帧（2.6 的验收不变）；录制交接：方块出现在首帧之后 | 2.6 的交接帧比对保留 |
 | G3 | T16b 输错时输入卡左右抖动（`greeter/Card.qml` 的 `shake`，`motion.distance.nudge`） | 胶囊收窄 + 形变图形；失败后恢复宽度、提示行淡入，不抖动（第 4 节“动效”） | 提交错误密码：验证中 `greeter_state()` 的胶囊宽 < `size.auth.fieldWidth`；回到可提交后 == `size.auth.fieldWidth`，`card.hint` == `greeter.error.auth_failed`；录制这段：卡的左右沿位置不变 | `greeter.nix:135–137`（`hint` == `greeter.error.auth_failed`、`length` == 0、`focused`、trail `["verifying", "submit"]`）保留；没有读取抖动位移的断言 |
 

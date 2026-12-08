@@ -107,3 +107,24 @@ export function changesOf(frames, what) {
 export function ipcTargets(text) {
   return text.split("\n").flatMap((line) => /^target (\S+)$/.exec(line.trim())?.slice(1) ?? []);
 }
+
+/**
+ * The frame an observation names: { settled: true } is the last changed frame, where the action has come to rest; { afterFirstChangeMs } is the last frame shown at or
+ * before that many ms after the first change, which must fall before the last change. Times rather than frame numbers, so a re-capture names the same state.
+ */
+export function observedFrame(frames, rule) {
+  const changes = frames.filter((frame, i) => i > 0 && frame.changed);
+  if (!changes.length) throw new Error("no change after the first frame to observe");
+  if (rule.settled === true) return changes.at(-1);
+  if (typeof rule.afterFirstChangeMs === "number") {
+    const at = changes[0].ms + rule.afterFirstChangeMs;
+    if (at >= changes.at(-1).ms) throw new Error(`${rule.afterFirstChangeMs} ms after the first change is past the last change at ${changes.at(-1).ms} ms`);
+    return frames.findLast((frame) => frame.ms <= at);
+  }
+  throw new Error(`unknown observation rule ${JSON.stringify(rule)}`);
+}
+
+/** The number, counting from 0, of the file changedSelect's export writes for the picture frames[i] shows: the changed frames up to it, less one. */
+export function exportedFrameNumber(frames, i) {
+  return frames.slice(0, i + 1).filter((frame) => frame.changed).length - 1;
+}

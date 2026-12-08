@@ -31,7 +31,7 @@ async function windows(stage) {
   await stage.sequence("windows", "special-open", () => stage.keys([SUPER, "s"]));
   await stage.shot("windows", "special");
   await stage.sequence("windows", "special-close", () => stage.keys([SUPER, "s"]));
-  await stage.sequence("windows", "close-one", () => stage.keys([SUPER, "q"]));
+  await stage.sequence("windows", "close-one", () => stage.keys([SUPER, "q"]), { observe: { closing: { afterFirstChangeMs: 180 } } });
 }
 
 async function bar(stage) {
@@ -142,8 +142,8 @@ async function utilities(stage) {
 }
 
 async function osd(stage) {
-  await stage.sequence("osd", "volume-in", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6"));
-  await stage.shot("osd", "volume");
+  // A screenshot after the sequence comes after the OSD has hidden again, so the shown state is taken from the sequence.
+  await stage.sequence("osd", "volume-in", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6"), { observe: { shown: { settled: true } } });
   // Long enough after the change to include the hide that follows it.
   await stage.sequence("osd", "volume-change", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.3"), { afterMs: 3500 });
   await stage.sequence("osd", "open-ipc", toggle(stage, "osd"));

@@ -7,7 +7,7 @@ import { pollUntil } from "./poll.mjs";
 import { connectAgent, STEPS, startVm, withVm } from "./preview-run.mjs";
 import { vmLayout } from "./preview.mjs";
 import { Qmp } from "./qmp.mjs";
-import { button, changedSelect, changesOf, chord, frameName, framesFromMd5, intervalStats, ipcTargets, pointerTo, referenceUser, typing } from "./reference.mjs";
+import { button, changedSelect, changesOf, chord, exportedFrameNumber, frameName, framesFromMd5, intervalStats, ipcTargets, observedFrame, pointerTo, referenceUser, typing } from "./reference.mjs";
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 /** How long the shell may take to answer IPC after boot: the first start compiles its QML on a software-rendered display. */
@@ -83,9 +83,10 @@ export class Stage {
   /**
    * Records the screen continuously (wf-recorder -D: without it the recorder waits for damage and cannot stop on a still screen) from now until afterMs past the end of action, which runs at leadMs; writes the frames to
    * <surface>/<name>/ as frameName gives them (only frames that differ from the one before), and index.json with every frame's time since the first frame, whether it
-   * changed, when the action ran on the guest clock, and the intervals.
+   * changed, when the action ran on the guest clock, and the intervals. Each entry of observe, { <name>: rule }, also saves the frame observedFrame picks as <name>.png in that
+   * directory, a name that stays the same across captures.
    */
-  async sequence(surface, name, action, { leadMs = 300, afterMs = 1500 } = {}) {
+  async sequence(surface, name, action, { leadMs = 300, afterMs = 1500, observe = {} } = {}) {
     const dir = path.join(this.#dir(surface), name);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
@@ -102,8 +103,14 @@ export class Stage {
     const frames = framesFromMd5(md5);
     changesOf(frames, `${surface}/${name}`);
     const frameDir = `frames-${++this.#handed}`;
+    const number = (n) => String(n).padStart(4, "0");
+    // Observed frames are copied in the guest, beside the export, and only renamed here like every other frame.
+    const observed = Object.entries(observe).map(([shot, rule]) => {
+      const i = frames.indexOf(observedFrame(frames, rule));
+      return { shot, rule, i, copy: `&& cp /tmp/xchg/${frameDir}/${number(exportedFrameNumber(frames, i))}.png /tmp/xchg/${frameDir}/${shot}.png ` };
+    });
     await this.user(
-      `mkdir /tmp/xchg/${frameDir} && ffmpeg -v error -i ${RECORDING} -vf "${changedSelect(frames)}" -fps_mode passthrough -start_number 0 /tmp/xchg/${frameDir}/%04d.png && rm -f ${RECORDING}`,
+      `mkdir /tmp/xchg/${frameDir} && ffmpeg -v error -i ${RECORDING} -vf "${changedSelect(frames)}" -fps_mode passthrough -start_number 0 /tmp/xchg/${frameDir}/%04d.png ${observed.map((o) => o.copy).join("")}&& rm -f ${RECORDING}`,
       { timeoutMs: 300000 },
     );
     const round = (ms) => Math.round(ms * 10) / 10;
@@ -113,16 +120,22 @@ export class Stage {
     const index = frames.map((frame, i) => {
       if (frame.changed) {
         file = frameName(i, frame.ms);
-        renameSync(path.join(this.#xchg, frameDir, `${String(kept++).padStart(4, "0")}.png`), path.join(dir, file));
+        renameSync(path.join(this.#xchg, frameDir, `${number(kept++)}.png`), path.join(dir, file));
       }
       return { file, ms: frame.ms, changed: frame.changed };
     });
+    const observations = Object.fromEntries(
+      observed.map(({ shot, rule, i }) => {
+        renameSync(path.join(this.#xchg, frameDir, `${shot}.png`), path.join(dir, `${shot}.png`));
+        return [shot, { rule, file: index[i].file, ms: index[i].ms }];
+      }),
+    );
     rmdirSync(path.join(this.#xchg, frameDir));
     const changed = index.filter((frame) => frame.changed && frame !== index[0]);
     const intervals = intervalStats(index.map((frame) => frame.ms));
     writeFileSync(
       path.join(dir, "index.json"),
-      `${JSON.stringify({ clock: "frame ms count from the recorder's first frame; action ms from the recorder's launch, a few tens of ms earlier", actionStartMs: round(actionAt), actionEndMs: round(actionDone), firstChangeMs: changed[0]?.ms ?? null, lastChangeMs: changed.at(-1)?.ms ?? null, intervals, frames: index }, null, 2)}\n`,
+      `${JSON.stringify({ clock: "frame ms count from the recorder's first frame; action ms from the recorder's launch, a few tens of ms earlier", actionStartMs: round(actionAt), actionEndMs: round(actionDone), firstChangeMs: changed[0]?.ms ?? null, lastChangeMs: changed.at(-1)?.ms ?? null, intervals, observations, frames: index }, null, 2)}\n`,
     );
     log(`${surface}/${name}/: ${index.length} frames (${changed.length} changed, ${changed[0]?.ms ?? "-"}–${changed.at(-1)?.ms ?? "-"} ms), action ${round(actionAt)}–${round(actionDone)} ms, interval mean ${intervals?.meanMs} ms, median ${intervals?.medianMs} ms, max ${intervals?.maxMs} ms`);
   }
