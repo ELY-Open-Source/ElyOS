@@ -354,7 +354,7 @@
   - 第 3 轮 FAIL（61901ee）：上轮待修已修复，确认成功、inactive 诊断、单元持续 active 的超时都已核对；1 阻断（总时限到时确认脚本被 TERM 结束，timeout 随即返回，忽略 TERM 而挂住的那条查询进程留了下来，每次重试可能再留一个）。
   - 登记：docs/design.md 第 13 节注销命令仍写 hyprctl，实际按派发用 logind，设计稿待同步。
   - 重拆理由：OSD、会话菜单四个动作、在途操作、修饰键、背光读取、确认结果的状态机都已核对通过；剩余只在“确认脚本里挂住的查询怎么收尾”。lead 上轮定的结构只给整个脚本设了时限，没有管它派生的查询。改法：脚本里每条外部查询各自带不可忽略的时限（`timeout --signal=KILL`），外层时限也用 KILL；留下的进程至多活到单条查询的时限。拆成 T15b 在 61901ee 之上做。
-- [>] T15b 会话菜单：锁定确认里的查询收尾（接替 T15，基于 failed/T15；原 dev-2，按 D14 暂停，待接手）（dev-5 接手）
+- [!] T15b 会话菜单：锁定确认里的查询收尾（接替 T15，基于 failed/T15；原 dev-2，按 D14 暂停，待接手）（dev-5 接手）
   - 内容：confirm-lock.sh 里每条外部查询（hyprctl、qs ipc、systemctl）各自经 `timeout --signal=KILL <单条时限>` 运行；外层总时限同样以 KILL 结束；单条查询超时按“这次没查到”继续循环，直到总时限。主 shell `lock state` 的字段若已随 T14d 改名，按主分支当时的名字读取。
   - 完成标准：用例：hyprctl 替身忽略 TERM 并挂住时，菜单在总时限内读到 action_failed(锁定)、busy 清空；总时限加单条时限过后，没有任何由这次确认派生的进程存活；连续两次重试后同样没有。原有用例不减；verify 退出 0；flake check 通过。
   - 依赖：T5, T14c
@@ -365,6 +365,14 @@
   - 第 1 轮 FAIL（20ed0f3，dev-5）。T14d 的适配、退出形态（CrashExit + 9）已核对通过。阻断 1 条：挂住查询的用例没有断言 15 s 的上界，把总时限改成 20 s 仍能通过。已原样发回，并要求新断言先在该对照下失败。
   - 第 2 轮 FAIL（f5eaaf1）。进程侧的时限已用客体时钟断言并通过对照。阻断 1 条：菜单变为失败的时刻仍没有上界（把结果交给菜单延后 5 s 仍能通过）。lead 读后的判断：缺的是菜单状态应用为失败那一刻的客体时间；改为在状态应用之后记日志、取其客体时间戳与进程启动时刻比较。已发回 dev-5。
   - dev-5 回报 BLOCKED：主 shell 的输出没接到 journal（由 Hyprland exec_cmd 启动，fd 指向 /dev/null），qs log 的时间戳只有 1 秒分辨率，取不到够细的客体时间。lead 决定：批准把 modules/nixos/ely-desktop/hyprland.nix 加入文件范围，只做一处——ely-shell 启动脚本把输出接到 journal（照 greeter.nix 的做法），用 journal 的单调时间断言；不放宽上界。
+  - 第 3 轮 FAIL（54cdd82）。菜单时限的断言已解决并通过对照。阻断 1 条：产品里新加的日志管道有背压——读日志的一端停住时主 shell 的主线程会卡在写管道上，整个 shell 无响应。登记：记录端退出或起不来后的恢复归 T22。三轮未过，标 [!]，最后提交存为 failed/T15b（54cdd82）。
+  - lead 的误判：为了给测试取时间戳，批准了改产品的启动脚本，没考虑同步管道的背压；登录界面（greeter.nix）早先合入的同一写法有同样的风险，登记到 T22。
+  - 重拆理由：会话菜单的逻辑、T14d 适配、各时限断言都已审过，只剩把日志改道移出产品；由 T15c 在同一分支上做。
+- [>] T15c 会话菜单收尾：日志改道只留在测试节点（接替 T15b；dev-5，在 54cdd82 之上继续）
+  - 内容：撤回 modules/nixos/ely-desktop/hyprland.nix 里 ely-shell 启动脚本的改道（恢复为主分支的内容）；osd-session 测试节点自己以输出接到 journal 的方式启动主 shell，供时限断言取单调时间。其余不变。
+  - 完成标准：`git diff origin/main -- modules/nixos/ely-desktop/hyprland.nix` 为空；T15b 的完成标准全部仍满足（含菜单失败时刻的上界断言与延后 5 s 的对照失败）；verify 退出 0；flake check 通过。
+  - 依赖：T5, T14c
+  - 文件：shell/modules/session/*, checks/test/osd-session.nix, tools/lib/session-menu.test.mjs, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [!] T16 登录界面（dev-5，3 轮未过，最后提交存为 failed/T16 = fd05959；由 T16b 接替）
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
@@ -425,6 +433,7 @@
   - 第 2 轮 FAIL（a2498ed）。上轮 3 条已解决（确认文件 + 每次新单元名 + flock；测试按日志先后分支）。阻断 2 条：锁定期间主 shell 热重载后，正常解锁会留下 .unlocked 文件（等待者已死没人清）；交付 VM 子测试只剩日志断言，没证明随后确实重锁。lead 读 diff 后的判断：根因是回执放在要靠等待者清理的文件里；改为回执走退出码（锁进程确认解锁后以专用非 0 码退出，包装脚本把该码映射为 0、把 0 判为未确认），去掉文件；已知代价是每次解锁单元记为 failed 一行日志。已附改法发回 dev-5。
   - 第 3 轮 PASS（6846b46）。已合并，主分支 verify 退出 0。登记：解锁回执用退出码 42，每次正常解锁该单元在 systemd 里短暂记为 failed（日志多两行；单元被引用期间用户管理器显示 degraded，释放后恢复）；锁单元名改为每次不同的 ely-lock-<实例>-<UUID>。
 - [ ] T22 Shell 受监督运行
+  - 登记（T15b 第 3 轮审查）：登录界面的启动脚本把输出经同步管道接到 journal（greeter.nix），读端停住时会卡住登录界面的主线程；本任务一并解决主 shell 与登录界面的日志进 journal（与主线程解耦），以及记录端退出或起不来后的恢复。
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14c），主 shell 重启不涉及接回锁。
   - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
   - 依赖：T14c
@@ -468,7 +477,7 @@
 - [ ] T25 返工：令牌与窗口动效（差距清单 T1、H1–H5）
   - 内容：按 design.md 14 节更新 design/tokens.json（新增与修改；仍被现有模块引用的旧令牌本任务不删）；Hyprland 的间距、边框、关闭模糊、活动窗口光晕、动画叶子按 2.9。
   - 完成标准：差距清单 T1、H1–H5 各条判据；`test-theme` 相应断言更新并通过；读取被改令牌的其他测试同步；verify 退出 0。
-  - 依赖：T24, T15b（都改 hyprland.nix）
+  - 依赖：T24, T15c
   - 文件：design/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, 读取被改令牌的 checks/test/*.nix
 - [ ] T26 返工：边框、抽屉公共形态与侧栏骨架（B1–B3、B13、W2）
   - 内容：四周边框与左侧竖栏（独占区 [60,10,10,10]）、内圈圆角与阴影；供各面板复用的抽屉形态（与边框相接的内凹圆角、按 drawerIn/drawerOut 展开收回）；侧栏从左侧长出。现有顶栏内容先原样竖排放入，细节留给 T27。
@@ -493,7 +502,7 @@
 - [ ] T30 返工：OSD 与会话菜单外观（O1–O3、S1–S2）
   - 内容：OSD 为右边框中段的窄抽屉（两根竖向滑条）；会话菜单为右边框中段的抽屉（竖排按钮、错误卡）；T15b 的逻辑与断言全部保留。
   - 完成标准：O1–O3、S1–S2 各条判据；`test-osd-session` 通过；更新截图；verify 退出 0。
-  - 依赖：T26, T15b
+  - 依赖：T26, T15c
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [ ] T31 返工：启动器外观（L1–L4、H6）
   - 内容：下边框中段的抽屉、搜索胶囊在下、列表自下而上、“问 AI”行位置、去掉提示行、单击 SUPER 打开；T9b 的启动逻辑保留。
@@ -523,5 +532,5 @@
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15b, T16b, T17, T18, T19, T21, T22, T23c, T24–T35
+  - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15c, T16b, T17, T18, T19, T21, T22, T23c, T24–T35
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
