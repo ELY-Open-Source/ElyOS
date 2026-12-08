@@ -83,8 +83,8 @@ export class Stage {
   /**
    * Records the screen continuously (wf-recorder -D: without it the recorder waits for damage and cannot stop on a still screen) from now until afterMs past the end of action, which runs at leadMs; writes the frames to
    * <surface>/<name>/ as frameName gives them (only frames that differ from the one before), and index.json with every frame's time since the first frame, whether it
-   * changed, when the action ran on the guest clock, and the intervals. Each entry of observe, { <name>: rule }, also saves the frame observedFrame picks as <name>.png in that
-   * directory, a name that stays the same across captures.
+   * changed, when the action ran on the guest clock, and the intervals. Each entry of observe, { <name>: { region: { x, y, w, h }, ...rule } }, also saves the frame observedFrame
+   * picks from the frames of that region of the screen as <name>.png in that directory, a name that stays the same across captures.
    */
   async sequence(surface, name, action, { leadMs = 300, afterMs = 1500, observe = {} } = {}) {
     const dir = path.join(this.#dir(surface), name);
@@ -105,10 +105,14 @@ export class Stage {
     const frameDir = `frames-${++this.#handed}`;
     const number = (n) => String(n).padStart(4, "0");
     // Observed frames are copied in the guest, beside the export, and only renamed here like every other frame.
-    const observed = Object.entries(observe).map(([shot, rule]) => {
-      const i = frames.indexOf(observedFrame(frames, rule));
-      return { shot, rule, i, copy: `&& cp /tmp/xchg/${frameDir}/${number(exportedFrameNumber(frames, i))}.png /tmp/xchg/${frameDir}/${shot}.png ` };
-    });
+    const observed = [];
+    for (const [shot, { region, ...rule }] of Object.entries(observe)) {
+      if (!region) throw new Error(`${surface}/${name}: observation ${shot} has no region`);
+      const regionFrames = framesFromMd5(await this.user(`ffmpeg -v error -i ${RECORDING} -vf crop=${region.w}:${region.h}:${region.x}:${region.y} -f framemd5 - 2>/dev/null`, { timeoutMs: 120000 }));
+      if (regionFrames.length !== frames.length) throw new Error(`${surface}/${name}: ${regionFrames.length} frames in region ${shot}, ${frames.length} on the screen`);
+      const i = regionFrames.indexOf(observedFrame(regionFrames, rule));
+      observed.push({ shot, region, rule, i, copy: `&& cp /tmp/xchg/${frameDir}/${number(exportedFrameNumber(frames, i))}.png /tmp/xchg/${frameDir}/${shot}.png ` });
+    }
     await this.user(
       `mkdir /tmp/xchg/${frameDir} && ffmpeg -v error -i ${RECORDING} -vf "${changedSelect(frames)}" -fps_mode passthrough -start_number 0 /tmp/xchg/${frameDir}/%04d.png ${observed.map((o) => o.copy).join("")}&& rm -f ${RECORDING}`,
       { timeoutMs: 300000 },
@@ -125,9 +129,9 @@ export class Stage {
       return { file, ms: frame.ms, changed: frame.changed };
     });
     const observations = Object.fromEntries(
-      observed.map(({ shot, rule, i }) => {
+      observed.map(({ shot, region, rule, i }) => {
         renameSync(path.join(this.#xchg, frameDir, `${shot}.png`), path.join(dir, `${shot}.png`));
-        return [shot, { rule, file: index[i].file, ms: index[i].ms }];
+        return [shot, { region, rule, file: index[i].file, ms: index[i].ms }];
       }),
     );
     rmdirSync(path.join(this.#xchg, frameDir));

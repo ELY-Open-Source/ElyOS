@@ -31,7 +31,8 @@ async function windows(stage) {
   await stage.sequence("windows", "special-open", () => stage.keys([SUPER, "s"]));
   await stage.shot("windows", "special");
   await stage.sequence("windows", "special-close", () => stage.keys([SUPER, "s"]));
-  await stage.sequence("windows", "close-one", () => stage.keys([SUPER, "q"]), { observe: { closing: { afterFirstChangeMs: 180 } } });
+  // The left tile, where the closed window was, so a change elsewhere (the bar clock) cannot be taken for the first change.
+  await stage.sequence("windows", "close-one", () => stage.keys([SUPER, "q"]), { observe: { closing: { region: { x: 70, y: 20, w: 560, h: 760 }, afterFirstChangeMs: 180 } } });
 }
 
 async function bar(stage) {
@@ -142,8 +143,8 @@ async function utilities(stage) {
 }
 
 async function osd(stage) {
-  // Shown is the first 600 ms without change: past the longest frame gap recorded (about 310 ms), short of the OSD's 2000 ms stay; a later screenshot misses it.
-  await stage.sequence("osd", "volume-in", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6"), { observe: { shown: { restMs: 600 } } });
+  // OSD measured at x 1217–1270, y 228–572 (design.md section 12), with about 17 px to spare; 600 ms is past the longest frame gap (about 310 ms), short of its 2000 ms stay.
+  await stage.sequence("osd", "volume-in", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6"), { observe: { shown: { region: { x: 1200, y: 210, w: 80, h: 380 }, restMs: 600 } } });
   // Long enough after the change to include the hide that follows it.
   await stage.sequence("osd", "volume-change", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.3"), { afterMs: 3500 });
   await stage.sequence("osd", "open-ipc", toggle(stage, "osd"));

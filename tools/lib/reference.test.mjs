@@ -49,9 +49,9 @@ test("interval statistics give count, mean, median and the largest gap", () => {
 test("framemd5 output becomes each frame's time since the first frame and whether it differs from the frame before", () => {
   const text = ["#format: frame checksums", "#version: 2", "#hash: MD5", "#tb 0: 1/1000000", "#media_type 0: video", "#stream#, dts, pts, duration, size, hash", "0, 2000000, 2000000, 1, 4096000, aa", "0, 2045500, 2045500, 1, 4096000, bb", "0, 2100000, 2100000, 1, 4096000, bb", ""].join("\n");
   assert.deepEqual(R.framesFromMd5(text), [
-    { ms: 0, changed: true },
-    { ms: 45.5, changed: true },
-    { ms: 100, changed: false },
+    { ms: 0, changed: true, hash: "aa" },
+    { ms: 45.5, changed: true, hash: "bb" },
+    { ms: 100, changed: false, hash: "bb" },
   ]);
   assert.throws(() => R.framesFromMd5("0, 1, 1, 1, 1, aa\n"), /no #tb 0/);
 });
@@ -85,11 +85,10 @@ test("an observation names one frame by a rule that holds across re-captures, an
     { file: "d", ms: 520, changed: true },
     { file: "d", ms: 900, changed: false },
   ];
-  assert.equal(R.observedFrame(frames, { restMs: 300 }).file, "d");
   assert.equal(R.observedFrame(frames, { afterFirstChangeMs: 150 }).file, "c");
   assert.equal(R.observedFrame(frames, { afterFirstChangeMs: 0 }).file, "b");
   assert.throws(() => R.observedFrame(frames, { afterFirstChangeMs: 220 }), /220 ms after the first change is past the last change at 520 ms/);
-  assert.throws(() => R.observedFrame(frames.slice(0, 2), { restMs: 300 }), /no change after the first frame/);
+  assert.throws(() => R.observedFrame(frames.slice(0, 2), { afterFirstChangeMs: 0 }), /no change after the first frame/);
   assert.throws(() => R.observedFrame(frames, { settled: true }), /unknown observation rule/);
   assert.throws(() => R.observedFrame(frames, {}), /unknown observation rule/);
 });
@@ -99,19 +98,21 @@ test("an observed frame maps to the number ffmpeg gave the changed frame it show
   assert.deepEqual([0, 1, 2, 3, 4].map((i) => R.exportedFrameNumber(frames, i)), [0, 0, 1, 1, 2]);
 });
 
-test("a rest picks the frame that starts the first still stretch after the first change: the expanded drawer, not the screen after it hides again", () => {
-  const at = (ms, changed, file) => ({ ms, changed, file });
-  const expandStayHide = [
-    at(0, true, "before"), at(40, false, "before"),
-    at(500, true, "opening-1"), at(540, true, "opening-2"), at(600, true, "expanded"),
-    at(900, false, "expanded"), at(1500, false, "expanded"), at(2600, false, "expanded"),
-    at(2700, true, "hiding-1"), at(2760, true, "hidden"), at(3500, false, "hidden"), at(4400, false, "hidden"),
-  ];
-  assert.equal(R.observedFrame(expandStayHide, { restMs: 600 }).file, "expanded");
-  assert.equal(R.observedFrame(expandStayHide, { restMs: 2050 }).file, "expanded");
-  assert.equal(R.observedFrame(expandStayHide, { restMs: 2100 }).file, "expanded", "the still stretch may run to the next change exactly");
-  const restless = [at(0, true, "a"), at(100, true, "b"), at(300, true, "c"), at(500, true, "d"), at(700, false, "d")];
-  assert.throws(() => R.observedFrame(restless, { restMs: 600 }), /no still stretch of 600 ms after the first change/);
+test("a rest in a region picks the region's first still stretch away from how it looked before the action, whatever moves outside it", () => {
+  // The reviewer's case: outside the region a clock redraws every 200 ms; inside, the OSD opens, stays, hides again, and the screen is then still for long.
+  const region = (ms) => (ms < 1500 ? "empty" : ms < 1600 ? "opening" : ms < 1770 ? "opening-2" : ms < 3150 ? "shown" : ms < 3222 ? "hiding" : "empty");
+  const frames = [];
+  for (let ms = 0; ms <= 6400; ms += 50) frames.push({ ms, hash: region(ms), changed: ms === 0 || region(ms) !== region(ms - 50) });
+  const picked = R.observedFrame(frames, { restMs: 600 });
+  assert.equal(picked.hash, "shown");
+  assert.equal(picked.ms, 1800);
+  assert.throws(() => R.observedFrame(frames, { restMs: 1500 }), /no stretch of 1500 ms in the region that differs from before the action/);
+  const backAtOnce = frames.map((frame) => ({ ...frame, hash: frame.hash === "shown" ? "empty" : frame.hash }));
+  assert.throws(() => R.observedFrame(backAtOnce, { restMs: 600 }), /no stretch of 600 ms/);
+  const untouched = frames.map((frame, i) => ({ ...frame, hash: "empty", changed: i === 0 }));
+  assert.throws(() => R.observedFrame(untouched, { restMs: 600 }), /no change after the first frame/);
+  const returns = frames.map((frame) => ({ ...frame, hash: frame.ms === 1500 ? "flicker" : "empty", changed: frame.ms === 0 || frame.ms === 1500 || frame.ms === 1550 }));
+  assert.throws(() => R.observedFrame(returns, { restMs: 600 }), /no stretch of 600 ms/);
 });
 
 test("corner coverage of the pixel k in from both edges is full, none or partial for radius r", () => {

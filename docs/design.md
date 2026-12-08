@@ -12,7 +12,7 @@
 - **文案**：本稿不写最终文案，界面上的字都以文案 key 表示（如 `launcher.empty`），清单见第 16 节，变量写作 `{名}`。图标名（如 `wifi_off`）是 Material Symbols 的字形名，不是文案。
 - **基准**：用户要求（2026-12-08）“Our UI must based on https://github.com/caelestia-dots/shell. All the animation, UI, must be follow that.”，并确认“不抄它的代码，许可证继续用 MIT。外观和动画做到一致就行，用我们自己的实现。” 因此本稿的外观与动效以 caelestia shell 为准，默认与它一致，任何偏离在该节“ElyOS 的做法”里逐条写理由。
 - **基准从哪里来（许可证边界）**：caelestia 是 GPL-3.0，ElyOS 是 MIT。本稿的基准只来自两处：(1) 在对照虚拟机里运行它并观察：截图、逐帧序列、在截图上量到的像素与帧时间；(2) 它公开的 README（shell 与 dots 两个仓库）和其中的配置项说明。没有打开它的任何源码文件（QML、C++、着色器、配置），不复制、不改写、不逐行翻译，也不使用它的任何素材（图片、图标、壁纸、字体文件、GIF）。观察不出的数值写成“观察值约 X”并注明量法；README 写明的写成“README：键 = 值”。
-- **对照虚拟机与证据文件**：`node tools/reference.mjs --capture` 在 `reference/`（独立 flake，按 caelestia README 的 Nix 安装方式：shell flake 的 `with-cli` 包、caelestia CLI、dots 仓库的 `hypr/` 配置，Hyprland 0.57.2，nixos-unstable）里启动它，自动走一遍各界面，写到 `.cache/reference/<界面>/`（不入库）。静态截图是 `<界面>/<名>.png`（grim，含指针，1280 × 800）；逐帧序列是目录 `<界面>/<名>/`，帧文件名由序号与从录制第一帧算起的毫秒数组成，每次采集都不同，正文不引用；同目录 `index.json` 记每一帧的时间、是否与上一帧不同、动作开始与结束的时刻、帧间隔统计。需要引用序列里的某一帧时，采集按固定规则（“第一处变化之后，第一段至少 N ms 没有变化的区间的起始帧”，即动画停住的那一帧，不会取到之后又收回的画面；或“第一处变化之后 N ms 时屏幕上的那一帧”，规则记在 `index.json` 的 `observations`）把它另存为同目录下的固定文件名 `<界面>/<名>/<观测点>.png`；规则选不到帧时采集失败。录制用客体内的 wf-recorder 连续取帧（`-D`），只导出与上一帧不同的帧。正文引用证据写成 `` `界面/名` ``（截图或序列目录）或 `` `界面/名/观测点.png` ``（序列里按规则存下的一帧，并写明该帧应呈现的状态），时长写“第一处变化到最后一处变化”的帧时间差，精度受帧间隔限制（各序列的实际帧间隔见 `index.json` 的 `intervals`；本机软件渲染下中位数约 20–50 ms），所以时长都写成“约 X ms”。
+- **对照虚拟机与证据文件**：`node tools/reference.mjs --capture` 在 `reference/`（独立 flake，按 caelestia README 的 Nix 安装方式：shell flake 的 `with-cli` 包、caelestia CLI、dots 仓库的 `hypr/` 配置，Hyprland 0.57.2，nixos-unstable）里启动它，自动走一遍各界面，写到 `.cache/reference/<界面>/`（不入库）。静态截图是 `<界面>/<名>.png`（grim，含指针，1280 × 800）；逐帧序列是目录 `<界面>/<名>/`，帧文件名由序号与从录制第一帧算起的毫秒数组成，每次采集都不同，正文不引用；同目录 `index.json` 记每一帧的时间、是否与上一帧不同、动作开始与结束的时刻、帧间隔统计。需要引用序列里的某一帧时，采集只看屏幕上一块指定区域（界面所在的位置，留出余量），对这块区域单独算每帧的指纹（同一段录像经 ffmpeg 裁切后的 framemd5），按固定规则选帧：“区域与动作之前（第 0 帧）不同、且从该帧起区域内至少 N ms 不变的第一帧”，即界面展开并停住的画面——收回后区域回到与第 0 帧相同，区域外别的东西在动也不影响；或“区域内第一处变化之后 N ms 时屏幕上的那一帧”。选中的帧另存为同目录下的固定文件名 `<界面>/<名>/<观测点>.png`，区域、规则与所选帧记在 `index.json` 的 `observations`；规则选不到帧时采集失败。录制用客体内的 wf-recorder 连续取帧（`-D`），只导出与上一帧不同的帧。正文引用证据写成 `` `界面/名` ``（截图或序列目录）或 `` `界面/名/观测点.png` ``（序列里按规则存下的一帧，并写明该帧应呈现的状态），时长写“第一处变化到最后一处变化”的帧时间差，精度受帧间隔限制（各序列的实际帧间隔见 `index.json` 的 `intervals`；本机软件渲染下中位数约 20–50 ms），所以时长都写成“约 X ms”。
 - **量法**：尺寸在 1280 × 800、缩放 1 的截图上逐像素量（`颜色变化的第一个像素` 到 `最后一个像素`），颜色是截图上的 sRGB 值。caelestia 的颜色来自它的默认配色方案（dots 安装时执行 `caelestia scheme set -n caelestia`），ElyOS 不取这些颜色值，只取“哪个元素用哪个角色”（1.2）。
 
 ## 1. 设计语言
@@ -360,7 +360,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | 侧边栏 | 右边 | 全高，左沿 x 839 | `sidebar/panel` |
 | utilities（提示框与工具） | 右下角 | x 840–1270，上沿 y 233 | `utilities/panel` |
 | 会话菜单 | 右边 | 垂直居中，左沿 x 1168 | `session/menu` |
-| OSD | 右边 | 垂直居中（y 约 228–572），左沿 x 约 1217 | `osd/volume-in/shown.png`（第一处变化之后第一段 600 ms 无变化区间的起始帧：OSD 完全展开，左沿 x 约 1217） |
+| OSD | 右边 | 垂直居中（y 约 228–572），左沿 x 约 1217 | `osd/volume-in/shown.png`（区域 x 1200–1280、y 210–590 内与动作前不同、且之后 600 ms 不变的第一帧：OSD 完全展开，左沿 x 约 1217） |
 | 通知弹出 | 右上角 | x 840–1270，下沿 y 92（一条时） | `notifications/toast-two` |
 | 侧栏弹出小窗 | 侧栏右沿 | 与悬停的侧栏项垂直对齐，右沿随内容（活动窗口小窗到 x 485） | `bar/popout-active-window` |
 
@@ -386,7 +386,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 - 间距（`windows/one-window`、`windows/two-windows`）：窗口边框离边框内边 20 px；两个并排窗口的边框之间 10 px（每侧 5）。
 - 边框与圆角：活动窗口边框 1 px，青色（在默认配色下量到 #8ebfbb）；窗口圆角约 12（1.5）；活动窗口外有一圈约 10 px 宽的青色光晕（`windows/one-window` 第 400 行：x 70–79 从 #151615 渐变到 #1b2928，第 80 列是边框）。
 - 打开窗口（`windows/open-first`、`windows/open-second`）：窗口从约 85% 大小放大到原大并淡入，约 250 ms；随后活动边框的亮段沿窗口边绕行一段（从右边经底边到左边），约 350 ms，整段约 600 ms。
-- 关闭窗口（`windows/close-one`）：被关的窗口原地缩小并淡出，约 200 ms（`windows/close-one/closing.png`，第一处变化之后 180 ms 时的一帧：被关的窗口已缩小、只剩描边，还没有消失）；剩下的窗口同时从原平铺位置移动、放大到新位置，整段约 590 ms。
+- 关闭窗口（`windows/close-one`）：被关的窗口原地缩小并淡出，约 200 ms（`windows/close-one/closing.png`，只看被关窗口所在的左半区域 x 70–630、y 20–780，区域内第一处变化之后 180 ms 时的一帧，侧栏时钟等区域外的变化不会被当成第一处变化：被关的窗口已缩小、只剩描边，还没有消失）；剩下的窗口同时从原平铺位置移动、放大到新位置，整段约 590 ms。
 - 工作区切换（`windows/workspace-2`、`windows/workspace-1`）：整屏窗口水平平移，切到编号更大的工作区时向左移出，约 300 ms；侧栏上的工作区指示同时移动（第 7 节）。
 - 全屏（`windows/fullscreen-on`、`windows/fullscreen-off`）：窗口放大到整屏，盖住边框和侧栏，约 530 ms；退出时反向，约 680 ms。
 - 浮动 / 平铺切换（`windows/float-toggle`、`windows/tile-toggle`）：窗口移动并改变大小到新位置，约 540 ms。
@@ -1243,7 +1243,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 ### caelestia 的表现
 
-证据：`osd/volume-in/shown.png`（第一处变化之后第一段 600 ms 无变化区间的起始帧；600 ms 长于这些录制里最长的帧间隔约 310 ms、短于 OSD 停留的 2000 ms，所以取到的是展开停住的画面而不是收回后的：OSD 完全展开，两根滑条，左沿 x 约 1217；序列结束后再截的静态图会落在 OSD 收起之后，所以不另截），序列 `osd/volume-in`、`osd/volume-change`（含之后的自动收回）、`osd/open-ipc`、`osd/close-ipc`、`osd/ipc`。
+证据：`osd/volume-in/shown.png`（只看 OSD 所在的区域 x 1200–1280、y 210–590：上面量得的 x 1217–1270、y 228–572 四周各留约 17 px；取区域与改音量之前不同、且之后 600 ms 区域不变的第一帧。600 ms 长于这些录制里最长的帧间隔约 310 ms、短于 OSD 停留的 2000 ms；收回后区域回到改音量之前的样子，不会被选中，区域外的变化也不影响：OSD 完全展开，两根滑条，左沿 x 约 1217；序列结束后再截的静态图会落在 OSD 收起之后，所以不另截），序列 `osd/volume-in`、`osd/volume-change`（含之后的自动收回）、`osd/open-ipc`、`osd/close-ipc`、`osd/ipc`。
 
 - 位置与形态：从右边框中段长出的窄抽屉（2.8），x 约 1217–1270、y 约 228–572，垂直居中。里面两根竖向滑条上下排列（宽约 30、各高约 150，全圆角）：上面音量，下面亮度。滑条从下往上填充（primary 色的浅一级），填充段顶端是一个白色圆钮；音量圆钮里画音量图标，亮度圆钮在没有背光设备时是空心圆。没有数字。
 - 唤起：改音量时出现（本例用 `wpctl` 改 null sink 的音量），两根滑条同时出现；最后一次变化后约 2000 ms 收回（README：`osd.hideDelay = 2000`；`osd/volume-change` 里改音量在 819 ms 前结束，收回从 3016 ms 开始）；README：`osd.enableBrightness = true`、`osd.enableMicrophone = false`。

@@ -77,7 +77,7 @@ export function intervalStats(times) {
   return { count: gaps.length, meanMs: round(gaps.reduce((a, b) => a + b, 0) / gaps.length), medianMs: round(median), maxMs: round(sorted.at(-1)) };
 }
 
-/** Frames of ffmpeg's framemd5 output for stream 0: ms since the first frame, and whether the picture differs from the one before. */
+/** Frames of ffmpeg's framemd5 output for stream 0: ms since the first frame, whether the picture differs from the one before, and its hash. */
 export function framesFromMd5(text) {
   const tb = /^#tb 0: (\d+)\/(\d+)$/m.exec(text);
   if (!tb) throw new Error(`no #tb 0 line in framemd5 output: ${text.slice(0, 500)}`);
@@ -86,6 +86,7 @@ export function framesFromMd5(text) {
   return rows.map(([, , pts, , , hash], i) => ({
     ms: Math.round((Number(pts) - Number(rows[0][2])) * msPerTick * 10) / 10,
     changed: i === 0 || hash !== rows[i - 1][5],
+    hash,
   }));
 }
 
@@ -109,17 +110,21 @@ export function ipcTargets(text) {
 }
 
 /**
- * The frame an observation names: { restMs } is the changed frame that starts the first stretch of at least that many ms without change after the first change, so an
- * expanded drawer rather than the screen after it hides again; { afterFirstChangeMs } is the last frame shown at or before that many ms after the first change, which
- * must fall before the last change. Times rather than frame numbers, so a re-capture names the same state.
+ * The frame an observation names, from the frames of the region it watches: { restMs } is the first frame that starts at least that many ms of the region unchanged
+ * and different from frame 0, before the action, so a drawer that opened and stays rather than one that hid again; { afterFirstChangeMs } is the last frame shown at
+ * or before that many ms after the first change, which must fall before the last change. Times rather than frame numbers, so a re-capture names the same state.
  */
 export function observedFrame(frames, rule) {
   const changes = frames.filter((frame, i) => i > 0 && frame.changed);
   if (!changes.length) throw new Error("no change after the first frame to observe");
   if (typeof rule.restMs === "number") {
     const end = frames.at(-1).ms;
-    const rest = changes.find((frame, i) => (changes[i + 1]?.ms ?? end) - frame.ms >= rule.restMs);
-    if (!rest) throw new Error(`no still stretch of ${rule.restMs} ms after the first change`);
+    const rest = changes.find((frame) => {
+      if (frame.hash === frames[0].hash) return false;
+      const next = changes.find((later) => later.ms > frame.ms);
+      return (next?.ms ?? end) - frame.ms >= rule.restMs;
+    });
+    if (!rest) throw new Error(`no stretch of ${rule.restMs} ms in the region that differs from before the action`);
     return rest;
   }
   if (typeof rule.afterFirstChangeMs === "number") {
