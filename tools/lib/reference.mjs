@@ -6,16 +6,23 @@ export const REFERENCE_VM_ATTR = "./reference#nixosConfigurations.reference.conf
 /** The user reference/vm.nix logs in. */
 export const REFERENCE_USER = "ely";
 
-const USAGE = "usage: node tools/reference.mjs [--capture]";
+/** The most captures --runs takes: each boots a VM and walks every scene for about ten minutes, so 20 are over three hours. */
+export const MAX_RUNS = 20;
+const USAGE = `usage: node tools/reference.mjs [--capture [--runs N]], N from 1 to ${MAX_RUNS}`;
 
-/** Parses the command line; the Windows side passes the copy of this tool inside WSL --vm <built VM>. */
+/** Parses the command line; --runs N repeats the capture N times; the Windows side passes the copy of this tool inside WSL --vm <built VM>. */
 export function parseReferenceArgs(argv) {
-  const options = { capture: false, vm: null };
+  const options = { capture: false, runs: null, vm: null };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--capture") options.capture = true;
     else if (argv[i] === "--vm" && i + 1 < argv.length) options.vm = argv[++i];
-    else throw new Error(`unknown argument ${argv[i]}\n${USAGE}`);
+    else if (argv[i] === "--runs" && i + 1 < argv.length) {
+      const runs = argv[++i];
+      if (!/^[1-9]\d*$/.test(runs) || Number(runs) > MAX_RUNS) throw new Error(`--runs takes a whole number from 1 to ${MAX_RUNS}, not ${runs}\n${USAGE}`);
+      options.runs = Number(runs);
+    } else throw new Error(`unknown argument ${argv[i]}\n${USAGE}`);
   }
+  if (options.runs !== null && !options.capture) throw new Error(`--runs needs --capture\n${USAGE}`);
   return options;
 }
 
@@ -66,15 +73,54 @@ export function frameName(index, ms) {
   return `${String(index).padStart(4, "0")}_${ms.toFixed(1).padStart(8, "0")}ms.png`;
 }
 
+const round = (ms) => Math.round(ms * 10) / 10;
+
+/** The middle value of numbers, or the mean of the middle two of an even count. */
+export function median(values) {
+  if (!values.length) throw new Error("median of nothing");
+  const sorted = values.toSorted((a, b) => a - b);
+  const middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
 /** Intervals between consecutive frame times in ms: count, mean, median and largest, rounded to 0.1 ms; null without two frames. */
 export function intervalStats(times) {
   if (times.length < 2) return null;
   const gaps = times.slice(1).map((t, i) => t - times[i]);
-  const sorted = gaps.toSorted((a, b) => a - b);
-  const round = (ms) => Math.round(ms * 10) / 10;
-  const middle = sorted.length >> 1;
-  const median = sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-  return { count: gaps.length, meanMs: round(gaps.reduce((a, b) => a + b, 0) / gaps.length), medianMs: round(median), maxMs: round(sorted.at(-1)) };
+  return { count: gaps.length, meanMs: round(gaps.reduce((a, b) => a + b, 0) / gaps.length), medianMs: round(median(gaps)), maxMs: round(Math.max(...gaps)) };
+}
+
+const MOMENTS = ["actionStartMs", "actionEndMs", "firstChangeMs", "lastChangeMs"];
+
+/**
+ * Per sequence, over runs that each map "<surface>/<name>" to its index.json: the number of runs, and for each moment in MOMENTS and for spanMs (last change
+ * minus first change) the least, median and largest value with the values in run order, rounded to 0.1 ms. Only the recorded moments: nothing is read from the frames.
+ */
+export function summarizeRuns(runs) {
+  if (!runs.length) throw new Error("no runs to summarize");
+  const names = Object.keys(runs[0]).sort();
+  runs.forEach((run, i) => {
+    const missing = names.filter((name) => !(name in run));
+    const extra = Object.keys(run).filter((name) => !names.includes(name));
+    if (missing.length || extra.length) throw new Error(`run ${i + 1} differs from run 1: missing ${missing.join(", ") || "none"}; extra ${extra.join(", ") || "none"}`);
+  });
+  const range = (values) => ({ min: Math.min(...values), median: round(median(values)), max: Math.max(...values), values });
+  return Object.fromEntries(
+    names.map((name) => {
+      const moments = Object.fromEntries(
+        MOMENTS.map((moment) => [
+          moment,
+          runs.map((run, i) => {
+            const value = run[name][moment];
+            if (typeof value !== "number") throw new Error(`${name} in run ${i + 1}: ${moment} is ${value}`);
+            return value;
+          }),
+        ]),
+      );
+      const spans = moments.lastChangeMs.map((last, i) => round(last - moments.firstChangeMs[i]));
+      return [name, { runs: runs.length, ...Object.fromEntries(MOMENTS.map((moment) => [moment, range(moments[moment])])), spanMs: range(spans) }];
+    }),
+  );
 }
 
 /** Frames of ffmpeg's framemd5 output for stream 0: ms since the first frame, and whether the picture differs from the one before. */
@@ -119,4 +165,127 @@ export function cornerCoverage(r, k) {
   if (k >= r || (r - k) * Math.SQRT2 <= r) return "full";
   if (k + 1 <= r && (r - k - 1) * Math.SQRT2 >= r) return "none";
   return "partial";
+}
+
+const bezier = (a, b, u) => 3 * (1 - u) ** 2 * u * a + 3 * (1 - u) * u * u * b + u ** 3;
+
+/** Progress of a design.md motion token at t ms: its cubic bezier over its duration, then the drawerOut rebound ({nudgePx, ms, curve}) past the end and back, in fractions of the travel passed as the second argument. `peakOver` is the curve's largest progress less 1. */
+export function tokenMotion({ curve: [x1, y1, x2, y2], ms, rebound }) {
+  const at = (curve, x) => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (bezier(curve[0], curve[2], mid) < x) lo = mid; else hi = mid; }
+    return bezier(curve[1], curve[3], (lo + hi) / 2);
+  };
+  const motion = (t, travel) => {
+    if (t <= ms || !rebound) return at([x1, y1, x2, y2], t / ms);
+    const half = rebound.ms / 2, u = t - ms;
+    if (u >= rebound.ms) return 1;
+    const out = u <= half ? at(rebound.curve, u / half) : 1 - at(rebound.curve, (u - half) / half);
+    return 1 + (out * rebound.nudgePx) / travel;
+  };
+  let peak = 0;
+  for (let i = 0; i <= 4000; i++) peak = Math.max(peak, bezier(y1, y2, i / 4000));
+  motion.peakOver = peak - 1;
+  return motion;
+}
+
+/** Frames of a synthetic recording: one at phase − interval before the motion starts at 0, then one every interval from the phase until untilMs; the edge is the travel times the progress, in whole pixels. */
+export function sampleEdge(motion, travel, intervalMs, phaseMs, untilMs = 1500) {
+  const frames = [];
+  for (let k = -1; phaseMs + k * intervalMs <= untilMs; k++) {
+    const ms = phaseMs + k * intervalMs;
+    frames.push({ ms, edge: Math.round(motion(ms, travel) * travel) });
+  }
+  return frames;
+}
+
+/** Longest frame interval an ElyOS recording may have inside rule 6's window (design.md 1.8). */
+export const MAX_FRAME_GAP_MS = 20;
+
+// Times to 0.001 ms, finer than any timestamp, so differences compare at the timestamps' precision and not at float noise.
+const q = (ms) => Math.round(ms * 1000) / 1000;
+
+const timingStart = (frames, thresholdPx) => frames.findIndex((f) => Math.abs(f.edge - frames[0].edge) > thresholdPx);
+
+/** Whether rule 6 sets a recording aside, decided before anything is measured on it: a frame interval over maxGapMs from the frame before the timing start until the timing start + the token's settle + maxGapMs, or a recording that ends before then; with no timing start the window is the whole recording. */
+export function frameGapExcluded(frames, { thresholdPx, settleMs, maxGapMs = MAX_FRAME_GAP_MS }) {
+  const s = timingStart(frames, thresholdPx);
+  const from = Math.max(1, s), end = s < 1 ? Infinity : q(frames[s].ms + settleMs + maxGapMs);
+  for (let i = from; i < frames.length && q(frames[i - 1].ms) < end; i++) if (q(frames[i].ms - frames[i - 1].ms) > maxGapMs) return true;
+  return end !== Infinity && q(frames.at(-1).ms) < end;
+}
+
+/** design.md 1.8 measures of one recording ({ms, edge} frames; frame 0 holds the start position, the last the end). Each moment is the interval [event frame's previous frame − start frame, event frame − start frame's previous frame]; start and startBefore are the timing start frame's time and its previous frame's. */
+export function motionMeasures(frames, { thresholdPx }) {
+  const base = frames[0].edge, final = frames.at(-1).edge, dir = Math.sign(final - base), travel = Math.abs(final - base);
+  if (travel === 0) throw new Error("the edge ends where it started");
+  const s = timingStart(frames, thresholdPx);
+  if (s < 1) throw new Error(s < 0 ? "the edge never leaves its start" : "the first frame has already moved");
+  const from = (pred) => { const i = frames.findIndex((f, j) => j >= s && pred(f)); if (i < 0) throw new Error("the edge never reaches its end"); return i; };
+  const h = from((f) => (f.edge - base) * dir * 2 >= travel), c = from((f) => (f.edge - final) * dir >= 0);
+  let k = frames.length - 1;
+  while (k > s && Math.abs(frames[k - 1].edge - final) <= 1) k--;
+  const span = (i) => [q(frames[i - 1].ms - frames[s].ms), q(frames[i].ms - frames[s - 1].ms)];
+  const extreme = frames.reduce((e, f) => ((f.edge - e) * dir > 0 ? f.edge : e), base);
+  const between = new Set(frames.slice(s, c + 1).filter((f) => (f.edge - base) * dir > 0 && (final - f.edge) * dir > 0).map((f) => f.edge)).size;
+  return { travel, t50: span(h), cross: span(c), settle: span(k), overPx: Math.max(0, (extreme - final) * dir), between, start: frames[s].ms, startBefore: frames[s - 1].ms };
+}
+
+/** A token's own moments for a travel, measured exactly like a recording (whole pixels, the same events) on frames 0.01 ms apart; each is the middle of its 0.02 ms interval. alternatives are the earlier settles a recording sees when it misses trailing excursions beyond ±1 px shorter than maxGapMs, each with those excursions as [a, b] ms after the timing start, nearest first. */
+export function predictMotion(motion, travel, { thresholdPx = 5, untilMs = 1500, maxGapMs = MAX_FRAME_GAP_MS } = {}) {
+  const frames = sampleEdge(motion, travel, 0.01, 0, untilMs), m = motionMeasures(frames, { thresholdPx });
+  const mid = ([lo, hi]) => q((lo + hi) / 2), s = timingStart(frames, thresholdPx), final = frames.at(-1).edge, t0 = frames[s].ms;
+  const runs = [];
+  for (let i = s; i < frames.length; i++) {
+    if (Math.abs(frames[i].edge - final) <= 1) continue;
+    if (runs.length && runs.at(-1).last === i - 1) runs.at(-1).last = i;
+    else runs.push({ first: i, last: i });
+  }
+  const alternatives = [], missed = [];
+  while (runs.length > 1 && q(frames[runs.at(-1).last + 1].ms - frames[runs.at(-1).first].ms) < maxGapMs) {
+    const run = runs.pop();
+    missed.push([q(frames[run.first].ms - t0 + 0.01), q(frames[run.last].ms - t0)]);
+    const k = runs.at(-1).last + 1;
+    alternatives.push({ settle: q((frames[k - 1].ms + frames[k].ms) / 2 - (t0 + frames[s - 1].ms) / 2), excursions: [...missed] });
+  }
+  return { t50: mid(m.t50), cross: mid(m.cross), settle: mid(m.settle), alternatives };
+}
+
+/** The token settles a recording may show: the predicted one, and each earlier one for which some true start in (startBefore, start] has every frame miss all its excursions (a frame at f catches an excursion [a, b] after the start for starts in [f − b, f − a]). */
+export function allowedSettles(frames, measures, predicted) {
+  const lo = q(measures.startBefore), hi = q(measures.start);
+  const avoidable = (excursions) => {
+    const caught = excursions.flatMap(([a, b]) => frames.map((f) => [q(f.ms - b), q(f.ms - a)])).filter(([l, r]) => r > lo && l <= hi).sort((x, y) => x[0] - y[0]);
+    let covered = lo;
+    for (const [l, r] of caught) {
+      if (l > covered) return true;
+      covered = Math.max(covered, r);
+      if (covered >= hi) return false;
+    }
+    return covered < hi;
+  };
+  return [predicted.settle, ...predicted.alternatives.filter((alt) => avoidable(alt.excursions)).map((alt) => alt.settle)];
+}
+
+/** design.md 1.8 rule 6 over recordings of one action. Recordings frameGapExcluded sets aside are never measured; fewer than minRecordings left throws. For t50 and the first crossing the medians of the interval ends must contain the token's predicted value; every recording's settle interval must contain one of its allowedSettles. Each moment's medians must meet caelestia's range when the token's prediction lies inside it; the medians of each recording's overshoot ratio ±0.5 px on its own travel must meet the ratio range (the px range for the close group; at most 1 px each when peakOver × travel is under 1 px); every recording must pass the edge through at least 2 positions on the way. */
+export function judgeMotion(recordings, { t50, cross, settle, overPx, overRatio, peakOver, predicted, thresholdPx = 5, maxGapMs = MAX_FRAME_GAP_MS, minRecordings = 5 }) {
+  const usable = recordings.filter((frames) => !frameGapExcluded(frames, { thresholdPx, settleMs: predicted.settle, maxGapMs }));
+  if (usable.length < minRecordings) throw new Error(`only ${usable.length} of ${recordings.length} recordings are usable, rule 6 needs ${minRecordings}`);
+  const kept = usable.map((frames) => motionMeasures(frames, { thresholdPx }));
+  const failures = [];
+  const meets = (low, high, [lo, hi]) => high >= lo && low <= hi;
+  const holds = (v, [low, high]) => q(v) >= q(low) && q(v) <= q(high);
+  for (const [name, range] of Object.entries({ t50, cross, settle })) {
+    const low = median(kept.map((m) => m[name][0])), high = median(kept.map((m) => m[name][1]));
+    if (holds(predicted[name], range) && !meets(q(low), q(high), range)) failures.push(name);
+    const tokenHolds = name === "settle" ? kept.every((m, i) => allowedSettles(usable[i], m, predicted).some((v) => holds(v, m.settle))) : holds(predicted[name], [low, high]);
+    if (!tokenHolds) failures.push(`token ${name}`);
+  }
+  if (overPx) { if (!meets(median(kept.map((m) => m.overPx)), median(kept.map((m) => m.overPx)), overPx)) failures.push("over"); }
+  else if (peakOver * median(kept.map((m) => m.travel)) < 1) { if (kept.some((m) => m.overPx > 1)) failures.push("over"); }
+  else if (!meets(median(kept.map((m) => (m.overPx - 0.5) / m.travel)), median(kept.map((m) => (m.overPx + 0.5) / m.travel)), overRatio)) failures.push("over");
+  if (kept.some((m) => m.between < 2)) failures.push("between");
+  return { failures, excluded: recordings.length - kept.length };
 }

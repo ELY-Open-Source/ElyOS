@@ -1,5 +1,6 @@
 // The Linux side of tools/reference.mjs: starts the reference VM, waits for the caelestia shell, and with --capture walks its surfaces: input through QMP, pictures recorded in the guest and handed out through the VM's shared xchg directory.
-import { mkdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
@@ -7,7 +8,8 @@ import { pollUntil } from "./poll.mjs";
 import { connectAgent, STEPS, startVm, withVm } from "./preview-run.mjs";
 import { vmLayout } from "./preview.mjs";
 import { Qmp } from "./qmp.mjs";
-import { button, changedSelects, changesOf, chord, frameName, framesFromMd5, intervalStats, ipcTargets, pointerTo, referenceUser, typing } from "./reference.mjs";
+import { button, changedSelects, changesOf, chord, frameName, framesFromMd5, intervalStats, ipcTargets, pointerTo, referenceUser, summarizeRuns, typing } from "./reference.mjs";
+import { LOCK_BUSY } from "./vm-supervisor.mjs";
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 /** How long the shell may take to answer IPC after boot: the first start compiles its QML on a software-rendered display. */
@@ -169,9 +171,9 @@ export class Stage {
 
 /**
  * Runs the reference VM: with a window until it is closed or the user presses Ctrl+C, or with capture headless through
- * scenes(stage) and then shut down. Captures go to <worktree>/.cache/reference/. Returns the exit code.
+ * scenes(stage) and then shut down. Captures go to outDir, by default <worktree>/.cache/reference/. Returns the exit code.
  */
-export function reference(vm, worktree, { capture, scenes }) {
+export function reference(vm, worktree, { capture, scenes, outDir = path.join(worktree, ".cache", "reference") }) {
   const layout = vmLayout(worktree, "reference");
   return withVm(layout, "reference", async (run) => {
     STEPS.mkdirSync(layout.dir, { recursive: true });
@@ -222,7 +224,6 @@ export function reference(vm, worktree, { capture, scenes }) {
       }
       const [monitor] = JSON.parse(await probe.user("hyprctl monitors -j"));
       qmp = await Qmp.connect(path.posix.relative(process.cwd(), path.posix.join(layout.tmp, "qmp.sock")));
-      const outDir = path.join(worktree, ".cache", "reference");
       mkdirSync(outDir, { recursive: true });
       await scenes(new Stage(agent, qmp, path.posix.join(layout.tmp, "xchg"), outDir, vmGone.signal, { width: monitor.width, height: monitor.height }));
       log("capture done; shutting the VM down");
@@ -236,4 +237,53 @@ export function reference(vm, worktree, { capture, scenes }) {
       for (const signal of SIGNALS) process.off(signal, stop);
     }
   });
+}
+
+/** The index.json of every sequence under a capture's directory, by "<surface>/<name>". */
+export function readSequences(dir) {
+  const sequences = {};
+  for (const surface of readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+    for (const name of readdirSync(path.join(dir, surface.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+      const file = path.join(dir, surface.name, name.name, "index.json");
+      if (!existsSync(file)) throw new Error(`${file} is missing: the sequence did not finish`);
+      sequences[`${surface.name}/${name.name}`] = JSON.parse(readFileSync(file, "utf8"));
+    }
+  }
+  return sequences;
+}
+
+/** Takes an exclusive flock on the file lock that this process keeps until it exits, as the VM supervisor takes its own; throws busy when another holds it. */
+export function holdLock(lock, busy) {
+  mkdirSync(path.dirname(lock), { recursive: true });
+  const fd = openSync(lock, "w");
+  const flock = spawnSync("flock", ["--nonblock", "--conflict-exit-code", String(LOCK_BUSY), "3"], { stdio: ["ignore", "inherit", "inherit", fd] });
+  if (flock.error || flock.status !== 0) closeSync(fd);
+  if (flock.error) throw flock.error;
+  if (flock.status === LOCK_BUSY) throw new Error(busy);
+  if (flock.status !== 0) throw new Error(`flock ${lock} exited with ${flock.status ?? flock.signal}`);
+}
+
+/**
+ * Takes the batch's lock through lock() before it deletes or writes anything, then empties root, captures runs times through captureOne(outDir), each
+ * into root/<run>/, and writes the moments of every sequence over the runs to root/summary.json. Returns the exit code of the first run that fails, without a summary, or 0.
+ */
+export async function captureRuns(root, runs, { lock, captureOne }) {
+  lock();
+  rmSync(root, { recursive: true, force: true });
+  const dirs = [];
+  for (let run = 1; run <= runs; run++) {
+    log(`run ${run} of ${runs}`);
+    const outDir = path.join(root, String(run));
+    const code = await captureOne(outDir);
+    if (code !== 0) {
+      log(`run ${run} of ${runs} exited with ${code}`);
+      return code;
+    }
+    dirs.push(outDir);
+  }
+  const summary = path.join(root, "summary.json");
+  writeFileSync(summary, `${JSON.stringify(summarizeRuns(dirs.map(readSequences)), null, 2)}
+`);
+  log(`${runs} runs; moments over them: ${summary}`);
+  return 0;
 }

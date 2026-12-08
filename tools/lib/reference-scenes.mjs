@@ -71,6 +71,9 @@ async function dashboard(stage) {
   await stage.sequence("dashboard", "open-ipc", toggle(stage, "dashboard"));
   await stage.sequence("dashboard", "close-ipc", toggle(stage, "dashboard"));
   await reset(stage);
+  // The pointer put straight on the middle of the top edge and left there: whether the edge thickens before the dashboard opens, and by how much.
+  await stage.sequence("dashboard", "hover-top-edge-rest", () => stage.pointer(640, 1), { afterMs: 2500 });
+  await reset(stage);
 }
 
 async function launcher(stage) {
@@ -148,6 +151,10 @@ async function osd(stage) {
   await stage.sequence("osd", "volume-in", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6"));
   // Long enough after the change to include the hide that follows it.
   await stage.sequence("osd", "volume-change", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.3"), { afterMs: 3500 });
+  // Changed again while the OSD of the change before is still up: whether it opens anew.
+  await stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.5");
+  await stage.wait(500);
+  await stage.sequence("osd", "volume-repeat", () => stage.user("wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.4"), { afterMs: 3500 });
   await stage.sequence("osd", "open-ipc", toggle(stage, "osd"));
   await stage.shot("osd", "ipc");
   await stage.sequence("osd", "close-ipc", toggle(stage, "osd"));
