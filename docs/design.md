@@ -157,56 +157,94 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 
 量法（用 `index.json` 与帧即可复算）：
 - 外沿：在表中“取样”一栏的那一行（`row y`）或那一列（`col x`）上，从起点像素向终点像素逐个看，与抽屉底色 #0a0f0f 各分量差都 ≤ 2 的最远像素。只解码 `changed` 为真的帧，其余帧沿用前一张变化帧的外沿。
-- 起点：外沿离开第 0 帧的位置超过 T 像素的第一帧（T 为 5；启动器为 10：它收回前外沿还随列表高度微动约 6 px）。表中时长都从这一帧的时刻算起，精度受一个帧间隔限制（多为 10–30 ms）。`notifications/toast-expire` 从指针离开、外沿回到 y 91 的那帧之后算；锁屏大卡从外沿第一次越出方块（x > 845）的前一帧算。
-- 首次越过终点：外沿第一次到达或越过终点（最后一帧的外沿）的帧。
+- 起点：外沿离开第 0 帧的位置超过 T 像素的第一帧（T 为 5；启动器为 10：它收回前外沿还随列表高度微动约 6 px）。表中时长都从这一帧的时刻算起，精度受一个帧间隔限制（多为 10–30 ms）。`notifications/toast-expire` 从指针离开、外沿回到 y 91 的那帧之后算；锁屏大卡展开从外沿第一次越出方块（x > 845）的前一帧算。
+- 终点：最后一帧的外沿；锁屏大卡收回（`lock/unlock`）取锁屏表面消失前最后一帧的外沿。
+- 首次越过终点：外沿第一次到达或越过终点的帧。
 - 停稳：外沿落入终点 ±1 px 并且此后不再离开的第一帧。过冲只有 1–2 px 的小抽屉（OSD、会话菜单）会在越过终点之前就落入 ±1 px，所以停稳可以早于首次越过终点。
+- 过冲：外沿越过终点的最大像素数；收回时越过的是边框内沿。行程不同的抽屉按“过冲 / 行程”的比例比较，行程是起点到终点的像素数（第二栏两数之差）。
 - 排除卡顿：某次的帧间隔中位数大于 40 ms，或从起点到停稳之间有大于 100 ms 的帧间隔，这一次不计入，对每一项都这样执行；被排除的次数写在“次数”一栏的括号里。
-- 时长写作“范围 / 中位数”，单位 ms。
+- 时长写作“范围 / 中位数”，单位 ms；过冲单位 px。
 
-| 动作（证据） | 取样，起点 → 终点（最远） | 次数 | 首次越过终点 | 停稳 | 形态 |
-| --- | --- | --- | --- | --- | --- |
-| dashboard 展开（`dashboard/open-ipc`） | 下沿，`col 640` 自 y 0 向 y 700 找，9 → 556（566–569） | 5 | 145–177 / 161 | 351–421 / 391 | 前段冲过终点 10–13 px，再慢慢回落 |
-| dashboard 收回（`dashboard/close-leave`；`dashboard/close-ipc`） | 同上，556 → 9（3–6） | 5；3（排除 2） | 233–327 / 256；240–310 / 249 | 398–532 / 482；424–482 / 431 | 一开始就快、逐渐减速；越过边框内沿 3–6 px 再弹回 |
-| 启动器展开（`launcher/open-super`；`launcher/open-ipc`） | 上沿，`col 640` 自 y 799 向 y 100 找，790 → 387（378–379） | 5；3（排除 2） | 137–166 / 159；137–187 / 169 | 355–378 / 372；372–411 / 391 | 同 dashboard 展开；过冲 8–9 px |
-| 启动器收回（`launcher/close-escape`；`launcher/close-ipc`） | 同上，383–388 → 790（792–793） | 4（排除 1）；5 | 173–224 / 204；154–241 / 214 | 347–389 / 351；263–402 / 357 | 同 dashboard 收回；越过边框内沿 2–3 px |
-| 侧边栏展开 / 收回（`sidebar/open`、`sidebar/close`） | 左沿，`row 400` 自 x 1279 向 x 500 找，1270 ↔ 840（835–836 / 1274–1275） | 5；4（排除 1） | 208–280 / 270；145–325 / 199 | 381–506 / 460；308–464 / 370 | 同上；过冲 4–5 px |
-| utilities 展开 / 收回（`utilities/open`、`utilities/close`） | 上沿，`col 1000` 自 y 799 向 y 100 找，790 ↔ 233–234（216–219 / 792–793） | 4（排除 1）；5 | 152–215 / 191；213–282 / 268 | 429–562 / 474；351–399 / 385 | 同上；展开过冲 14–18 px |
-| 会话菜单展开 / 收回（`session/open-ctrl-alt-delete`、`session/close-escape`） | 左沿，`row 400` 自 x 1279 向 x 900 找，1270 ↔ 1167（1165–1166 / 1272–1273） | 5；4（排除 1） | 152–181 / 162；173–202 / 179 | 89–270 / 260；205–235 / 218 | 同上，过冲 1–3 px |
-| OSD 展开 / 收回（`osd/open-ipc`、`osd/close-ipc`） | 左沿，`row 400` 自 x 1279 向 x 1100 找，1270 ↔ 1219（1218 / 1270） | 5；5 | 163–228 / 192；149–235 / 182 | 143–195 / 153；125–198 / 161 | 同上，展开过冲 1 px；收回越过的部分落在边框里，看不到 |
-| 通知弹出 / 收起（`notifications/toast-in`、`notifications/toast-expire`） | 下沿，`col 1100` 自 y 0 向 y 300 找，9 ↔ 91（93 / 9） | 4（排除 1）；3（排除 1，另一次录制开始时弹窗已不在） | 129–220 / 143；164–242 / 196 | 316–356 / 328；164–242 / 196 | 同上，过冲约 2 px |
-| 侧栏弹出小窗（`bar/hover-active-window`） | 右沿，`row 380` 自 x 0 向 x 700 找，59 → 490（506–507） | 5 | 49–156 / 73 | 295–417 / 303 | 很快越过终点，过冲 16–17 px 后回落 |
-| 小窗在侧栏项之间切换（`bar/hover-switch-to-tray`；`bar/hover-switch-to-clock`） | 没有单一外沿：相邻两帧之间变化超过 1 万像素的第一帧到最后一帧 | 5；5 | — | 359–556 / 498；147–188 / 162 | 位置与大小一起变形，小幅过冲 |
-| dashboard 切换标签（`dashboard/tab-media`；`tab-performance`；`tab-weather`；`tab-dashboard`） | 下沿，`col 640` 自 y 0 向 y 700 找，556 → 430 → 498 → 677 → 556（宽度同时变化：媒体页左沿 149；性能页 169；天气页 229） | 4（排除 1）；4（排除 1）；5；5 | 265–361 / 339；163–200 / 196；196–321 / 254；149–303 / 271 | 214–361 / 339；143–200 / 196；233–289 / 275；124–286 / 248 | 减速，无明显过冲 |
-| 壁纸切换（`background/wallpaper-change`） | 第一处到最后一处变化（`summary.json`） | 3（排除 2） | — | 408–464 / 446 | 新旧壁纸交叉淡变，伴随轻微缩放 |
-| 锁屏大卡展开（`lock/lock-super-l`，第 5 节） | 右沿，`row 400` 自 x 640 向 x 1279 找，806–845 → 1136（1141–1142） | 3（排除 2） | 174–263 / 189 | 369–478 / 385 | 前快后慢，过冲约 5 px 后回落 |
+| 动作（证据） | 取样，起点 → 终点（最远） | 次数 | 首次越过终点 | 停稳 | 过冲 | 形态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| dashboard 展开（`dashboard/open-ipc`） | 下沿，`col 640` 自 y 0 向 y 700 找，9 → 556（566–569） | 5 | 145–177 / 161 | 351–421 / 391 | 10–13 / 12 | 前段冲过终点，再慢慢回落 |
+| dashboard 收回（`dashboard/close-leave`；`dashboard/close-ipc`） | 同上，556 → 9（3–6） | 5；3（排除 2） | 233–327 / 256；240–310 / 249 | 398–532 / 482；424–482 / 431 | 3–6 / 4；4–6 / 4 | 一开始就快、逐渐减速；越过边框内沿再弹回 |
+| 启动器展开（`launcher/open-super`；`launcher/open-ipc`） | 上沿，`col 640` 自 y 799 向 y 100 找，790 → 387（378–379） | 5；3（排除 2） | 137–166 / 159；137–187 / 169 | 355–378 / 372；372–411 / 391 | 8–9 / 9；8–9 / 9 | 同 dashboard 展开 |
+| 启动器收回（`launcher/close-escape`；`launcher/close-ipc`） | 同上，383–388 → 790（792–793） | 4（排除 1）；5 | 173–224 / 204；154–241 / 214 | 347–389 / 351；263–402 / 357 | 2–3 / 2.5；2–3 / 3 | 同 dashboard 收回 |
+| 侧边栏展开 / 收回（`sidebar/open`、`sidebar/close`） | 左沿，`row 400` 自 x 1279 向 x 500 找，1270 ↔ 840（835–836 / 1274–1275） | 5；4（排除 1） | 208–280 / 270；145–325 / 199 | 381–506 / 460；308–464 / 370 | 4–5 / 4；4–5 / 4 | 同上 |
+| utilities 展开 / 收回（`utilities/open`、`utilities/close`） | 上沿，`col 1000` 自 y 799 向 y 100 找，790 ↔ 233–234（216–219 / 792–793） | 4（排除 1）；5 | 152–215 / 191；213–282 / 268 | 429–562 / 474；351–399 / 385 | 15–17 / 16；2–3 / 2 | 同上 |
+| 会话菜单展开 / 收回（`session/open-ctrl-alt-delete`、`session/close-escape`） | 左沿，`row 400` 自 x 1279 向 x 900 找，1270 ↔ 1167（1165–1166 / 1272–1273） | 5；4（排除 1） | 152–181 / 162；173–202 / 179 | 89–270 / 260；205–235 / 218 | 1–2 / 2；2–3 / 2 | 同上 |
+| OSD 展开 / 收回（`osd/open-ipc`、`osd/close-ipc`） | 左沿，`row 400` 自 x 1279 向 x 1100 找，1270 ↔ 1219（1218 / 1270） | 5；5 | 163–228 / 192；149–235 / 182 | 143–195 / 153；125–198 / 161 | 1 / 1；0 / 0 | 同上；收回越过的部分落在边框里，看不到 |
+| 通知弹出 / 收起（`notifications/toast-in`、`notifications/toast-expire`） | 下沿，`col 1100` 自 y 0 向 y 300 找，9 ↔ 91（93 / 9） | 4（排除 1）；3（排除 1，另一次录制开始时弹窗已不在） | 129–220 / 143；164–242 / 196 | 316–356 / 328；164–242 / 196 | 2 / 2；0 / 0 | 同上 |
+| 侧栏弹出小窗（`bar/hover-active-window`） | 右沿，`row 380` 自 x 0 向 x 700 找，59 → 490（506–507） | 5 | 49–156 / 73 | 295–417 / 303 | 16–17 / 17 | 很快越过终点，再回落 |
+| 小窗在侧栏项之间切换（`bar/hover-switch-to-tray`；`bar/hover-switch-to-clock`） | 没有单一外沿：相邻两帧之间变化超过 1 万像素的第一帧到最后一帧 | 5；5 | — | 359–556 / 498；147–188 / 162 | — | 位置与大小一起变形，小幅过冲 |
+| dashboard 切换标签（`dashboard/tab-media`；`tab-performance`；`tab-weather`；`tab-dashboard`） | 下沿，`col 640` 自 y 0 向 y 700 找，556 → 430 → 498 → 677 → 556（宽度同时变化：媒体页左沿 149；性能页 169；天气页 229） | 4（排除 1）；4（排除 1）；5；5 | 265–361 / 339；163–200 / 196；196–321 / 254；149–303 / 271 | 214–361 / 339；143–200 / 196；233–289 / 275；124–286 / 248 | 1 / 1；1 / 1；0–2 / 1；1 / 1 | 减速，无明显过冲 |
+| 壁纸切换（`background/wallpaper-change`） | 第一处到最后一处变化（`summary.json`） | 3（排除 2） | — | 408–464 / 446 | — | 新旧壁纸交叉淡变，伴随轻微缩放 |
+| 锁屏大卡展开（`lock/lock-super-l`，第 5 节） | 右沿，`row 400` 自 x 640 向 x 1279 找，806–845 → 1136（1141–1142） | 3（排除 2） | 174–263 / 189 | 369–478 / 385 | 5–6 / 5 | 前快后慢，过冲后回落 |
+| 锁屏大卡收回（`lock/unlock`，第 5 节） | 同上，1136 → 784–790 | 4（排除 1） | 169–246 / 190 | 同首次越过终点（随后锁屏表面消失） | 0 / 0 | 单调缩回方块 |
 
-曲线拟合（方法）：对表中各抽屉的展开序列（dashboard、启动器两种、侧边栏、utilities、会话菜单、OSD、通知弹出）与收回序列（dashboard 两种、启动器两种、侧边栏、utilities、会话菜单、OSD、通知收起）各拟合一条三次贝塞尔和一个时长，排除卡顿的次数同上。进度 = (外沿 − 起点) / (终点 − 起点)；时间 = (帧时刻 − t₀) / 时长，t₀ 每一次单独取，在“起点前一帧 − 40 ms”到“起点帧”之间按 1 ms 取使该次误差平方和最小的值；每一次取从起点前 3 帧到停稳后 150 ms 的帧；目标是所有次、所有这些帧的误差平方和最小（坐标下降，步长逐次减半）。结果：
+逐帧拟合（记录）：对表中各抽屉的展开序列（dashboard、启动器两种、侧边栏、utilities、会话菜单、OSD、通知弹出）与收回序列（dashboard 两种、启动器两种、侧边栏、utilities、会话菜单、OSD、通知收起）各拟合一条三次贝塞尔和一个时长，排除卡顿的次数同上。进度 = (外沿 − 起点) / (终点 − 起点)；时间 = (帧时刻 − t₀) / 时长，t₀ 每一次单独取，在“起点前一帧 − 40 ms”到“起点帧”之间按 1 ms 取使该次误差平方和最小的值；每一次取从起点前 3 帧到停稳后 150 ms 的帧；目标是所有次、所有这些帧的误差平方和最小（坐标下降，步长逐次减半）。结果：
 
-- 展开：`[0.39, 0.98, 0.19, 1.08]`、436 ms，均方根误差 0.045，曲线最高 1.022（过冲约 2%）。36 次中每一次的最大逐帧偏差：dashboard 0.06–0.16，启动器 0.11–0.21，侧边栏 0.16–0.21，utilities 0.09–0.19，会话菜单 0.08–0.13，OSD 0.05–0.12，通知弹出 0.12–0.32；在 0.08 以内的 2 次。
-- 收回：`[0.45, 0.32, 0.56, 0.92]`、228 ms，均方根误差 0.040，无过冲（收回后的回弹另算，规则 1）。38 次的最大逐帧偏差：dashboard 0.06–0.18，启动器 0.04–0.23，侧边栏 0.11–0.23，utilities 0.13–0.21，会话菜单 0.09–0.11，OSD 0.07–0.14，通知收起 0.10–0.29；在 0.08 以内的 9 次。
-- 侧栏弹出小窗不在展开那组里：它比抽屉快得多（首次越过终点中位数 73 ms），对上面的展开曲线最大偏差 0.25–0.40；单独拟合是 `[1, −0.16, 0, 0.8]`、123 ms，最大偏差 0.04–0.19。
-- 结论：一条曲线覆盖不了各抽屉的逐帧形状到 0.08 以内；按抽屉分组也不行：只拿某一抽屉的某一次单独拟合，也有超过 0.08 的（例如侧边栏展开第 1 次，0.105）。逐帧偏差主要来自时刻：展开前段外沿走得最快，帧时刻差一个帧间隔，进度就差出 0.1 上下；这些录制的帧时刻是录屏程序取到画面的时刻，渲染在软件里完成、帧间隔不均，能否用逐帧 0.08 来核对 caelestia 的曲线，这些数据回答不了。规则 6 是拿 ElyOS 自己的录制与 ElyOS 的令牌曲线比较，不是与 caelestia 比较，这里不改它。
+- 展开：`[0.39, 0.98, 0.19, 1.08]`、436 ms，均方根误差 0.045。36 次中每一次的最大逐帧偏差：dashboard 0.06–0.16，启动器 0.11–0.21，侧边栏 0.16–0.21，utilities 0.09–0.19，会话菜单 0.08–0.13，OSD 0.05–0.12，通知弹出 0.12–0.32；在 0.08 以内的 2 次。
+- 收回：`[0.45, 0.32, 0.56, 0.92]`、228 ms，均方根误差 0.040。38 次的最大逐帧偏差：dashboard 0.06–0.18，启动器 0.04–0.23，侧边栏 0.11–0.23，utilities 0.13–0.21，会话菜单 0.09–0.11，OSD 0.07–0.14，通知收起 0.10–0.29；在 0.08 以内的 9 次。
+- 侧栏弹出小窗对上面的展开曲线最大偏差 0.25–0.40；单独拟合是 `[1, −0.16, 0, 0.8]`、123 ms，最大偏差 0.04–0.19，但这条曲线不过冲，对不上小窗 16–17 px 的过冲。
+- 结论：单条曲线的逐帧偏差超过 0.08；按抽屉分组也不行：只拿某一抽屉的某一次单独拟合，也有超过 0.08 的（例如侧边栏展开第 1 次，0.105）。原因在时刻：展开前段外沿走得最快，帧时刻差一个帧间隔，进度就差出 0.1 上下；这些录制的帧时刻是录屏程序取到画面的时刻，渲染在软件里完成、帧间隔不均。所以验收（规则 6）不按逐帧进度比，改按上表的三项量比。
 
-取值：
-- `motion.duration.drawerIn` / `motion.curve.drawerIn` 取上面的展开拟合：436 / `[0.39, 0.98, 0.19, 1.08]`。各抽屉停稳中位数 153–474 ms，拟合时长落在其中。
-- `motion.duration.drawerOut` / `motion.curve.drawerOut` 取收回拟合：228 / `[0.45, 0.32, 0.56, 0.92]`。各抽屉首次越过终点中位数 179–268 ms。
-- 侧栏弹出小窗按规则 1 仍用 `drawerIn`，是偏离：caelestia 的小窗比抽屉快一倍以上；统一用一对抽屉动效是 2.8 的取舍。
+选值（按三项量）：
+- 推算：令牌曲线与时长连续求值，外沿 = 起点 + 进度 × 行程，行程取 caelestia 该序列的（大卡取 ElyOS 自己的：(`size.lock.cardWidthRatio` × 1280 − `size.lock.seed`) / 2 = 349 px）；起点阈值、首次越过终点、停稳、过冲按上面的定义取。收回在曲线结束后加规则 1 的回弹：过冲记为 `motion.distance.nudge`（4 px），停稳记为回弹结束，即曲线结束后 `motion.duration.fast`（120 ms）。
+- 目标：对每个参与比较的序列求 ((首次越过终点 − 该序列中位数) / 50 ms)² + ((停稳 − 该序列中位数) / 50 ms)² + ((过冲比例 − 该序列中位数) / 0.5%)² 之和；任一项落在比较范围外（共用令牌：本组并集；专用令牌：自己的范围）加 1000。曲线限定前快后慢（第一控制点 y ≥ x，各序列形态都如此），控制点 x 在 0–1。
+- 搜索：从 300 个固定的伪随机起点（种子 1）做坐标下降，取最小者；控制点取到 0.01、时长取到 1 ms 后在这个网格上再下降一次。
+- 收回例外：首次越过终点只由时长和起点决定，停稳由回弹决定，过冲是固定的 nudge，三项定不下曲线形状，所以收回曲线沿用上面的逐帧拟合，只按三项选时长（100–500 ms 逐 1 ms）。
+
+结果：
+- `motion.duration.drawerIn` / `motion.curve.drawerIn`：479 / `[0.15, 1.31, 0.41, 0.97]`，最大进度 1.019（过冲为行程的 1.9%）。本组并集：首次越过终点 129–280，停稳 89–562，过冲 0.9–3.1%（1–17 px）。
+- `motion.duration.drawerOut` / `motion.curve.drawerOut`：223 / `[0.45, 0.32, 0.56, 0.92]`，加回弹。本组并集：首次越过终点 145–327，停稳 125–532，过冲（含回弹）0–6 px。
+- `motion.duration.popout` / `motion.curve.popout`（新增）：311 / `[0.07, 1.15, 0.07, 1.08]`，侧栏弹出小窗首次出现，与 `bar/hover-active-window` 自己比：过冲为行程的 3.9%（caelestia 行程 431 px 上 16–17 px，即 3.7–3.9%）。
+- `motion.duration.cardExpand` / `motion.curve.cardExpand`（新增）：411 / `[0.88, 1.37, 0.03, 0.94]`，锁屏与登录界面的大卡展开，与 `lock/lock-super-l` 自己比：过冲为行程的 1.9%（caelestia 行程 291–330 px 上 5–6 px，即 1.7–2.1%）。
+- 锁屏大卡收回（第 5 节解锁）用 `motion.duration.drawerOut` + `motion.curve.drawerOut`，不加回弹，与 `lock/unlock` 自己比：推算首次越过终点 219 ms、不过冲，在 169–246 内。
 - `motion.duration.wallpaperFade` 取 450：壁纸切换 3 次中位数 446 ms。
-- 锁屏与登录界面的大卡展开用新增的 `motion.duration.cardExpand` 385 + `motion.curve.decelerate`：大卡停稳 3 次中位数 385 ms（第 5 节）。
 
-**ElyOS 的做法**：所有抽屉用同一对展开 / 收回动效，形状是“抽屉在长大、缩回”，不是卡片平移或缩放淡入（2.8）。
+已知偏离：caelestia 各抽屉之间的时长有差别（例如首次越过终点 dashboard 展开 145–177、侧边栏展开 208–280，两段不重叠），共用一对令牌无法逐个复现，验收只能与本组并集比。下表是按令牌推算的三项与各序列自己范围的对比（✗ 为落在自己范围外），给以后要细调的人参考。过冲写作“像素 = 占行程的比例”。
+
+| 序列 | 令牌 | 行程 | 首次越过终点（自己的范围） | 停稳（自己的范围） | 过冲（自己的范围） |
+| --- | --- | --- | --- | --- | --- |
+| dashboard 展开（`dashboard/open-ipc`） | `drawerIn` | 547 | 183（145–177 / 161 ✗） | 451（351–421 / 391 ✗） | 10.2 = 1.9%（10–13 / 12 = 1.8–2.4%） |
+| 启动器展开（`launcher/open-super`） | `drawerIn` | 403 | 182（137–166 / 159 ✗） | 376（355–378 / 372） | 7.5 = 1.9%（8–9 / 9 = 2.0–2.2% ✗） |
+| 启动器展开（`launcher/open-ipc`） | `drawerIn` | 403 | 182（137–187 / 169） | 376（372–411 / 391） | 7.5 = 1.9%（8–9 / 9 = 2.0–2.2% ✗） |
+| 侧边栏展开（`sidebar/open`） | `drawerIn` | 430 | 183（208–280 / 270 ✗） | 378（381–506 / 460 ✗） | 8.0 = 1.9%（4–5 / 4 = 0.9–1.2% ✗） |
+| utilities 展开（`utilities/open`） | `drawerIn` | 556 | 183（152–215 / 191） | 452（429–562 / 474） | 10.4 = 1.9%（15–17 / 16 = 2.7–3.1% ✗） |
+| 会话菜单展开（`session/open-ctrl-alt-delete`） | `drawerIn` | 103 | 181（152–181 / 162） | 328（89–270 / 260 ✗） | 1.9 = 1.9%（1–2 / 2 = 1.0–1.9%） |
+| OSD 展开（`osd/open-ipc`） | `drawerIn` | 51 | 178（163–228 / 192） | 155（143–195 / 153） | 1.0 = 1.9%（1–1 / 1 = 2.0–2.0% ✗） |
+| 通知弹出（`notifications/toast-in`） | `drawerIn` | 82 | 180（129–220 / 143） | 312（316–356 / 328 ✗） | 1.5 = 1.9%（2–2 / 2 = 2.4–2.4% ✗） |
+| dashboard 收回（`dashboard/close-leave`） | `drawerOut` + 回弹 | 547 | 220（233–327 / 256 ✗） | 340（398–532 / 482 ✗） | 4.0 = 0.7%（3–6 / 4 = 0.5–1.1%） |
+| dashboard 收回（`dashboard/close-ipc`） | `drawerOut` + 回弹 | 547 | 220（240–310 / 249 ✗） | 340（424–482 / 431 ✗） | 4.0 = 0.7%（4–6 / 4 = 0.7–1.1%） |
+| 启动器收回（`launcher/close-escape`） | `drawerOut` + 回弹 | 405 | 216（173–224 / 204） | 336（347–389 / 351 ✗） | 4.0 = 1.0%（2–3 / 3 = 0.5–0.7% ✗） |
+| 启动器收回（`launcher/close-ipc`） | `drawerOut` + 回弹 | 403 | 215（154–241 / 214） | 335（263–402 / 357） | 4.0 = 1.0%（2–3 / 3 = 0.5–0.7% ✗） |
+| 侧边栏收回（`sidebar/close`） | `drawerOut` + 回弹 | 430 | 219（145–325 / 199） | 339（308–464 / 370） | 4.0 = 0.9%（4–5 / 4 = 0.9–1.2%） |
+| utilities 收回（`utilities/close`） | `drawerOut` + 回弹 | 556 | 220（213–282 / 268） | 340（351–399 / 385 ✗） | 4.0 = 0.7%（2–3 / 2 = 0.4–0.5% ✗） |
+| 会话菜单收回（`session/close-escape`） | `drawerOut` + 回弹 | 103 | 209（173–202 / 179 ✗） | 329（205–235 / 218 ✗） | 4.0 = 3.9%（2–3 / 2 = 1.9–2.9% ✗） |
+| OSD 收回（`osd/close-ipc`） | `drawerOut` + 回弹 | 51 | 196（149–235 / 182） | 316（125–198 / 161 ✗） | 4.0 = 7.8%（0–0 / 0 = 0.0–0.0% ✗） |
+| 通知收起（`notifications/toast-expire`） | `drawerOut` + 回弹 | 82 | 206（164–242 / 196） | 326（164–242 / 196 ✗） | 4.0 = 4.9%（0–0 / 0 = 0.0–0.0% ✗） |
+| 侧栏弹出小窗（`bar/hover-active-window`） | `popout` | 431 | 72（49–156 / 73） | 302（295–417 / 303） | 16.9 = 3.9%（16–17 / 17 = 3.7–3.9%） |
+| 锁屏大卡展开（`lock/lock-super-l`） | `cardExpand` | 349 | 189（174–263 / 189） | 385（369–478 / 385） | 6.6 = 1.9%（5–6 / 5 = 1.7–2.1%） |
+| 锁屏大卡收回（`lock/unlock`） | `drawerOut`，不加回弹 | 349 | 219（169–246 / 190） | 215（169–246 / 190） | 0（0） |
+
+**ElyOS 的做法**：所有抽屉用同一对展开 / 收回动效，形状是“抽屉在长大、缩回”，不是卡片平移或缩放淡入（2.8）；侧栏弹出小窗的首次出现与锁屏、登录界面的大卡展开各有专用的一对（见上）。
 
 | 令牌 | 值 | 用在 |
 | --- | --- | --- |
-| `motion.duration.drawerIn` | 436（新增，拟合值） | 所有抽屉展开：dashboard（控制中心）、侧边栏（AI 面板）、启动器、通知弹出、OSD、会话菜单、侧栏弹出小窗（小窗是偏离，见上）。锁屏与登录界面的大卡不是抽屉，不用这一对（见 `motion.duration.cardExpand`） |
-| `motion.curve.drawerIn` | `[0.39, 0.98, 0.19, 1.08]`（新增，拟合值） | 同上 |
-| `motion.duration.drawerOut` | 228（新增，拟合值） | 所有抽屉收回 |
-| `motion.curve.drawerOut` | `[0.45, 0.32, 0.56, 0.92]`（新增，拟合值） | 同上；收回到底后再做一次 `motion.distance.nudge` 的回弹（越过边框再回来），`motion.duration.fast` + `motion.curve.decelerate` |
+| `motion.duration.drawerIn` | 479（新增，按三项量选） | 所有抽屉展开：dashboard（控制中心）、侧边栏（AI 面板）、启动器、通知弹出、OSD、会话菜单。侧栏弹出小窗用 `motion.duration.popout`；锁屏与登录界面的大卡不是抽屉，用 `motion.duration.cardExpand` |
+| `motion.curve.drawerIn` | `[0.15, 1.31, 0.41, 0.97]`（新增，按三项量选） | 同上 |
+| `motion.duration.drawerOut` | 223（新增，按三项量选） | 所有抽屉收回（含侧栏弹出小窗）；锁屏大卡缩回方块（不加回弹，第 5 节） |
+| `motion.curve.drawerOut` | `[0.45, 0.32, 0.56, 0.92]`（新增，拟合值） | 同上；抽屉收回到底后再做一次 `motion.distance.nudge` 的回弹（越过边框再回来），`motion.duration.fast` + `motion.curve.decelerate` |
 | `motion.duration.fast` | 120 〔Ely〕 | 悬停、按下、开关拨动、行选中移动 |
 | `motion.duration.base` | 200 〔Ely〕 | 弹出小窗在侧栏项之间切换（`motion.curve.emphasized`）；小部件状态变化 |
 | `motion.duration.slow` | 320 〔Ely〕 | 抽屉内容换页导致的尺寸变化（dashboard 切标签，`motion.curve.decelerate`）；加载指示每次变形 |
 | `motion.duration.wallpaperFade` | 450（新增，观察值） | 壁纸交叉淡变（第 6 节） |
-| `motion.duration.cardExpand` | 385（新增，观察值） | 锁屏与登录界面的大卡从方块展开（`motion.curve.decelerate`，单调、不过冲，第 4、5 节） |
+| `motion.duration.popout` | 311（新增，按三项量选） | 侧栏弹出小窗首次出现（2.8） |
+| `motion.curve.popout` | `[0.07, 1.15, 0.07, 1.08]`（新增，按三项量选） | 同上 |
+| `motion.duration.cardExpand` | 411（新增，按三项量选） | 锁屏与登录界面的大卡从方块展开（第 4、5 节） |
+| `motion.curve.cardExpand` | `[0.88, 1.37, 0.03, 0.94]`（新增，按三项量选） | 同上 |
 | `motion.duration.handoff` | 600 〔ElyOS〕 | 开机到登录的交接、登录成功后的淡出 |
 | `motion.duration.stagger` | 24 〔ElyOS〕 | 列表逐项入场的间隔（只用于前 7 项） |
 | `motion.duration.caretBlink` | 530 〔ElyOS〕 | AI 流式回复末尾的光标闪烁半周期 |
@@ -221,6 +259,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 | 令牌 | 曲线 | 用在 |
 | --- | --- | --- |
 | `motion.curve.drawerIn` / `motion.curve.drawerOut` | 见上表 | 抽屉展开 / 收回 |
+| `motion.curve.popout` / `motion.curve.cardExpand` | 见上表 | 侧栏弹出小窗首次出现 / 锁屏与登录界面的大卡展开 |
 | `motion.curve.decelerate` | ease-out-cubic 〔Ely〕 | 非抽屉的“进场”（文字、图标、行） |
 | `motion.curve.accelerate` | ease-in-cubic 〔ElyOS〕 | 非抽屉的“退场” |
 | `motion.curve.standard` | ease-in-out-cubic 〔Ely〕 | 在屏幕内移动、交接、循环动画、交叉淡变 |
@@ -233,7 +272,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 3. 动画不阻塞输入：抽屉一开始展开就接收键盘，启动器打开即可打字。
 4. 抽屉的尺寸动画只改变一个 `Item` 的宽或高，里面的内容按最终尺寸布局一次、用裁切显出，不随每帧重排。这条取代原来“不动宽高”的规定：caelestia 的抽屉就是尺寸在变（上表）。
 5. 循环动画只有五处：开机动画、壁纸漂移、AI 等待首段（及面板关闭时仍在回复）的标志点脉动、AI 流式光标闪烁、加载指示。
-6. 验收方法（给实现任务）：在虚拟机里用与 `tools/reference.mjs --capture` 相同的方法录制，逐帧取抽屉外沿位置，换算成进度（0 = 收起，1 = 展开到位），与令牌曲线在同一时刻的进度比较，每帧偏差不超过 0.08；同时断言出现过冲（展开时最大进度 > 1）。
+6. 验收方法（给实现任务）：各 VM 测试自己录制，不调用对照工具，做法与 `tools/reference.mjs --capture` 相同（录屏，每帧带时刻、标出与前一帧是否不同）；同一动作录不少于 5 次。按本节“量法”在该抽屉外沿的一行或一列上取外沿，求首次越过终点、停稳、过冲，卡顿排除标准相同。断言（未排除的各次）：首次越过终点的中位数、停稳的中位数、过冲的中位数都落在比较范围内；过冲为 0 的项要求外沿不越过终点超过 1 px。比较范围：共用 `drawerIn` 的抽屉与展开组并集比（首次越过终点 129–280 ms，停稳 89–562 ms，过冲为行程的 0.9–3.1%）；共用 `drawerOut` 的与收回组并集比（145–327 ms，125–532 ms，过冲含回弹 0–6 px）；有专用令牌的与自己的序列比：小窗 `popout` 与 `bar/hover-active-window`（49–156 ms，295–417 ms，过冲为行程的 3.7–3.9%），大卡 `cardExpand` 与 `lock/lock-super-l`（174–263 ms，369–478 ms，1.7–2.1%），大卡缩回与 `lock/unlock`（169–246 ms，169–246 ms，过冲 0）。过冲按比例比时，行程是该 ElyOS 抽屉起点到终点的像素数。壁纸淡变这类没有外沿的，比第一处到最后一处变化的中位数。
 7. Hyprland 窗口动画见 2.9。外壳图层不由 Hyprland 做动画（1.7 的 `no_anim` 规则）。
 
 ### 1.9 图标
@@ -600,7 +639,7 @@ T16 必须以测试覆盖的场景：
 
 #### 动效
 
-- 交接（2.6）：从交接帧开始。①正中出现一个 `color.bg` 的圆角方块（边长 `size.lock.seed`，`radius.frame`），托在标志下面，从旋转 45° 转正，`motion.duration.base` + `motion.curve.decelerate`；同时光晕不透明度 `opacity.boot.haloMin` → 0，壁纸光团 0 → 目标值，模糊与压暗从 0 到目标值，`motion.duration.handoff` + `motion.curve.standard`。②方块展开成大卡，`motion.duration.cardExpand` + `motion.curve.decelerate`，标志随卡移到卡顶并缩到 `size.mark.greeter`。③卡内其余内容在展开结束后以 `motion.duration.stagger` 间隔淡入，单项 `motion.duration.base`。依据：锁屏入场（第 5 节）。
+- 交接（2.6）：从交接帧开始。①正中出现一个 `color.bg` 的圆角方块（边长 `size.lock.seed`，`radius.frame`），托在标志下面，从旋转 45° 转正，`motion.duration.base` + `motion.curve.decelerate`；同时光晕不透明度 `opacity.boot.haloMin` → 0，壁纸光团 0 → 目标值，模糊与压暗从 0 到目标值，`motion.duration.handoff` + `motion.curve.standard`。②方块展开成大卡，`motion.duration.cardExpand` + `motion.curve.cardExpand`，标志随卡移到卡顶并缩到 `size.mark.greeter`。③卡内其余内容在展开结束后以 `motion.duration.stagger` 间隔淡入，单项 `motion.duration.base`。依据：锁屏入场（第 5 节）。
 - 切换用户：头像、用户名向被点方向的反侧滑出 `motion.distance.slide` 并淡出（`motion.duration.base` + `motion.curve.accelerate`），新用户从另一侧滑入（`motion.duration.base` + `motion.curve.decelerate`）。
 - 验证中与输错：同第 5 节（密码胶囊收窄、显示形变图形；失败后胶囊恢复宽度、提示行淡入）。不再左右抖动。
 - 登录成功：按“登录流程”第 4 条淡出到 `color.wallpaper.base`。
@@ -627,10 +666,10 @@ T16 必须以测试覆盖的场景：
   - 左栏三张卡：天气、系统信息（终端风格的 WM / USER / UP 三行）、媒体（“无播放”时显示提示和上一首 / 播放 / 下一首三个按钮）。
   - 中栏：大时钟（小时两位数字很大、窄高，约 120 px 高；分钟较小放在右上；下面是 AM 胶囊）、日期一行（大写星期 • 日 月）、六边形头像框（约 230 × 160）、密码胶囊（锁图标 + 占位文字 + 右端圆形箭头按钮，约 265 × 44）。
   - 右栏：资源卡（三个不规则形状的百分比：CPU、内存、存储）、通知卡（无通知时是小恐龙插画和“无通知”文字）。
-- 入场（`lock/lock-super-l`；本次采集：约 0.66 s 方块出现，约 0.98 s 起展开，约 1.18 s 大卡右沿首次越过终点，约 1.22 s 过冲到最远，约 1.44 s 外沿最后一次变化，之后到约 2.82 s 只有右上 x 865–1015、y 175–197 一小块在变。5 次采集的时长见 1.8 末行与下面）：壁纸先变模糊压暗，正中出现一个约 300 px 的圆角方块（底色同边框），带锁图标，倾斜约 45°，随即转正、锁图标变化；锁图标淡出后方块展开成大卡（约 300 × 300 → 1004 × 562），前快后慢、过冲约 5 px 后回落；卡内内容随后出现。5 次采集，按 1.8 的标准排除卡顿的 2 次后：方块出现到开始展开 336–379 ms、中位数 354 ms；大卡展开首次越过终点 174–263 ms、中位数 189 ms，停稳 369–478 ms、中位数 385 ms。
+- 入场（`lock/lock-super-l`；本次采集：约 0.66 s 方块出现，约 0.98 s 起展开，约 1.18 s 大卡右沿首次越过终点，约 1.22 s 过冲到最远，约 1.44 s 外沿最后一次变化，之后到约 2.82 s 只有右上 x 865–1015、y 175–197 一小块在变。5 次采集的时长见 1.8 表中锁屏大卡两行与下面）：壁纸先变模糊压暗，正中出现一个约 300 px 的圆角方块（底色同边框），带锁图标，倾斜约 45°，随即转正、锁图标变化；锁图标淡出后方块展开成大卡（约 300 × 300 → 1004 × 562），前快后慢、过冲约 5 px 后回落；卡内内容随后出现。5 次采集，按 1.8 的标准排除卡顿的 2 次后：方块出现到开始展开 336–379 ms、中位数 354 ms；大卡展开首次越过终点 174–263 ms、中位数 189 ms，停稳 369–478 ms、中位数 385 ms。
 - 输入（`lock/type`、`lock/typed`）：每输入一个字符，胶囊里多一个实心圆点；提交按钮在有输入时变成青色。
 - 输错（`lock/wrong-password`、`lock/after-wrong`）：提交后胶囊收窄，左边是一个不断变形的青色圆角多边形，右边是“Loading...”字样；约 1.5–2 s 后（PAM 的失败延迟）胶囊淡回占位文字并恢复宽度，下方出现一行红色错误文字。卡片不抖动。
-- 解锁（`lock/unlock`）：大卡在约 160 ms 内缩回正中约 330 × 300 的方块，随后整个锁屏表面消失（约 80 ms），回到桌面。
+- 解锁（`lock/unlock`）：大卡缩回正中约 330 × 300 的方块，单调、不过冲（5 次采集排除卡顿的 1 次后，首次越过终点 169–246 ms、中位数 190 ms，见 1.8），随后整个锁屏表面消失（约 80 ms），回到桌面。
 - README：`lock.hideNotifs`（锁屏隐藏通知，默认 false）、`lock.enableSessionControls`（锁屏上的会话控制，默认 true；本机截图里没有看到会话按钮）。
 
 ### ElyOS 的做法
@@ -682,11 +721,11 @@ T16 必须以测试覆盖的场景：
 
 #### 动效
 
-- 入场（依据 `lock/lock-super-l`）：①模糊与压暗从 0 到目标值，`motion.duration.base` + `motion.curve.decelerate`；同时正中出现边长 `size.lock.seed`（新增，300，观察值）、`radius.frame`、`color.bg` 的方块，里面是 `lock` 图标（`size.icon.xl`、`color.fg`），从旋转 45° 转正，`motion.duration.base` + `motion.curve.decelerate`。②锁图标淡出（`motion.duration.fast`），方块展开成大卡，`motion.duration.cardExpand` + `motion.curve.decelerate`（caelestia 3 次未卡顿的采集：方块阶段 336–379 ms、中位数 354 ms，与 ① 的 `base` 加锁图标淡出的 `fast` 共 320 ms 相近；大卡展开停稳 369–478 ms、中位数 385 ms，见 1.8。`cardExpand` 取这个中位数，登录界面的大卡用同一段展开（第 4 节），两处共用。不复用 `drawerIn`：大卡不是抽屉，曲线是单调的 `decelerate` 而不是抽屉的过冲曲线，时长也不同；`motion.curve.decelerate` 对 caelestia 这 3 次的逐帧最大偏差是 0.11–0.13，原因同 1.8 的拟合结论）。③卡内各卡片以 `motion.duration.stagger` 间隔淡入，单项 `motion.duration.base`。密码胶囊从①开始就能接收输入。
+- 入场（依据 `lock/lock-super-l`）：①模糊与压暗从 0 到目标值，`motion.duration.base` + `motion.curve.decelerate`；同时正中出现边长 `size.lock.seed`（新增，300，观察值）、`radius.frame`、`color.bg` 的方块，里面是 `lock` 图标（`size.icon.xl`、`color.fg`），从旋转 45° 转正，`motion.duration.base` + `motion.curve.decelerate`。②锁图标淡出（`motion.duration.fast`），方块展开成大卡，`motion.duration.cardExpand` + `motion.curve.cardExpand`，过冲后回落（caelestia 3 次未卡顿的采集：方块阶段 336–379 ms、中位数 354 ms，与 ① 的 `base` 加锁图标淡出的 `fast` 共 320 ms 相近；大卡展开首次越过终点 174–263 ms、停稳 369–478 ms、过冲 5–6 px，见 1.8。`cardExpand` 按这三项单独选值，推算 189 ms、385 ms、过冲为行程的 1.9%；登录界面的大卡用同一段展开（第 4 节），两处共用。不复用 `drawerIn`：大卡不是抽屉，按 `drawerIn` 推算首次越过终点与停稳都与大卡自己的范围对不上）。③卡内各卡片以 `motion.duration.stagger` 间隔淡入，单项 `motion.duration.base`。密码胶囊从①开始就能接收输入。
 - 输入：圆点逐个出现，`motion.duration.fast` 放大淡入；提交按钮底色在 `color.surface` 与 `color.focus` 之间 `motion.duration.fast` 过渡。
 - 验证中：密码胶囊宽度收窄到“形变图形 + `lock.verifying`”的宽度，`motion.duration.base` + `motion.curve.standard`；形变图形是 `size.icon.md` 的 `color.focus` 圆角多边形，在 5 边形、6 边形、圆之间循环变形，每次 `motion.duration.slow`，`motion.curve.standard`（ElyOS 自己的实现）。这是 1.8 规则 5 的“加载指示”在锁屏与登录界面里的形态。
 - 输错：验证结果为失败后，胶囊淡回占位文字并恢复宽度（`motion.duration.base`），提示行 `motion.duration.base` 淡入。不抖动。
-- 解锁：大卡缩回正中 `size.lock.seed` 的方块，`motion.duration.base` + `motion.curve.accelerate`；然后模糊、压暗与方块在 `motion.duration.fast` 内淡出，释放锁。
+- 解锁：大卡缩回正中 `size.lock.seed` 的方块，`motion.duration.drawerOut` + `motion.curve.drawerOut`，不加回弹（按 1.8 推算首次越过终点 219 ms，caelestia 169–246 ms）；然后模糊、压暗与方块在 `motion.duration.fast` 内淡出，释放锁。
 
 #### 操作
 
@@ -783,7 +822,7 @@ T16 必须以测试覆盖的场景：
   - 托盘小窗（`bar/popout-tray`）：该托盘程序的菜单（本例是 nm-applet 的菜单项与分隔线）。
   - 状态图标小窗（`bar/popout-status-icons`）：悬停哪个图标显示哪项的面板；本例悬停蓝牙：标题、“已启用”“发现中”两个开关、设备数、底部“打开设置”按钮。
   - 时钟悬停没有小窗（`bar/hover-clock`）。
-- 小窗动效：首次出现 5 次中位数 73 ms 首次越过终点、过冲 16–17 px、303 ms 停稳（1.8）（`bar/hover-active-window`）；在侧栏项之间移动指针时，同一个小窗边移动边变形到新项的位置和大小，中位数 162–498 ms（随两项的距离与大小差，1.8），小幅过冲（`bar/hover-switch-to-*`）；指针离开后收回（`bar/hover-leave`）。
+- 小窗动效：首次出现 5 次中位数 73 ms 首次越过终点、303 ms 停稳，过冲 16–17 px（1.8）（`bar/hover-active-window`）；在侧栏项之间移动指针时，同一个小窗边移动边变形到新项的位置和大小，中位数 162–498 ms（随两项的距离与大小差，1.8），小幅过冲（`bar/hover-switch-to-*`）；指针离开后收回（`bar/hover-leave`）。
 - 工作区切换（`bar/workspace-click-3`）：当前工作区的胶囊从旧槽位向新槽位滑动，滑动中拉长，到位后收短成新槽位的胶囊，约 500 ms；旧槽位变成“有窗口”的小方块。滚轮在工作区胶囊上切换工作区（`bar/workspace-scroll-down`、`bar/workspace-scroll-up`；README：`bar.scrollActions.workspaces = true`），README 还写了在音量、亮度上滚动调节（`bar.scrollActions.volume / brightness`）。
 
 ### ElyOS 的做法
@@ -865,7 +904,7 @@ T16 必须以测试覆盖的场景：
 
 - 侧栏随会话出现：从左侧 `size.bar.width` 处滑入，`motion.duration.drawerIn` + `motion.curve.drawerIn`；`bar toggle` 隐藏 / 显示同此动画反向（收回用 `motion.duration.drawerOut` + `motion.curve.drawerOut`）。
 - 工作区切换（依据 `bar/workspace-click-3`）：当前工作区胶囊的上沿和下沿分别移动到新槽位：朝移动方向的那条沿先走（`motion.duration.base`），另一条沿后到（`motion.duration.slow`），两者都用 `motion.curve.emphasized`，于是胶囊在途中拉长、到位后收短。这里允许动高度：只改胶囊自己的高度，不触发其他元素重排。
-- 弹出小窗：首次出现按抽屉展开（`motion.duration.drawerIn` + `motion.curve.drawerIn`）；指针移到另一项时，同一个小窗的位置和大小同时变到新项，`motion.duration.base` + `motion.curve.emphasized`，内容交叉淡变 `motion.duration.fast`；指针离开侧栏和小窗后按抽屉收回。
+- 弹出小窗：首次出现用 `motion.duration.popout` + `motion.curve.popout`，与抽屉一样是形状在长大（1.8）；指针移到另一项时，同一个小窗的位置和大小同时变到新项，`motion.duration.base` + `motion.curve.emphasized`，内容交叉淡变 `motion.duration.fast`；指针离开侧栏和小窗后按抽屉收回。
 - 窗口标题变化：旧标题淡出、新标题淡入，`motion.duration.fast`。
 - 图标切换：交叉淡变 `motion.duration.fast`。
 - AI 模式切换：点、模式图标和文字的颜色在 `motion.duration.base` 内过渡，点按 `motion.curve.emphasized` 做一次 1 → 1.3 → 1 的弹跳。
@@ -1413,9 +1452,10 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `blur.lock` | 64 | 新增 | 1.7，观察值 |
 | `blur.size` / `blur.passes` / `blur.ignoreAlpha` | — | 不再使用 | 1.7 |
 | `opacity.layer.bar` / `opacity.layer.panel` / `opacity.layer.dim` / `opacity.layer.scrim` | — | 不再使用（抽屉不透明、无遮罩） | 1.7 |
-| `motion.duration.drawerIn` / `motion.curve.drawerIn` | 436 / `[0.39, 0.98, 0.19, 1.08]` | 新增 | 1.8，拟合值 |
-| `motion.duration.drawerOut` / `motion.curve.drawerOut` | 228 / `[0.45, 0.32, 0.56, 0.92]` | 新增 | 1.8，拟合值 |
-| `motion.duration.cardExpand` | 385 | 新增 | 1.8、第 5 节，观察值 |
+| `motion.duration.drawerIn` / `motion.curve.drawerIn` | 479 / `[0.15, 1.31, 0.41, 0.97]` | 新增 | 1.8，按三项量选 |
+| `motion.duration.drawerOut` / `motion.curve.drawerOut` | 223 / `[0.45, 0.32, 0.56, 0.92]` | 新增 | 1.8，曲线为拟合值，时长按三项量选 |
+| `motion.duration.popout` / `motion.curve.popout` | 311 / `[0.07, 1.15, 0.07, 1.08]` | 新增 | 1.8，按三项量选 |
+| `motion.duration.cardExpand` / `motion.curve.cardExpand` | 411 / `[0.88, 1.37, 0.03, 0.94]` | 新增 | 1.8、第 5 节，按三项量选 |
 | `motion.duration.wallpaperFade` | 450 | 新增 | 1.8、第 6 节，观察值 |
 | `motion.duration.osdHold` | 2000 | 修改（原 1500） | README：`osd.hideDelay` |
 | `motion.duration.resourcePoll` | 1000 | 新增 | README：`dashboard.resourceUpdateInterval` |
@@ -1690,9 +1730,9 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 ## 17. 差距清单（现有实现 → 本稿）
 
-现有实现以主分支 063f5a0（已含 T16b 登录界面、T11b、T7b、T19）的 `shell/modules/*`、`lock/*`、`greeter/*`、`design/default.nix`、`modules/nixos/ely-desktop/hyprland.nix` 与 `checks/test/*.nix` 为准（2026-12-08）；未合入的 T15（`failed/T15`）与 T15b 只引用其已核对的契约。每条写现状、目标（本稿的节）、可在虚拟机里独立核对的判据，以及会动到的现有 VM 测试断言（“无”表示只需新增断言）。判据里的 `state()` 指各模块现有的测试读取函数（2.1 末尾的约定），字段名由实现任务定；`W`、`H` 是屏幕宽高；位置都按 1280 × 800、缩放 1 写，换算按比例。动效的判据统一用 1.8 规则 6 的方法：在虚拟机里像 `tools/reference.mjs --capture` 一样录制，逐帧取外沿位置换算成进度，与令牌曲线比较。
+现有实现以主分支 063f5a0（已含 T16b 登录界面、T11b、T7b、T19）的 `shell/modules/*`、`lock/*`、`greeter/*`、`design/default.nix`、`modules/nixos/ely-desktop/hyprland.nix` 与 `checks/test/*.nix` 为准（2026-12-08）；未合入的 T15（`failed/T15`）与 T15b 只引用其已核对的契约。每条写现状、目标（本稿的节）、可在虚拟机里独立核对的判据，以及会动到的现有 VM 测试断言（“无”表示只需新增断言）。判据里的 `state()` 指各模块现有的测试读取函数（2.1 末尾的约定），字段名由实现任务定；`W`、`H` 是屏幕宽高；位置都按 1280 × 800、缩放 1 写，换算按比例。动效的判据统一用 1.8 规则 6：同一动作录不少于 5 次，按 1.8 的量法求首次越过终点、停稳、过冲，三者的中位数落在规则 6 给的比较范围内（共用 `drawerIn` / `drawerOut` 的抽屉与本组并集比，有专用令牌的与自己的序列比）。
 
-**T24 已复测的条目**（5 次采集，1.8）：B13、L4、C7、A2、A3 按 1.8 规则 6 与 `drawerIn` / `drawerOut` 比较，两者按 5 次逐帧外沿重新拟合（436 / `[0.39, 0.98, 0.19, 1.08]`、228 / `[0.45, 0.32, 0.56, 0.92]`）；W1 的“约 450 ms”对应 3 次未卡顿的壁纸切换中位数 446 ms，不变；K3、G2 的大卡展开改用新增的 `cardExpand`（385，caelestia 3 次未卡顿的停稳中位数，第 5 节）；B14、C2 去掉“先加厚”一步：10 段悬停序列里都没有单独的加厚（2.8）；O3 的依据由 `osd/volume-repeat` 给出（第 12 节）。
+**T24 已复测的条目**（5 次采集，1.8）：规则 6 改为按三项量（首次越过终点、停稳、过冲）与 caelestia 的范围比，不再逐帧比进度；B13、L4、C7、A2、A3 与 `drawerIn`（479）/ `drawerOut`（223）的本组并集比；B10、B11 的小窗首次出现改用新增的 `popout`（311），与 `bar/hover-active-window` 比；K3、G2 的大卡展开改用新增的 `cardExpand`（411，`motion.curve.cardExpand`，允许过冲），与 `lock/lock-super-l` 比；K6 的大卡缩回改用 `drawerOut`、不加回弹，与 `lock/unlock` 比；W1 与壁纸切换 3 次未卡顿的 408–464 ms 比；B14、C2 去掉“先加厚”一步：10 段悬停序列里都没有单独的加厚（2.8）；O3 的依据由 `osd/volume-repeat` 给出（第 12 节）。
 
 圆角的判据（凡是圆角改变的条目：N1、C4、A1、A3、G1）只用覆盖率确定的像素，不用反走样后的部分覆盖像素。元素外接矩形左上角为 (x, y)、宽 w、高 h，圆角半径 r；角上对角线的像素 [x + k, x + k + 1] × [y + k, y + k + 1]：
 - 覆盖 100%（颜色 == 填充色）当且仅当它离圆心 (x + r, y + r) 最远的点 (x + k, y + k) 在弧内：(r − k)·√2 ≤ r，或 k ≥ r（已在直边上）；
@@ -1727,10 +1767,10 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | B7 | 窗口标题横排，最大宽 `size.bar.titleMaxWidth` | 顺时针旋转 90° 的竖排标题，占工作区与托盘之间的高度 | `state()` 的标题区：x 落在 [0, 60]，下沿 ≤ 托盘上沿 − `space.lg`；200 个 W 的标题 `titleLines` == 1 | `bar.nix:253` 的 `title["x"] + title["width"] <= clock["x"] - TOKENS["space"]["sm"]` |
 | B8 | 没有托盘 | 系统托盘（StatusNotifierItem） | 启动 `nm-applet --indicator` 后 `state()` 的托盘项数 == 1，退出后 == 0 且不占位 | 无 |
 | B9 | 时钟一行“时:分 星期”（`common.format.time` + `common.format.weekday_short`） | 日历图标 + 竖排两行“时 / 分”（`common.format.hour`、`common.format.minute`，2 个新 key） | `state()` 的时钟 == [时, 分]，与 `date +%H`、`date +%M` 一致 | `bar.nix:168` 的格式串断言与 `:176` 的 `f"{time} {WEEKDAYS[...]}"` |
-| B10 | 悬停显示工具提示（`bar.*.tooltip`） | 悬停弹出小窗（抽屉），工具提示文案移进小窗 | 指针停在音量图标上 `motion.duration.tooltipDelay` 后，`state()` 的小窗 == {项: volume, 文字: `bar.volume.tooltip` 填好的值}；`hyprctl -j layers` 多出小窗表面或 bar 表面的输入区扩大 | `bar.nix:186`、`:189`、`:204` 等 `status` 断言里的 `"tooltip"` 字段 |
-| B11 | 无 | 活动窗口小窗（标题、应用 id、实时缩略图）、托盘菜单小窗、AI 入口小窗；在项之间移动时同一小窗变形 | 悬停活动窗口：`state()` 小窗项 == window、标题 == `hyprctl activewindow` 的标题；从活动窗口移到托盘：小窗不先消失（`state()` 的 `shown` 一直为真）且最终项 == tray；截图核对缩略图区域不是纯色 | 无 |
+| B10 | 悬停显示工具提示（`bar.*.tooltip`） | 悬停弹出小窗（抽屉），工具提示文案移进小窗 | 指针停在音量图标上 `motion.duration.tooltipDelay` 后，`state()` 的小窗 == {项: volume, 文字: `bar.volume.tooltip` 填好的值}；`hyprctl -j layers` 多出小窗表面或 bar 表面的输入区扩大；小窗首次出现的动效判据见 B11 | `bar.nix:186`、`:189`、`:204` 等 `status` 断言里的 `"tooltip"` 字段 |
+| B11 | 无 | 活动窗口小窗（标题、应用 id、实时缩略图）、托盘菜单小窗、AI 入口小窗；在项之间移动时同一小窗变形 | 悬停活动窗口：`state()` 小窗项 == window、标题 == `hyprctl activewindow` 的标题；从活动窗口移到托盘：小窗不先消失（`state()` 的 `shown` 一直为真）且最终项 == tray；截图核对缩略图区域不是纯色；录制首次悬停活动窗口不少于 5 次：小窗右沿首次越过终点的中位数在 49–156 ms、停稳的中位数在 295–417 ms、过冲中位数为行程的 3.7–3.9%（1.8 规则 6，与 `bar/hover-active-window` 比） | 无 |
 | B12 | 会话按钮 `color.fg` | `color.danger` | `state()` 或截图：会话图标像素 == `color.danger` | 无 |
-| B13 | 侧栏从上方滑入（`slow` + `decelerate`） | 从左侧长出（`drawerIn`） | 录制 `bar toggle`：侧栏右沿进度符合 1.8 规则 6 | 无 |
+| B13 | 侧栏从上方滑入（`slow` + `decelerate`） | 从左侧长出（`drawerIn`） | 录制 `bar toggle` 不少于 5 次：侧栏右沿的首次越过终点、停稳、过冲中位数落在 1.8 规则 6 的展开组范围内（收起用收回组） | 无 |
 | B14 | 无 | 指针碰到上边框中段时展开控制中心（2.8） | 见 C2 | 无 |
 
 ### launcher（第 8 节）
@@ -1740,7 +1780,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | L1 | 只有 `shown` 开关，没有界面（`shell/modules/launcher/Launcher.qml`） | 下边框中段的抽屉：搜索胶囊在下、列表自下而上、最多 7 行，无遮罩 | 打开后 `hyprctl -j layers` 有 `ely-launcher`；`state()` 的抽屉：下沿 == H，水平中心 == W / 2（±1），宽 == `size.launcher.width`；搜索胶囊在最下；截图 (100, 400) 与打开前相同（无遮罩） | `theme.nix` 的 `SUPER + Space` 开关断言保留 |
 | L2 | `SUPER + Space` | 另加单击 `SUPER` | 发送单独的 `meta_l` 按下松开 → `shown` 为真；发送 `meta_l-q` → `shown` 不变 | 无（`theme.nix` 新增） |
 | L3 | 无 | “问 AI”行固定最上；无提示行；`launcher.search.placeholder` 改写 | 输入“firef”：`state()` 的行序最后一项（离胶囊最远）是“问 AI”；没有 `launcher.hint.*` 文本 | 无 |
-| L4 | 无 | 展开 / 收回按抽屉；行数变化时抽屉高度 `slow` 变化 | 录制打开：上沿进度符合 1.8 规则 6；输入过滤后 `state()` 的抽屉高度 == 行数 × 行高 + 胶囊 + 内边距 | 无 |
+| L4 | 无 | 展开 / 收回按抽屉；行数变化时抽屉高度 `slow` 变化 | 录制打开、`Esc` 收回各不少于 5 次：上沿三项的中位数落在 1.8 规则 6 的展开组 / 收回组范围内；输入过滤后 `state()` 的抽屉高度 == 行数 × 行高 + 胶囊 + 内边距 | 无 |
 
 ### notifications（第 9 节）
 
@@ -1764,7 +1804,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | C4 | 磁贴：`radius.lg` 方块，关 `color.overlay`、开 `color.focus` | 全圆角胶囊，关 `color.active`、开 `color.focus` | `state()` 的磁贴字段不变；圆角：`state()` 报告的磁贴圆角 == 磁贴高的一半（`size.controlCenter.tileHeight` 56 → 28，`radius.full` 按高度一半绘制）。不用像素：r = 25 与 r = 28 在任一 k 上都不是一个 0%、一个 100%（本节开头的表），像素判据分不开 25 px 圆角的矩形和胶囊 | `control-center.nix:203`、`:260` 的 `tiles` 字典断言保留 |
 | C5 | 媒体卡、月历、通知历史在设计里有，实现里没有（只有磁贴与滑块） | 概览页：媒体竖卡、时钟竖卡、月历、资源环；媒体页；性能页；通知页挂通知历史 | 播放一个 MPRIS 测试播放器后 `state()` 的媒体曲名 == 其曲名；月历今天 == `date +%-d`；资源环 CPU ∈ [0, 100]，每 `motion.duration.resourcePoll` 刷新；发 3 条通知后打开通知页：页内各组计数之和 == notifications 模块测试读取的 `historyCount`（`shell/modules/notifications/Notifications.qml:39`，即 `NotificationStore.history.count`；不用 `unreadCount`，打开控制中心时它被置 0） | 无 |
 | C6 | 键盘焦点顺序 wifi → dnd → volume → wifi | 标签排加入焦点顺序 | `Tab` 依次经过标签排与当前页控件 | `control-center.nix:163` 的 `seen == ["wifi", "dnd", "volume", "wifi"]` |
-| C7 | 从右侧滑入（`slow` + `decelerate`） | 从上边框长出（`drawerIn` / `drawerOut`） | 录制打开：下沿进度符合 1.8 规则 6，出现过冲 | `control-center.nix` 的 `settled` 等待保留 |
+| C7 | 从右侧滑入（`slow` + `decelerate`） | 从上边框长出（`drawerIn` / `drawerOut`） | 录制打开、收回各不少于 5 次：下沿三项的中位数落在 1.8 规则 6 的展开组 / 收回组范围内（展开过冲为行程的 0.9–3.1%） | `control-center.nix` 的 `settled` 等待保留 |
 
 ### osd（第 12 节）
 
@@ -1787,17 +1827,17 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | --- | --- | --- | --- | --- |
 | K1 | 时钟在上部（屏高 1/6），输入卡在下部，未读数在左下角 | 正中大卡（屏宽 78%、屏高 70%），三栏：媒体卡空态 / 时钟、日期、六边形头像、密码胶囊 / 通知数量 | `state()` 的大卡矩形 == (W × 0.11, H × 0.15, W × 0.78, H × 0.7)（±2）；右栏文字只有数量，不含任何通知标题或正文；有 MPRIS 播放器在播时左栏文字仍只有 `control.media.empty`，且左栏没有可聚焦或可点击的控件 | `lock.nix` 的截图（`machine.screenshot("lock")`）；读取 `state["card"]` 的字段（`hint`、`length`）保留 |
 | K2 | 壁纸 + `color.scrim` 遮罩，不模糊 | 壁纸经 `blur.lock` 模糊再压暗 | 截图：锁屏前壁纸上相距 30 px 的两点颜色差 > 锁屏后同两点的差 | 无 |
-| K3 | 入场：时钟落下、输入卡升起（`slow`） | 正中方块转正（`base`）后展开成大卡（`cardExpand` + `decelerate`，第 5 节） | 录制 `lock lock`：第一处变化里正中出现约 300 见方的 `color.bg` 方块；之后大卡外沿进度按 1.8 规则 6 的方法与 `motion.curve.decelerate` 在 `motion.duration.cardExpand`（385）内比较，每帧偏差 ≤ 0.08，单调不减且最大进度 == 1（不过冲）；caelestia 3 次未卡顿的停稳中位数 385 ms（第 5 节） | 无 |
+| K3 | 入场：时钟落下、输入卡升起（`slow`） | 正中方块转正（`base`）后展开成大卡（`cardExpand` + `motion.curve.cardExpand`，第 5 节） | 录制 `lock lock` 不少于 5 次：第一处变化里正中出现约 300 见方的 `color.bg` 方块；之后大卡右沿（起点为方块右沿）首次越过终点的中位数在 174–263 ms、停稳的中位数在 369–478 ms、过冲中位数为行程的 1.7–2.1%（1.8 规则 6，与 `lock/lock-super-l` 比） | 无 |
 | K4 | 输错时输入卡左右抖动 | 胶囊收窄 + 形变图形；失败后恢复宽度、提示行淡入，不抖动 | 提交错误密码：验证中 `state()` 的胶囊宽 < `size.auth.fieldWidth`；结束后 == `size.auth.fieldWidth`，提示行 == `lock.error.auth_failed` | `lock.nix:250–251` 的错误文案断言保留；没有读取抖动位移的断言（`lock/AuthCard.qml` 的 `shake` 随实现删除） |
 | K5 | 无输入 `motion.duration.lockIdleFade` 后输入卡淡出 | 大卡一直显示（令牌删除） | 锁定 15 s 不操作：`state()` 的大卡不透明度仍为 1 | 无（没有读取 `lockIdleFade` 的断言；`lock.nix:142` 要求 `card["visible"]`，大卡一直显示时仍成立，保留） |
-| K6 | 解锁：整体淡出 `handoff` | 大卡缩回方块（`base`），再淡出（`fast`） | 录制解锁：大卡外沿进度单调减到方块大小 | 无 |
+| K6 | 解锁：整体淡出 `handoff` | 大卡缩回方块（`drawerOut`，不加回弹），再淡出（`fast`） | 录制解锁不少于 5 次：大卡右沿减到方块右沿，首次越过终点的中位数在 169–246 ms，不越过方块右沿超过 1 px（1.8 规则 6，与 `lock/unlock` 比） | 无 |
 | K7 | 时钟一行 `font.size.hero` | 小时 `font.size.lockHour`、分钟 `font.size.hero`，24 小时制 | `state()` 的时、分文本与 `date +%H`、`%M` 一致 | 无 |
 
 ### background（第 6 节）
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| W1 | 首次出现：光团 0 → 目标值，`handoff`（600） | 光团淡入同时整层 102% → 100%，`motion.duration.wallpaperFade`（450） | 录制会话开始：第一处变化到最后一处变化约 450 ms | `theme.nix` 的“暂停后两张截图相同”“≥ 256 种颜色”保留 |
+| W1 | 首次出现：光团 0 → 目标值，`handoff`（600） | 光团淡入同时整层 102% → 100%，`motion.duration.wallpaperFade`（450） | 录制会话开始不少于 5 次（卡顿排除同 1.8）：第一处变化到最后一处变化的中位数在 408–464 ms（1.8 规则 6，与壁纸切换比） | `theme.nix` 的“暂停后两张截图相同”“≥ 256 种颜色”保留 |
 | W2 | 壁纸铺满全屏，上面只有顶栏 | 边框与侧栏盖在壁纸上（随 B1、B2） | 截图边框内的像素与 `background toggle` 暂停后的壁纸一致 | 无 |
 
 ### ai-panel（第 11 节）
@@ -1805,15 +1845,15 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
 | A1 | 右侧浮动面板，宽 `size.aiPanel.width`（440），离屏幕边与顶栏 `space.sm`，半透明、`radius.xl`、`shadow.floating` | 右边框的全高抽屉，宽 432，不透明；标题栏、消息区、输入区各一张卡 | `state()` 的抽屉：右沿 == W、上沿 == 0、下沿 == H、左沿 == W − `size.frame.thickness` − `size.aiPanel.width`；截图卡片底 == `color.surface`；标题栏卡圆角：`state()` 报告的圆角 == `radius.xxl`（16）；原面板 `radius.xl` 12 与 16 之间没有覆盖率确定的取样点，不用像素 | `ai-panel.nix:410` 的 `reserved` 不变断言保留；截图（`machine.screenshot("ai-panel")`）重新核对 |
-| A2 | 从右侧滑入（`slow`） | 按抽屉展开 / 收回 | 录制 `ai-panel open`：左沿进度符合 1.8 规则 6 | `ai-panel.nix` 的 `settled` 等待保留 |
-| A3 | 下拉菜单 `color.overlay`、`radius.lg`、`shadow.floating`；发送按钮 `color.accent` | 下拉是小抽屉（`color.bg`、`radius.xxl`）；发送按钮 `color.focus` | 截图：发送按钮像素 == `color.focus`；点开提供方选择器后：`state()` 的下拉菜单上沿 == 选择器下沿，菜单内部（离四边各 `radius.xxl` 以内的中部）像素 == `color.bg`；圆角：菜单外接矩形四角 k = 3 的像素 ≠ `color.bg`、k = 5 的像素 == `color.bg`（`radius.xxl` 16：k = 3 处 (16 − 4)·√2 = 16.97 ≥ 16，覆盖 0%；k = 5 处 (16 − 5)·√2 = 15.56 ≤ 16，覆盖 100%。原 `radius.lg` 8：k = 3 处 (8 − 3)·√2 = 7.07 ≤ 8，覆盖 100%，== `color.bg`，不通过）；录制打开：下沿进度符合 1.8 规则 6 | `ai-panel.nix` 读取 `menuOpen`、`selected` 的断言（`:514` 起）保留，只改外观 |
+| A2 | 从右侧滑入（`slow`） | 按抽屉展开 / 收回 | 录制 `ai-panel open` 与关闭各不少于 5 次：左沿三项的中位数落在 1.8 规则 6 的展开组 / 收回组范围内 | `ai-panel.nix` 的 `settled` 等待保留 |
+| A3 | 下拉菜单 `color.overlay`、`radius.lg`、`shadow.floating`；发送按钮 `color.accent` | 下拉是小抽屉（`color.bg`、`radius.xxl`）；发送按钮 `color.focus` | 截图：发送按钮像素 == `color.focus`；点开提供方选择器后：`state()` 的下拉菜单上沿 == 选择器下沿，菜单内部（离四边各 `radius.xxl` 以内的中部）像素 == `color.bg`；圆角：菜单外接矩形四角 k = 3 的像素 ≠ `color.bg`、k = 5 的像素 == `color.bg`（`radius.xxl` 16：k = 3 处 (16 − 4)·√2 = 16.97 ≥ 16，覆盖 0%；k = 5 处 (16 − 5)·√2 = 15.56 ≤ 16，覆盖 100%。原 `radius.lg` 8：k = 3 处 (8 − 3)·√2 = 7.07 ≤ 8，覆盖 100%，== `color.bg`，不通过）；录制打开不少于 5 次：下沿三项的中位数落在 1.8 规则 6 的展开组范围内 | `ai-panel.nix` 读取 `menuOpen`、`selected` 的断言（`:514` 起）保留，只改外观 |
 
 ### greeter（第 4 节）
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
 | G1 | T16b 已合入（a724828，`greeter/Greeter.qml`、`greeter/Card.qml`）：未模糊的壁纸上一列“标志、时钟（`common.format.time`）、日期、输入卡”，整列中心在屏高 3/8；输入卡是半透明 `color.surface` × `opacity.layer.panel`、`radius.xxl` 的卡，里面圆形头像、用户名、`radius.md` 的密码框；右下角重启、关机 | 锁屏大卡的中栏单独成卡（`color.bg` 不透明、`radius.lock`），标志、时钟、日期都在卡内，屏幕正中；壁纸经 `blur.lock` 模糊再压暗；六边形头像、全圆角密码胶囊 | `greeter_state()` 的卡：水平、垂直中心 == 屏幕中心（±2）；卡内顺序 标志、时钟、日期、头像、用户名、密码胶囊；截图卡内部像素 == `color.bg`；圆角：卡四角 k = 8 的像素 ≠ `color.bg`、k = 11 的像素 == `color.bg`（`radius.lock` 35：k = 8 处 (35 − 9)·√2 = 36.77 ≥ 35，覆盖 0%；k = 11 处 (35 − 11)·√2 = 33.94 ≤ 35，覆盖 100%。T16b 现有 `radius.xxl` 16：k = 8 处 (16 − 8)·√2 = 11.31 ≤ 16，覆盖 100%，不通过；`radius.frame` 25：k = 8 处 (25 − 8)·√2 = 24.04 ≤ 25，覆盖 100%，不通过） | `greeter.nix:129` 的截图（`machine.screenshot("greeter")`）重新核对；`greeter.nix:122` 的 `state["handoff"] == ["halo", "mark"]`（首帧）保留；`:123`、`:135–137` 读取 `state["card"]` 的 `maximumLength`、`hint`、`length`、`focused` 保留；登录流程各场景（`greeter.nix:233` 起的桩用例与 `tools/lib/greeter-login.test.mjs`）不变 |
-| G2 | 原稿交接：标志上移缩小 | 交接后正中方块转正、展开成大卡（`cardExpand` + `decelerate`，2.6 第 4 条） | 首帧仍逐项等于交接帧（2.6 的验收不变）；录制交接：方块出现在首帧之后，之后大卡外沿进度按 1.8 规则 6 的方法与 `motion.curve.decelerate` 在 `motion.duration.cardExpand`（385）内比较，每帧偏差 ≤ 0.08，单调不减且最大进度 == 1（同 K3） | 2.6 的交接帧比对保留 |
+| G2 | 原稿交接：标志上移缩小 | 交接后正中方块转正、展开成大卡（`cardExpand` + `motion.curve.cardExpand`，2.6 第 4 条） | 首帧仍逐项等于交接帧（2.6 的验收不变）；录制交接不少于 5 次：方块出现在首帧之后，之后大卡右沿三项的中位数落在 K3 的范围内 | 2.6 的交接帧比对保留 |
 | G3 | T16b 输错时输入卡左右抖动（`greeter/Card.qml` 的 `shake`，`motion.distance.nudge`） | 胶囊收窄 + 形变图形；失败后恢复宽度、提示行淡入，不抖动（第 4 节“动效”） | 提交错误密码：验证中 `greeter_state()` 的胶囊宽 < `size.auth.fieldWidth`；回到可提交后 == `size.auth.fieldWidth`，`card.hint` == `greeter.error.auth_failed`；录制这段：卡的左右沿位置不变 | `greeter.nix:135–137`（`hint` == `greeter.error.auth_failed`、`length` == 0、`focused`、trail `["verifying", "submit"]`）保留；没有读取抖动位移的断言 |
 
 ### boot（第 3 节）
@@ -1837,7 +1877,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| T1 | `design/tokens.json` 为原稿取值 | 14 节“新增与修改的令牌”表：新增 33 项、修改 16 项、删除或不再使用 15 项 | 令牌生成器输出含新路径；verify 的令牌检查通过；QML `Theme` 单例里能读到新路径 | 所有读取 `TOKENS["size"]["bar"]["height"]`、`TOKENS["blur"]`、`TOKENS["shadow"]["floating"]`、`motion.distance.dismiss` 的断言（见 B1、H3、H4、N4） |
+| T1 | `design/tokens.json` 为原稿取值 | 14 节“新增与修改的令牌”表：新增 36 项、修改 16 项、删除或不再使用 15 项 | 令牌生成器输出含新路径；verify 的令牌检查通过；QML `Theme` 单例里能读到新路径 | 所有读取 `TOKENS["size"]["bar"]["height"]`、`TOKENS["blur"]`、`TOKENS["shadow"]["floating"]`、`motion.distance.dismiss` 的断言（见 B1、H3、H4、N4） |
 | T2 | `zh_CN.json` 没有 16 节新增的 12 个 key | 由 lead 找 writer 补文案、改写 `launcher.search.placeholder` | 文案检查：16 节每个 key 在 `zh_CN.json` 里都有 | 无 |
 
 条目统计：bar 14、launcher 4、notifications 7、control-center 7、osd 3、session 2、lock 7、background 2、ai-panel 3、greeter 3、boot 1、Hyprland 6、tokens 2，共 61 条。要改动现有 VM 测试断言或重新核对截图的 21 条：B1、B4、B5、B6、B7、B9、B10、N1、N2、N3、N4、C1、C6、K1、A1、G1、H1、H2、H3、H4、T1；其余各条只需新增断言。
