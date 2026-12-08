@@ -375,6 +375,7 @@
   - 完成标准：用例（先在 fd05959 上失败）：start_session 处理途中断线（桩在收到后不排定、不回执、断开，之后再排定）→ 重连后界面保持连不上、不出现 submit；连接一直正常而结果晚于截止很久才到 → 迟到成功进桌面、迟到失败回到可提交，期间没有 cancel_session 发出；T16 原有用例与不变式不减；`test-greeter` 通过；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：greeter/*, checks/test/greeter.nix, tools/lib/greeter-login.test.mjs, docs/screenshots/greeter.png
+  - 第 1 轮 FAIL（2d6237c）：无探测、迟到的 create/应答/启动保留连接、测试按实例等待均已核对；1 阻断（已建立连接上 rebuild 与 cleanup 的 cancel_session 到截止仍会断开并丢掉这次认证）、1 待修（迟到认证的 VM 用例用了固定 15 s 的 sleep，应改为门控）。已发回。
   - 登记：start_session 的回执恰好在断线时丢失，登录界面会停在“暂时无法登录”，需重启才能恢复（即使会话其实已排定）。
 - [ ] T17 开机动画
   - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
@@ -389,12 +390,12 @@
 
 ### 阶段 E 集成
 
-- [>] T19 CI：Linux 上跑 verify（dev-1）
+- [x] T19 CI：Linux 上跑 verify（dev-1；合并 1ca3781）
   - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑 `node tools/verify.mjs`。Linux 任务有 KVM，设 `ELY_VERIFY_NO_SKIP=1`，一项都不许跳。Windows 任务用同一个 `tools/setup-env.mjs` 建 `elyos`。macOS 上 x86_64-linux 的构建和 VM 检查属不适用，日志逐项列出。Windows runner 若没有嵌套虚拟化，VM 环节同样逐项列出并注明是资源缺失。
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
   - 依赖：T3, T6d
   - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
-  - 第 1 轮 PASS（1ca3781）：Actions 运行 47976511186 成功，只有 linux 一个 job（58 分 34 秒），KVM 已启用，SKIP 结论 0。
+  - 第 1 轮 PASS（1ca3781）：Actions 运行 47976511186 成功，只有 linux 一个 job（58 分 34 秒），KVM 已启用，SKIP 结论 0。已合并，主分支 verify 退出 0。
   - 进展：Linux job 成功（约 43.5 分钟，全部环节 ok，无 SKIP 结论）；macOS job 成功（14 项不适用）；Windows runner 有嵌套 KVM，但 7 项 VM 测试因虚拟机太慢超时。
   - 用户决定（2026-12-08）：ElyOS 只面向自己的系统，不要 Windows 和 macOS 的 CI。范围改为只在 Linux 上跑：工作流只留 linux job；完成标准改为该 job 成功且没有任何一项结论是 SKIP；为 Windows CI 加的参数撤回。AGENTS.md「门禁」一句同步改为“CI 只在 Linux 上跑 verify”。上面的“内容”“完成标准”中关于 Windows、macOS 的部分作废。
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
