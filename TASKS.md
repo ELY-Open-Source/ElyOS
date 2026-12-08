@@ -23,7 +23,7 @@
 - D5 AI 面板对接 OpenAI 兼容接口。本地或云端由模块选项 `ely.desktop.ai.providers.<名>.kind = "local" | "cloud"` 明确给出，不按地址猜。云端密钥运行时从系统密钥环读，不进 Nix store 和日志。界面始终标明本次用的是本地还是云端；提供“只用本地”开关，打开后不向 cloud 发请求。elyd 不在本次范围。VM 测试用本地桩服务。
 - D6 共享入口一次建好，组件任务只改自己的文件：T2 在 `modules/nixos/ely-desktop/default.nix` 里 import 全部同级文件（ai、lock、greeter、boot、apps-theme、hyprland），各文件先只声明选项；T5 在 `shell/shell.qml` 里实例化全部模块空壳、定 IPC 目标名和快捷键。层命名约定：layer-shell namespace 为 `ely-<模块名>`，IPC 目标名等于模块名。
 - D7 远端：用户 2026-12-07 指定在 ELY-Open-Source 组织下建私有仓库，已建 `ELY-Open-Source/ElyOS`（PRIVATE）并 push main。每次合并后 push。CI 由 T19 建立。
-- D8 阶段与截图。阶段：A 基座（T0–T3），B 设计与骨架（T4–T7），C 桌面组件（T8–T13），D 锁屏、会话、登录、开机、应用主题（T14–T18），E 集成（T19–T20）。从 T2 起每条有界面的任务：用 `node tools/screenshots.mjs <检查名>` 从本次运行导出截图到 `docs/screenshots/`，dev 打开图片看过并在回报里写看到了什么，再在自己的 worktree 提交。每阶段最后一条合并后，lead 在主分支导出一次截图核对。
+- D8 阶段与截图。阶段：A 基座（T0–T3），B 设计与骨架（T4–T7），C 桌面组件（T8–T13），D 锁屏、会话、登录、开机、应用主题（T14–T18），E 集成（T19–T20）。从 T2 起每条有界面的任务：用 `node tools/screenshots.mjs <检查名>` 从本次运行导出截图到 `docs/screenshots/`，实现者打开图片看过并在回报里写看到了什么（D16 起在主分支提交）。每阶段最后一条完成后在主分支导出一次截图核对。
 - D9 本次范围对照 PRD 4.5。纳入：开机动画、登录、锁屏、顶栏、启动器、通知中心、AI 面板、控制中心（快捷设置）、窗口动效、GTK/Qt 配色、光标、字体。延期，不做：完整设置中心（`ely.*` 选项映射）、自研图标主题 ely-icons（先用开源主题）、声音主题、引导菜单主题、安装器、首次开机向导、elyd 及其后端。
 - D10 登录默认值：T16 合并后模块默认启用登录界面；`ely.desktop.autoLogin.user` 默认空。交付主机 `hosts/vm` 和预览都走登录界面，测试账号写在 README。只测某个组件的 VM 检查设自动登录。
 - D11 虚拟机没有背光和蓝牙设备。亮度、蓝牙在 VM 里只验“无设备时的呈现”，实机行为列入交付核对表的“未验证”。
@@ -33,6 +33,9 @@
 - D15 lead 决定（2026-12-08，取推荐项）：动效的验收不做逐帧曲线比较（软件渲染下帧时刻抖动即可差出约 0.1，T24 实测 5 次采集中单条曲线逐帧偏差多数超过 0.08）。改为对同一动作录制不少于 5 次，按设计稿 §1.8 的量法，断言“首次越过终点”“停稳”的中位数与过冲幅度都落在 caelestia 5 次采集的范围内。令牌里的曲线与时长取拟合值作实现起点。侧栏弹出小窗单独一对时长与曲线令牌。
   - 补充（同日）：共用一对展开/收回令牌的抽屉，三项与本组全部序列的并集范围比（caelestia 各抽屉之间有差别，共用令牌无法逐个复现，设计稿里列出对比表，记为已知偏离）；有专用令牌的侧栏小窗、锁屏与登录大卡与各自的序列比；大卡按 caelestia 实测允许过冲。令牌值按这三项量选，不按逐帧拟合。
   - 补充二（同日，T24b）：合成验证显示，只按 caelestia 的组范围比，时长为令牌 1.5 倍的抽屉实现仍会通过（并集太宽）；帧间隔 33/40 ms 时粗粒度判据分不开。决定：ElyOS 侧录制的帧间隔中位数不得超过 20 ms（超过的那次排除）；新增一项对令牌的检查——各时刻量的区间必须包含按令牌推算的值。前者保证像 caelestia，后者保证实现确实按令牌走。
+- D16 用户决定（2026-12-08）：改工作方式。主 agent 在主分支上逐条亲自实现，不用 worktree、不建新分支；Worker 只留只读的 advisor、reviewer、writer。原 worktree 的在途改动已存为 `.cache/wip/<名>.patch`（基准提交同名 `.base`）：keen-hamilton=T9b（另有分支 cindy/keen-hamilton 上 4 个未合并提交）、tender-jepsen=T17、wise-lovelace=T22。接手该条时先合并或应用，再删 worktree。工作区里 AGENTS.md、REVIEW.md 的删除来自用户，不恢复、不提交该删除；verify 门禁照旧是 `node tools/verify.mjs`。单文件上限按用户要求改为 1000 行，由 T3c 改行数规则。
+- D17 用户要求（2026-12-08）的界面规则，T26–T35 的完成标准都含此项，T21 不引入违反项，T38 核查：(1) 次要操作平时隐藏，悬停、键盘焦点、滚动靠近或开始操作该区域时出现；(2) 多级菜单有开启延时、关闭延时和安全三角区：鼠标从父菜单移向子菜单时，以当前鼠标坐标和子菜单靠近一侧的上下端点连成三角形，鼠标在三角形内时子菜单保持打开，不切换到途经的其他项；(3) 不框套框，不嵌套卡片，不加多余分割线；(4) 不放标语、副标题、次级标签和解释性文字；(5) 层级靠排版、对齐和间距区分。现有界面里属于 (4) 的文案 key 随所在模块的返工删除。多级菜单只有系统托盘菜单（T27b），按 (2) 实现。
+  - 补充（advisor 时刻 a 审查后的决定）：悬停提示只写控件名称（不写说明），算名称不算 (4)；D5 的本地/云端标记、D4 的错误与空状态文案是功能状态，保留；`launcher.search.placeholder` 属解释文字，由 T25a 列入 writer 改短；D17 与 D13 冲突时 D17 优先，逐条在 design.md 记偏离。单文件 1000 行的口径：手写源码（与 T3 的规则同一扩展名集合），文档与数据不计（假设，取推荐项；docs/design.md 1918 行不拆）。
 
 ## 需要你本人提供
 
@@ -243,13 +246,6 @@
   - 第 2 轮 FAIL（d447526）：上轮 9 条已落实；新 1 阻断（Terminal=true 的应用启动失败时仍按成功关闭）、1 待修（会话有 LC_ALL 时排序不保证 zh_CN）。lead 定改法发回：终端路径先在同一环境里预检程序与终端可解析；包装脚本处理 LC_ALL。另：lead 让 T9 在 services.nix 开启 xdg.terminal-exec、默认终端 foot 并装进系统（交付系统原本没有终端）。
   - 第 3 轮 FAIL（28d3e8d）：LC_ALL 已修好；剩 1 阻断（终端应用的实际执行失败仍判为成功：预检只确认路径可查找和终端可选出，解释器不存在等情况 exec 仍会失败）。lead 第 2 轮定的“预检”改法不够，这是 lead 的误判。
   - 重拆理由：功能主体和其余断言已成立，只剩终端启动回执一项，拆成 T9b 在 28d3e8d 之上收尾。
-- [>] T9b 启动器收尾（dev-3，接替 T9，基于 failed/T9）
-  - 内容：Terminal=true 的应用以目标程序的实际 exec 结果为回执（终端里最后一步的 exec 成功或失败传回启动器），据此关闭或显示 launch_failed；终端本身没起来也算失败。
-  - 完成标准：Terminal=true 且 Exec 为“有执行权限但解释器不存在”的夹具 → launch_failed、启动器仍打开（先在 28d3e8d 上失败）；程序不存在、选不出终端、成功三种用例照常通过；test-launcher 原有断言不减；verify 退出 0；flake check 通过。
-  - 依赖：T5
-  - 文件：shell/modules/launcher/*, modules/nixos/ely-desktop/*, checks/test/launcher.nix
-  - 第 1 轮 FAIL（1bee968）：3 阻断（代理式终端客户端先退出会被报成失败；S 在 exec 之前写出，不能证明 exec 成功；终端卡住时启动器永久占用）、1 待修（.pl 未纳入行数门禁）。已发回，lead 定方向：helper 先 fork，确认 exec 成功后才发成功回执；unit 正常结束不算失败；加具名的等待上限。
-  - 第 2 轮 FAIL（97b1e41）：代理单元正常退出后继续等回执、.pl 进行数门禁已核对；新 3 阻断（只杀 fork 出的子进程时仍收到成功回执；systemd-run 阻塞时越过启动上限；超时已报失败的应用仍可被迟到的终端启动）。lead 读 diff 后定改法发回：EOF 后以子进程 comm 是否已变作为 exec 成功的证据；一个单调时钟截止时刻管发起单元和等回执；截止时刻传给 helper，exec 前检查读者与时刻，超时即作废。
 - [!] T10 通知（dev-4，3 轮未过，最后提交存为 failed/T10 = 449f11f；由 T10b 接替）
   - 内容：freedesktop 通知服务；气泡；通知历史组件（供控制中心嵌入）；清除；勿扰。
   - 完成标准：`test-notifications` 通过，断言：`notify-send` 后气泡层出现且经 IPC 读到的标题正文等于所发内容，超时后气泡消失而历史仍有该条；开勿扰后再发一条，气泡层不出现、历史为 2 条；清除后为 0。导出 `docs/screenshots/notifications.png`；verify 退出 0。
@@ -399,20 +395,6 @@
   - 第 2 轮 PASS（a724828）。已合并，主分支 verify 退出 0（含 test-greeter）。
   - 登记：桩的 start-in-flight 场景仍用 15 s 定时模拟后端稍后排定，VM 未单独断言两个后端事件的严格顺序，确定的顺序由 Node 模型覆盖。登录界面的视觉与动效按 D13 待返工；截图里鼠标指针压在用户名上。
   - 登记：start_session 的回执恰好在断线时丢失，登录界面会停在“暂时无法登录”，需重启才能恢复（即使会话其实已排定）。
-- [>] T17 开机动画（dev-1）
-  - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
-  - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从来宾首次出图到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同；开机动画首帧之前不得出现控制台文字或光标（允许纯黑）；开机动画首帧到登录界面出现之间没有纯黑帧、没有控制台帧。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
-  - 依赖：T5, T16b, T22（greeter.nix）
-  - 文件：docs/design.md（2.6 交接顺序）, modules/nixos/ely-desktop/greeter.nix, boot/plymouth/*, modules/nixos/ely-desktop/boot.nix, checks/test/boot.nix, docs/screenshots/boot-*.png
-  - 登记：开机动画的“需要磁盘密码”状态不做。设计稿第 3 节缺 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长与形状、2 倍缩放素材、圆点上限），验收里也没有加密盘。lead 决定不在 T17 范围内；查明的行为（Plymouth 26.134.222 源码）：默认画面上没有可见提示，可以盲打密码解锁，按 Esc 才看得到提示。由 T37 补做。
-  - dev-1 回报 BLOCKED：按设计稿 2.6 的顺序（先 `plymouth quit --retain-splash` 再起登录用 Hyprland）必然闪黑——Plymouth 退出时释放扫描缓冲、CRTC 被关，`--retain-splash` 只是不清屏；另外登录用 Hyprland 的输出打到 tty1。lead 的决定：交接顺序改为 greetd 前 deactivate、登录界面首帧之后才 quit，设计稿 2.6 由 T17 按实测改写；不用 sleep；QEMU 出图前的画面不计入；末帧与登录界面首帧的像素比对归 T33；tty1 文字在 greeter.nix，等 T22 合并后做。
-  - 补充决定：开机动画出现前约 0.3 s 是内核控制台的黑底加光标（Plymouth 晚于 fbcon 启动），改为只隐藏光标，这段允许纯黑；截帧排期用的 sleep 接受（采样时钟）。登记给 T33：登录界面首帧时 Hyprland 自带 logo 仍在画面中央（disable_hyprland_logo 在配置生效前已画出）。
-- [ ] T18 GTK/Qt 配色、光标、图标主题
-  - 内容：从令牌生成 GTK3、GTK4、Qt 配色；光标和图标用 nixpkgs 里许可证可随 MIT 项目分发的开源主题。
-  - 完成标准：`test-apps-theme` 通过，会话里各开一个 GTK3、GTK4、Qt 测试窗口，断言三张窗口截图的背景取样色等于令牌背景色（给定容差）；光标主题和图标主题的生效值等于模块设定值。导出 `docs/screenshots/apps-gtk3.png`、`apps-gtk4.png`、`apps-qt.png`；verify 退出 0。
-  - 依赖：T5
-  - 文件：modules/nixos/ely-desktop/apps-theme.nix, design/gtk.nix, checks/test/apps-theme.nix, docs/screenshots/apps-*.png
-
 ### 阶段 E 集成
 
 - [x] T19 CI：Linux 上跑 verify（dev-1；合并 1ca3781）
@@ -423,11 +405,6 @@
   - 第 1 轮 PASS（1ca3781）：Actions 运行 47976511186 成功，只有 linux 一个 job（58 分 34 秒），KVM 已启用，SKIP 结论 0。已合并，主分支 verify 退出 0。
   - 进展：Linux job 成功（约 43.5 分钟，全部环节 ok，无 SKIP 结论）；macOS job 成功（14 项不适用）；Windows runner 有嵌套 KVM，但 7 项 VM 测试因虚拟机太慢超时。
   - 用户决定（2026-12-08）：ElyOS 只面向自己的系统，不要 Windows 和 macOS 的 CI。范围改为只在 Linux 上跑：工作流只留 linux job；完成标准改为该 job 成功且没有任何一项结论是 SKIP；为 Windows CI 加的参数撤回。AGENTS.md「门禁」一句同步改为“CI 只在 Linux 上跑 verify”。上面的“内容”“完成标准”中关于 Windows、macOS 的部分作废。
-- [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
-  - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变。
-  - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
-  - 依赖：T8, T9b, T10b, T13c, T15c, T29
-  - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [x] T14d 锁屏：空闲到点时正在锁定或解锁，解锁后仍应锁定（dev-5 接手；原 dev-4）
   - 内容：空闲超时在会话已锁（或锁屏正在启动、正在解锁）时到达，目前被忽略；解锁完成后若此后一直没有输入，会话不会再锁。改为：解锁完成时若仍处于空闲，就再次锁定。来源：T11b 合并后主分支 verify 的一次失败。
   - 完成标准：`test-lock` 新增确定性用例（先在现有代码上失败）：让一次解锁的耗时超过 idleSeconds（用现有的 PAM 替身拖住验证），期间不再输入，断言解锁完成后会话再次锁定；现有“解锁后再次空闲锁定”子测试保留；其余子测试不减；verify 退出 0。
@@ -440,12 +417,6 @@
   - 第 1 轮 FAIL（4adbc7d）。阻断：(1) systemd-run --wait 以 0 退出不等于已解锁（主进程被 SIGTERM 也算成功），会误记解锁并重锁；(2) 单元仍被引用时同名瞬态单元不能立即再建，唯一一次重锁会丢；(3) “正常解锁不立刻重锁”断言把 5 s 内解锁完当成前提，负载下会误判。已原样发回 dev-5。
   - 第 2 轮 FAIL（a2498ed）。上轮 3 条已解决（确认文件 + 每次新单元名 + flock；测试按日志先后分支）。阻断 2 条：锁定期间主 shell 热重载后，正常解锁会留下 .unlocked 文件（等待者已死没人清）；交付 VM 子测试只剩日志断言，没证明随后确实重锁。lead 读 diff 后的判断：根因是回执放在要靠等待者清理的文件里；改为回执走退出码（锁进程确认解锁后以专用非 0 码退出，包装脚本把该码映射为 0、把 0 判为未确认），去掉文件；已知代价是每次解锁单元记为 failed 一行日志。已附改法发回 dev-5。
   - 第 3 轮 PASS（6846b46）。已合并，主分支 verify 退出 0。登记：解锁回执用退出码 42，每次正常解锁该单元在 systemd 里短暂记为 failed（日志多两行；单元被引用期间用户管理器显示 degraded，释放后恢复）；锁单元名改为每次不同的 ely-lock-<实例>-<UUID>。
-- [>] T22 Shell 受监督运行（dev-5）
-  - 登记（T15b 第 3 轮审查）：登录界面的启动脚本把输出经同步管道接到 journal（greeter.nix），读端停住时会卡住登录界面的主线程；本任务一并解决主 shell 与登录界面的日志进 journal（与主线程解耦），以及记录端退出或起不来后的恢复。
-  - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14c），主 shell 重启不涉及接回锁。
-  - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
-  - 依赖：T14c
-  - 文件：modules/nixos/ely-desktop/hyprland.nix, checks/test/*
 - [!] T23 对照 caelestia 重定设计稿并列出差距（来源：D13；dev-1）
   - 内容：新增一台只用于对照的虚拟机配置（不进交付模块、不进 verify 的默认环节），按 caelestia 官方说明运行它的 shell；逐界面（顶栏、各弹出面板与仪表盘、启动器、通知、OSD、会话菜单、锁屏、壁纸层、窗口与工作区动效）导出静态截图和开合过程的逐帧序列到 `.cache/reference/`。据此修订 `docs/design.md`：每个界面写明 caelestia 的布局、尺寸比例、形状、层级、交互和动效（时长、曲线形态、先后次序），以及 ElyOS 的对应做法；AI 面板、登录界面、开机动画写明沿用哪一套形态与动效。只观察运行表现和公开文档，不复制其源码与素材。末尾给出“差距清单”：逐模块列出现有实现与修订后设计稿的每一处不同，供 lead 拆返工任务。
   - 完成标准：对照虚拟机一条命令能起并进入 caelestia 桌面（回报里给命令与截图说明）；`docs/design.md` 每个界面一节含“caelestia 的表现（附 `.cache/reference/` 里的帧文件名）”与“ElyOS 的做法”；差距清单按模块分条、每条可独立验收；verify 退出 0。
@@ -519,6 +490,51 @@
   - dev-1 回报 BLOCKED：原完成标准“削帧录制一律不通过”做不到——帧间隔大于越出时长（约 15 ms）时，整段漏采与削帧在规则 6 的量上无法区分（drawerIn 81 px 191 例中 84 例、cardExpand 89 px 153 例中 117 例属此类）。lead 的误判：那句完成标准是 lead 写的。决定：判据不变，属性测试改为上面的可判定说法，并在 design.md 如实写明此类录制通过。
   - dev-1 第二次回报 BLOCKED：削后的录制一般不等于任何按令牌生成的录制（全部量相同的只有 26/84、47/117），“无法区分”不成立。lead 的误判：上一条决定说过头了。决定：判据仍不变，不加联合起点约束；属性测试改为上面的说法；design.md 写明已知界限——终点 ±1 px、短于 20 ms 的越出在帧间隔大于其时长处可能验不出来。登记：此界限。
   - 登记（reviewer）：沿用短越出采样限制；验证只要求存在同起点区间、同备选值的按令牌录制，不约束其它测量也由该起点解释。
+- [x] T36 预览测试：“调用方停止读输出”用例不依赖 9p 写入速率（自进化：同一用例第二次让 verify 失败；dev-5，与 T15c 同分支、单独提交、一起送审）
+  - 内容：tools/lib/preview-run.test.mjs:154 的用例在 2026-12-07 与 T15c 的 verify 中各超时一次（等 VM 替身的写入“已在进行”超过 20 s），平时 2–6 s。先在并行负载下复现并证实根因（推测是替身逐字节写到 /mnt/e 的 9p，负载下吞吐下降），再把判据改成与写入速率无关；不调大超时、不加重试、不跳过。同文件 :101 附近已登记的另一处若同因一并改。
+  - 完成标准：有负载下改前失败、改后通过的记录；无负载与有负载各不少于 5 次全部通过；verify 退出 0；flake check 通过。
+  - 依赖：T7b
+  - 文件：tools/lib/preview-run.test.mjs
+  - 第 1 轮 PASS（6374621）。根因：负载下 9p 写入只是变慢（约 165 B/s），旧判据要等 4096 字节；改为“输出管道阻塞，或日志末尾的写入段在两次轮询间增长”。同样负载下改前 5 次 4 次失败，改后 5/5。已合并。此前登记的“preview-run.test.mjs:101 对负载敏感”即此用例，已解决。
+
+### 待做（按执行顺序，D16 起由主 agent 逐条实现）
+
+- [ ] T3c 行数上限改为 1000（D16）
+  - 内容：checks/rule/file-size.nix 里 3000 出现的三处（注释、awk 的 3001、报错文字）改为 1000/1001。
+  - 完成标准：现有手写源码最大 973 行（tools/lib/greeter-login.test.mjs），规则通过；临时加一个 1001 行的 .qml 时 `rule-file-size` 失败（回报里给输出），删掉后通过；verify 退出 0。
+  - 依赖：T3
+  - 文件：checks/rule/file-size.nix
+- [>] T22 Shell 受监督运行（dev-5）
+  - 登记（T15b 第 3 轮审查）：登录界面的启动脚本把输出经同步管道接到 journal（greeter.nix），读端停住时会卡住登录界面的主线程；本任务一并解决主 shell 与登录界面的日志进 journal（与主线程解耦），以及记录端退出或起不来后的恢复。
+  - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14c），主 shell 重启不涉及接回锁。
+  - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
+  - 依赖：T14c
+  - 文件：modules/nixos/ely-desktop/hyprland.nix, checks/test/*
+- [>] T9b 启动器收尾（dev-3，接替 T9，基于 failed/T9）
+  - 内容：Terminal=true 的应用以目标程序的实际 exec 结果为回执（终端里最后一步的 exec 成功或失败传回启动器），据此关闭或显示 launch_failed；终端本身没起来也算失败。
+  - 完成标准：Terminal=true 且 Exec 为“有执行权限但解释器不存在”的夹具 → launch_failed、启动器仍打开（先在 28d3e8d 上失败）；程序不存在、选不出终端、成功三种用例照常通过；test-launcher 原有断言不减；verify 退出 0；flake check 通过。
+  - 依赖：T5
+  - 文件：shell/modules/launcher/*, modules/nixos/ely-desktop/*, checks/test/launcher.nix
+  - 第 1 轮 FAIL（1bee968）：3 阻断（代理式终端客户端先退出会被报成失败；S 在 exec 之前写出，不能证明 exec 成功；终端卡住时启动器永久占用）、1 待修（.pl 未纳入行数门禁）。已发回，lead 定方向：helper 先 fork，确认 exec 成功后才发成功回执；unit 正常结束不算失败；加具名的等待上限。
+  - 第 2 轮 FAIL（97b1e41）：代理单元正常退出后继续等回执、.pl 进行数门禁已核对；新 3 阻断（只杀 fork 出的子进程时仍收到成功回执；systemd-run 阻塞时越过启动上限；超时已报失败的应用仍可被迟到的终端启动）。lead 读 diff 后定改法发回：EOF 后以子进程 comm 是否已变作为 exec 成功的证据；一个单调时钟截止时刻管发起单元和等回执；截止时刻传给 helper，exec 前检查读者与时刻，超时即作废。
+- [>] T17 开机动画（dev-1）
+  - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
+  - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从来宾首次出图到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同；开机动画首帧之前不得出现控制台文字或光标（允许纯黑）；开机动画首帧到登录界面出现之间没有纯黑帧、没有控制台帧。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
+  - 依赖：T5, T16b, T22（greeter.nix）
+  - 文件：docs/design.md（2.6 交接顺序）, modules/nixos/ely-desktop/greeter.nix, boot/plymouth/*, modules/nixos/ely-desktop/boot.nix, checks/test/boot.nix, docs/screenshots/boot-*.png
+  - 登记：开机动画的“需要磁盘密码”状态不做。设计稿第 3 节缺 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长与形状、2 倍缩放素材、圆点上限），验收里也没有加密盘。lead 决定不在 T17 范围内；查明的行为（Plymouth 26.134.222 源码）：默认画面上没有可见提示，可以盲打密码解锁，按 Esc 才看得到提示。由 T37 补做。
+  - dev-1 回报 BLOCKED：按设计稿 2.6 的顺序（先 `plymouth quit --retain-splash` 再起登录用 Hyprland）必然闪黑——Plymouth 退出时释放扫描缓冲、CRTC 被关，`--retain-splash` 只是不清屏；另外登录用 Hyprland 的输出打到 tty1。lead 的决定：交接顺序改为 greetd 前 deactivate、登录界面首帧之后才 quit，设计稿 2.6 由 T17 按实测改写；不用 sleep；QEMU 出图前的画面不计入；末帧与登录界面首帧的像素比对归 T33；tty1 文字在 greeter.nix，等 T22 合并后做。
+  - 补充决定：开机动画出现前约 0.3 s 是内核控制台的黑底加光标（Plymouth 晚于 fbcon 启动），改为只隐藏光标，这段允许纯黑；截帧排期用的 sleep 接受（采样时钟）。登记给 T33：登录界面首帧时 Hyprland 自带 logo 仍在画面中央（disable_hyprland_logo 在配置生效前已画出）。
+- [ ] T18 GTK/Qt 配色、光标、图标主题
+  - 内容：从令牌生成 GTK3、GTK4、Qt 配色；光标和图标用 nixpkgs 里许可证可随 MIT 项目分发的开源主题。
+  - 完成标准：`test-apps-theme` 通过，会话里各开一个 GTK3、GTK4、Qt 测试窗口，断言三张窗口截图的背景取样色等于令牌背景色（给定容差）；光标主题和图标主题的生效值等于模块设定值。导出 `docs/screenshots/apps-gtk3.png`、`apps-gtk4.png`、`apps-qt.png`；verify 退出 0。
+  - 依赖：T5
+  - 文件：modules/nixos/ely-desktop/apps-theme.nix, design/gtk.nix, checks/test/apps-theme.nix, docs/screenshots/apps-*.png
+- [ ] T25a 设计补充：D17 的界面规则（来源：advisor 时刻 a 审查）
+  - 内容：在 docs/design.md 新增一节：(1) 逐界面列出“次要操作”及其出现条件；(2) 菜单开启延时、关闭延时的令牌值与子菜单展开方向，先查 `.cache/reference/` 的托盘菜单序列确认 caelestia 子菜单是侧向飞出还是同窗切入，同窗切入则写明偏离 D13 的理由；(3) 按 D17(4) 列出要删或要由 writer 改短的文案 key 及其归属任务；design/tokens.json 加两个延时令牌；verify 新增规则 `rule-strings-used`：`shell/strings/zh_CN.json` 的每个 key 都被 shell/、greeter/、lock/ 下的源码引用。
+  - 完成标准：design.md 新节三张表齐全，每行可对应到 T26–T35 中的一条；`rule-strings-used` 对一个临时未引用 key 失败、删掉后通过（回报给输出）；本条删去当前未被引用的 key；verify 退出 0。
+  - 依赖：T23c, T24c
+  - 文件：docs/design.md, design/tokens.json, checks/rule/strings-used.nix, shell/strings/zh_CN.json
 - [ ] T25 返工：令牌与窗口动效（差距清单 T1、H1–H5）
   - 内容：按 design.md 14 节更新 design/tokens.json（新增与修改；仍被现有模块引用的旧令牌本任务不删）；Hyprland 的间距、边框、关闭模糊、活动窗口光晕、动画叶子按 2.9。
   - 完成标准：差距清单 T1、H1–H5 各条判据；`test-theme` 相应断言更新并通过；读取被改令牌的其他测试同步；verify 退出 0。
@@ -526,67 +542,86 @@
   - 文件：design/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, 读取被改令牌的 checks/test/*.nix
 - [ ] T26 返工：边框、抽屉公共形态与侧栏骨架（B1–B3、B13、W2）
   - 内容：四周边框与左侧竖栏（独占区 [60,10,10,10]）、内圈圆角与阴影；供各面板复用的抽屉形态（与边框相接的内凹圆角、按 drawerIn/drawerOut 展开收回）；侧栏从左侧长出。现有顶栏内容先原样竖排放入，细节留给 T27。
-  - 完成标准：B1–B3、B13、W2 各条判据；`test-bar` 相应断言更新并通过；更新截图；verify 退出 0。
-  - 依赖：T25
+  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； B1–B3、B13、W2 各条判据；`test-bar` 相应断言更新并通过；更新截图；verify 退出 0。
+  - 依赖：T25, T25a
   - 文件：shell/modules/bar/*, shell/ 下新增的公共抽屉组件, checks/test/bar.nix, docs/screenshots/bar.png
 - [ ] T27 返工：侧栏内容（B4–B12）
-  - 内容：竖排 AI 入口、5 槽工作区胶囊与切换动效、竖排标题、系统托盘、竖排时钟、悬停小窗（含活动窗口缩略图、托盘菜单）、会话按钮颜色。
-  - 完成标准：B4–B12 各条判据；`test-bar` 通过；更新截图；verify 退出 0。
-  - 依赖：T26, W2（时钟的两个格式 key）
+  - 内容：竖排 AI 入口、5 槽工作区胶囊与切换动效、竖排标题、系统托盘、竖排时钟、悬停小窗（含活动窗口缩略图；托盘菜单归 T27b）、会话按钮颜色。
+  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； B4–B12 各条判据；`test-bar` 通过；更新截图；verify 退出 0。
+  - 依赖：T25a, T26, W2（时钟的两个格式 key）
   - 文件：shell/modules/bar/*, checks/test/bar.nix, docs/screenshots/bar.png
+- [ ] T27b 托盘菜单：多级菜单（D17(2)）
+  - 内容：托盘图标的菜单与子菜单：开启延时、关闭延时、安全三角区（以当前鼠标坐标和子菜单靠近一侧的上下端点连成三角形，鼠标在三角形内时子菜单保持打开、不切换到途经项）；几何判定为纯函数。
+  - 完成标准：几何判定的属性测试（tools/lib/*.test.mjs）；VM 测试用带子菜单的测试托盘程序，断言悬停父项过开启延时后子菜单才出现、移出后过关闭延时才收起、鼠标沿三角形内的斜线经过其他项时子菜单不切换、三角形外经过时切换；`test-bar` 通过；更新截图；verify 退出 0。
+  - 依赖：T27, T25a
+  - 文件：shell/modules/bar/*, tools/lib/*, checks/test/bar*.nix, docs/screenshots/bar-tray-menu.png
 - [ ] T28 返工：通知（N1–N7）
   - 内容：弹出改为右上角抽屉卡、去掉关闭按钮改展开、紧急样式、拖动阈值、圆形图标底；历史按应用分组并保留逐条删除。
-  - 完成标准：N1–N7 各条判据；`test-notifications` 与 `test-notifications-race` 通过；更新截图；verify 退出 0。
-  - 依赖：T26, W2（notifications.history.count）
+  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； N1–N7 各条判据；`test-notifications` 与 `test-notifications-race` 通过；更新截图；verify 退出 0。
+  - 依赖：T25a, T26, W2（notifications.history.count）
   - 文件：shell/modules/notifications/*, checks/test/notifications*.nix, docs/screenshots/notifications.png
-- [ ] T29 返工：控制中心改 dashboard（C1–C7、B14；并入 T12 的媒体、月历、通知历史）
-  - 内容：上边框中段的抽屉、四个标签页与变形、胶囊磁贴、概览/媒体/性能/通知页、悬停上边框展开、焦点顺序；T12 的完成标准并入（含控制中心与 AI 面板互斥的双向断言）。
-  - 完成标准：C1–C7、B14 各条判据与 T12 的完成标准；`test-control-center` 与 `test-control-center-race` 通过；更新截图；verify 退出 0。
-  - 依赖：T26, T28, T11b, W2（标签、资源、媒体进度文案）
+- [ ] T29 返工：控制中心改 dashboard（一）：抽屉、标签页、磁贴与动效（C1–C4、C7、B14）
+  - 内容：上边框中段的抽屉、悬停上边框展开、四个标签页与变形、胶囊磁贴、从上边框长出的动效。
+  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对；C1–C4、C7、B14 各条判据；`test-control-center` 通过；更新截图；verify 退出 0。
+  - 依赖：T25a, T26, T11b, W2
   - 文件：shell/modules/control-center/*, checks/test/control-center*.nix, docs/screenshots/control-center.png
+- [ ] T29b 控制中心（二）：各页内容（C5；并入 T12 的媒体、月历、通知历史）
+  - 内容：概览页（媒体竖卡、时钟竖卡、月历、资源环）、媒体页、性能页、通知页（挂 T28 的历史）。
+  - 完成标准：D17 (1)(3)(4)(5) 核对；C5 判据与 T12 中媒体、月历、通知历史的完成标准；`test-control-center` 通过；更新截图；verify 退出 0。
+  - 依赖：T29, T28
+  - 文件：shell/modules/control-center/*, checks/test/control-center*.nix, docs/screenshots/control-center-*.png
+- [ ] T29c 控制中心（三）：焦点顺序与互斥（C6；T12 余下标准）
+  - 内容：标签排加入焦点顺序；控制中心与 AI 面板互斥。
+  - 完成标准：C6 判据；控制中心与 AI 面板互斥的双向断言；`test-control-center` 与 `test-control-center-race` 通过；verify 退出 0。
+  - 依赖：T29b
+  - 文件：shell/modules/control-center/*, shell/modules/ai-panel/*（仅互斥）, checks/test/control-center*.nix
 - [ ] T30 返工：OSD 与会话菜单外观（O1–O3、S1–S2）
   - 内容：OSD 为右边框中段的窄抽屉（两根竖向滑条）；会话菜单为右边框中段的抽屉（竖排按钮、错误卡）；T15b 的逻辑与断言全部保留。
-  - 完成标准：O1–O3、S1–S2 各条判据；`test-osd-session` 通过；更新截图；verify 退出 0。
-  - 依赖：T26, T15c
+  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； O1–O3、S1–S2 各条判据；`test-osd-session` 通过；更新截图；verify 退出 0。
+  - 依赖：T25a, T26, T15c
   - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [ ] T31 返工：启动器外观（L1–L4、H6）
   - 内容：下边框中段的抽屉、搜索胶囊在下、列表自下而上、“问 AI”行位置、去掉提示行、单击 SUPER 打开；T9b 的启动逻辑保留。
-  - 完成标准：L1–L4、H6 各条判据；`test-launcher` 通过；更新截图；verify 退出 0。
-  - 依赖：T26, T9b, W2（占位文字）
+  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； L1–L4、H6 各条判据；`test-launcher` 通过；更新截图；verify 退出 0。
+  - 依赖：T25a, T26, T9b, W2（占位文字）
   - 文件：shell/modules/launcher/*, checks/test/launcher.nix, modules/nixos/ely-desktop/hyprland.nix（仅单击 SUPER 的绑定）, docs/screenshots/launcher.png
 - [ ] T32 返工：锁屏（K1–K7）
   - 内容：正中三栏大卡、壁纸模糊压暗、方块展开入场、输错不抖动、大卡常显、解锁缩回、时钟样式；认证与空闲重锁逻辑（T14c、T14d）保留。
-  - 完成标准：K1–K7 各条判据；`test-lock` 通过；更新截图；verify 退出 0。
-  - 依赖：T25
+  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； K1–K7 各条判据；`test-lock` 通过；更新截图；verify 退出 0。
+  - 依赖：T25a, T25
   - 文件：lock/*, checks/test/lock.nix, docs/screenshots/lock.png
 - [ ] T33 返工：登录界面与开机衔接（G1–G3、P1）
   - 内容：登录界面改为锁屏大卡的中栏形态、交接后方块展开、输错不抖动；登录流程（T16b）保留。
-  - 完成标准：G1–G3、P1 各条判据；`test-greeter` 通过；更新截图；verify 退出 0。
-  - 依赖：T32, T17
+  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； G1–G3、P1 各条判据；开机动画末帧与登录界面首帧的像素比对（T17 登记）；登录界面首帧不含 Hyprland 自带 logo（T17 登记）；`test-greeter` 通过；更新截图；verify 退出 0。
+  - 依赖：T25a, T32, T17
   - 文件：greeter/*, checks/test/greeter.nix, docs/screenshots/greeter.png
 - [ ] T34 返工：AI 面板（A1–A3）
   - 内容：右边框的全高抽屉、三张卡、下拉小抽屉、发送按钮颜色；对话逻辑（T13c）保留。
-  - 完成标准：A1–A3 各条判据；`test-ai-panel` 通过；更新截图；verify 退出 0。
-  - 依赖：T26
+  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； A1–A3 各条判据；`test-ai-panel` 通过；更新截图；verify 退出 0。
+  - 依赖：T25a, T26
   - 文件：shell/modules/ai-panel/*, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
 - [ ] T35 返工：壁纸首次出现动效（W1）
   - 内容：光团淡入同时整层 102% → 100%，时长取 wallpaperFade。
-  - 完成标准：W1 判据；`test-theme` 里壁纸的现有断言保留并通过；verify 退出 0。
-  - 依赖：T25
+  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； W1 判据；`test-theme` 里壁纸的现有断言保留并通过；verify 退出 0。
+  - 依赖：T25a, T25
   - 文件：shell/modules/background/*, checks/test/theme.nix
-- [x] T36 预览测试：“调用方停止读输出”用例不依赖 9p 写入速率（自进化：同一用例第二次让 verify 失败；dev-5，与 T15c 同分支、单独提交、一起送审）
-  - 内容：tools/lib/preview-run.test.mjs:154 的用例在 2026-12-07 与 T15c 的 verify 中各超时一次（等 VM 替身的写入“已在进行”超过 20 s），平时 2–6 s。先在并行负载下复现并证实根因（推测是替身逐字节写到 /mnt/e 的 9p，负载下吞吐下降），再把判据改成与写入速率无关；不调大超时、不加重试、不跳过。同文件 :101 附近已登记的另一处若同因一并改。
-  - 完成标准：有负载下改前失败、改后通过的记录；无负载与有负载各不少于 5 次全部通过；verify 退出 0；flake check 通过。
-  - 依赖：T7b
-  - 文件：tools/lib/preview-run.test.mjs
-  - 第 1 轮 PASS（6374621）。根因：负载下 9p 写入只是变慢（约 165 B/s），旧判据要等 4096 字节；改为“输出管道阻塞，或日志末尾的写入段在两次轮询间增长”。同样负载下改前 5 次 4 次失败，改后 5/5。已合并。此前登记的“preview-run.test.mjs:101 对负载敏感”即此用例，已解决。
+- [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
+  - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变，不引入违反 D17 的东西。
+  - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
+  - 依赖：T8, T9b, T10b, T13c, T15c, T29c, T35
+  - 文件：shell/components/*, shell/modules/*, checks/test/*
 - [ ] T37 开机动画：磁盘密码状态
   - 内容：补齐 design.md 第 3 节“需要磁盘密码”状态缺的 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长曲线与形状、2 倍缩放素材、圆点上限；只用已有令牌），并在 ely 主题里实现。
   - 完成标准：新测试用带 LUKS 加密盘的虚拟机冷启动：出现提示帧（锁图标与圆点可见）、输入正确密码后进入系统、输错后圆点清空；导出截图；verify 退出 0。
   - 依赖：T17
   - 文件：docs/design.md, boot/plymouth/*, checks/test/boot-luks.nix, docs/screenshots/boot-password*.png
+- [ ] T38 界面规则全面核查（D17）
+  - 内容：逐界面（侧栏、启动器、通知、控制中心、AI 面板、OSD、会话菜单、锁屏、登录、开机动画）核对 D17；只做小修（单界面一处以内），超过的另开任务；删去 T25 留下的未引用旧令牌。各界面“次要按钮不可见”的断言由各返工任务写，本条只核对。
+  - 完成标准：核对表逐界面写明结论与截图文件名；`rule-strings-used` 通过；design/tokens.json 无未被引用的令牌（给出查的命令与结果）；verify 退出 0。
+  - 依赖：T21, T25–T37
+  - 文件：docs/design.md, design/tokens.json, 小修涉及的界面文件
 - [ ] T20 全流程检查与交付文档
-  - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
-  - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15c, T16b, T17, T18, T19, T21, T22, T23c, T24c, T25–T37
+  - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点侧栏 AI 入口（AI 面板打开）→ 悬停上边框（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
+  - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；主分支该提交的 CI Linux 任务成功。
+  - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15c, T16b, T17, T18, T19, T21, T22, T23c, T24c, T25–T38
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
