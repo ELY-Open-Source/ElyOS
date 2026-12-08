@@ -440,6 +440,7 @@
   - 完成标准：T23 的完成标准全部仍满足；node 测试覆盖新选帧规则（含 volume-change 那样先展开后收回的帧序列，选中的是展开后的帧）与覆盖率算式；`node tools/reference.mjs --capture` 完整重跑退出 0；design.md 引用的证据文件无缺失；verify 退出 0。
   - 依赖：T5
   - 文件：docs/design.md, tools/lib/reference*.mjs, tools/reference.mjs
+  - 第 1 轮 FAIL（88623aa）。圆角判据通过。阻断 1 条：选帧按全屏静止判断，区域外有别的东西在动时会选到 OSD 收回后的画面仍报成功。这是同一类问题第三次出现；lead 给出改法：按 OSD 区域算指纹，选“区域不同于动作前、且区域内静止够久”的第一帧，找不到就失败。已发回 dev-1。
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
