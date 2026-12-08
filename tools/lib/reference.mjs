@@ -253,10 +253,20 @@ export function predictMotion(motion, travel, { thresholdPx = 5, untilMs = 1500,
   return { t50: mid(m.t50), cross: mid(m.cross), settle: mid(m.settle), alternatives };
 }
 
-/** The token settles a recording may show: the predicted one, and each earlier one whose excursions no frame of the recording necessarily falls in (an excursion [a, b] after the true start, which lies in (startBefore, start], surely covers [start + a, startBefore + b]). */
+/** The token settles a recording may show: the predicted one, and each earlier one for which some true start in (startBefore, start] has every frame miss all its excursions (a frame at f catches an excursion [a, b] after the start for starts in [f − b, f − a]). */
 export function allowedSettles(frames, measures, predicted) {
-  const seen = ([a, b]) => frames.some((f) => q(f.ms) >= q(measures.start + a) && q(f.ms) <= q(measures.startBefore + b));
-  return [predicted.settle, ...predicted.alternatives.filter((alt) => !alt.excursions.some(seen)).map((alt) => alt.settle)];
+  const lo = q(measures.startBefore), hi = q(measures.start);
+  const avoidable = (excursions) => {
+    const caught = excursions.flatMap(([a, b]) => frames.map((f) => [q(f.ms - b), q(f.ms - a)])).filter(([l, r]) => r > lo && l <= hi).sort((x, y) => x[0] - y[0]);
+    let covered = lo;
+    for (const [l, r] of caught) {
+      if (l > covered) return true;
+      covered = Math.max(covered, r);
+      if (covered >= hi) return false;
+    }
+    return covered < hi;
+  };
+  return [predicted.settle, ...predicted.alternatives.filter((alt) => avoidable(alt.excursions)).map((alt) => alt.settle)];
 }
 
 /** design.md 1.8 rule 6 over recordings of one action. Recordings frameGapExcluded sets aside are never measured; fewer than minRecordings left throws. For t50 and the first crossing the medians of the interval ends must contain the token's predicted value; every recording's settle interval must contain one of its allowedSettles. Each moment's medians must meet caelestia's range when the token's prediction lies inside it; the medians of each recording's overshoot ratio ±0.5 px on its own travel must meet the ratio range (the px range for the close group; at most 1 px each when peakOver × travel is under 1 px); every recording must pass the edge through at least 2 positions on the way. */

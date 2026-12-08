@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { judgeMotion, motionMeasures, predictMotion, sampleEdge, tokenMotion } from "./reference.mjs";
+import { allowedSettles, judgeMotion, motionMeasures, predictMotion, sampleEdge, tokenMotion } from "./reference.mjs";
 
 // Comparison ranges of design.md 1.8 rule 6 (raw caelestia end points).
 const OPEN = { t50: [0, 123.3], cross: [128.5, 279.8], settle: [89.1, 561.8], overRatio: [0.0093, 0.0306] };
@@ -193,6 +193,71 @@ test("every token recorded every 20 ms at non-whole phases given to 0.1 ms is us
   }
   assert.deepEqual(failed, []);
 });
+
+test("the earlier settle needs a possible start that every frame misses the excursion from: drawerIn 81 px at 0, 16, …, 192 ms then every 4 ms, with the 248, 252 and 256 ms frames cut to 1 px, fails", () => {
+  const token = TOKENS[0], motion = tokenMotion(token), times = [];
+  for (let ms = -16; ms <= 192; ms += 16) times.push(ms);
+  for (let ms = 196; ms <= 1500; ms += 4) times.push(ms);
+  const frames = times.map((ms) => ({ ms, edge: Math.round(motion(ms, 81) * 81) }));
+  assert.deepEqual([248, 252, 256].map((ms) => frames.find((f) => f.ms === ms).edge), [83, 83, 83]);
+  const cut = frames.map((f) => ([248, 252, 256].includes(f.ms) ? { ms: f.ms, edge: 82 } : f));
+  assert.deepEqual(judgeMotion([frames, frames, frames, frames, frames], rule(token, 81)), { failures: [], excluded: 0 });
+  assert.ok(judgeMotion([cut, cut, cut, cut, cut], rule(token, 81)).failures.includes("token settle"));
+});
+
+// Deterministic generator (mulberry32) so a failing case can be replayed from its seed.
+const random = (seed) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const jitteredFrames = (motion, travel, next) => {
+  const frames = [];
+  for (let ms = -Number((4 + next() * 16).toFixed(1)); ms <= 1500; ms = Number((ms + 4 + next() * 16).toFixed(1))) frames.push({ ms, edge: Math.round(motion(ms, travel) * travel) });
+  return frames;
+};
+
+for (const token of TOKENS) {
+  test(`${token.name} as its token passes rule 6 with every frame interval anywhere in 4–20 ms and any phase`, () => {
+    const failed = [];
+    for (const travel of token.travels) for (let seed = 1; seed <= 40; seed++) {
+      const next = random(seed * 1000 + travel), recordings = Array.from({ length: 5 }, () => jitteredFrames(tokenMotion(token), travel, next));
+      const r = judgeMotion(recordings, rule(token, travel));
+      if (r.failures.length) failed.push(`${travel} px, seed ${seed}: ${r.failures.join(", ")}`);
+    }
+    assert.deepEqual(failed, []);
+  });
+}
+
+for (const [token, travel] of [[TOKENS[0], 81], [TOKENS[3], 89]]) {
+  test(`${token.name} ${travel} px with frame intervals anywhere in 4–20 ms and the frames inside its short excursion cut to within 1 px of the end: with no start that misses it the recording fails, else a token recording from the earliest such start passes the same way`, () => {
+    const motion = tokenMotion(token), p = predicted(token, travel), alternative = p.alternatives[0].settle, wrong = [], kinds = { caught: 0, avoidable: 0 };
+    const trueStart = sampleEdge(motion, travel, 0.01, 0).find((f) => f.edge > 5).ms, [a, b] = p.alternatives[0].excursions[0];
+    for (let seed = 1; seed <= 200; seed++) {
+      const frames = jitteredFrames(motion, travel, random(seed));
+      const inside = frames.filter((f) => f.ms >= trueStart + a && f.ms <= trueStart + b && Math.abs(f.edge - travel) > 1);
+      if (!inside.length) continue;
+      const cut = frames.map((f) => (inside.includes(f) ? { ms: f.ms, edge: travel + Math.sign(f.edge - travel) } : f));
+      const m = motionMeasures(cut, { thresholdPx: 5 });
+      let start = null;
+      for (let e = Math.round(m.startBefore * 100) + 1; e <= Math.round(m.start * 100) && start === null; e++) if (!cut.some((f) => f.ms >= e / 100 + a && f.ms <= e / 100 + b)) start = e / 100;
+      if (start === null) {
+        kinds.caught++;
+        if (!judgeMotion([cut, cut, cut, cut, cut], rule(token, travel)).failures.includes("token settle")) wrong.push(`seed ${seed}: no start misses the excursion, yet it passes`);
+        continue;
+      }
+      kinds.avoidable++;
+      const shifted = cut.map((f) => ({ ms: f.ms, edge: Math.round(motion(f.ms - (start - trueStart), travel) * travel) })), s = motionMeasures(shifted, { thresholdPx: 5 });
+      if (s.start !== m.start || s.startBefore !== m.startBefore) wrong.push(`seed ${seed}, start ${start}: another timing start`);
+      if (shifted.some((f) => f.ms >= start + a && f.ms <= start + b && Math.abs(f.edge - travel) > 1)) wrong.push(`seed ${seed}, start ${start}: the excursion is seen`);
+      if (judgeMotion([shifted, shifted, shifted, shifted, shifted], rule(token, travel)).failures.length) wrong.push(`seed ${seed}, start ${start}: the token recording fails`);
+      if (!allowedSettles(shifted, s, p).includes(alternative)) wrong.push(`seed ${seed}, start ${start}: the earlier settle is not allowed`);
+    }
+    assert.deepEqual(wrong, []);
+    assert.ok(kinds.caught > 0 && kinds.avoidable > 0, JSON.stringify(kinds));
+  });
+}
 
 test("a token's prediction is the recording's measure on frames 0.01 ms apart", () => {
   const p = predictMotion(tokenMotion({ curve: [0.33, 1, 0.68, 1], ms: 200 }), 100);
