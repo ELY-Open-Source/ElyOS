@@ -361,6 +361,7 @@
   - 文件：shell/modules/session/*, checks/test/osd-session.nix, tools/lib/session-menu.test.mjs, docs/screenshots/osd.png, docs/screenshots/session-menu.png
   - 交接（原 dev-2，最后提交 437d5fb，在 61901ee 之上，本地分支 wip/T15b）：代码已按改法写完——confirm-lock.sh 每条查询经 `timeout --signal=KILL 2`，外层 `timeout --signal=KILL 15`；menu.mjs 以“被信号 9 结束”为时限到（atDeadline）；node 测试 72 个通过；lint 已过；verify 与 flake check 未跑。实测：GNU timeout 用 KILL 超时时连自己一起杀，shell 里看到 137；内层 timeout 自成进程组，外层结束后查询至多再活单条时限。
   - 待接手者做：(1) VM 里证实外层被 KILL 时 Quickshell 的 Process 看到的退出形态（代码按 CrashExit + 9 写，未证实）；(2) 新子测试“hyprctl 挂住且忽略 TERM”目前失败在测试自己的时间预算（轮询经 su 每次约 1.3 s，预算被吃完），改为读到 error 之后再给“单条时限 + 1 s”的窗口，并在 61901ee 上取得干净的修前失败；(3) 跑完整 verify 与 flake check，把 WIP 整理成正式提交；(4) T14d 若先合并，confirm-lock.sh 里读的 starting 改为 running。
+  - 登记（T14d 第 2 轮审查）：T14d 之后锁单元名是每次不同的 ely-lock-<实例>-<UUID>，confirm-lock.sh 与测试夹具里按固定单元名查状态、做 mask 的地方要随之改。
 - [!] T16 登录界面（dev-5，3 轮未过，最后提交存为 failed/T16 = fd05959；由 T16b 接替）
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
@@ -418,6 +419,7 @@
   - 登记：主 shell 热重载或重启后不知道旧锁的存在，此时到达的空闲事件仍会丢。
   - 疑点结论（dev-5）：IdleMonitor 没有卡住；旧测试经 su+qs ipc 轮询 isIdle，负载下错过 idleSeconds 的窗口。测试改为按主 shell 日志顺序断言。
   - 第 1 轮 FAIL（4adbc7d）。阻断：(1) systemd-run --wait 以 0 退出不等于已解锁（主进程被 SIGTERM 也算成功），会误记解锁并重锁；(2) 单元仍被引用时同名瞬态单元不能立即再建，唯一一次重锁会丢；(3) “正常解锁不立刻重锁”断言把 5 s 内解锁完当成前提，负载下会误判。已原样发回 dev-5。
+  - 第 2 轮 FAIL（a2498ed）。上轮 3 条已解决（确认文件 + 每次新单元名 + flock；测试按日志先后分支）。阻断 2 条：锁定期间主 shell 热重载后，正常解锁会留下 .unlocked 文件（等待者已死没人清）；交付 VM 子测试只剩日志断言，没证明随后确实重锁。lead 读 diff 后的判断：根因是回执放在要靠等待者清理的文件里；改为回执走退出码（锁进程确认解锁后以专用非 0 码退出，包装脚本把该码映射为 0、把 0 判为未确认），去掉文件；已知代价是每次解锁单元记为 failed 一行日志。已附改法发回 dev-5。
 - [ ] T22 Shell 受监督运行
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14c），主 shell 重启不涉及接回锁。
   - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
