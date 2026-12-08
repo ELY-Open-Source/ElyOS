@@ -6,7 +6,9 @@ export const REFERENCE_VM_ATTR = "./reference#nixosConfigurations.reference.conf
 /** The user reference/vm.nix logs in. */
 export const REFERENCE_USER = "ely";
 
-const USAGE = "usage: node tools/reference.mjs [--capture [--runs N]]";
+/** The most captures --runs takes: each boots a VM and walks every scene for about ten minutes, so 20 are over three hours. */
+export const MAX_RUNS = 20;
+const USAGE = `usage: node tools/reference.mjs [--capture [--runs N]], N from 1 to ${MAX_RUNS}`;
 
 /** Parses the command line; --runs N repeats the capture N times; the Windows side passes the copy of this tool inside WSL --vm <built VM>. */
 export function parseReferenceArgs(argv) {
@@ -16,7 +18,7 @@ export function parseReferenceArgs(argv) {
     else if (argv[i] === "--vm" && i + 1 < argv.length) options.vm = argv[++i];
     else if (argv[i] === "--runs" && i + 1 < argv.length) {
       const runs = argv[++i];
-      if (!/^[1-9]\d*$/.test(runs)) throw new Error(`--runs takes a whole number of at least 1, not ${runs}\n${USAGE}`);
+      if (!/^[1-9]\d*$/.test(runs) || Number(runs) > MAX_RUNS) throw new Error(`--runs takes a whole number from 1 to ${MAX_RUNS}, not ${runs}\n${USAGE}`);
       options.runs = Number(runs);
     } else throw new Error(`unknown argument ${argv[i]}\n${USAGE}`);
   }

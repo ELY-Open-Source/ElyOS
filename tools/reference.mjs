@@ -1,10 +1,9 @@
 // Usage: node tools/reference.mjs [--capture [--runs N]]. Starts the comparison-only VM of reference/ (the caelestia shell on NixOS + Hyprland) in a window; --capture boots it headless, walks its surfaces and writes screenshots and frame sequences to .cache/reference/<surface>/; --runs N does that N times, each in a fresh VM, to .cache/reference/runs/<run>/<surface>/, and writes the sequences' moments over the runs to .cache/reference/runs/summary.json.
 import { spawn, spawnSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { exitAfterOutput, keepOutputErrors, NODE_ATTR } from "./lib/preview.mjs";
-import { parseReferenceArgs, REFERENCE_VM_ATTR, summarizeRuns } from "./lib/reference.mjs";
+import { parseReferenceArgs, REFERENCE_VM_ATTR } from "./lib/reference.mjs";
 
 const worktree = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 keepOutputErrors();
@@ -19,28 +18,6 @@ async function build(attr) {
   if (res.error) throw res.error;
   if (res.status !== 0) throw new Error(`nix build ${attr} exited with ${res.status ?? res.signal}`);
   return res.stdout.trim();
-}
-
-/** Captures runs times, each in a fresh VM, then writes the moments of every sequence over the runs; stops at the first run that fails. */
-async function captureRuns(vm, runs, reference, readSequences, scenes) {
-  const root = path.join(worktree, ".cache", "reference", "runs");
-  rmSync(root, { recursive: true, force: true });
-  const dirs = [];
-  for (let run = 1; run <= runs; run++) {
-    console.log(`[reference] run ${run} of ${runs}`);
-    const outDir = path.join(root, String(run));
-    const code = await reference(vm, worktree, { capture: true, scenes, outDir });
-    if (code !== 0) {
-      console.error(`[reference] run ${run} of ${runs} exited with ${code}`);
-      return code;
-    }
-    dirs.push(outDir);
-  }
-  const summary = path.join(root, "summary.json");
-  writeFileSync(summary, `${JSON.stringify(summarizeRuns(dirs.map(readSequences)), null, 2)}
-`);
-  console.log(`[reference] ${runs} runs; moments over them: ${summary}`);
-  return 0;
 }
 
 async function runInWsl() {
@@ -62,10 +39,25 @@ async function runInWsl() {
 if (process.platform === "win32") {
   await exitAfterOutput(await runInWsl());
 } else if (process.platform === "linux") {
-  const { readSequences, reference } = await import("./lib/reference-run.mjs");
+  const { captureRuns, holdLock, reference } = await import("./lib/reference-run.mjs");
   const { captureAll } = await import("./lib/reference-scenes.mjs");
   const vm = options.vm ?? (await build(REFERENCE_VM_ATTR));
-  await exitAfterOutput(options.runs ? await captureRuns(vm, options.runs, reference, readSequences, captureAll) : await reference(vm, worktree, { capture: options.capture, scenes: captureAll }));
+  // One capture or batch of this worktree at a time, from before it deletes anything until its summary is written; the VM's own lock is released between runs.
+  const lockFile = path.join(worktree, ".vm", "reference-capture.lock");
+  const lock = () => holdLock(lockFile, `another capture of this worktree is running: ${lockFile} is locked`);
+  const capture = (outDir) => reference(vm, worktree, { capture: true, scenes: captureAll, outDir });
+  let code;
+  try {
+    if (options.runs) code = await captureRuns(path.join(worktree, ".cache", "reference", "runs"), options.runs, { lock, captureOne: capture });
+    else if (options.capture) {
+      lock();
+      code = await capture(path.join(worktree, ".cache", "reference"));
+    } else code = await reference(vm, worktree, { capture: false, scenes: captureAll });
+  } catch (error) {
+    console.error(`[reference] ${error.message}`);
+    code = 1;
+  }
+  await exitAfterOutput(code);
 } else {
   console.error(`reference: the VM is x86_64-linux and needs KVM; ${process.platform} cannot run it`);
   await exitAfterOutput(1);

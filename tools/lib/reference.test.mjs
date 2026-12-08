@@ -7,7 +7,10 @@ test("reference takes --capture, --runs with it and the --vm the Windows side pa
   assert.deepEqual(R.parseReferenceArgs(["--capture", "--vm", "/nix/store/x-vm"]), { capture: true, runs: null, vm: "/nix/store/x-vm" });
   assert.deepEqual(R.parseReferenceArgs(["--capture", "--runs", "5"]), { capture: true, runs: 5, vm: null });
   assert.throws(() => R.parseReferenceArgs(["--runs", "5"]), /--runs needs --capture/);
-  for (const bad of ["0", "-1", "2.5", "five"]) assert.throws(() => R.parseReferenceArgs(["--capture", "--runs", bad]), /--runs takes a whole number of at least 1/);
+  assert.equal(R.parseReferenceArgs(["--capture", "--runs", String(R.MAX_RUNS)]).runs, R.MAX_RUNS);
+  for (const bad of ["0", "-1", "2.5", "five", "1e3", String(R.MAX_RUNS + 1), "9".repeat(310)]) {
+    assert.throws(() => R.parseReferenceArgs(["--capture", "--runs", bad]), new RegExp(`--runs takes a whole number from 1 to ${R.MAX_RUNS}`));
+  }
   assert.throws(() => R.parseReferenceArgs(["--capture", "--runs"]), /unknown argument --runs/);
   assert.throws(() => R.parseReferenceArgs(["--selftest"]), /unknown argument --selftest/);
   assert.throws(() => R.parseReferenceArgs(["--vm"]), /unknown argument --vm/);
