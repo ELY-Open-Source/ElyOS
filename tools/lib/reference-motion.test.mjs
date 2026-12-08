@@ -149,13 +149,53 @@ test("the reviewer's overshoot fails: each recording's ratio on its own travel, 
 
 test("a moment whose token prediction lies outside caelestia's range is checked against the token only: cardExpand at 89 px every 8 ms", () => {
   const card = TOKENS[3], p = predicted(card, 89);
-  assert.ok(p.settle[0] < CARD.settle[0]);
+  assert.ok(p.settle < CARD.settle[0]);
   assert.deepEqual(judge(card, tokenMotion(card), 89, 8, 0).failures, []);
   assert.ok(judge(card, tokenMotion({ ...card, ms: card.ms * 1.5 }), 89, 8, 0).failures.length > 0);
+});
+
+test("the earlier settle is allowed only to a recording that could have missed the short excursion: drawerIn 81 px every 4 ms with the 248, 252 and 256 ms frames cut to 1 px fails", () => {
+  const token = TOKENS[0], frames = sampleEdge(tokenMotion(token), 81, 4, 0);
+  const at = (ms) => frames.find((f) => f.ms === ms);
+  assert.deepEqual([248, 252, 256].map((ms) => at(ms).edge), [83, 83, 83]);
+  const cut = frames.map((f) => ([248, 252, 256].includes(f.ms) ? { ms: f.ms, edge: 82 } : f));
+  assert.deepEqual(judgeMotion([frames, frames, frames, frames, frames], rule(token, 81)).failures, []);
+  assert.ok(judgeMotion([cut, cut, cut, cut, cut], rule(token, 81)).failures.includes("token settle"));
+});
+
+const decimalFrames = (motion, travel, startMs, phaseMs, intervalMs) => {
+  const frames = [{ ms: 0, edge: 0 }];
+  for (let k = 0; Number((phaseMs + k * intervalMs).toFixed(1)) <= 1500; k++) {
+    const ms = Number((phaseMs + k * intervalMs).toFixed(1));
+    frames.push({ ms, edge: Math.round(motion(ms - startMs, travel) * travel) });
+  }
+  return frames;
+};
+
+test("frame intervals compare at the timestamps' precision: drawerIn 82 px at 0, 0.1, 20.1, …, 260.1 ms is usable", () => {
+  const token = TOKENS[0], frames = decimalFrames(tokenMotion(token), 82, 10, 0.1, 20);
+  assert.ok(frames.some((f, i) => i > 0 && f.ms - frames[i - 1].ms > 20));
+  assert.deepEqual(judgeMotion([frames, frames, frames, frames, frames], rule(token, 82)).failures, []);
+});
+
+test("every token recorded every 20 ms at non-whole phases given to 0.1 ms is usable and passes; every 20.1 ms it is set aside", () => {
+  const failed = [];
+  for (const token of TOKENS) for (const travel of token.travels) for (const phase of [0.1, 0.3, 7.7, 13.9, 19.9]) {
+    const frames = decimalFrames(tokenMotion(token), travel, 10, phase, 20);
+    try {
+      const r = judgeMotion([frames, frames, frames, frames, frames], rule(token, travel));
+      if (r.failures.length) failed.push(`${token.name} ${travel} px, phase ${phase}: ${r.failures.join(", ")}`);
+    } catch (e) {
+      failed.push(`${token.name} ${travel} px, phase ${phase}: ${e.message}`);
+    }
+    const slow = decimalFrames(tokenMotion(token), travel, 10, phase, 20.1);
+    assert.throws(() => judgeMotion([slow, slow, slow, slow, slow], rule(token, travel)), UNUSABLE);
+  }
+  assert.deepEqual(failed, []);
 });
 
 test("a token's prediction is the recording's measure on frames 0.01 ms apart", () => {
   const p = predictMotion(tokenMotion({ curve: [0.33, 1, 0.68, 1], ms: 200 }), 100);
   assert.ok(p.t50 > 0 && p.t50 < p.cross && p.cross <= 200);
-  assert.ok(p.settle[0] < p.cross);
+  assert.ok(p.settle < p.cross);
 });
