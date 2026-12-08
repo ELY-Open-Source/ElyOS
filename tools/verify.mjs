@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { nixCommand } from "./lib/nix.mjs";
 import { DEV_USER, DISTRO, toWslPath } from "./lib/paths.mjs";
 import { NODE_ATTR } from "./lib/preview.mjs";
-import { hostFeatures, lockedFlakeArgs, planChecks, planPreviewRun, STAGES } from "./lib/verify.mjs";
+import { EMPTY_STAGE, hostFeatures, lockedFlakeArgs, planBuilds, planChecks, planPreviewRun, skipReport, STAGES } from "./lib/verify.mjs";
 
 const noSkip = process.env.ELY_VERIFY_NO_SKIP === "1";
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -49,7 +49,11 @@ const required = names[system]
       ]),
     )
   : {};
-const plan = planChecks({ names, system, required, features });
+const configs = nixJson(
+  lockedFlakeArgs(["eval", "--json", ".#nixosConfigurations", "--apply", "builtins.mapAttrs (name: c: c.pkgs.stdenv.hostPlatform.system)"]),
+);
+const plan = [...planChecks({ names, system, required, features }), ...planBuilds({ configs, system })];
+const flakeAttr = (entry) => entry.attr ?? `.#checks.${system}.${entry.name}`;
 
 const libDir = path.join(toolsDir, "lib");
 const nodeTests = readdirSync(libDir).filter((f) => f.endsWith(".test.mjs")).map((f) => path.join(libDir, f));
@@ -73,7 +77,7 @@ const hostChecks = {
   run: [
     {
       name: "preview-selftest",
-      skip: previewRun.skip,
+      ...previewRun,
       run: () => spawn(process.execPath, [path.join(toolsDir, "preview.mjs"), "--selftest"], false).status === 0,
     },
   ],
@@ -90,22 +94,19 @@ for (const stage of STAGES) {
   console.log(`== ${stage}`);
   const entries = plan.filter((p) => p.stage === stage);
   const host = hostChecks[stage] ?? [];
-  if (!entries.length && !host.length) console.log("  SKIP(不适用): this stage has no checks yet");
+  const skipped = (entry) => {
+    const { line, fail } = skipReport(entry, noSkip);
+    console.log(line);
+    if (fail) report(fail, false);
+  };
+  if (!entries.length && !host.length) skipped(EMPTY_STAGE);
   for (const entry of entries) {
-    if (entry.skip) {
-      console.log(`  ${entry.name}: SKIP(不适用): ${entry.skip}`);
-      if (noSkip) report(`${entry.name} (ELY_VERIFY_NO_SKIP=1 forbids skipping)`, false);
-      continue;
-    }
-    report(entry.name, nix(lockedFlakeArgs(["build", "--no-link", "--print-build-logs", `.#checks.${system}.${entry.name}`])).status === 0);
+    if (entry.skip) skipped(entry);
+    else report(entry.name, nix(lockedFlakeArgs(["build", "--no-link", "--print-build-logs", flakeAttr(entry)])).status === 0);
   }
   for (const check of host) {
-    if (check.skip) {
-      console.log(`  ${check.name}: SKIP(不适用): ${check.skip}`);
-      if (noSkip) report(`${check.name} (ELY_VERIFY_NO_SKIP=1 forbids skipping)`, false);
-      continue;
-    }
-    report(check.name, check.run());
+    if (check.skip) skipped(check);
+    else report(check.name, check.run());
   }
   if (failed) {
     console.log(`verify: FAIL in stage ${stage}`);
