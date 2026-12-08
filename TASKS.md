@@ -467,9 +467,23 @@
   - 第 1 轮 FAIL（0198fe6）。选帧机制已删净并核对通过。阻断 1 条：§12 同一段序列的时刻混用了两次采集的数值。登记：§0 一句对失败条件的描述强于实际检查。已原样发回 dev-1，只改文档。
   - dev-1 改文档时发现（6c6d351）：文中多处时长出自更早的采集，与现存采集出入较大（软件渲染下每次采集的时刻不同）——锁屏入场时长、边框悬停加厚、§1.8 动效表；OSD“连续变化不重新展开”没有对照证据。lead 决定：T23c 里只如实标注“待 T24”，不在本任务补采集。
   - 第 2 轮 PASS（81303ea）。已合并，主分支 verify 退出 0。登记：§12 像素说明的两处细节（最后变化帧与录制末帧的区别、另两个像素的 RGB）可校准。对照虚拟机命令：`node tools/reference.mjs`（`--capture` 采集全部界面）。
-- [>] W2 文案：T23c 设计稿 16 节新增的 12 个 key 与改写 launcher.search.placeholder（writer）
+- [x] W2 文案：T23c 设计稿 16 节新增的 12 个 key 与改写 launcher.search.placeholder（writer）
   - 状态：2026-12-08 两次发给 writer 都返回 AGENT_NOT_READY（插件引擎无法恢复该会话）。按规则停下报告，等用户决定换 writer 或恢复。依赖这些文案的返工任务（侧栏时钟、控制中心标签与资源环、媒体页、通知历史标题、启动器占位文字）在文案到位前不派发。
   - 2026-12-08 用户要求重建 writer：原 writer 已归档，新建 writer-2（acp，gemini-4-neon），W2 已发出。
+  - 文案（writer-2 交付，派发返工任务时原样引用；由用到它的任务写入 zh_CN.json）：
+    - `common.format.hour = HH`
+    - `common.format.minute = mm`
+    - `notifications.history.count = 通知（{count}）`
+    - `control.tab.overview = 概览`
+    - `control.tab.media = 媒体`
+    - `control.tab.performance = 性能`
+    - `control.tab.notifications = 通知`
+    - `control.resource.cpu = CPU {percent}%`
+    - `control.resource.memory = 内存 {percent}%`
+    - `control.resource.storage = 存储 {percent}%`
+    - `control.resource.battery = 电池 {percent}%`
+    - `control.media.position = {position} / {length}`
+    - `launcher.search.placeholder = 搜索应用，或先输入 ? 问AI`
 - [>] T24 对照动效时长复测（dev-1）
   - 内容：对照虚拟机的动效时长改为多次采集（不少于 5 次）取范围与中位数，写回 design.md §1.8 动效表及引用它的各节；补两个场景：OSD 显示期间再次改变音量（是否重新展开）、指针停在上边框时的加厚一步；据结果定 handoff 等令牌的时长并更新 §17 里标注“待 T24”的条目判据。
   - 完成标准：design.md 里不再有“待 T24”字样；§1.8 每项时长写明采集次数、范围、中位数；两个新场景有序列证据并在对应节写明所见；`node tools/reference.mjs --capture` 退出 0；verify 退出 0。
