@@ -90,11 +90,14 @@ export function framesFromMd5(text) {
   }));
 }
 
-/** An ffmpeg select filter that keeps the frames, by index, that changed; the single quotes keep its commas out of the filter graph's syntax. */
-export function changedSelect(frames) {
+/**
+ * ffmpeg select filters that together keep the frames, by index, that changed, in order: one per 100 of them, since ffmpeg 9.0.2 fails to set up a select
+ * expression of 101 terms or more ("Cannot allocate memory"). The single quotes keep each filter's commas out of the filter graph's syntax.
+ */
+export function changedSelects(frames) {
   const kept = frames.flatMap((frame, i) => (frame.changed ? [`eq(n,${i})`] : []));
   if (!kept.length) throw new Error("no changed frame to keep");
-  return `select='${kept.join("+")}'`;
+  return Array.from({ length: Math.ceil(kept.length / 100) }, (_, chunk) => `select='${kept.slice(chunk * 100, chunk * 100 + 100).join("+")}'`);
 }
 
 /** The frames after the first that differ from the one before; throws when there are none, so a sequence whose action showed nothing fails instead of passing as evidence. */
@@ -110,14 +113,16 @@ export function ipcTargets(text) {
 }
 
 /**
- * The frame an observation names, from the frames of the region it watches: { restMs } is the first frame that starts at least that many ms of the region unchanged
- * and different from frame 0, before the action, so a drawer that opened and stays rather than one that hid again; { afterFirstChangeMs } is the last frame shown at
- * or before that many ms after the first change, which must fall before the last change. Times rather than frame numbers, so a re-capture names the same state.
+ * The frame an observation names, from the frames of the region it watches: { restMs, withinMs } is the first frame that starts at least restMs of the region
+ * unchanged and different from frame 0, before the action, and it must begin no later than withinMs after actionEndMs, so a picture that comes to rest only after a
+ * drawer hid again fails rather than passes; { afterFirstChangeMs } is the last frame shown at or before that many ms after the first change, which must fall before
+ * the last change. Times rather than frame numbers, so a re-capture names the same state.
  */
-export function observedFrame(frames, rule) {
+export function observedFrame(frames, rule, { actionEndMs } = {}) {
   const changes = frames.filter((frame, i) => i > 0 && frame.changed);
   if (!changes.length) throw new Error("no change after the first frame to observe");
   if (typeof rule.restMs === "number") {
+    if (typeof rule.withinMs !== "number" || typeof actionEndMs !== "number") throw new Error("a rest needs withinMs and the action's end");
     const end = frames.at(-1).ms;
     const rest = changes.find((frame) => {
       if (frame.hash === frames[0].hash) return false;
@@ -125,6 +130,8 @@ export function observedFrame(frames, rule) {
       return (next?.ms ?? end) - frame.ms >= rule.restMs;
     });
     if (!rest) throw new Error(`no stretch of ${rule.restMs} ms in the region that differs from before the action`);
+    const latest = actionEndMs + rule.withinMs;
+    if (rest.ms > latest) throw new Error(`the region came to rest at ${rest.ms} ms, past ${latest} ms (${rule.withinMs} ms after the action ended)`);
     return rest;
   }
   if (typeof rule.afterFirstChangeMs === "number") {
@@ -135,7 +142,7 @@ export function observedFrame(frames, rule) {
   throw new Error(`unknown observation rule ${JSON.stringify(rule)}`);
 }
 
-/** The number, counting from 0, of the file changedSelect's export writes for the picture frames[i] shows: the changed frames up to it, less one. */
+/** The number, counting from 0, of the file changedSelects' export writes for the picture frames[i] shows: the changed frames up to it, less one. */
 export function exportedFrameNumber(frames, i) {
   return frames.slice(0, i + 1).filter((frame) => frame.changed).length - 1;
 }
@@ -148,4 +155,19 @@ export function cornerCoverage(r, k) {
   if (k >= r || (r - k) * Math.SQRT2 <= r) return "full";
   if (k + 1 <= r && (r - k - 1) * Math.SQRT2 >= r) return "none";
   return "partial";
+}
+
+/** The windows of `hyprctl clients -j` that can be drawn over region: mapped, not hidden, on a monitor's active or special workspace or pinned, and meeting it. */
+export function windowsOverRegion(clients, monitors, region) {
+  const shown = new Set(monitors.flatMap((monitor) => [monitor.activeWorkspace.address, monitor.specialWorkspace.address]).filter((address) => address !== ""));
+  return clients.filter(
+    (client) =>
+      client.mapped &&
+      !client.hidden &&
+      (client.pinned || shown.has(client.workspace.address)) &&
+      client.at[0] < region.x + region.w &&
+      region.x < client.at[0] + client.size[0] &&
+      client.at[1] < region.y + region.h &&
+      region.y < client.at[1] + client.size[1],
+  );
 }

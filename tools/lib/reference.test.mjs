@@ -56,9 +56,17 @@ test("framemd5 output becomes each frame's time since the first frame and whethe
   assert.throws(() => R.framesFromMd5("0, 1, 1, 1, 1, aa\n"), /no #tb 0/);
 });
 
-test("the select filter keeps exactly the changed frames, its commas inside the quotes", () => {
-  assert.equal(R.changedSelect([{ changed: true }, { changed: false }, { changed: true }]), "select='eq(n,0)+eq(n,2)'");
-  assert.throws(() => R.changedSelect([]), /no changed frame/);
+test("the select filters keep exactly the changed frames, at most 100 terms each, the most ffmpeg 9.0.2 parses in one expression", () => {
+  assert.deepEqual(R.changedSelects([{ changed: true }, { changed: false }, { changed: true }]), ["select='eq(n,0)+eq(n,2)'"]);
+  assert.throws(() => R.changedSelects([]), /no changed frame/);
+  const many = Array.from({ length: 250 }, (_, i) => ({ changed: i % 2 === 0 }));
+  const filters = R.changedSelects(many);
+  assert.equal(filters.length, 2);
+  assert.equal(filters[0].split("+").length, 100);
+  assert.equal(filters[1].split("+").length, 25);
+  assert.ok(filters[0].endsWith("+eq(n,198)'") && filters[1].startsWith("select='eq(n,200)+"));
+  const kept = filters.flatMap((filter) => [...filter.matchAll(/eq\(n,(\d+)\)/g)].map((m) => Number(m[1])));
+  assert.deepEqual(kept, many.flatMap((frame, i) => (frame.changed ? [i] : [])));
 });
 
 test("a sequence whose frames after the first never change fails instead of passing as evidence", () => {
@@ -103,16 +111,18 @@ test("a rest in a region picks the region's first still stretch away from how it
   const region = (ms) => (ms < 1500 ? "empty" : ms < 1600 ? "opening" : ms < 1770 ? "opening-2" : ms < 3150 ? "shown" : ms < 3222 ? "hiding" : "empty");
   const frames = [];
   for (let ms = 0; ms <= 6400; ms += 50) frames.push({ ms, hash: region(ms), changed: ms === 0 || region(ms) !== region(ms - 50) });
-  const picked = R.observedFrame(frames, { restMs: 600 });
+  const rest = { restMs: 600, withinMs: 1000 };
+  const picked = R.observedFrame(frames, rest, { actionEndMs: 1400 });
   assert.equal(picked.hash, "shown");
   assert.equal(picked.ms, 1800);
-  assert.throws(() => R.observedFrame(frames, { restMs: 1500 }), /no stretch of 1500 ms in the region that differs from before the action/);
+  assert.throws(() => R.observedFrame(frames, { restMs: 1500, withinMs: 1000 }, { actionEndMs: 1400 }), /no stretch of 1500 ms in the region that differs from before the action/);
   const backAtOnce = frames.map((frame) => ({ ...frame, hash: frame.hash === "shown" ? "empty" : frame.hash }));
-  assert.throws(() => R.observedFrame(backAtOnce, { restMs: 600 }), /no stretch of 600 ms/);
+  assert.throws(() => R.observedFrame(backAtOnce, rest, { actionEndMs: 1400 }), /no stretch of 600 ms/);
   const untouched = frames.map((frame, i) => ({ ...frame, hash: "empty", changed: i === 0 }));
-  assert.throws(() => R.observedFrame(untouched, { restMs: 600 }), /no change after the first frame/);
+  assert.throws(() => R.observedFrame(untouched, rest, { actionEndMs: 1400 }), /no change after the first frame/);
   const returns = frames.map((frame) => ({ ...frame, hash: frame.ms === 1500 ? "flicker" : "empty", changed: frame.ms === 0 || frame.ms === 1500 || frame.ms === 1550 }));
-  assert.throws(() => R.observedFrame(returns, { restMs: 600 }), /no stretch of 600 ms/);
+  assert.throws(() => R.observedFrame(returns, rest, { actionEndMs: 1400 }), /no stretch of 600 ms/);
+  assert.throws(() => R.observedFrame(frames, { restMs: 600 }, { actionEndMs: 1400 }), /a rest needs withinMs/);
 });
 
 test("corner coverage of the pixel k in from both edges is full, none or partial for radius r", () => {
@@ -130,4 +140,37 @@ test("corner coverage of the pixel k in from both edges is full, none or partial
     const near = Math.hypot(r - k - 1, r - k - 1) >= r && k + 1 <= r;
     assert.equal(kind, far ? "full" : near ? "none" : "partial", `r ${r} k ${k}`);
   }
+});
+
+test("a rest must begin within withinMs of the action's end, so a still picture after the OSD has hidden again is never taken for it", () => {
+  const series = (stateAt, endMs) => {
+    const frames = [];
+    for (let ms = 0; ms <= endMs; ms += 50) frames.push({ ms, hash: stateAt(ms), changed: ms === 0 || stateAt(ms) !== stateAt(ms - 50) });
+    return frames;
+  };
+  const rest = { restMs: 600, withinMs: 1000 };
+  // The reviewer's second case: the OSD opens and stays, hides, then a line drawn across the region keeps changing until it stops at 5100 ms.
+  const openStayHideThenOther = series((ms) => (ms < 700 ? "empty" : ms < 850 ? "opening" : ms < 2900 ? "shown" : ms < 2950 ? "hiding" : ms < 5100 ? `line-${Math.floor(ms / 200)}` : "line-still"), 6400);
+  assert.equal(R.observedFrame(openStayHideThenOther, rest, { actionEndMs: 809.5 }).hash, "shown");
+  // Something else changes in the region from the start until late, so its first still stretch begins long after the action.
+  const busyUntilLate = series((ms) => (ms < 5100 ? `line-${Math.floor(ms / 200)}` : "line-still"), 6400);
+  assert.throws(() => R.observedFrame(busyUntilLate, rest, { actionEndMs: 809.5 }), /the region came to rest at 5100 ms, past 1809.5 ms \(1000 ms after the action ended\)/);
+});
+
+test("the windows over a region are those mapped on a shown workspace or pinned whose rectangle meets it", () => {
+  const monitors = [{ activeWorkspace: { address: "0xa" }, specialWorkspace: { address: "" } }];
+  const client = (title, at, size, workspace = "0xa", more = {}) => ({ class: "foot", title, at, size, mapped: true, hidden: false, pinned: false, workspace: { address: workspace }, ...more });
+  const region = { x: 1200, y: 210, w: 80, h: 380 };
+  const clients = [
+    client("full", [80, 30], [1180, 760]),
+    client("left", [80, 30], [560, 760]),
+    client("touching", [1180, 30], [20, 760]),
+    client("other workspace", [80, 30], [1180, 760], "0xb"),
+    client("hidden", [80, 30], [1180, 760], "0xa", { hidden: true }),
+    client("pinned", [1210, 300], [40, 40], "0xb", { pinned: true }),
+  ];
+  assert.deepEqual(R.windowsOverRegion(clients, monitors, region).map((c) => c.title), ["full", "pinned"]);
+  assert.deepEqual(R.windowsOverRegion([], monitors, region), []);
+  const special = [{ activeWorkspace: { address: "0xa" }, specialWorkspace: { address: "0xs" } }];
+  assert.deepEqual(R.windowsOverRegion([client("scratch", [1100, 100], [150, 150], "0xs")], special, region).map((c) => c.title), ["scratch"]);
 });

@@ -7,7 +7,7 @@ import { pollUntil } from "./poll.mjs";
 import { connectAgent, STEPS, startVm, withVm } from "./preview-run.mjs";
 import { vmLayout } from "./preview.mjs";
 import { Qmp } from "./qmp.mjs";
-import { button, changedSelect, changesOf, chord, exportedFrameNumber, frameName, framesFromMd5, intervalStats, ipcTargets, observedFrame, pointerTo, referenceUser, typing } from "./reference.mjs";
+import { button, changedSelects, changesOf, chord, exportedFrameNumber, frameName, framesFromMd5, intervalStats, ipcTargets, observedFrame, pointerTo, referenceUser, typing, windowsOverRegion } from "./reference.mjs";
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 /** How long the shell may take to answer IPC after boot: the first start compiles its QML on a software-rendered display. */
@@ -83,13 +83,15 @@ export class Stage {
   /**
    * Records the screen continuously (wf-recorder -D: without it the recorder waits for damage and cannot stop on a still screen) from now until afterMs past the end of action, which runs at leadMs; writes the frames to
    * <surface>/<name>/ as frameName gives them (only frames that differ from the one before), and index.json with every frame's time since the first frame, whether it
-   * changed, when the action ran on the guest clock, and the intervals. Each entry of observe, { <name>: { region: { x, y, w, h }, ...rule } }, also saves the frame observedFrame
-   * picks from the frames of that region of the screen as <name>.png in that directory, a name that stays the same across captures.
+   * changed, when the action ran on the guest clock, and the intervals. Each entry of observe, { <name>: { region: { x, y, w, h }, windows: [class], ...rule } }, also saves the frame
+   * observedFrame picks from the frames of that region of the screen as <name>.png in that directory, a name that stays the same across captures; before the
+   * recording and after it, every window over the region must be of one of those classes.
    */
   async sequence(surface, name, action, { leadMs = 300, afterMs = 1500, observe = {} } = {}) {
     const dir = path.join(this.#dir(surface), name);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
+    await this.#onlyWindows(surface, name, observe);
     const launched = Number(BigInt((await this.user(`rm -f ${RECORDING}; date +%s%N; setsid -f wf-recorder -D -y -c rawvideo -f ${RECORDING} >${RECORDING}.log 2>&1 </dev/null`)).trim()) / 1000n) / 1000;
     await this.wait(leadMs);
     const actionAt = (await this.#guestMs()) - launched;
@@ -102,19 +104,21 @@ export class Stage {
     );
     const frames = framesFromMd5(md5);
     changesOf(frames, `${surface}/${name}`);
+    await this.#onlyWindows(surface, name, observe);
     const frameDir = `frames-${++this.#handed}`;
     const number = (n) => String(n).padStart(4, "0");
     // Observed frames are copied in the guest, beside the export, and only renamed here like every other frame.
     const observed = [];
-    for (const [shot, { region, ...rule }] of Object.entries(observe)) {
-      if (!region) throw new Error(`${surface}/${name}: observation ${shot} has no region`);
+    for (const [shot, { region, windows: _allowed, ...rule }] of Object.entries(observe)) {
       const regionFrames = framesFromMd5(await this.user(`ffmpeg -v error -i ${RECORDING} -vf crop=${region.w}:${region.h}:${region.x}:${region.y} -f framemd5 - 2>/dev/null`, { timeoutMs: 120000 }));
       if (regionFrames.length !== frames.length) throw new Error(`${surface}/${name}: ${regionFrames.length} frames in region ${shot}, ${frames.length} on the screen`);
-      const i = regionFrames.indexOf(observedFrame(regionFrames, rule));
+      const i = regionFrames.indexOf(observedFrame(regionFrames, rule, { actionEndMs: actionDone }));
       observed.push({ shot, region, rule, i, copy: `&& cp /tmp/xchg/${frameDir}/${number(exportedFrameNumber(frames, i))}.png /tmp/xchg/${frameDir}/${shot}.png ` });
     }
     await this.user(
-      `mkdir /tmp/xchg/${frameDir} && ffmpeg -v error -i ${RECORDING} -vf "${changedSelect(frames)}" -fps_mode passthrough -start_number 0 /tmp/xchg/${frameDir}/%04d.png ${observed.map((o) => o.copy).join("")}&& rm -f ${RECORDING}`,
+      `mkdir /tmp/xchg/${frameDir} ${changedSelects(frames)
+        .map((select, chunk) => `&& ffmpeg -v error -i ${RECORDING} -vf "${select}" -fps_mode passthrough -start_number ${chunk * 100} /tmp/xchg/${frameDir}/%04d.png `)
+        .join("")}${observed.map((o) => o.copy).join("")}&& rm -f ${RECORDING}`,
       { timeoutMs: 300000 },
     );
     const round = (ms) => Math.round(ms * 10) / 10;
@@ -142,6 +146,16 @@ export class Stage {
       `${JSON.stringify({ clock: "frame ms count from the recorder's first frame; action ms from the recorder's launch, a few tens of ms earlier", actionStartMs: round(actionAt), actionEndMs: round(actionDone), firstChangeMs: changed[0]?.ms ?? null, lastChangeMs: changed.at(-1)?.ms ?? null, intervals, observations, frames: index }, null, 2)}\n`,
     );
     log(`${surface}/${name}/: ${index.length} frames (${changed.length} changed, ${changed[0]?.ms ?? "-"}–${changed.at(-1)?.ms ?? "-"} ms), action ${round(actionAt)}–${round(actionDone)} ms, interval mean ${intervals?.meanMs} ms, median ${intervals?.medianMs} ms, max ${intervals?.maxMs} ms`);
+  }
+
+  /** Throws unless every window that can be drawn over an observation's region is of a class the observation allows. */
+  async #onlyWindows(surface, name, observe) {
+    for (const [shot, { region, windows }] of Object.entries(observe)) {
+      if (!region || !windows) throw new Error(`${surface}/${name}: observation ${shot} needs a region and the window classes allowed over it`);
+      const over = windowsOverRegion(JSON.parse(await this.user("hyprctl clients -j")), JSON.parse(await this.user("hyprctl monitors -j")), region);
+      const foreign = over.filter((client) => !windows.includes(client.class));
+      if (foreign.length) throw new Error(`${surface}/${name}: observation ${shot} has windows over its region: ${foreign.map((client) => `${client.class} "${client.title}" at ${client.at} size ${client.size}`).join("; ")}`);
+    }
   }
 
   async #input(events) {
