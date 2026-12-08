@@ -408,7 +408,10 @@
   - 内容：空闲超时在会话已锁（或锁屏正在启动、正在解锁）时到达，目前被忽略；解锁完成后若此后一直没有输入，会话不会再锁。改为：解锁完成时若仍处于空闲，就再次锁定。来源：T11b 合并后主分支 verify 的一次失败。
   - 完成标准：`test-lock` 新增确定性用例（先在现有代码上失败）：让一次解锁的耗时超过 idleSeconds（用现有的 PAM 替身拖住验证），期间不再输入，断言解锁完成后会话再次锁定；现有“解锁后再次空闲锁定”子测试保留；其余子测试不减；verify 退出 0。
   - 依赖：T14c
-  - 文件：shell/modules/lock/*, lock/*, checks/test/lock.nix, tools/lib/*.test.mjs
+  - 文件：shell/modules/lock/*, lock/*, checks/test/lock.nix, tools/lib/*.test.mjs, modules/nixos/ely-desktop/lock.nix（lead 已批准）
+  - 交接（原 dev-4，最后提交 dfe004b，基于 303b83c，本地分支 wip/T14d）：修复与测试已写完，一次完整 verify 通过，flake check 未跑。做法（lead 已批准）：ely-lock 的 systemd-run 加 --wait，主 shell 的 starter 以 0 退出且仍空闲时再次锁定（纯逻辑在 shell/modules/lock/relock.mjs，属性测试在 tools/lib/lock-relock.test.mjs），非 0 退出不重锁；主 shell `lock state` 的 starting 改名 running（三处断言随之调整，已批准）；idle 节点 authTimeoutSeconds 5→60；另两处同步调用 ely-lock 的测试改为后台启动；新增用 pam_exec 读 FIFO 拖住验证的子测试，修前失败。
+  - 待接手者先查的疑点：有一次完整 verify 里新子测试第 3 步超时——输入密码后 60 s 内主 shell 的 isIdle 一直为 true（两次重跑通过，当时未转储日志，之后已加诊断）。可能是负载下事件未送达，也可能是 IdleMonitor 卡在 true；若是后者，修复会让每次解锁后立刻重锁。要求：跑 flake check；多次跑 test-lock 取证；补断言“解锁后空闲到时之前 isIdle 为 false 且没有立即重锁”（lead 批准新增）。
+  - 登记：主 shell 热重载或重启后不知道旧锁的存在，此时到达的空闲事件仍会丢。
 - [ ] T22 Shell 受监督运行
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14c），主 shell 重启不涉及接回锁。
   - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
