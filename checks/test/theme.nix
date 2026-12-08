@@ -149,6 +149,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert formatted == "12月7日 星期一", formatted
 
       with subtest("With the drift paused the wallpaper is a still, non-flat picture; the ely-* layers are the wallpaper and the bar"):
+          # The volume OSD of the subtest before may still be leaving over the wallpaper.
+          wait_for_output(machine, user_shell("hyprctl -i 0 layers"), lambda layers: "namespace: ely-osd" not in layers)
           ipc_void("background", "toggle")
           # A frame rendered before the pause may still be on screen; the next two must then be identical.
           screenshot(os.path.join(os.environ["TMPDIR"], "settle.png"))
