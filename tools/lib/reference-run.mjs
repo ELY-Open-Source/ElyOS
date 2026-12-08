@@ -1,5 +1,5 @@
 // The Linux side of tools/reference.mjs: starts the reference VM, waits for the caelestia shell, and with --capture walks its surfaces: input through QMP, pictures recorded in the guest and handed out through the VM's shared xchg directory.
-import { mkdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
@@ -169,9 +169,9 @@ export class Stage {
 
 /**
  * Runs the reference VM: with a window until it is closed or the user presses Ctrl+C, or with capture headless through
- * scenes(stage) and then shut down. Captures go to <worktree>/.cache/reference/. Returns the exit code.
+ * scenes(stage) and then shut down. Captures go to outDir, by default <worktree>/.cache/reference/. Returns the exit code.
  */
-export function reference(vm, worktree, { capture, scenes }) {
+export function reference(vm, worktree, { capture, scenes, outDir = path.join(worktree, ".cache", "reference") }) {
   const layout = vmLayout(worktree, "reference");
   return withVm(layout, "reference", async (run) => {
     STEPS.mkdirSync(layout.dir, { recursive: true });
@@ -222,7 +222,6 @@ export function reference(vm, worktree, { capture, scenes }) {
       }
       const [monitor] = JSON.parse(await probe.user("hyprctl monitors -j"));
       qmp = await Qmp.connect(path.posix.relative(process.cwd(), path.posix.join(layout.tmp, "qmp.sock")));
-      const outDir = path.join(worktree, ".cache", "reference");
       mkdirSync(outDir, { recursive: true });
       await scenes(new Stage(agent, qmp, path.posix.join(layout.tmp, "xchg"), outDir, vmGone.signal, { width: monitor.width, height: monitor.height }));
       log("capture done; shutting the VM down");
@@ -236,4 +235,17 @@ export function reference(vm, worktree, { capture, scenes }) {
       for (const signal of SIGNALS) process.off(signal, stop);
     }
   });
+}
+
+/** The index.json of every sequence under a capture's directory, by "<surface>/<name>". */
+export function readSequences(dir) {
+  const sequences = {};
+  for (const surface of readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+    for (const name of readdirSync(path.join(dir, surface.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+      const file = path.join(dir, surface.name, name.name, "index.json");
+      if (!existsSync(file)) throw new Error(`${file} is missing: the sequence did not finish`);
+      sequences[`${surface.name}/${name.name}`] = JSON.parse(readFileSync(file, "utf8"));
+    }
+  }
+  return sequences;
 }
