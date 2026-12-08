@@ -29,6 +29,7 @@
 - D11 虚拟机没有背光和蓝牙设备。亮度、蓝牙在 VM 里只验“无设备时的呈现”，实机行为列入交付核对表的“未验证”。
 - D12 用户决定（2026-12-08）：CI 只在 Linux 上跑 verify，不要 Windows 和 macOS 的 CI。目标值 1 改为“主分支 verify 退出码 0，且同一提交在 CI 的 Linux 任务成功”。
 - D13 用户要求（2026-12-08，原话）：“Our UI must based on https://github.com/caelestia-dots/shell. All the animation, UI, must be follow that.” 现有设计稿只看过它的 README 并刻意做了多处“不借鉴”的取舍，与此不符。lead 的决定（取推荐选项）：(1) 界面的布局、组件形态、交互和全部动效以 caelestia 的实际表现为基准，偏离处逐条写理由；caelestia 没有的界面（AI 面板、登录界面、开机动画）用同一套视觉与动效语言做。(2) 用户更早的要求“不抄代码（它 GPL-3.0，我们 MIT）”未被撤回，仍然有效：用自己的代码重新实现，不复制其源码和素材。基准的取得方式：在一台只用于对照的虚拟机里运行 caelestia，导出截图与逐帧序列，加上它公开的 README 与配置说明；对照素材放 `.cache/`，不入库。(3) 颜色与字体沿用 ElyOS 令牌（只做深色），映射到 caelestia 所用的角色。(4) 已合入和在途的组件逻辑（进程启动、认证、协议、队列等）保留，在途任务照常收尾；视觉与动效的返工由 T23 给出差距清单后逐模块另开任务。用户同日确认：不抄它的代码，许可证继续用 MIT，外观和动画做到一致，用自己的实现。
+- D14 用户决定（2026-12-08）：开发者从 5 个降为 3 个，同时进行的任务最多 3 条。保留 dev-1（T23）、dev-3（T9b）、dev-5（T16b）；dev-2（T15b）、dev-4（T14d）提交现状后停止并归档，这两条任务回到待做，由空出来的 dev 在其最后提交之上接手。
 
 ## 需要你本人提供
 
@@ -353,11 +354,13 @@
   - 第 3 轮 FAIL（61901ee）：上轮待修已修复，确认成功、inactive 诊断、单元持续 active 的超时都已核对；1 阻断（总时限到时确认脚本被 TERM 结束，timeout 随即返回，忽略 TERM 而挂住的那条查询进程留了下来，每次重试可能再留一个）。
   - 登记：docs/design.md 第 13 节注销命令仍写 hyprctl，实际按派发用 logind，设计稿待同步。
   - 重拆理由：OSD、会话菜单四个动作、在途操作、修饰键、背光读取、确认结果的状态机都已核对通过；剩余只在“确认脚本里挂住的查询怎么收尾”。lead 上轮定的结构只给整个脚本设了时限，没有管它派生的查询。改法：脚本里每条外部查询各自带不可忽略的时限（`timeout --signal=KILL`），外层时限也用 KILL；留下的进程至多活到单条查询的时限。拆成 T15b 在 61901ee 之上做。
-- [>] T15b 会话菜单：锁定确认里的查询收尾（dev-2，接替 T15，基于 failed/T15）
+- [ ] T15b 会话菜单：锁定确认里的查询收尾（接替 T15，基于 failed/T15；原 dev-2，按 D14 暂停，待接手）
   - 内容：confirm-lock.sh 里每条外部查询（hyprctl、qs ipc、systemctl）各自经 `timeout --signal=KILL <单条时限>` 运行；外层总时限同样以 KILL 结束；单条查询超时按“这次没查到”继续循环，直到总时限。主 shell `lock state` 的字段若已随 T14d 改名，按主分支当时的名字读取。
   - 完成标准：用例：hyprctl 替身忽略 TERM 并挂住时，菜单在总时限内读到 action_failed(锁定)、busy 清空；总时限加单条时限过后，没有任何由这次确认派生的进程存活；连续两次重试后同样没有。原有用例不减；verify 退出 0；flake check 通过。
   - 依赖：T5, T14c
   - 文件：shell/modules/session/*, checks/test/osd-session.nix, tools/lib/session-menu.test.mjs, docs/screenshots/osd.png, docs/screenshots/session-menu.png
+  - 交接（原 dev-2，最后提交 437d5fb，在 61901ee 之上，本地分支 wip/T15b）：代码已按改法写完——confirm-lock.sh 每条查询经 `timeout --signal=KILL 2`，外层 `timeout --signal=KILL 15`；menu.mjs 以“被信号 9 结束”为时限到（atDeadline）；node 测试 72 个通过；lint 已过；verify 与 flake check 未跑。实测：GNU timeout 用 KILL 超时时连自己一起杀，shell 里看到 137；内层 timeout 自成进程组，外层结束后查询至多再活单条时限。
+  - 待接手者做：(1) VM 里证实外层被 KILL 时 Quickshell 的 Process 看到的退出形态（代码按 CrashExit + 9 写，未证实）；(2) 新子测试“hyprctl 挂住且忽略 TERM”目前失败在测试自己的时间预算（轮询经 su 每次约 1.3 s，预算被吃完），改为读到 error 之后再给“单条时限 + 1 s”的窗口，并在 61901ee 上取得干净的修前失败；(3) 跑完整 verify 与 flake check，把 WIP 整理成正式提交；(4) T14d 若先合并，confirm-lock.sh 里读的 starting 改为 running。
 - [!] T16 登录界面（dev-5，3 轮未过，最后提交存为 failed/T16 = fd05959；由 T16b 接替）
   - 内容：greetd 启动一个只跑登录界面的 Hyprland，登录界面用 Quickshell 写，复用 Theme 和 Strings（Quickshell 运行时拒绝配置根之外的 import，共享文件用 Nix 在构建时放进 greeter 自己的配置根，源文件只留一份）；登录用 Hyprland 按设计稿 2.6 设显示器缩放，登录流程按设计稿“登录流程”一段的结果要求实现，并用测试覆盖其中列出的场景（输错密码、连接失败、中途断开、启动会话失败后再次登录成功、自动重建会话）；按 D10 把 `ely.desktop.greeter.enable` 默认改为开；已有只测组件的检查显式设自动登录。
   - 完成标准：`test-greeter` 通过，用交付主机配置冷启动，断言：停在登录界面（`ely-greeter` 层存在、无用户会话）；输错密码读到失败文案、仍无会话；输对后 Hyprland 以该用户运行、`ely-background` 层出现。另一节点设 `autoLogin.user`，断言不经登录界面直接进会话。导出 `docs/screenshots/greeter.png`；verify 退出 0。
@@ -370,11 +373,14 @@
   - lead 的误判：第 2 轮定的规则 A 写了“每个在途请求到截止就断开连接”，对认证阶段的请求与设计稿冲突，第二条阻断由此而来；规则 C 让 dev 用现有请求去探测，greetd 在处理 start_session 的途中没有任何请求能探到。
   - 重拆理由：协议实现与其余规则都已核对通过，剩余只在“结果未知时怎么办”这一处。改法是删机制：不探测；start_session 发出后未收到回执就断线，本进程此后一直保持连不上、不再开放提交；认证阶段请求的截止只改变界面，不断开、不取消，迟到的结果照常处理。拆成 T16b 在 fd05959 之上做。
   - 登记：tools/lib/preview-run.test.mjs:101 的 WSL 用例对并行 VM 负载敏感（等替身 VM 开始写入 20 s 超时，重跑通过）。
-- [>] T16b 登录界面：结果未知时的收口（dev-5，接替 T16，基于 failed/T16）
+- [x] T16b 登录界面：结果未知时的收口（dev-5，接替 T16，基于 failed/T16；合并 a724828）
   - 内容：(1) 删除重连后的 probe/unprobe：start_session 已发出而回执未到就断线时，本 greeter 进程此后保持连不上，不重连后开放提交，原因写日志。(2) create_session、post_auth_message_response、start_session 这三类请求的截止只把界面切到连不上，连接与请求都保留，不设第二次截止；迟到的失败经淡回重新开放提交，迟到的成功照常继续。只有新连接上的连接检查（cancel_session）到截止才断开重连。属性测试的不变式相应改为：界面不是可提交时，要么有计时器在走，要么有一个在途请求挂在打开的连接上。(3) 测试的 logged_in 在提交前从就绪的 greeter 取得进程身份，之后只等该实例退出。
   - 完成标准：用例（先在 fd05959 上失败）：start_session 处理途中断线（桩在收到后不排定、不回执、断开，之后再排定）→ 重连后界面保持连不上、不出现 submit；连接一直正常而结果晚于截止很久才到 → 迟到成功进桌面、迟到失败回到可提交，期间没有 cancel_session 发出；T16 原有用例与不变式不减；`test-greeter` 通过；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：greeter/*, checks/test/greeter.nix, tools/lib/greeter-login.test.mjs, docs/screenshots/greeter.png
+  - 第 1 轮 FAIL（2d6237c）：无探测、迟到的 create/应答/启动保留连接、测试按实例等待均已核对；1 阻断（已建立连接上 rebuild 与 cleanup 的 cancel_session 到截止仍会断开并丢掉这次认证）、1 待修（迟到认证的 VM 用例用了固定 15 s 的 sleep，应改为门控）。已发回。
+  - 第 2 轮 PASS（a724828）。已合并，主分支 verify 退出 0（含 test-greeter）。
+  - 登记：桩的 start-in-flight 场景仍用 15 s 定时模拟后端稍后排定，VM 未单独断言两个后端事件的严格顺序，确定的顺序由 Node 模型覆盖。登录界面的视觉与动效按 D13 待返工；截图里鼠标指针压在用户名上。
   - 登记：start_session 的回执恰好在断线时丢失，登录界面会停在“暂时无法登录”，需重启才能恢复（即使会话其实已排定）。
 - [ ] T17 开机动画
   - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
@@ -389,11 +395,12 @@
 
 ### 阶段 E 集成
 
-- [>] T19 CI：Linux 上跑 verify（dev-1）
+- [x] T19 CI：Linux 上跑 verify（dev-1；合并 1ca3781）
   - 内容：GitHub Actions 在 Windows、macOS、Linux 各跑 `node tools/verify.mjs`。Linux 任务有 KVM，设 `ELY_VERIFY_NO_SKIP=1`，一项都不许跳。Windows 任务用同一个 `tools/setup-env.mjs` 建 `elyos`。macOS 上 x86_64-linux 的构建和 VM 检查属不适用，日志逐项列出。Windows runner 若没有嵌套虚拟化，VM 环节同样逐项列出并注明是资源缺失。
   - 完成标准：`ely-nix run nixpkgs#actionlint -- .github/workflows/verify.yml` 退出 0；`gh run list --branch <分支> --limit 1 --json conclusion,headSha` 显示被审哈希的运行成功，`gh run view` 里三个系统的任务都成功，Linux 任务日志无 `SKIP`；verify 退出 0。
   - 依赖：T3, T6d
   - 文件：.github/workflows/verify.yml, tools/verify.mjs, tools/setup-env.mjs
+  - 第 1 轮 PASS（1ca3781）：Actions 运行 47976511186 成功，只有 linux 一个 job（58 分 34 秒），KVM 已启用，SKIP 结论 0。已合并，主分支 verify 退出 0。
   - 进展：Linux job 成功（约 43.5 分钟，全部环节 ok，无 SKIP 结论）；macOS job 成功（14 项不适用）；Windows runner 有嵌套 KVM，但 7 项 VM 测试因虚拟机太慢超时。
   - 用户决定（2026-12-08）：ElyOS 只面向自己的系统，不要 Windows 和 macOS 的 CI。范围改为只在 Linux 上跑：工作流只留 linux job；完成标准改为该 job 成功且没有任何一项结论是 SKIP；为 Windows CI 加的参数撤回。AGENTS.md「门禁」一句同步改为“CI 只在 Linux 上跑 verify”。上面的“内容”“完成标准”中关于 Windows、macOS 的部分作废。
 - [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
@@ -401,21 +408,26 @@
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
   - 依赖：T8, T9b, T10b, T12, T13c, T15b
   - 文件：shell/components/*, shell/modules/*, checks/test/*
-- [>] T14d 锁屏：空闲到点时正在锁定或解锁，解锁后仍应锁定（dev-4）
+- [>] T14d 锁屏：空闲到点时正在锁定或解锁，解锁后仍应锁定（dev-5 接手；原 dev-4）
   - 内容：空闲超时在会话已锁（或锁屏正在启动、正在解锁）时到达，目前被忽略；解锁完成后若此后一直没有输入，会话不会再锁。改为：解锁完成时若仍处于空闲，就再次锁定。来源：T11b 合并后主分支 verify 的一次失败。
   - 完成标准：`test-lock` 新增确定性用例（先在现有代码上失败）：让一次解锁的耗时超过 idleSeconds（用现有的 PAM 替身拖住验证），期间不再输入，断言解锁完成后会话再次锁定；现有“解锁后再次空闲锁定”子测试保留；其余子测试不减；verify 退出 0。
   - 依赖：T14c
-  - 文件：shell/modules/lock/*, lock/*, checks/test/lock.nix, tools/lib/*.test.mjs
+  - 文件：shell/modules/lock/*, lock/*, checks/test/lock.nix, tools/lib/*.test.mjs, modules/nixos/ely-desktop/lock.nix（lead 已批准）
+  - 交接（原 dev-4，最后提交 dfe004b，基于 303b83c，本地分支 wip/T14d）：修复与测试已写完，一次完整 verify 通过，flake check 未跑。做法（lead 已批准）：ely-lock 的 systemd-run 加 --wait，主 shell 的 starter 以 0 退出且仍空闲时再次锁定（纯逻辑在 shell/modules/lock/relock.mjs，属性测试在 tools/lib/lock-relock.test.mjs），非 0 退出不重锁；主 shell `lock state` 的 starting 改名 running（三处断言随之调整，已批准）；idle 节点 authTimeoutSeconds 5→60；另两处同步调用 ely-lock 的测试改为后台启动；新增用 pam_exec 读 FIFO 拖住验证的子测试，修前失败。
+  - 待接手者先查的疑点：有一次完整 verify 里新子测试第 3 步超时——输入密码后 60 s 内主 shell 的 isIdle 一直为 true（两次重跑通过，当时未转储日志，之后已加诊断）。可能是负载下事件未送达，也可能是 IdleMonitor 卡在 true；若是后者，修复会让每次解锁后立刻重锁。要求：跑 flake check；多次跑 test-lock 取证；补断言“解锁后空闲到时之前 isIdle 为 false 且没有立即重锁”（lead 批准新增）。
+  - 登记：主 shell 热重载或重启后不知道旧锁的存在，此时到达的空闲事件仍会丢。
+  - 疑点结论（dev-5）：IdleMonitor 没有卡住；旧测试经 su+qs ipc 轮询 isIdle，负载下错过 idleSeconds 的窗口。测试改为按主 shell 日志顺序断言。
+  - 第 1 轮 FAIL（4adbc7d）。阻断：(1) systemd-run --wait 以 0 退出不等于已解锁（主进程被 SIGTERM 也算成功），会误记解锁并重锁；(2) 单元仍被引用时同名瞬态单元不能立即再建，唯一一次重锁会丢；(3) “正常解锁不立刻重锁”断言把 5 s 内解锁完当成前提，负载下会误判。已原样发回 dev-5。
 - [ ] T22 Shell 受监督运行
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14c），主 shell 重启不涉及接回锁。
   - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
   - 依赖：T14c
   - 文件：modules/nixos/ely-desktop/hyprland.nix, checks/test/*
-- [ ] T23 对照 caelestia 重定设计稿并列出差距（来源：D13）
+- [>] T23 对照 caelestia 重定设计稿并列出差距（来源：D13；dev-1）
   - 内容：新增一台只用于对照的虚拟机配置（不进交付模块、不进 verify 的默认环节），按 caelestia 官方说明运行它的 shell；逐界面（顶栏、各弹出面板与仪表盘、启动器、通知、OSD、会话菜单、锁屏、壁纸层、窗口与工作区动效）导出静态截图和开合过程的逐帧序列到 `.cache/reference/`。据此修订 `docs/design.md`：每个界面写明 caelestia 的布局、尺寸比例、形状、层级、交互和动效（时长、曲线形态、先后次序），以及 ElyOS 的对应做法；AI 面板、登录界面、开机动画写明沿用哪一套形态与动效。只观察运行表现和公开文档，不复制其源码与素材。末尾给出“差距清单”：逐模块列出现有实现与修订后设计稿的每一处不同，供 lead 拆返工任务。
   - 完成标准：对照虚拟机一条命令能起并进入 caelestia 桌面（回报里给命令与截图说明）；`docs/design.md` 每个界面一节含“caelestia 的表现（附 `.cache/reference/` 里的帧文件名）”与“ElyOS 的做法”；差距清单按模块分条、每条可独立验收；verify 退出 0。
   - 依赖：T5
-  - 文件：docs/design.md, hosts/reference/*, tools/reference.mjs, flake.nix, flake.lock
+  - 文件：docs/design.md, reference/*（独立的 flake，自带 lock，不进主 flake 的输入）, tools/reference.mjs, README.md 一处说明
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。

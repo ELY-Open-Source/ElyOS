@@ -71,7 +71,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     nodes = {
       machine = node null;
       idle = node 5;
-      # The delivery VM as shipped, with idle locking after a few seconds.
+      # The delivery VM as shipped, logged in at boot, with idle locking after a few seconds.
       delivery = {
         # hosts/vm as shipped, minus nixpkgs.hostPlatform, which the test framework sets itself.
         imports = [
@@ -80,7 +80,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
             builtins.removeAttrs (import ../../hosts/vm { inherit self modulesPath; }) [ "nixpkgs" ]
           )
         ];
-        ely.desktop.lock.idleSeconds = 5;
+        ely.desktop = {
+          autoLogin.user = "ely";
+          lock.idleSeconds = 5;
+        };
       };
     };
     testScript = ''

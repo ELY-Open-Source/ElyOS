@@ -21,7 +21,7 @@ node tools/preview.mjs
   - greetd 和会话本身（会话命令、Hyprland 程序包）：NixOS 切换时不重启 greetd，以免结束正在使用的会话。Hyprland 的配置文件和 shell 会随切换更新。
   - 在 Linux 上直接运行时，worktree 里第二层及更深的目录被整体替换（移走或删除后再建同名目录，如 `modules/sub/`）后，其中的改动可能不再触发重建：目录在 Node 的递归 `fs.watch` 处理事件之前就被替换时，它仍监视旧目录。顶层目录（如 `modules/`）不受影响；Windows 上的预览由 Windows 侧监视并经 stdin 转发改动，也不受影响。
 - `switch-to-configuration test` 不改变启动项；再次启动预览时，命令按 worktree 当时的内容重新构建虚拟机。
-- 测试账号：用户名 `ely`，密码 `ely`。只用于本地虚拟机。
+- 虚拟机启动后停在登录界面，用测试账号登录：用户名 `ely`，密码 `ely`。只用于本地虚拟机。
 
 退出：关闭 QEMU 窗口，或在终端按 Ctrl+C。虚拟机的进程随之结束。按 Ctrl+C 后命令立即不再接收改动；监管进程给虚拟机的进程组和正在进行的重建的进程组都先发 SIGTERM，30 秒后仍有进程就发 SIGKILL，两组都清空后才释放锁；虚拟机自己退出时也一样。命令本身被强行结束（如 SIGKILL）时，监管进程照样结束这两组，清空后才释放锁。
 
