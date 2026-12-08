@@ -280,7 +280,7 @@
   - 第 1 轮 FAIL（8763469）：脚本可执行位、/bin/sh、busctl 路径已核对；1 阻断（队列只按百分比去重，背光静默更换后相同百分比的最新请求被丢掉）。已发回。
   - 第 2 轮 PASS（3f6bea2）。已合并。合并后主分支第一次 verify 在 test-lock 的“解锁后再次空闲锁定”子测试超时：那次解锁耗时约 7.7 s，超过测试的 5 s 空闲阈值，空闲事件在仍锁定时到达被忽略，之后不再锁定；单独重跑 test-lock 通过，完整重跑 verify 退出 0。lead 判断：这是 T14c 合入的锁屏空闲逻辑的缺口，与 T11b 无关，合并保留，另开 T14d 修。
   - 登记：控制中心与 AI 面板互斥的反向断言尚缺，并入 T12 的完成标准。
-- [ ] T12 控制中心：媒体、日历、通知历史
+- [~] T12 控制中心：媒体、日历、通知历史（不单独做：控制中心整体改为 dashboard，并入 T29）
   - 内容：MPRIS 媒体控制；月历；嵌入 T10 的通知历史组件。
   - 完成标准：`test-control-center` 增加断言：打开 AI 面板时控制中心关闭、打开控制中心时 AI 面板关闭（两个方向都断言）；起一个 MPRIS 测试播放器后面板读到曲名，点暂停后 `playerctl status` 为 Paused；月历标题等于虚拟机当前年月；发一条通知后面板历史里读到它。更新截图；verify 退出 0。
   - 依赖：T11b, T23c
@@ -464,8 +464,63 @@
   - 完成标准：design.md 里不再有“待 T24”字样；§1.8 每项时长写明采集次数、范围、中位数；两个新场景有序列证据并在对应节写明所见；`node tools/reference.mjs --capture` 退出 0；verify 退出 0。
   - 依赖：T23c
   - 文件：docs/design.md, tools/lib/reference*.mjs, tools/reference.mjs
+- [ ] T25 返工：令牌与窗口动效（差距清单 T1、H1–H5）
+  - 内容：按 design.md 14 节更新 design/tokens.json（新增与修改；仍被现有模块引用的旧令牌本任务不删）；Hyprland 的间距、边框、关闭模糊、活动窗口光晕、动画叶子按 2.9。
+  - 完成标准：差距清单 T1、H1–H5 各条判据；`test-theme` 相应断言更新并通过；读取被改令牌的其他测试同步；verify 退出 0。
+  - 依赖：T24, T15b（都改 hyprland.nix）
+  - 文件：design/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, 读取被改令牌的 checks/test/*.nix
+- [ ] T26 返工：边框、抽屉公共形态与侧栏骨架（B1–B3、B13、W2）
+  - 内容：四周边框与左侧竖栏（独占区 [60,10,10,10]）、内圈圆角与阴影；供各面板复用的抽屉形态（与边框相接的内凹圆角、按 drawerIn/drawerOut 展开收回）；侧栏从左侧长出。现有顶栏内容先原样竖排放入，细节留给 T27。
+  - 完成标准：B1–B3、B13、W2 各条判据；`test-bar` 相应断言更新并通过；更新截图；verify 退出 0。
+  - 依赖：T25
+  - 文件：shell/modules/bar/*, shell/ 下新增的公共抽屉组件, checks/test/bar.nix, docs/screenshots/bar.png
+- [ ] T27 返工：侧栏内容（B4–B12）
+  - 内容：竖排 AI 入口、5 槽工作区胶囊与切换动效、竖排标题、系统托盘、竖排时钟、悬停小窗（含活动窗口缩略图、托盘菜单）、会话按钮颜色。
+  - 完成标准：B4–B12 各条判据；`test-bar` 通过；更新截图；verify 退出 0。
+  - 依赖：T26, W2（时钟的两个格式 key）
+  - 文件：shell/modules/bar/*, checks/test/bar.nix, docs/screenshots/bar.png
+- [ ] T28 返工：通知（N1–N7）
+  - 内容：弹出改为右上角抽屉卡、去掉关闭按钮改展开、紧急样式、拖动阈值、圆形图标底；历史按应用分组并保留逐条删除。
+  - 完成标准：N1–N7 各条判据；`test-notifications` 与 `test-notifications-race` 通过；更新截图；verify 退出 0。
+  - 依赖：T26, W2（notifications.history.count）
+  - 文件：shell/modules/notifications/*, checks/test/notifications*.nix, docs/screenshots/notifications.png
+- [ ] T29 返工：控制中心改 dashboard（C1–C7、B14；并入 T12 的媒体、月历、通知历史）
+  - 内容：上边框中段的抽屉、四个标签页与变形、胶囊磁贴、概览/媒体/性能/通知页、悬停上边框展开、焦点顺序；T12 的完成标准并入（含控制中心与 AI 面板互斥的双向断言）。
+  - 完成标准：C1–C7、B14 各条判据与 T12 的完成标准；`test-control-center` 与 `test-control-center-race` 通过；更新截图；verify 退出 0。
+  - 依赖：T26, T28, T11b, W2（标签、资源、媒体进度文案）
+  - 文件：shell/modules/control-center/*, checks/test/control-center*.nix, docs/screenshots/control-center.png
+- [ ] T30 返工：OSD 与会话菜单外观（O1–O3、S1–S2）
+  - 内容：OSD 为右边框中段的窄抽屉（两根竖向滑条）；会话菜单为右边框中段的抽屉（竖排按钮、错误卡）；T15b 的逻辑与断言全部保留。
+  - 完成标准：O1–O3、S1–S2 各条判据；`test-osd-session` 通过；更新截图；verify 退出 0。
+  - 依赖：T26, T15b
+  - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
+- [ ] T31 返工：启动器外观（L1–L4、H6）
+  - 内容：下边框中段的抽屉、搜索胶囊在下、列表自下而上、“问 AI”行位置、去掉提示行、单击 SUPER 打开；T9b 的启动逻辑保留。
+  - 完成标准：L1–L4、H6 各条判据；`test-launcher` 通过；更新截图；verify 退出 0。
+  - 依赖：T26, T9b, W2（占位文字）
+  - 文件：shell/modules/launcher/*, checks/test/launcher.nix, modules/nixos/ely-desktop/hyprland.nix（仅单击 SUPER 的绑定）, docs/screenshots/launcher.png
+- [ ] T32 返工：锁屏（K1–K7）
+  - 内容：正中三栏大卡、壁纸模糊压暗、方块展开入场、输错不抖动、大卡常显、解锁缩回、时钟样式；认证与空闲重锁逻辑（T14c、T14d）保留。
+  - 完成标准：K1–K7 各条判据；`test-lock` 通过；更新截图；verify 退出 0。
+  - 依赖：T25
+  - 文件：lock/*, checks/test/lock.nix, docs/screenshots/lock.png
+- [ ] T33 返工：登录界面与开机衔接（G1–G3、P1）
+  - 内容：登录界面改为锁屏大卡的中栏形态、交接后方块展开、输错不抖动；登录流程（T16b）保留。
+  - 完成标准：G1–G3、P1 各条判据；`test-greeter` 通过；更新截图；verify 退出 0。
+  - 依赖：T32, T17
+  - 文件：greeter/*, checks/test/greeter.nix, docs/screenshots/greeter.png
+- [ ] T34 返工：AI 面板（A1–A3）
+  - 内容：右边框的全高抽屉、三张卡、下拉小抽屉、发送按钮颜色；对话逻辑（T13c）保留。
+  - 完成标准：A1–A3 各条判据；`test-ai-panel` 通过；更新截图；verify 退出 0。
+  - 依赖：T26
+  - 文件：shell/modules/ai-panel/*, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
+- [ ] T35 返工：壁纸首次出现动效（W1）
+  - 内容：光团淡入同时整层 102% → 100%，时长取 wallpaperFade。
+  - 完成标准：W1 判据；`test-theme` 里壁纸的现有断言保留并通过；verify 退出 0。
+  - 依赖：T25
+  - 文件：shell/modules/background/*, checks/test/theme.nix
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 面板打开）→ 点顶栏控制中心入口（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；该分支的 CI 三个任务成功。
-  - 依赖：T3, T7b, T8, T9b, T10b, T12, T13c, T14d, T15b, T16b, T17, T18, T19, T21, T22, T23c 及其拆出的返工任务
+  - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15b, T16b, T17, T18, T19, T21, T22, T23c, T24–T35
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
