@@ -1,0 +1,94 @@
+# The ElyOS boot splash (docs/design.md section 3): halo, ring and dot over color.wallpaper.base; @name@ values come from the design tokens at build time.
+
+Window.SetBackgroundTopColor(@bg_r@, @bg_g@, @bg_b@);
+Window.SetBackgroundBottomColor(@bg_r@, @bg_g@, @bg_b@);
+
+# Section 2.6: S from the main display's (window 0) physical height; plymouthd runs with DeviceScale=1, so the window size is physical.
+if (Window.GetHeight(0) >= 1440) {
+  global.scale = 2;
+  suffix = "@2x";
+} else {
+  global.scale = 1;
+  suffix = "";
+}
+
+global.centre_x = Window.GetX(0) + Window.GetWidth(0) / 2;
+global.centre_y = Window.GetY(0) + Window.GetHeight(0) / 2;
+global.ring_radius = 40 / 96 * @ring_size@ * global.scale;
+
+halo.sprite = Sprite(Image("halo" + suffix + ".png"));
+halo.sprite.SetPosition(Math.Int(global.centre_x - @halo_size@ * global.scale / 2), Math.Int(global.centre_y - @halo_size@ * global.scale / 2), 1);
+ring.sprite = Sprite(Image("ring" + suffix + ".png"));
+ring.sprite.SetPosition(Math.Int(global.centre_x - @ring_size@ * global.scale / 2), Math.Int(global.centre_y - @ring_size@ * global.scale / 2), 2);
+dot.sprite = Sprite(Image("dot" + suffix + ".png"));
+dot.sprite.SetZ(3);
+
+# x(t) and y(t) of a cubic bezier from (0, 0) to (1, 1) with control points (x1, y1), (x2, y2).
+fun bezier(a, b, t) {
+  return 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
+}
+
+# Progress at x of the curve [x1, y1, x2, y2]: t by bisection on x(t), then y(t).
+fun ease(x1, y1, x2, y2, x) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  low = 0;
+  high = 1;
+  for (i = 0; i < 30; i++) {
+    middle = (low + high) / 2;
+    if (bezier(x1, x2, middle) < x) low = middle;
+    else high = middle;
+  }
+  return bezier(y1, y2, (low + high) / 2);
+}
+
+# The dot's centre on the ring at angle degrees, clockwise from 3 o'clock.
+fun place_dot(degrees) {
+  radians = degrees * Math.Pi / 180;
+  size = @dot_size@ * global.scale;
+  global.dot.sprite.SetX(Math.Int(global.centre_x + global.ring_radius * Math.Cos(radians) - size / 2 + 0.5));
+  global.dot.sprite.SetY(Math.Int(global.centre_y + global.ring_radius * Math.Sin(radians) - size / 2 + 0.5));
+}
+
+# The handoff frame of section 2.6: the dot in the gap, the halo at its least, the ring opaque.
+fun handoff_frame() {
+  global.halo.sprite.SetOpacity(@halo_min@);
+  global.ring.sprite.SetOpacity(1);
+  global.dot.sprite.SetOpacity(1);
+  place_dot(315);
+}
+
+global.mode = Plymouth.GetMode();
+global.frame = 0;
+global.handed_off = 0;
+halo.sprite.SetOpacity(0);
+ring.sprite.SetOpacity(0);
+dot.sprite.SetOpacity(0);
+place_dot(315);
+
+fun refresh() {
+  if (global.handed_off) return;
+  if (global.frame < @entry_frames@) {
+    progress = ease(@decelerate@, global.frame / @entry_frames@);
+    global.halo.sprite.SetOpacity(@halo_min@ * progress);
+    global.ring.sprite.SetOpacity(progress);
+  } else {
+    cycle = ((global.frame - @entry_frames@) % @loop_frames@) / @loop_frames@;
+    global.ring.sprite.SetOpacity(1);
+    global.dot.sprite.SetOpacity(1);
+    # Brightest when the dot passes the gap.
+    global.halo.sprite.SetOpacity(@halo_min@ + (@halo_max@ - @halo_min@) * (1 + Math.Cos(2 * Math.Pi * cycle)) / 2);
+    if (global.mode != "shutdown" && global.mode != "reboot") place_dot(315 + 360 * ease(@standard@, cycle));
+  }
+  global.frame++;
+}
+Plymouth.SetRefreshFunction(refresh);
+
+# Section 3: messages are never shown; this one switches to the handoff frame, which Plymouth draws before it answers.
+fun display_message(text) {
+  if (text == "@handoff_message@") {
+    global.handed_off = 1;
+    handoff_frame();
+  }
+}
+Plymouth.SetDisplayMessageFunction(display_message);

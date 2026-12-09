@@ -1,0 +1,7 @@
+[Plymouth Theme]
+Name=ely
+ModuleName=script
+
+[script]
+ImageDir=@themeDir@
+ScriptFile=@themeDir@/ely.script

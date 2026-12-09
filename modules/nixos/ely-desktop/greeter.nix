@@ -53,9 +53,10 @@ let
       hl.exec_cmd(${lua "${config.systemd.package}/bin/systemd-cat --identifier=ely-greeter ${run}"})
     end)
   '';
+  # greetd gives the session tty1 as its output; the login Hyprland's lines go to journald as ely-greeter-hyprland instead, so none reaches the console under the boot splash's handoff frame.
   session = pkgs.writeShellScript "ely-greeter-session" ''
     export HYPRLAND_CONFIG=${hyprlandConfig}
-    exec ${lib.getExe' hyprland "start-hyprland"}
+    exec ${config.systemd.package}/bin/systemd-cat --identifier=ely-greeter-hyprland ${lib.getExe' hyprland "start-hyprland"}
   '';
 in
 {

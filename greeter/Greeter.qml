@@ -74,6 +74,21 @@ Scope {
         onSaveFailed: error => console.error(`greeter: cannot write ${path}: ${FileViewError.toString(error)}`)
     }
 
+    // There while the boot splash waits on the greeter (modules/nixos/ely-desktop/boot.nix): writing to it once the first frame is on screen lets Plymouth quit.
+    FileView {
+        id: drawnFile
+
+        path: "/run/ely-boot/greeter-drawn"
+        blockLoading: true
+        blockWrites: true
+        atomicWrites: false
+        onLoadFailed: error => {
+            if (error !== FileViewError.FileNotFound)
+                console.error(`greeter: cannot read ${path}: ${FileViewError.toString(error)}`);
+        }
+        onSaveFailed: error => console.error(`greeter: cannot write ${path}: ${FileViewError.toString(error)}`)
+    }
+
     Login {
         id: flow
 
@@ -404,6 +419,19 @@ Scope {
                 Power {
                     id: power
                 }
+            }
+        }
+
+        Connections {
+            id: firstFrame
+
+            enabled: drawnFile.loaded
+            target: content.Window.window
+
+            function onFrameSwapped(): void {
+                firstFrame.enabled = false;
+                console.info("greeter: first frame swapped");
+                drawnFile.setText("drawn\n");
             }
         }
 

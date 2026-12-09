@@ -425,12 +425,20 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
    - 圆环：标志的环（1.10 的几何），圆心在屏幕中心，直径 `size.mark.boot`，`color.fg`，不透明度 1。
    - 点：在 315°（缺口正中），直径 `size.boot.dot`，`color.ai.local`，不透明度 1。
    - 没有密码输入行，没有文字。
-   - 尺寸与缩放（结果要求）：同一块显示器上，开机动画和登录界面首帧里光晕、圆环、点的**物理像素**尺寸和位置完全相同。唯一依据是这块显示器当前模式的物理像素高度 H：缩放系数 S = 2（H ≥ 1440）或 1（H < 1440）；两边最终的物理尺寸都等于令牌值 × S（例如圆环直径 = `size.mark.boot` × S，点直径 = `size.boot.dot` × S，光晕直径 = `size.boot.halo` × S），圆心都在这块显示器物理像素的正中。“这块显示器”指 Plymouth 的主显示器，登录界面在同一块显示器上画首帧。
+   - 尺寸与缩放（结果要求）：同一块显示器上，开机动画和登录界面首帧里光晕、圆环、点的**物理像素**尺寸和位置完全相同。唯一依据是这块显示器当前模式的物理像素高度 H：缩放系数 S = 2（H ≥ 1440）或 1（H < 1440）；两边最终的物理尺寸都等于令牌值 × S（例如圆环直径 = `size.mark.boot` × S，点直径 = `size.boot.dot` × S，光晕直径 = `size.boot.halo` × S），圆心都在这块显示器物理像素的正中。“这块显示器”指 Plymouth 的主显示器（脚本里的 window 0），登录界面在同一块显示器上画首帧。
 2. **开机动画一侧**：
-   - 已查证的事实（Plymouth 26.134.222 源码）：脚本里 `Window.GetWidth()` / `Window.GetHeight()` 返回 `ply_pixel_display_get_width/height`（`src/plugins/splash/script/script-lib-sprite.c` 的 `sprite_window_get_width/height`），即像素缓冲区的逻辑尺寸（`src/libply-splash-core/ply-pixel-buffer.c` 的 `logical_area`），等于物理尺寸除以 Plymouth 的设备缩放；绘制时再按设备缩放放大（同文件 `ply_pixel_buffer_adjust_area_for_device_scale`）。设备缩放默认按显示器 DPI 估算，结果为 1 或 2（`src/libply/ply-utils.c` 的 `get_device_scale`），可被环境变量 `PLYMOUTH_FORCE_SCALE` 或 plymouthd 配置文件里的 `[Daemon] DeviceScale` 覆盖（`src/main.c` 的 `load_settings`）。
+   - 已查证的事实（Plymouth 26.134.222 源码）：脚本里 `Window.GetWidth()` / `Window.GetHeight()` 返回 `ply_pixel_display_get_width/height`（`src/plugins/splash/script/script-lib-sprite.c` 的 `sprite_window_get_width/height`），不带序号时是所有显示器里的最大值，带序号（`Window.GetHeight(0)`）时是该显示器的值，即像素缓冲区的逻辑尺寸（`src/libply-splash-core/ply-pixel-buffer.c` 的 `logical_area`）；各显示器按最大尺寸居中排布（同文件 `script_lib_sprite_setup`），所以 window 0 的中心也是每块显示器的中心，等于物理尺寸除以 Plymouth 的设备缩放；绘制时再按设备缩放放大（同文件 `ply_pixel_buffer_adjust_area_for_device_scale`）。设备缩放默认按显示器 DPI 估算，结果为 1 或 2（`src/libply/ply-utils.c` 的 `get_device_scale`），可被环境变量 `PLYMOUTH_FORCE_SCALE` 或 plymouthd 配置文件里的 `[Daemon] DeviceScale` 覆盖（`src/main.c` 的 `load_settings`）。
    - 要求（缩放）：开机动画画到屏幕上的物理尺寸必须等于第 1 条的“令牌值 × S”，计入 Plymouth 已应用的设备缩放；不能把 `Window.GetHeight()` 当作物理高度。候选做法（未验证）：用 `[Daemon] DeviceScale=1` 把设备缩放固定为 1，此时 `Window.GetHeight()` 等于物理高度，脚本据此算 S 并选用 1x 或 `@2x` 图。具体做法由 T17 实现并验证。
-   - 要求（交接帧上屏）：开机动画必须在显示器仍由 Plymouth 持有时切到交接帧，并且交接帧已经画到屏幕上，然后才执行保留画面的退出（`plymouth quit --retain-splash`）。不能依赖退出回调（`Plymouth.SetQuitFunction`）来画交接帧：审查指出保留画面的退出路径在执行退出回调之前已移除显示器。候选触发方式（未验证）：退出前执行 `plymouth update --status=ely-handoff`，脚本用 `Plymouth.SetUpdateStatusFunction` 收到这个字符串后停止循环并把三个精灵设成交接帧，调用方再等待至少两个刷新周期（脚本刷新默认每秒 50 次，`src/plugins/splash/script/plugin.c` 的 `FRAMES_PER_SECOND`）后执行 `plymouth quit --retain-splash`；或改用 `plymouth display-message` 与 `Plymouth.SetDisplayMessageFunction` 做同样的事。具体触发方式由 T17 实现并验证。
-3. **交接时机**：交接帧上屏并执行 `plymouth quit --retain-splash` 之后，greetd 才启动登录用的 Hyprland；画面停在交接帧，直到登录界面画出首帧。系统默认的、不带 `--retain-splash` 的 Plymouth 退出不得早于它执行。systemd 单元的写法与顺序由 T17 在锁定的 NixOS 上实现。验收（T17）：逐帧截图无纯黑帧、无控制台文字；开机动画最后一帧与登录界面首帧的截图，在以显示器中心为圆心、直径 `size.boot.halo` × S 的区域内逐像素比对一致（容差由 T17 定并写进测试）。
+   - 要求（交接帧上屏）：开机动画必须在显示器仍由 Plymouth 持有时切到交接帧，并且交接帧已经画到屏幕上，然后 Plymouth 才放开显示器（第 3 条）。不能依赖退出回调（`Plymouth.SetQuitFunction`）来画交接帧：审查指出保留画面的退出路径在执行退出回调之前已移除显示器。触发方式（T17 实现）：执行 `plymouth display-message --text=ely-handoff`，脚本的 `Plymouth.SetDisplayMessageFunction` 只认这个字符串，收到后停止循环并把三个精灵设成交接帧。plymouthd 先调处理函数再应答（`src/ply-boot-server.c` 处理 `PLY_BOOT_PROTOCOL_REQUEST_TYPE_SHOW_MESSAGE` 的分支），script 插件的 `display_message` 在脚本回调之后立即重画（`src/plugins/splash/script/plugin.c` 的 `display_message` 调 `script_lib_sprite_refresh`），所以命令返回时交接帧已经画出，不用等刷新周期。不用 `plymouth update --status`：同文件的 `update_status` 只调脚本回调、不重画，要等下一次刷新；而紧接着的 `plymouth deactivate` 先暂停显示（`src/main.c` 的 `on_deactivate` 调 `ply_device_manager_pause`），交接帧可能画不上。
+3. **交接时机**（T17 按实测改写）：
+   - 顺序：① greetd 启动之前，交接帧上屏（第 2 条），接着 `plymouth deactivate`：Plymouth 交出 DRM master、停止绘制，但不释放正在显示的帧缓冲，画面停在交接帧；② greetd 启动登录用的 Hyprland；③ 登录界面画出首帧之后才执行 `plymouth quit --retain-splash`。系统默认的、不带 `--retain-splash` 的退出（`plymouth-quit.service`）和等它的 `plymouth-quit-wait.service` 不再随 `multi-user.target` 启动，greetd 也不等它们（NixOS 的 `services.greetd.greeterManagesPlymouth`）。
+   - 谁触发退出：plymouthd 只接受 root 的请求（`src/ply-boot-server.c` 的 `ply_boot_connection_is_from_root`），登录界面以 greeter 用户运行，所以由它报告首帧、root 的单元执行退出：登录界面收到窗口第一次 `frameSwapped` 时写 `/run/ely-boot/greeter-drawn`，systemd 路径单元 `ely-boot-quit.path` 监视这个文件的修改，启动执行退出的 `ely-boot-quit.service`。
+   - 设了 `ely.desktop.autoLogin.user` 时开机不经过登录界面，以上交接不启用：Plymouth 按 NixOS 默认由 `plymouth-quit.service` 退出，greetd 等它退出后直接启动桌面会话（`checks/test/autologin.nix` 验证配置）。
+   - `ely-boot-quit.service` 执行一次后保持 active 到关机，注销后新的登录界面再写这个文件不会再触发退出。
+   - 原稿的顺序（先 `quit --retain-splash`，再由 greetd 启动 Hyprland）做不到：退出时 Plymouth 拆除设备，drm 渲染插件经 `ply_renderer_close` → `unmap_from_device` → `ply_renderer_buffer_free` 对正在扫描输出的缓冲调 `drmModeRmFB`（`src/plugins/renderers/drm/plugin.c`），内核随即关掉这个 CRTC；`--retain-splash` 只是不先清屏。只要 Plymouth 早于下一个 DRM 客户端退出，屏幕必然变黑，T17 的截帧里实测出现了纯黑帧和控制台光标。
+   - 文本控制台不进 tty1（启用登录界面时）：greetd 启动会话前把目标 VT 设为文本模式并清屏（greetd 的 `greetd/src/session/worker.rs`），tty1 若有 fbcon 就会在交接帧上画出整屏黑色，直到登录用 Hyprland 画出首帧（VM 实测约 10 s）。内核参数 `fbcon=vc:2-63` 让 fbcon 只接管 tty2 起的 VT，tty1 是 dummy 控制台。代价：tty1 上没有文字。登录用 Hyprland 起不来时画面停在开机画面，切到 tty2（Ctrl+Alt+F2）由 logind 起 getty 登录文本控制台（test-boot 验证）。开机失败进 emergency shell 时，它的 sulogin 用系统控制台 `/dev/console`，即前台的 tty1，屏幕上看不到，tty2 也没有 getty（logind 未启动）；恢复办法是在启动菜单里选上一代系统，或编辑这一项的内核参数去掉 `fbcon=vc:2-63`。
+   - Hyprland 接管显示的一段（D18）：登录用 Hyprland 首次设模式时，主平面换成它还没画的 swapchain 缓冲，屏幕纯黑，直到它画出首帧（VM 的软件渲染上约 1 s；真机上的时长未验证）。不改 Hyprland。
+   - 验收（T17）：从来宾第一次出图起逐帧截图。主平面的帧缓冲仍属 Plymouth 时，无纯黑帧、无控制台文字；换成登录用 Hyprland 的之后、它第一张非黑帧之前，只允许一段连续的纯黑帧；之后不许再黑；控制台帧始终不许。test-boot 在来宾里逐次读主平面正在显示的帧缓冲（属主取自 DRM debugfs，像素经 `GETFB2` 映射读出）判前两条，宿主截帧判黑帧只成一段且只在来宾见到 Hyprland 黑缓冲时出现、控制台帧不出现。开机动画最后一帧与登录界面首帧在以显示器中心为圆心、直径 `size.boot.halo` × S 的区域内逐像素比对一致，这一项归 T33（登录界面外观返工），容差由 T33 定，判据按 D18 写。
 4. **登录界面一侧**：首帧逐项等于交接帧（登录界面用 QML 自己画同样的光晕、环、点，不读 Plymouth 的图片）。登录用的 Hyprland 给这块显示器设缩放 S（同一规则，由 H 算出），QML 里令牌值是逻辑像素，乘以 S 即第 1 条的物理尺寸；按物理高度设缩放的具体写法由 T16 实现并验证。首帧之后才开始过渡到登录界面自己的状态，按第 4 节“动效”的“交接”一段：正中的圆角方块转正并展开成大卡（锁屏入场的形态），标志随卡移到卡顶并缩到 `size.mark.greeter`，光晕淡出到 0，壁纸光团从 0 淡入。整个过程没有一帧是纯黑，也没有控制台文字。
 5. **登录 → 桌面**：按第 4 节“登录流程”，登录界面先淡出到 `color.wallpaper.base`，再启动用户会话；用户会话的 background 以 `color.wallpaper.base` 开始、光团从 0 淡入（第 6 节“动效”），侧栏与边框随后从左、四周长出（第 7 节“动效”），看起来是登录卡消失、壁纸重新亮起、外壳长出来。
 
@@ -569,7 +577,7 @@ caelestia 没有开机动画：shell 与 dots 的 README 都不涉及；对照�
 2. **循环**（周期 `motion.duration.bootLoop`）：点从缺口出发沿圆环顺时针绕一圈回到缺口，角度随时间按 `motion.curve.standard` 变化（慢起、快过底部、慢回缺口）；光晕不透明度在 `opacity.boot.haloMin` 与 `opacity.boot.haloMax` 之间按正弦呼吸，同一周期，相位让点经过缺口时光晕最亮。
 3. **交接**：收到 2.6 第 2 条的交接触发后停止循环，不做过渡，三个精灵直接设成交接帧（点回到 315°、光晕 `opacity.boot.haloMin`、圆环不透明度 1），之后画面不再变化，直到保留画面的退出。
 
-脚本里的三次贝塞尔用 `motion.curve.standard` 的四个数在构建时代入，按牛顿迭代求 t，写成一个 `fun ease(x)`。
+脚本里的三次贝塞尔用 `motion.curve.standard` 的四个数在构建时代入，按二分法求 t（30 次），写成一个 `fun ease(x)`。
 
 #### 操作
 
@@ -1895,7 +1903,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| P1 | 开机动画按原稿（T17） | 不变；只把与登录界面的衔接改成 G2 | 2.6 第 3 条的验收不变 | 无 |
+| P1 | 开机动画按原稿（T17） | 不变；只把与登录界面的衔接改成 G2 | 2.6 第 3 条的验收（交接顺序已由 T17 按实测改写；交接帧与首帧的比对归 T33） | 无 |
 
 ### Hyprland 窗口动效（2.9）
 

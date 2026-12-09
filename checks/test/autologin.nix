@@ -1,4 +1,4 @@
-# ely.desktop.autoLogin.user: a user becomes greetd's one-time initial_session, null boots to the login screen (agreety with the greeter off), "" fails evaluation; greetd always restarts.
+# ely.desktop.autoLogin.user: a user becomes greetd's one-time initial_session and keeps Plymouth's own quit, null boots to the login screen (agreety with the greeter off) that takes the boot splash over, "" fails evaluation; greetd always restarts.
 {
   pkgs,
   lib,
@@ -19,6 +19,7 @@ let
                 enable = true;
                 autoLogin.user = user;
                 greeter.enable = greeter;
+                boot.enable = true;
               };
             }
           ];
@@ -29,6 +30,8 @@ let
     {
       inherit (config.services.greetd) settings;
       restart = config.systemd.services.greetd.serviceConfig.Restart or null;
+      plymouthQuit = config.systemd.services.plymouth-quit.wantedBy;
+      handoff = config.systemd.services ? ely-boot-handoff;
     };
   forced = value: builtins.tryEval (builtins.deepSeq value value);
 in
@@ -53,6 +56,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       jq -e '.settings.default_session.command | test("/bin/agreety --cmd .*ely-session$")' <<<"$withoutGreeter"
       jq -e '.restart == "on-success"' <<<"$withUser"
       jq -e '.restart == "on-success"' <<<"$withoutUser"
+      jq -e '(.plymouthQuit | index("multi-user.target")) and (.handoff | not)' <<<"$withUser"
+      jq -e '(.plymouthQuit == []) and .handoff' <<<"$withoutUser"
+      jq -e '(.plymouthQuit | index("multi-user.target")) and (.handoff | not)' <<<"$withoutGreeter"
       test "$emptyUserEvaluates" = false
       touch $out
     ''

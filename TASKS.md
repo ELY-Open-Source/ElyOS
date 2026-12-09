@@ -37,6 +37,10 @@
 - D17 用户要求（2026-12-08）的界面规则，T26–T35 的完成标准都含此项，T21 不引入违反项，T38 核查：(1) 次要操作平时隐藏，悬停、键盘焦点、滚动靠近或开始操作该区域时出现；(2) 多级菜单有开启延时、关闭延时和安全三角区：鼠标从父菜单移向子菜单时，以当前鼠标坐标和子菜单靠近一侧的上下端点连成三角形，鼠标在三角形内时子菜单保持打开，不切换到途经的其他项；(3) 不框套框，不嵌套卡片，不加多余分割线；(4) 不放标语、副标题、次级标签和解释性文字；(5) 层级靠排版、对齐和间距区分。现有界面里属于 (4) 的文案 key 随所在模块的返工删除。多级菜单只有系统托盘菜单（T27b），按 (2) 实现。
   - 补充（advisor 时刻 a 审查后的决定）：悬停提示只写控件名称（不写说明），算名称不算 (4)；D5 的本地/云端标记、D4 的错误与空状态文案是功能状态，保留；`launcher.search.placeholder` 属解释文字，由 T25a 列入 writer 改短；D17 与 D13 冲突时 D17 优先，逐条在 design.md 记偏离。单文件 1000 行的口径：手写源码（与 T3 的规则同一扩展名集合），文档与数据不计（假设，取推荐项；docs/design.md 1918 行不拆）。
 
+- D18 lead 决定（2026-12-08，advisor 时刻 c 的判断）：放宽 T17 “开机动画首帧到登录界面之间没有纯黑帧”。实测（test-boot 的 DRM 采样：/sys/kernel/debug/dri/0/state 的主平面 fb 归属与 CRTC active）：CRTC 始终 active；主平面的 fb 由 plymouthd 换成登录用 Hyprland 的那一刻起出现纯黑，直到 Hyprland 在同一缓冲上画出首帧（VM 的 llvmpipe 上约 1 s）。即 Hyprland 首次设模式提交的是还没画的 swapchain 缓冲。不给 Hyprland 或 aquamarine 打补丁（每次 verify 要从源码编译并跟上游维护）。判据：fb 仍属 Plymouth 时不许黑帧、不许控制台帧；fb 换成登录用 Hyprland 的之后、它的第一张非黑帧之前，放行一段连续纯黑；之后不许再黑；控制台帧始终失败；不设时长上限，时长打进日志。交付核对表记“未验证：真机上交接黑帧的时长”。T33 接手开机末帧与登录首帧的比对时按此写判据。
+  - 同时：`fbcon=vc:2-63` 只在启用登录界面且未设 autoLogin.user 时加（greetd 清 tty1 的问题只在那时存在）。代价：tty1 没有文本控制台。登录用 Hyprland 起不来时切 tty2 由 logind 起 getty；开机失败进 emergency shell 时屏幕上看不到它（sulogin 在前台 tty1，emergency 模式下 tty2 没有 getty），恢复靠启动菜单选上一代或去掉该内核参数；已写进设计稿 2.6。
+  - 测量界限（advisor 时刻 b）：sysinit 之后由来宾探针判（采样粒度约 20 ms）；initrd 阶段只有宿主截帧（0.1 s 粒度）。宿主黑帧须落进来宾 Hyprland 黑区间，放宽量 = 时钟映射往返（十次取最短）+ uptime 的 10 ms 步长 + 截帧耗时 + 探针在黑区间两端采样间隙的较大者，上限 0.1 s，超限失败并打出实测值。
+
 ## 需要你本人提供
 
 - 无。远端已由用户授权建立。
@@ -533,7 +537,7 @@
     - terminal.pl:156、159 发 SIGKILL 后与普通 waitpid 都不受截止时刻约束，runner 卡在不可中断 I/O 时越过 5 s 启动预算；测试只用可中断 FIFO，未断言预算。
     - Launcher.qml:192 每次启动把 Desktop Entry 的完整 Exec 参数写进日志（经 T22 进 journal），可能持久记录私人路径或带认证的链接。
     - 完成标准里单列的 `flake check` 未单独执行（verify 分项构建 checks）。
-- [>] T17 开机动画（dev-1）
+- [!] T17 开机动画（dev-1）
   - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
   - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从来宾首次出图到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同；开机动画首帧之前不得出现控制台文字或光标（允许纯黑）；开机动画首帧到登录界面出现之间没有纯黑帧、没有控制台帧。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
   - 依赖：T5, T16b, T22（greeter.nix）
@@ -541,6 +545,12 @@
   - 登记：开机动画的“需要磁盘密码”状态不做。设计稿第 3 节缺 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长与形状、2 倍缩放素材、圆点上限），验收里也没有加密盘。lead 决定不在 T17 范围内；查明的行为（Plymouth 26.134.222 源码）：默认画面上没有可见提示，可以盲打密码解锁，按 Esc 才看得到提示。由 T37 补做。
   - dev-1 回报 BLOCKED：按设计稿 2.6 的顺序（先 `plymouth quit --retain-splash` 再起登录用 Hyprland）必然闪黑——Plymouth 退出时释放扫描缓冲、CRTC 被关，`--retain-splash` 只是不清屏；另外登录用 Hyprland 的输出打到 tty1。lead 的决定：交接顺序改为 greetd 前 deactivate、登录界面首帧之后才 quit，设计稿 2.6 由 T17 按实测改写；不用 sleep；QEMU 出图前的画面不计入；末帧与登录界面首帧的像素比对归 T33；tty1 文字在 greeter.nix，等 T22 合并后做。
   - 补充决定：开机动画出现前约 0.3 s 是内核控制台的黑底加光标（Plymouth 晚于 fbcon 启动），改为只隐藏光标，这段允许纯黑；截帧排期用的 sleep 接受（采样时钟）。登记给 T33：登录界面首帧时 Hyprland 自带 logo 仍在画面中央（disable_hyprland_logo 在配置生效前已画出）。
+  - 主 agent 接手（D16）：应用 tender-jepsen 补丁；交接改为 greetd 前 display-message 画交接帧再 deactivate，登录界面首帧（frameSwapped 写 /run/ely-boot/greeter-drawn）经 ely-boot-quit.path 触发 `plymouth quit --retain-splash`；登录用 Hyprland 输出经 systemd-cat 进 journal；`fbcon=vc:2-63`（D18 子条）；剩余黑段按 D18 放宽。test-boot 与 verify 退出 0（.cache/logs/verify-T17.log、t17-r2b.log）。
+  - 第 1 轮 FAIL：3 阻断（黑帧判据按区间下界放行；截帧线程异常不传播；autoLogin 绕过唯一的 quit 触发方）、3 待修（注销后 quit 再触发；tty2 看 emergency 的说法不成立；多屏按最高屏选 S）。已修：来宾 drm-probe 读主平面像素判黑；线程异常重抛并断言截帧覆盖到就绪；autoLogin 时不启用交接、test-autologin 断言；quit 单元 RemainAfterExit；设计稿改写恢复方法；脚本改用 window 0。
+  - 第 2 轮 FAIL：2 阻断（宿主黑帧与来宾黑段未对到同一时间轴；探针中途退出不被发现）、2 待修（greetd 重启再跑 handoff；D18 子条 tty2 说法）。advisor 时刻 b：根因是观测覆盖面未断言。已修：宿主时钟映射到来宾 uptime，黑帧须落进 Hyprland 黑段外沿、放宽量上限 0.1 s（实测 ≤ 0.083 s）；探针 SIGTERM 写 end、Result 断言；handoff 也 RemainAfterExit 并断言；改 D18 子条。
+  - 第 3 轮 FAIL。三轮未过，标 [!]。未解决：
+    - checks/test/boot.nix:226 end 只证明探针进程活到关停，不证明最后一次成功读帧晚于登录就绪：ENOENT 可持续跳过读帧，end 照样写出。改法：记录最后一次成功采样时刻并据此断言。
+    - checks/test/boot.nix:246 黑段外沿与放宽量没有计入单次 DRM 读取耗时：采样时刻取在读 plane 和映射像素之前，读的过程被调度延迟时，首次见到非黑可能晚于所用上界。改法：采样后再取一次时刻，外沿与放宽量用读完的时刻。
 - [ ] T18 GTK/Qt 配色、光标、图标主题
   - 内容：从令牌生成 GTK3、GTK4、Qt 配色；光标和图标用 nixpkgs 里许可证可随 MIT 项目分发的开源主题。
   - 完成标准：`test-apps-theme` 通过，会话里各开一个 GTK3、GTK4、Qt 测试窗口，断言三张窗口截图的背景取样色等于令牌背景色（给定容差）；光标主题和图标主题的生效值等于模块设定值。导出 `docs/screenshots/apps-gtk3.png`、`apps-gtk4.png`、`apps-qt.png`；verify 退出 0。
