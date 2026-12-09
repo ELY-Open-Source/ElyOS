@@ -1,4 +1,4 @@
-// A capsule button on the sidebar: its content stacked top to bottom, hover and open-panel backgrounds, a left-click signal and a tool tip.
+// A capsule button on the sidebar: its content stacked top to bottom on the rest colour, hover and open-panel backgrounds, and a left-click signal.
 import QtQuick
 import Ely.Generated
 
@@ -6,9 +6,10 @@ Item {
     id: button
 
     property bool active: false
-    property string tooltip: ""
+    property color rest: "transparent"
     readonly property bool hovered: hover.hovered
     default property alias content: column.data
+    property alias spacing: column.spacing
 
     signal clicked
 
@@ -18,14 +19,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: Theme.radius.full
-        color: button.active ? Theme.color.active : Theme.color.hover
-        opacity: button.active || button.hovered ? 1 : 0
-
-        Behavior on opacity {
-            NumberAnimation {
-                duration: Theme.motion.duration.fast
-            }
-        }
+        color: button.active ? Theme.color.active : button.hovered ? Theme.color.hover : button.rest
 
         Behavior on color {
             ColorAnimation {
@@ -48,11 +42,5 @@ Item {
     TapHandler {
         acceptedButtons: Qt.LeftButton
         onTapped: button.clicked()
-    }
-
-    Tooltip {
-        target: button
-        text: button.tooltip
-        hovered: button.hovered
     }
 }

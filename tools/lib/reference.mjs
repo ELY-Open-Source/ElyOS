@@ -204,6 +204,8 @@ export function sampleEdge(motion, travel, intervalMs, phaseMs, untilMs = 1500) 
 /** Comparison ranges of design.md 1.8 rule 6 (raw caelestia end points) for the drawers sharing drawerIn and drawerOut. */
 export const OPEN = { t50: [0, 123.3], cross: [128.5, 279.8], settle: [89.1, 561.8], overRatio: [0.0093, 0.0306] };
 export const CLOSE = { t50: [0, 140.8], cross: [144.6, 326.6], settle: [124.9, 531.7], overPx: [0, 6] };
+/** The same for the sidebar's popout, which has its own token (bar/hover-active-window). */
+export const POPOUT = { t50: [0, 75.9], cross: [49.2, 155.6], settle: [294.5, 417.2], overRatio: [0.0371, 0.0394] };
 
 /** Longest frame interval an ElyOS recording may have inside rule 6's window (design.md 1.8). */
 export const MAX_FRAME_GAP_MS = 20;

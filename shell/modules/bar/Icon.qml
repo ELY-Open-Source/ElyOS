@@ -7,10 +7,11 @@ Item {
 
     required property string glyph
     property color color: Theme.color.fg
+    property real size: Theme.size.icon.md
     property string last: ""
 
-    implicitWidth: Theme.size.icon.md
-    implicitHeight: Theme.size.icon.md
+    implicitWidth: size
+    implicitHeight: size
 
     onGlyphChanged: {
         old.text = last;
@@ -26,7 +27,7 @@ Item {
         opacity: 0
         color: icon.color
         font.family: Theme.font.family.icon
-        font.pixelSize: Theme.size.icon.md
+        font.pixelSize: icon.size
     }
 
     Text {
@@ -36,7 +37,7 @@ Item {
         text: icon.glyph
         color: icon.color
         font.family: Theme.font.family.icon
-        font.pixelSize: Theme.size.icon.md
+        font.pixelSize: icon.size
     }
 
     ParallelAnimation {

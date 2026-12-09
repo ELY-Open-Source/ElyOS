@@ -52,6 +52,18 @@ Scope {
         value: conversation.busy
     }
 
+    Binding {
+        target: AiState
+        property: "provider"
+        value: conversation.selected?.name ?? ""
+    }
+
+    Binding {
+        target: AiState
+        property: "model"
+        value: conversation.selected?.model ?? ""
+    }
+
     Connections {
         target: PanelState
 

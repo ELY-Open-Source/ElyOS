@@ -2,6 +2,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Services.SystemTray
 import Quickshell.Wayland
 import Ely.Generated
 import qs
@@ -18,6 +19,35 @@ PanelWindow {
     readonly property real barWidth: Theme.size.bar.width
     // The sidebar's right edge: barWidth when shown, the frame's thickness when hidden.
     property real edge: thickness
+    readonly property bool hovered: hover.hovered
+    readonly property WindowTitle title: titleItem
+    readonly property StatusArea status: statusItem
+    // The item under the pointer for the popout: a key of Popout's contents, "none" over an item without a popout, "" elsewhere.
+    property string pointed: ""
+    property Item pointedItem: null
+    property SystemTrayItem pointedTray: null
+
+    component ClockLine: Text {
+        color: Theme.color.fg
+        font.family: Theme.font.family.sans
+        font.pixelSize: Theme.font.size.md
+        font.weight: Theme.font.weight.medium
+        font.features: {
+            "tnum": 1
+        }
+    }
+
+    function point(key: string, item: Item, on: bool, tray: SystemTrayItem): void {
+        if (on) {
+            pointedItem = item;
+            pointedTray = tray;
+            pointed = key;
+        } else if (pointedItem === item) {
+            pointedItem = null;
+            pointedTray = null;
+            pointed = "";
+        }
+    }
 
     function rect(item: Item): var {
         const origin = item.mapToItem(null, 0, 0);
@@ -36,13 +66,15 @@ PanelWindow {
             edge: edge,
             input: rect(input),
             workspaces: workspaces.snapshot(),
-            title: title.shown,
-            titleLines: title.lines,
+            title: titleItem.shown,
+            titleLines: titleItem.lines,
+            tray: tray.snapshot(),
             clockActive: clockButton.active,
-            statusActive: status.active,
-            clock: clock.label,
-            status: status.snapshot(),
+            statusActive: statusItem.active,
+            clock: [hour.text, minute.text],
+            status: statusItem.snapshot(),
             ai: {
+                glyph: aiIcon.glyph,
                 label: aiLabel.mode,
                 dot: String(logo.dotColor),
                 active: ai.active
@@ -50,10 +82,13 @@ PanelWindow {
             rects: {
                 ai: rect(ai),
                 workspaces: rect(workspaces),
-                title: rect(title),
+                title: rect(titleItem),
+                tray: rect(tray),
                 clock: rect(clockButton),
-                status: rect(status),
-                volume: rect(status.volumeItem),
+                status: rect(statusItem),
+                network: rect(statusItem.networkItem),
+                dnd: rect(statusItem.dndItem),
+                volume: rect(statusItem.volumeItem),
                 session: rect(session)
             }
         };
@@ -142,6 +177,11 @@ PanelWindow {
         height: parent.height
         clip: true
 
+        // Hover reaches an item's ancestors, not its siblings: on the entries' parent it covers the whole sidebar.
+        HoverHandler {
+            id: hover
+        }
+
         Column {
             id: topGroup
 
@@ -155,7 +195,6 @@ PanelWindow {
                 readonly property color modeColor: AiState.mode === "local" ? Theme.color.ai.local : AiState.mode === "cloud" ? Theme.color.ai.cloud : Theme.color.fgSubtle
 
                 active: PanelState.aiPanelOpen
-                tooltip: Strings.text("bar.ai.tooltip")
                 onClicked: aiCall.run()
                 onModeColorChanged: logo.bounce()
 
@@ -165,6 +204,21 @@ PanelWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     dotColor: AiState.unseenError ? Theme.color.danger : ai.modeColor
                     pulsing: AiState.busy && !PanelState.aiPanelOpen
+                }
+
+                Icon {
+                    id: aiIcon
+
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    glyph: AiState.mode === "cloud" ? "cloud" : "memory"
+                    size: Theme.size.icon.sm
+                    color: ai.modeColor
+
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: Theme.motion.duration.base
+                        }
+                    }
                 }
 
                 Text {
@@ -182,7 +236,7 @@ PanelWindow {
                     horizontalAlignment: Text.AlignHCenter
                     color: ai.modeColor
                     font.family: Theme.font.family.sans
-                    font.pixelSize: Theme.font.size.sm
+                    font.pixelSize: Theme.font.size.xs
                     font.weight: Theme.font.weight.medium
 
                     Behavior on color {
@@ -191,6 +245,10 @@ PanelWindow {
                         }
                     }
                 }
+
+                HoverHandler {
+                    onHoveredChanged: window.point("ai", ai, hovered, null)
+                }
             }
 
             Workspaces {
@@ -198,13 +256,23 @@ PanelWindow {
 
                 anchors.horizontalCenter: parent.horizontalCenter
                 monitor: window.monitor
+                // Down to the bottom group, keeping the spacing to a title of no height.
+                room: bottomGroup.y - 2 * Theme.space.lg - topGroup.y - y
+
+                HoverHandler {
+                    onHoveredChanged: window.point("none", workspaces, hovered, null)
+                }
             }
 
             WindowTitle {
-                id: title
+                id: titleItem
 
                 anchors.horizontalCenter: parent.horizontalCenter
                 available: bottomGroup.y - Theme.space.lg - topGroup.y - y
+
+                HoverHandler {
+                    onHoveredChanged: window.point(titleItem.window === null ? "none" : "window", titleItem, hovered, null)
+                }
             }
         }
 
@@ -212,50 +280,66 @@ PanelWindow {
             id: bottomGroup
 
             x: (window.barWidth - width) / 2
-            y: window.height - window.thickness - height
+            // The screen's height, which the full-height window takes once Hyprland configures it (0 before).
+            y: window.modelData.height - window.thickness - height
             spacing: Theme.space.lg
+
+            Tray {
+                id: tray
+
+                anchors.horizontalCenter: parent.horizontalCenter
+                onPointed: (icon, item, on) => window.point("tray", icon, on, item)
+            }
 
             BarButton {
                 id: clockButton
 
                 active: PanelState.controlCenterOpen
-                tooltip: Strings.formatDate(clock.date, "common.format.date_long")
                 onClicked: controlCenterCall.run()
 
-                Text {
-                    id: clock
+                Icon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    glyph: "calendar_month"
+                }
 
-                    readonly property date date: systemClock.date
-                    readonly property string time: Strings.formatDate(date, "common.format.time")
-                    readonly property string weekday: Strings.formatDate(date, "common.format.weekday_short")
-                    readonly property string label: `${time} ${weekday}`
+                ClockLine {
+                    id: hour
 
-                    text: `${time}\n${weekday}`
-                    horizontalAlignment: Text.AlignHCenter
-                    color: Theme.color.fg
-                    font.family: Theme.font.family.sans
-                    font.pixelSize: Theme.font.size.sm
-                    font.weight: Theme.font.weight.medium
-                    font.features: {
-                        "tnum": 1
-                    }
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: Strings.formatDate(systemClock.date, "common.format.hour")
+                }
+
+                ClockLine {
+                    id: minute
+
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: Strings.formatDate(systemClock.date, "common.format.minute")
+                }
+
+                HoverHandler {
+                    onHoveredChanged: window.point("none", clockButton, hovered, null)
                 }
             }
 
             StatusArea {
-                id: status
+                id: statusItem
 
                 onClicked: controlCenterCall.run()
+                onPointed: (key, icon, on) => window.point(key, icon, on, null)
             }
 
             BarButton {
                 id: session
 
-                tooltip: Strings.text("bar.session.tooltip")
                 onClicked: sessionCall.run()
 
                 Icon {
                     glyph: "power_settings_new"
+                    color: Theme.color.danger
+                }
+
+                HoverHandler {
+                    onHoveredChanged: window.point("session", session, hovered, null)
                 }
             }
         }

@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// The control-center entry: network, DND (only when on), volume and battery (only with a battery) icons, each with its own tool tip.
+// The status capsule and control-center entry of docs/design.md section 7: network, DND (only when on), volume and battery (only with a battery) icons; each icon's text is for its popout.
 import QtQuick
 import Quickshell
 import Quickshell.Networking
@@ -16,6 +16,8 @@ BarButton {
     id: status
 
     readonly property Item volumeItem: volumeIcon
+    readonly property Item networkItem: networkIcon
+    readonly property Item dndItem: dndIcon
     readonly property ObjectModel devices: Networking.devices
     // Wired wins over Wi-Fi when both are connected.
     readonly property var wired: devices.values.find(device => device.type === DeviceType.Wired && device.connected) ?? null
@@ -80,8 +82,12 @@ BarButton {
         sink.audio.volume = Math.max(0, Math.min(1, (volumePercent + direction * 5) / 100));
     }
 
+    // The pointer entered (on) or left the icon of key: "network", "dnd", "volume" or "battery".
+    signal pointed(string key, Item icon, bool on)
+
     active: PanelState.controlCenterOpen
-    tooltip: networkHover.hovered ? networkTooltip : dndHover.hovered ? Strings.text("bar.dnd.tooltip") : volumeHover.hovered ? volumeTooltip : batteryHover.hovered ? batteryTooltip : Strings.text("bar.control_center.tooltip")
+    rest: Theme.color.surface
+    spacing: Theme.space.sm
 
     PwObjectTracker {
         objects: [status.sink]
@@ -94,7 +100,7 @@ BarButton {
         color: status.networkKind === "none" ? Theme.color.fgSubtle : Theme.color.fg
 
         HoverHandler {
-            id: networkHover
+            onHoveredChanged: status.pointed("network", networkIcon, hovered)
         }
     }
 
@@ -105,7 +111,7 @@ BarButton {
         glyph: "notifications_off"
 
         HoverHandler {
-            id: dndHover
+            onHoveredChanged: status.pointed("dnd", dndIcon, hovered)
         }
     }
 
@@ -116,7 +122,7 @@ BarButton {
         opacity: status.audioReady ? 1 : Theme.opacity.disabled
 
         HoverHandler {
-            id: volumeHover
+            onHoveredChanged: status.pointed("volume", volumeIcon, hovered)
         }
 
         WheelHandler {
@@ -138,7 +144,7 @@ BarButton {
         color: !status.charging && status.batteryPercent <= 10 ? Theme.color.danger : Theme.color.fg
 
         HoverHandler {
-            id: batteryHover
+            onHoveredChanged: status.pointed("battery", batteryIcon, hovered)
         }
     }
 }

@@ -45,7 +45,9 @@ Scope {
             required property ShellScreen modelData
 
             function snapshot(): var {
-                return window.snapshot();
+                return Object.assign(window.snapshot(), {
+                    popout: popout.snapshot()
+                });
             }
 
             BarWindow {
@@ -53,6 +55,13 @@ Scope {
 
                 modelData: screenBar.modelData
                 shown: root.shown
+            }
+
+            Popout {
+                id: popout
+
+                modelData: screenBar.modelData
+                bar: window
             }
 
             FrameWindow {

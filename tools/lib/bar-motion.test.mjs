@@ -1,4 +1,4 @@
-// The sidebar's edge motion (shell/modules/bar/motion.mjs) against design.md 1.8's reference motion (tools/lib/reference.mjs): checked here because verify's node-test runs tools/lib/*.test.mjs.
+// The sidebar's and its popout's edge motion (shell/modules/bar/motion.mjs) against design.md 1.8's reference motion (tools/lib/reference.mjs): checked here because verify's node-test runs tools/lib/*.test.mjs.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -28,12 +28,13 @@ test("shrinking follows drawerOut, goes nudge px past the end and back, and rest
   assert.ok(Math.abs(edgeAt({ from: 60, to: 10, curve: motion.curve.drawerOut, ms: motion.duration.drawerOut, rebound }, motion.duration.drawerOut + rebound.ms / 2).edge - (10 - rebound.nudge)) < 1e-6);
 });
 
-// design.md 1.8 rule 6 ② for the sidebar (D20): its edge, in whole pixels on 0.01 ms frames, has the token's t50, crossing and settle, alternatives included.
-test("the sidebar's edge has the tokens' rule 6 moments", () => {
-  for (const [token, from, to, withRebound] of [["drawerIn", 10, 60, false], ["drawerOut", 60, 10, true]]) {
+// design.md 1.8 rule 6 ② for the sidebar and its popout (D20): their edges, in whole pixels on 0.01 ms frames, have the token's t50, crossing and settle, alternatives included.
+test("the sidebar's and the popout's edges have the tokens' rule 6 moments", () => {
+  for (const [token, from, to, withRebound] of [["drawerIn", 10, 60, false], ["drawerOut", 60, 10, true], ["popout", 0, 432, false], ["drawerOut", 432, 0, true]]) {
     const path = { from, to, curve: motion.curve[token], ms: motion.duration[token], rebound: withRebound ? rebound : undefined };
-    const sidebar = (t) => (edgeAt(path, t).edge - from) / (to - from);
+    const travel = Math.abs(to - from);
+    const edge = (t) => (edgeAt(path, t).edge - from) / (to - from);
     const reference = tokenMotion({ curve: path.curve, ms: path.ms, rebound: withRebound ? { nudgePx: rebound.nudge, ms: rebound.ms, curve: rebound.curve } : undefined });
-    assert.deepEqual(predictMotion(sidebar, 50), predictMotion(reference, 50), token);
+    assert.deepEqual(predictMotion(edge, travel), predictMotion(reference, travel), `${token} ${from} → ${to}`);
   }
 });

@@ -955,7 +955,7 @@ T16 必须以测试覆盖的场景：
 ```
 
 1. **AI 入口**（caelestia 放发行版标志的位置，1.1 第 5 条）：标志（`size.mark.bar`，点为当前模式色），其下 `space.xs` 处模式图标（`memory` / `cloud`，`size.icon.sm`，模式色），再下面模式文字（`common.ai.mode.*`，`font.size.xs`、`font.weight.medium`、模式色），中文竖排：每字一行，不旋转。颜色 + 图标 + 文字三者一起出现（1.1 第 3 条）。悬停底色 `color.hover`（`radius.full`）。偏离：caelestia 这里是不可交互的发行版标志，ElyOS 这里是 AI 入口，这是 ElyOS 的核心入口。
-2. **工作区胶囊**：`color.surface` 底、`radius.full`，固定 `size.bar.workspacesShown`（新增，5）个槽位，槽高 `size.bar.workspaceSlot`（新增，36）。编号大于 5 的工作区存在时，胶囊按需加长到包含它（不隐藏用户的工作区）。槽位三种形态：
+2. **工作区胶囊**：`color.surface` 底、`radius.full`，固定 `size.bar.workspacesShown`（新增，5）个槽位，槽高 `size.bar.workspaceSlot`（新增，36）。槽位 5 个一页（1–5、6–10……），只显示当前工作区所在的一页（跟随 caelestia，D21）。胶囊可用的高度（到下方一组为止，留出标题的间距）放不下各槽的全部应用图标时，各槽列出的图标数统一减少到放得下为止，最少 0 个。槽位三种形态：
    - 空：直径 `size.bar.workspaceDot` 的圆点，`color.fgDisabled`。
    - 有窗口、非当前：边长 `size.bar.workspaceDot` 的小方块（`radius.sm`），`color.fgMuted`；其下列出该工作区窗口的应用图标（`size.icon.sm`，单色 `color.fgMuted`，最多 3 个，同一应用只列一次），槽位随之加高。
    - 当前：宽 `size.bar.workspaceActive`（改为 32）、`radius.full` 的 `color.focus` 胶囊，里面上方一个直径 `size.bar.workspaceDot` × 2 的 `color.onAccent` 实心圆（ElyOS 自己的标记，代替 caelestia 的花形），下方是该工作区窗口的应用图标（`color.onAccent`）。
@@ -1855,7 +1855,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | B2 | 没有边框 | 边框内圈圆角 `radius.frame`，向桌面投 `shadow.frame` | 截图：(65, 15) == `color.bg`（圆角内），(60 + `radius.frame`, 10 + `radius.frame`) 是壁纸；(62, 400) 比 (600, 400) 暗、(80, 400) 与 (600, 400) 相同 | 无 |
 | B3 | 底色 `color.bg` × `opacity.layer.bar`，经模糊 | 不透明 `color.bg`，无描边 | 截图 (30, 400) 像素与 `color.bg` 完全相等（换任何壁纸都一样） | `theme.nix` 的模糊断言见 H3 |
 | B4 | AI 入口是横向胶囊：标志 + 模式文字 | 竖排：标志、模式图标、竖排模式文字 | `state()` 的 AI 入口：x 落在 [0, 60]；模式图标字形 == `memory` / `cloud`；文字 == `common.ai.mode.*` | `bar.nix` 对 `rects["ai"]` 的 y 范围断言 |
-| B5 | 工作区：每个存在的工作区一个点，当前是宽 `size.bar.workspaceActive`（20）的横向胶囊 | 竖向工作区胶囊，固定 5 个槽位（超过 5 时加长），空 / 有窗口 / 当前三种形态，列应用图标 | `state()` 的槽位数 ≥ 5，每个槽位的 `kind` ∈ {empty, occupied, active}；当前槽位的胶囊 y == 槽位 y、宽 == `size.bar.workspaceActive`；打开 foot 后该槽位的应用图标列表含 foot | `bar.nix` 的 `dots` 与 `capsule` 断言（`[dot["id"] ...] == [1]`、`capsule == {"visible": True, "x": ..., "width": SLOT}`、`capsule["x"] == SLOT + ...`、`dot["width"] == DOT`） |
+| B5 | 工作区：每个存在的工作区一个点，当前是宽 `size.bar.workspaceActive`（20）的横向胶囊 | 竖向工作区胶囊，固定 5 个槽位，显示当前工作区所在的一页，空 / 有窗口 / 当前三种形态，列应用图标 | `state()` 的槽位数 == 5、编号是当前工作区所在页的 5 个；图标放不下时各槽图标数相同且胶囊下沿不越过托盘上沿 − 2 × `space.lg`；每个槽位的 `kind` ∈ {empty, occupied, active}；当前槽位的胶囊 y == 槽位 y、宽 == `size.bar.workspaceActive`；打开 foot 后该槽位的应用图标列表含 foot | `bar.nix` 的 `dots` 与 `capsule` 断言（`[dot["id"] ...] == [1]`、`capsule == {"visible": True, "x": ..., "width": SLOT}`、`capsule["x"] == SLOT + ...`、`dot["width"] == DOT`） |
 | B6 | 工作区切换：胶囊位置与宽度 `motion.duration.base` 平移 | 前沿先走（`base`）、后沿后到（`slow`），途中拉长 | 录制切换 1 → 3：胶囊长度先大于槽高再回到槽高；`state()` 的 `settled` 最终为真 | `bar.nix` 的 `capsule_settled` 仍可用，判定条件随 B5 改 |
 | B7 | 窗口标题横排，最大宽 `size.bar.titleMaxWidth` | 顺时针旋转 90° 的竖排标题，占工作区与托盘之间的高度 | `state()` 的标题区：x 落在 [0, 60]，下沿 ≤ 托盘上沿 − `space.lg`；200 个 W 的标题 `titleLines` == 1 | `bar.nix:253` 的 `title["x"] + title["width"] <= clock["x"] - TOKENS["space"]["sm"]` |
 | B8 | 没有托盘 | 系统托盘（StatusNotifierItem） | 启动 `nm-applet --indicator` 后 `state()` 的托盘项数 == 1，退出后 == 0 且不占位 | 无 |
