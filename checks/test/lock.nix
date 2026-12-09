@@ -497,6 +497,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
               machine.log(machine.execute(f"tail -n 60 /run/user/$(id -u {USER})/hypr/{nested['instance']}/hyprland.log")[1])
               raise
           nested_shell = next(pid for pid in machine.succeed(SHELL).split() if pid not in shells)
+          # The process exists before its IPC targets do.
+          wait_for_output(machine, user_shell("env -u QS_CONFIG_PATH " + qs_line("ipc", "--pid", nested_shell, "show")), lambda output: re.search(r"^target lock$", output, re.M) is not None, timeout=120)
 
           def locked(signature, value):
               wait_for_output(machine, user_shell(f"hyprctl -i {signature} locked"), lambda output: output == ("true\n" if value else "false\n"))
