@@ -237,6 +237,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           state = greeter_state(stub, lambda state: state["ui"] == "unreachable")
           assert "verifying" not in state["trail"], state
 
+      with subtest("The greeter writes its output straight to journald's stream socket: only its run script holds that socket besides it, and its lines reach the journal from the greeter itself over the stdout transport"):
+          pid = str(instance()[0])
+          run = stub.succeed(f"ps -o ppid= -p {pid}").strip()
+          target = stub.succeed(f"readlink /proc/{pid}/fd/1").strip()
+          assert target.startswith("socket:[") and stub.succeed(f"readlink /proc/{pid}/fd/2").strip() == target, target
+          held = sorted({path.split("/")[2] for path in stub.succeed(f"for fd in /proc/[0-9]*/fd/*; do if [ \"$(readlink $fd 2>/dev/null)\" = '{target}' ]; then echo $fd; fi; done").split()})
+          assert held == sorted([pid, run]), (held, pid, run)
+          entries = [json.loads(line) for line in wait_for_output(stub, f"journalctl --no-pager -o json SYSLOG_IDENTIFIER=ely-greeter _PID={pid}", lambda output: output.strip() != "").splitlines()]
+          assert {entry["_TRANSPORT"] for entry in entries} == {"stdout"}, entries
+
       with subtest("The login Hyprland scales a 1440-pixel-high screen by 2"):
           screen = monitor(stub)
           assert screen["height"] == 1440 and screen["scale"] == 2.0, screen

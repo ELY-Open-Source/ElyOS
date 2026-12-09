@@ -136,7 +136,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       PAM_FILE = "/etc/pam.d/ely-lock"
       UNAVAILABLE = STRINGS["lock.error.pam_unavailable"].replace("{detail}", "")
       # The main shell runs bare; the lock screen is the unit's quickshell with its own config root.
-      SHELL = "pgrep -f '^[^ ]*/bin/quickshell$'"
+      SHELL = "pgrep -f '^[^ ]*/bin/quickshell --path /etc/ely/shell$'"
       LOCK = "pgrep -f '^[^ ]*/bin/quickshell .*--path /etc/ely/lock$'"
       SLEEP = "pgrep -f '^[^ ]*/bin/sleep 600$'"
       # Two password prompts in one conversation; the lock answers only the first.
@@ -410,23 +410,48 @@ if pkgs.stdenv.hostPlatform.isLinux then
           lock_state(machine, lambda state: state["unread"] == 3)
           unlock(machine)
 
-      with subtest("Killing the shell while locked leaves the lock as it is, and the password still unlocks"):
+      with subtest("Killing the shell while locked leaves the lock as it is; the shell comes back by itself, takes the running lock as its own, and the password still unlocks"):
           ipc_void("lock", "lock")
           wait_locked(machine, True)
           lock_state(machine, shown)
           pids = lock_pids(machine)
-          machine.succeed(SHELL.replace("pgrep", "pkill -KILL", 1))
-          machine.wait_until_fails(SHELL, timeout=60)
+          [old] = machine.succeed(SHELL).split()
+          machine.succeed(f"kill -KILL {old}")
+          wait_for_output(machine, SHELL, lambda output: output.split() not in ([], [old]))
           wait_locked(machine, True)
           lock_state(machine, shown)
           assert lock_pids(machine) == pids, (lock_pids(machine), pids)
+          shell_state(machine, lambda state: state["running"])
           unlock(machine)
           typed_nothing()
-          dispatch('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")')
-          machine.wait_until_succeeds(SHELL, timeout=60)
           shell_state(machine, lambda state: not state["running"])
 
-      with subtest("A shell reload while locked never unlocks, and the password still unlocks after it"):
+      with subtest("A lock asked for while the restarted shell still looks for a lock screen from before it waits for that search, and the lock screen found covers it: no second one starts"):
+          ipc_void("lock", "lock")
+          wait_locked(machine, True)
+          lock_state(machine, shown)
+          pids = lock_pids(machine)
+          units = lock_units(machine)
+          [old] = machine.succeed(SHELL).split()
+          # A stopped user manager holds the new shell's search (adopt-lock.sh asks it for the lock units) until the lock below is asked for.
+          manager = machine.succeed(f"systemctl show --property=MainPID --value user@$(id -u {USER}).service").strip()
+          machine.succeed(f"kill -STOP {manager}")
+          machine.succeed(f"kill -KILL {old}")
+          wait_for_output(machine, SHELL, lambda output: output.split() not in ([], [old]))
+          shell_state(machine, lambda state: not state["running"])
+          seen = len(shell_lines(machine))
+          ipc_void("lock", "lock")
+          assert shell_lines(machine, seen, 1) == ["lock: looking for a lock screen from before this shell first"], shell_lines(machine, seen)
+          machine.succeed(f"kill -CONT {manager}")
+          shell_state(machine, lambda state: state["running"])
+          lines = shell_lines(machine, seen, 3)
+          assert lines == ["lock: looking for a lock screen from before this shell first", f"lock: {units[0]} runs from before this shell, waiting for it to end", "lock: the lock screen from before this shell covers the lock asked for meanwhile"], lines
+          assert lock_units(machine) == units and lock_pids(machine) == pids, (lock_units(machine), lock_pids(machine))
+          unlock(machine)
+          typed_nothing()
+          shell_state(machine, lambda state: not state["running"])
+
+      with subtest("A shell reload while locked never unlocks, the reloaded shell takes the lock as its own, and the password still unlocks after it"):
           ipc_void("lock", "lock")
           wait_locked(machine, True)
           lock_state(machine, shown)
@@ -436,7 +461,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed(user_shell(f"nohup sh -c 'while :; do hyprctl -i 0 locked; done' > {LOCKED_LOG} 2>&1 &"))
           machine.wait_until_succeeds(f"test -s {LOCKED_LOG}", timeout=30)
           ipc_void("lock", "reloadShell")
-          shell_state(machine, lambda state: state["instance"] != instance)
+          # The reloaded shell takes the running lock as its own.
+          shell_state(machine, lambda state: state["instance"] != instance and state["running"])
           lock_state(machine, shown)
           machine.succeed("pkill -f 'while :; do hyprctl'")
           samples = machine.succeed(f"cat {LOCKED_LOG}").splitlines()
@@ -445,6 +471,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert lock_pids(machine) == pids, (lock_pids(machine), pids)
           unlock(machine)
           typed_nothing()
+          shell_state(machine, lambda state: not state["running"])
           # The ely-lock that waited for the lock went with the old shell, and still nothing of the lock is left: no file but the instance's fixed ones, no unit, failed ones included.
           signature = outer_signature()
           files = machine.succeed(user_shell("find $XDG_RUNTIME_DIR -maxdepth 1 -name 'ely-lock*' -printf '%f\n'")).split()
@@ -566,6 +593,32 @@ if pkgs.stdenv.hostPlatform.isLinux then
           idle.succeed(f"kill {holder} && rm {PAM_GATE} {PAM_FILE} /tmp/ely-ref && mv {PAM_FILE}.ely-test {PAM_FILE}")
           idle_unlock(idle, RIGHT)
           lock_state(idle, shown)
+
+      with subtest("A shell killed under an idle lock comes back by itself and takes that lock as its own: its idle timeout during the unlock is not lost, the session locks again after it"):
+          [old] = idle.succeed(SHELL).split()
+          [unit] = lock_units(idle)
+          pids = lock_pids(idle)
+          idle.succeed(f"kill -KILL {old}")
+          wait_for_output(idle, SHELL, lambda output: output.split() not in ([], [old]))
+          shell_state(idle, lambda state: state["running"])
+          assert lock_units(idle) == [unit] and lock_pids(idle) == pids, (lock_units(idle), lock_pids(idle))
+          # The new shell's idle monitor times out under the lock it took, and asks for none.
+          wait_for_output(idle, user_shell(qs_line("log", "--no-color")), lambda log: lock_lines(log)[-1:] == ["lock: the lock screen is already starting or running"])
+          idle.succeed(f"mkfifo -m 666 {PAM_GATE}")
+          idle.succeed(f"mv {PAM_FILE} {PAM_FILE}.ely-test && cat > {PAM_FILE} <<'EOF'\n{GATED}EOF")
+          seen = len(shell_lines(idle))
+          idle.send_chars(RIGHT + "\n")
+          lock_state(idle, lambda state: state["phase"] == "verifying")
+          lines = shell_lines(idle, seen, 3)
+          assert lines == ["lock: input resumed", "lock: idle timeout reached", "lock: the lock screen is already starting or running"], lines
+          idle.succeed(f"echo > {PAM_GATE}")
+          idle.wait_until_fails(f"kill -0 {pids[0]}", timeout=60)
+          lines = shell_lines(idle, seen + 3, 2)
+          assert lines == [UNLOCKED, "lock: still idle after the unlock, starting the lock screen again"], lines
+          wait_locked(idle, True)
+          lock_state(idle, shown)
+          assert len(lock_units(idle)) == 1 and lock_units(idle) != [unit], (lock_units(idle), unit)
+          idle.succeed(f"rm {PAM_GATE} {PAM_FILE} && mv {PAM_FILE}.ely-test {PAM_FILE}")
 
       with subtest("A lock unit stopped before any unlock (SIGTERM) leaves the session locked and is no unlock, so the shell does not lock again after it"):
           seen = len(shell_lines(idle))

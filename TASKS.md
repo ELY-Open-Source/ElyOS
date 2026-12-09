@@ -504,12 +504,21 @@
   - 完成标准：现有手写源码最大 973 行（tools/lib/greeter-login.test.mjs），规则通过；临时加一个 1001 行的 .qml 时 `rule-file-size` 失败（回报里给输出），删掉后通过；verify 退出 0。
   - 依赖：T3
   - 文件：checks/rule/file-size.nix
-- [>] T22 Shell 受监督运行（dev-5）
+- [!] T22 Shell 受监督运行（dev-5）
   - 登记（T15b 第 3 轮审查）：登录界面的启动脚本把输出经同步管道接到 journal（greeter.nix），读端停住时会卡住登录界面的主线程；本任务一并解决主 shell 与登录界面的日志进 journal（与主线程解耦），以及记录端退出或起不来后的恢复。
   - 内容：ely-shell 异常退出后自动重新启动（做法查证后定，例如用户级 systemd 服务绑定图形会话）。来源：T14 回报。锁屏已改由独立进程持有（T14c），主 shell 重启不涉及接回锁。
   - 完成标准：VM 测试断言：杀掉 quickshell 后它自动回来、9 个 IPC 目标齐全；锁定时杀掉主 shell 后它自动回来、会话仍锁并能解锁；注销时不残留。verify 退出 0。
   - 依赖：T14c
-  - 文件：modules/nixos/ely-desktop/hyprland.nix, checks/test/*
+  - 文件：modules/nixos/ely-desktop/{hyprland,greeter,lock}.nix, shell/modules/lock/{Lock.qml,adopt-lock.sh}, checks/test/*
+  - 第 1 轮 FAIL（8 项，集中在日志背压与接管锁的竞态）。第 2 轮 FAIL（e33bf1b 之上）：日志文件加转发单元这一层出 3 条阻断（建不了文件时退回同步管道、注销留下停住的转发单元、转发器与生产者先后退出时漏转尾部），锁退出码存在实例共享文件里可被下一锁覆盖，并发接管无断言，测试假定退出前日志已到 journal。
+  - advisor 时刻 (b) 判断：根因在自建日志传输，不在监督循环；不改用户级 systemd 服务（注销结束的是会话 scope，不结束用户管理器的单元；没有 UWSM 时 graphical-session.target 不激活；logind 与 polkit 按会话判断会话动作）。锁退出码的根因是一个文件同时当互斥锁和退出码存放处。
+  - 决定：撤回 log-carrier 与日志文件。ely-shell 无参数时 exec `systemd-cat --identifier=ely-shell <监督脚本>`，登录界面由 Hyprland 以 `systemd-cat --identifier=ely-greeter <脚本>` 启动：systemd-cat 带命令时把 fd 1/2 换成 journald 的流套接字后 exec 命令，Quickshell 与 journald 之间没有别的进程。
+  - 决定（阻塞的界限）：写日志的阻塞只接受到 journald 本身：journald 停住且套接字缓冲写满时 Quickshell 仍会阻塞，与系统里所有服务相同，由 journald 的 WatchdogSec=3min 处理。journald 重启时流 fd 存在它的 fdstore（systemd 262 的 systemd-journald.service：FileDescriptorStoreMax=4224、FileDescriptorStorePreserve=yes），接回不断；journald 崩溃则流断开，Quickshell 忽略 SIGPIPE，之后的日志丢失但不卡。journald 连不上时 systemd-cat 失败、shell 或登录界面不启动，其报错在 Hyprland 给的 /dev/null 里看不到；不为此加机制。
+  - 决定（锁退出码）：实例的 flock 文件只做互斥。退出码写到单元自己的 `$XDG_RUNTIME_DIR/<单元名>.status`：ely-lock 启动单元前建它并持共享锁，接管的 adopt-lock.sh 也持共享锁；读完放锁，最后一个放锁的删文件。文件缺失时接管方报错，不猜成已解锁。旧格式（退出码写进 flock 文件）从未发布，不做兼容。
+  - 第 3 轮 FAIL（e33bf1b 之上）：日志直连 journald、并发接管、日志断言已过审；verify 退出 0（.cache/logs/verify-T22r3.log）。三轮未过，标 [!]，改动照常提交。未解决：
+    - adopt-lock.sh 在打开 fd 8 与取得共享锁之间，ely-lock 可取得独占锁并删掉状态文件；接管方随后按路径重读失败，单元已回收时取 MainPID 也先丢掉结果。改法方向：读状态改读已持锁的 fd 8，并在取得共享锁后确认目录项仍是同一文件。
+    - 状态文件可能无人删：adopt-lock.sh 在取 MainPID 或等待失败时直接退出，不走放锁后的删除；注销时两个等待方同时被杀，锁单元退出后只写文件，文件留在仍存活的用户运行目录。
+    - 已部署的锁进程（HEAD 的启动脚本直接 exec Quickshell）没有每单元状态文件；带锁跨这次系统切换时新 shell 报状态文件缺失，这一代锁跨重启丢空闲重锁的行为仍在。
 - [>] T9b 启动器收尾（dev-3，接替 T9，基于 failed/T9）
   - 内容：Terminal=true 的应用以目标程序的实际 exec 结果为回执（终端里最后一步的 exec 成功或失败传回启动器），据此关闭或显示 launch_failed；终端本身没起来也算失败。
   - 完成标准：Terminal=true 且 Exec 为“有执行权限但解释器不存在”的夹具 → launch_failed、启动器仍打开（先在 28d3e8d 上失败）；程序不存在、选不出终端、成功三种用例照常通过；test-launcher 原有断言不减；verify 退出 0；flake check 通过。

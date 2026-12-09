@@ -28,10 +28,9 @@ let
       cp ${../../../shell + "/${path}"} $out/${path}
     '') (import ../../../greeter/shared.nix)}
   '';
-  # Quickshell exits once greetd has taken the session (or on any failure); the login Hyprland then ends, so greetd starts the session or restarts; its output goes to the journal as ely-greeter.
+  # Quickshell exits once greetd has taken the session (or on any failure); the login Hyprland then ends, so greetd starts the session or restarts. systemd-cat execs into it with journald's stream socket as its output, as ely-greeter.
   run = pkgs.writeShellScript "ely-greeter-run" ''
     export QML_IMPORT_PATH=${design.qmlModule}
-    exec > >(${config.systemd.package}/bin/systemd-cat --identifier=ely-greeter) 2>&1
     status=0
     ${lib.getExe pkgs.quickshell} --path /etc/ely/greeter || status=$?
     echo "ely-greeter: quickshell exited with $status, ending the login Hyprland"
@@ -51,7 +50,7 @@ let
       hl.monitor({ output = monitor.name, mode = "preferred", position = "auto", scale = monitor.height >= 1440 and "2" or "1" })
     end)
     hl.on("hyprland.start", function()
-      hl.exec_cmd(${lua "${run}"})
+      hl.exec_cmd(${lua "${config.systemd.package}/bin/systemd-cat --identifier=ely-greeter ${run}"})
     end)
   '';
   session = pkgs.writeShellScript "ely-greeter-session" ''

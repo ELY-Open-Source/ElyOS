@@ -8,6 +8,7 @@
 let
   cfg = config.ely.desktop.lock;
   pamService = "ely-lock";
+  flock = lib.getExe' pkgs.util-linux "flock";
   # The lock screen's exit status once Hyprland reported its unlock (lock/Lock.qml reads it from /etc/ely/lock.json); not 0, since a unit stopped by a signal also ends with 0.
   unlockedExitCode = 42;
   design = import ../../../design {
@@ -28,18 +29,22 @@ let
     '') (import ../../../lock/shared.nix)}
   '';
   # Quickshell's PAM debug output quotes PAM's messages: --no-detailed-logs makes it follow the log rules, and the last rule switches it off whatever QT_LOGGING_RULES says.
-  # Holding the Hyprland instance's lock file on fd 9 for the lock screen's whole life makes a second lock of the instance fail at once.
+  # Holding the Hyprland instance's lock file on fd 9 for the lock screen's whole life makes a second lock of the instance fail at once; the lock screen's exit status goes to the unit's status file ELY_LOCK_STATUS for a shell that took the lock over (shell/modules/lock/adopt-lock.sh).
   run = pkgs.writeShellScript "ely-lock-run" ''
     export QML_IMPORT_PATH=${design.qmlModule}
     exec 9>"$XDG_RUNTIME_DIR/ely-lock-$HYPRLAND_INSTANCE_SIGNATURE.lock"
-    if ! ${lib.getExe' pkgs.util-linux "flock"} -n 9; then
+    if ! ${flock} -n 9; then
       echo "ely-lock: this Hyprland instance already has a lock screen" >&2
       exit 1
     fi
-    exec ${lib.getExe pkgs.quickshell} --no-detailed-logs --log-rules quickshell.service.pam.debug=false --path /etc/ely/lock
+    status=0
+    ${lib.getExe pkgs.quickshell} --no-detailed-logs --log-rules quickshell.service.pam.debug=false --path /etc/ely/lock || status=$?
+    echo "$status" > "$ELY_LOCK_STATUS"
+    exit "$status"
   '';
   # The unit is transient so each start carries the session's Wayland and Hyprland environment, and named anew each time, so an ended unit that something still keeps loaded never blocks the next lock; stopping it ends its whole cgroup.
   # --wait keeps ely-lock until the unit ends and returns the lock screen's exit status; ending ely-lock early leaves the unit running. ely-lock exits 0 only for the unlocked status.
+  # The unit's status file lives while one of its waiters holds a shared lock on it, ely-lock or adopt-lock.sh; the last to let go removes it.
   start = pkgs.writeShellScriptBin "ely-lock" ''
     if [ -z "''${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
       echo "ely-lock: HYPRLAND_INSTANCE_SIGNATURE is not set, no Hyprland session to lock" >&2
@@ -49,10 +54,20 @@ let
       echo "ely-lock: cannot read a unit id" >&2
       exit 1
     fi
-    ${lib.getExe' pkgs.systemd "systemd-run"} --user --unit="ely-lock-$HYPRLAND_INSTANCE_SIGNATURE-$id" --collect --quiet --wait --service-type=exec \
-      --setenv=WAYLAND_DISPLAY --setenv=HYPRLAND_INSTANCE_SIGNATURE --setenv=PATH \
+    unit="ely-lock-$HYPRLAND_INSTANCE_SIGNATURE-$id"
+    statusFile="$XDG_RUNTIME_DIR/$unit.status"
+    if ! { exec 8> "$statusFile" && ${flock} -s 8; }; then
+      echo "ely-lock: cannot create and hold $statusFile" >&2
+      exit 1
+    fi
+    ${lib.getExe' pkgs.systemd "systemd-run"} --user --unit="$unit" --collect --quiet --wait --service-type=exec \
+      --setenv=WAYLAND_DISPLAY --setenv=HYPRLAND_INSTANCE_SIGNATURE --setenv=PATH --setenv=ELY_LOCK_STATUS="$statusFile" \
       ${run}
     status=$?
+    ${flock} -u 8
+    if ${flock} -n -x 8; then
+      ${lib.getExe' pkgs.coreutils "rm"} -f -- "$statusFile"
+    fi
     if [ "$status" -eq ${toString unlockedExitCode} ]; then
       exit 0
     fi

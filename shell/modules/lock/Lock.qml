@@ -1,5 +1,5 @@
 // The shell's side of the lock screen (docs/design.md section 5): lock lock over IPC (SUPER+L) and the idle timeout start it, and an unlock with no input since the idle timeout starts it again (relock.mjs).
-// The lock screen is a process of its own (lock/, a user unit ely-lock-<instance>-<id>.service started by `ely-lock`), so a shell crash, restart or reload never touches the lock.
+// The lock screen is a process of its own (lock/, a user unit ely-lock-<instance>-<id>.service started by `ely-lock`), so a shell crash, restart or reload never touches the lock; a shell that starts while one runs waits for it as if it had started it (adopt-lock.sh).
 // The unread count goes to $XDG_RUNTIME_DIR/ely-lock-<instance>.unread, which the lock follows while it runs.
 import QtQuick
 import Quickshell
@@ -19,11 +19,20 @@ Scope {
     property var locks: Relock.stopped
 
     onUnreadChanged: unreadFile.setText(String(unread))
-    Component.onCompleted: unreadFile.setText(String(unread))
+    Component.onCompleted: {
+        unreadFile.setText(String(unread));
+        if (config !== null)
+            adopter.running = true;
+    }
 
     function lock(): void {
         if (config === null) {
             console.error("lock: /etc/ely/lock.json is missing, the session is not locked");
+            return;
+        }
+        if (adopter.checking) {
+            console.info("lock: looking for a lock screen from before this shell first");
+            adopter.pending = true;
             return;
         }
         const asked = Relock.request(locks);
@@ -64,7 +73,7 @@ Scope {
         function state(): string {
             return JSON.stringify({
                 instance: root.instance,
-                running: starter.running,
+                running: starter.running || adopter.adopted,
                 // enabled reads back whether the compositor's idle notification exists.
                 idle: {
                     enabled: idleMonitor.enabled,
@@ -119,6 +128,64 @@ Scope {
                 console.info("lock: the lock screen ended with an unlock");
             else
                 console.warn(`lock: ely-lock exited with ${code} (${status}), not locking again`);
+            root.ended(true, code);
+        }
+    }
+
+    // A lock screen of this Hyprland instance that runs from before this shell, which a restart or reload of the shell left behind; a lock asked for before the search ends waits for it (pending).
+    Process {
+        id: adopter
+
+        property bool began: false
+        property bool checking: true
+        property bool pending: false
+        property bool adopted: false
+
+        function checked(): void {
+            checking = false;
+            if (!pending)
+                return;
+            pending = false;
+            if (adopted)
+                console.info("lock: the lock screen from before this shell covers the lock asked for meanwhile");
+            else
+                root.lock();
+        }
+
+        command: ["sh", Quickshell.shellPath("modules/lock/adopt-lock.sh"), String(root.config?.unlockedExitCode)]
+        stdout: SplitParser {
+            onRead: unit => {
+                console.info(`lock: ${unit} runs from before this shell, waiting for it to end`);
+                root.locks = Relock.request(root.locks).state;
+                adopter.adopted = true;
+                adopter.checked();
+            }
+        }
+        stderr: StdioCollector {
+            onStreamFinished: {
+                if (text.trim() !== "")
+                    console.warn(`lock: adopt-lock.sh: ${text.trim()}`);
+            }
+        }
+        onStarted: began = true
+        onRunningChanged: {
+            if (!running && !began) {
+                console.error("lock: cannot start adopt-lock.sh, a lock screen from before this shell is not waited for");
+                checked();
+            }
+        }
+        onExited: (code, status) => {
+            if (!adopted) {
+                if (code !== 3)
+                    console.error(`lock: adopt-lock.sh exited with ${code} (${status})`);
+                checked();
+                return;
+            }
+            adopted = false;
+            if (code === 0)
+                console.info("lock: the lock screen ended with an unlock");
+            else
+                console.warn(`lock: the lock screen from before this shell ended without an unlock (${code}, ${status}), not locking again`);
             root.ended(true, code);
         }
     }

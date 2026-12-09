@@ -274,13 +274,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_prop("true", "serviceTaken")
           assert owner_pid() == holder
           wait_ipc(lambda text: text == STRINGS["notifications.error.service_taken"], "test-history", "errorText")
-          # SIGKILL while another daemon holds the name: the shell cannot stop its children, and no owner change wakes an orphaned monitor into its closed pipe.
-          machine.succeed(user_shell("pkill -KILL -f '^[^ ]*/bin/quickshell( |$)'"))
-          machine.wait_until_fails(QUICKSHELL, timeout=60)
-          wait_for_output(machine, "true", lambda _: monitors_of_shell() == [])
-          start_shell()
+          # SIGKILL while another daemon holds the name: the shell cannot stop its children, and no owner change wakes an orphaned monitor into its closed pipe; the shell comes back by itself.
+          killed = machine.succeed(QUICKSHELL).strip()
+          machine.succeed(f"kill -KILL {killed}")
+          shell = int(wait_for_output(machine, QUICKSHELL, lambda output: len(output.split()) == 1 and output.split() != [killed]).strip())
           wait_prop("true", "serviceTaken")
-          shell = int(machine.succeed(QUICKSHELL).strip())
           monitors = monitors_of_shell()
           machine.log(f"name-owner monitors (pid, ppid): {monitors}, shell {shell}")
           assert [ppid for _, ppid in monitors] == [shell], monitors
