@@ -1,4 +1,4 @@
-// The focused window's title, or bar.window.empty when the focused workspace has no focused window.
+// The focused window's title turned 90° clockwise, or bar.window.empty when the focused workspace has no focused window.
 import QtQuick
 import Quickshell.Hyprland
 import Ely.Generated
@@ -14,11 +14,11 @@ Item {
     // What the label shows; it takes target between the fade-out and the fade-in.
     property string shown: ""
     readonly property int lines: label.lineCount
-    // Room up to the clock, set by BarWindow; the title never reaches past it.
-    property real available: Theme.size.bar.titleMaxWidth
+    // Room down to the clock, set by BarWindow; the title never reaches past it.
+    property real available: 0
 
-    implicitWidth: Math.max(0, Math.min(label.implicitWidth, Theme.size.bar.titleMaxWidth, available))
-    implicitHeight: Theme.size.bar.height
+    implicitWidth: label.implicitHeight
+    implicitHeight: Math.max(0, Math.min(label.implicitWidth, available))
 
     onTargetChanged: change.restart()
     Component.onCompleted: shown = target
@@ -26,8 +26,9 @@ Item {
     Text {
         id: label
 
-        anchors.verticalCenter: parent.verticalCenter
-        width: parent.width
+        anchors.centerIn: parent
+        width: parent.height
+        rotation: 90
         text: title.shown
         textFormat: Text.PlainText
         elide: Text.ElideRight

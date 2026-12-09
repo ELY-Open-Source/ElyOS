@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowedSettles, judgeMotion, motionMeasures, predictMotion, sampleEdge, tokenMotion } from "./reference.mjs";
+import { allowedSettles, CLOSE, judgeMotion, motionMeasures, OPEN, predictMotion, sampleEdge, tokenMotion } from "./reference.mjs";
 
-// Comparison ranges of design.md 1.8 rule 6 (raw caelestia end points).
-const OPEN = { t50: [0, 123.3], cross: [128.5, 279.8], settle: [89.1, 561.8], overRatio: [0.0093, 0.0306] };
-const CLOSE = { t50: [0, 140.8], cross: [144.6, 326.6], settle: [124.9, 531.7], overPx: [0, 6] };
+// Comparison ranges of design.md 1.8 rule 6 for the popout and the large card, which have their own tokens.
 const POPOUT = { t50: [0, 75.9], cross: [49.2, 155.6], settle: [294.5, 417.2], overRatio: [0.0371, 0.0394] };
 const CARD = { t50: [48.2, 65.5], cross: [173.7, 263.3], settle: [368.5, 477.9], overRatio: [0.0168, 0.0182] };
 const REBOUND = { nudgePx: 4, ms: 120, curve: [0.33, 1, 0.68, 1] };

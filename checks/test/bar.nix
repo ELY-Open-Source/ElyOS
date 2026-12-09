@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the bar (docs/design.md section 7): its layer and exclusive zone, workspaces from real keys and the wheel, the window title, the clock, volume, network, battery and DND, and real mouse clicks on its entries.
+# Boots ely.desktop and checks the frame and sidebar (docs/design.md sections 2.8 and 7): their layers, exclusive zones and pixels, the sidebar's show and hide motion (1.8 rule 6), workspaces from real keys and the wheel, the window title, the clock, volume, network, battery and DND, and real mouse clicks on its entries.
 {
   pkgs,
   lib,
@@ -15,7 +15,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
     name = "bar";
     nodes.machine = {
       imports = [ desktop.node ];
-      environment.systemPackages = [ pkgs.foot ];
+      environment.systemPackages = [
+        pkgs.foot
+        pkgs.wf-recorder
+        pkgs.ffmpeg
+      ];
       # The VM has no sound card; a null sink gives the bar a default sink.
       services.pipewire.extraConfig.pipewire."90-ely-test-sink"."context.objects" = [
         {
@@ -47,6 +51,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
     };
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
+      import subprocess
+      import time
       from typing import Any
       from PIL import Image
 
@@ -60,7 +66,17 @@ if pkgs.stdenv.hostPlatform.isLinux then
       UPOWER = "${lib.getExe pkgs.upower}"
       FOOT = "${lib.getExe pkgs.foot}"
       SLEEP = "${lib.getExe' pkgs.coreutils "sleep"}"
-      BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
+      NODE = "${lib.getExe pkgs.nodejs}"
+      REFERENCE = "${../../tools/lib}/reference.mjs"
+      FRAME = TOKENS["size"]["frame"]["thickness"]
+      BAR_WIDTH = TOKENS["size"]["bar"]["width"]
+      RADIUS = TOKENS["radius"]["frame"]
+      BG = tuple(int(TOKENS["color"]["bg"][i:i + 2], 16) for i in (1, 3, 5))
+      TOOLTIP_BG = tuple(int(TOKENS["color"]["tooltipBg"][i:i + 2], 16) for i in (1, 3, 5))
+      MOTION = TOKENS["motion"]
+      RECORDING = "/tmp/ely-bar.nut"
+      # The row the sidebar's edge is read on, and how much of it is recorded.
+      EDGE_ROW, EDGE_SPAN = 400, 128
       # zh_CN weekday names for `date +%u` (1 is Monday), which common.format.weekday_short ("ddd") gives in zh_CN.
       WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
       TITLE = "ely-bar-test"
@@ -82,20 +98,81 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert len(active) <= 1, state["workspaces"]
           return active[0] if active else None
 
-      # Once its transition has ended the capsule sits centred on the active workspace's slot at full width; every dot keeps its size.
+      # Once its transition has ended the capsule sits centred on the active workspace's slot at full length; every dot keeps its size.
       def capsule_settled(state):
           dots, capsule = state["workspaces"]["dots"], state["workspaces"]["capsule"]
-          assert all(dot["width"] == DOT for dot in dots), dots
+          assert all(dot["height"] == DOT for dot in dots), dots
           active = [dot for dot in dots if dot["active"]]
-          return len(active) == 1 and capsule == {"visible": True, "x": active[0]["x"], "width": SLOT}
+          return len(active) == 1 and capsule == {"visible": True, "y": active[0]["y"], "height": SLOT}
 
       def monitor():
           monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
           assert len(monitors) == 1, monitors
           return monitors[0]
 
-      def wait_reserved_top(height):
-          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["reserved"] for m in monitors] == [[0, height, 0, 0]])
+      def wait_reserved(left):
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["reserved"] for m in monitors] == [[left, FRAME, FRAME, FRAME]])
+
+      def screenshot(name):
+          path = os.path.join(os.environ["TMPDIR"], f"{name}.png")
+          machine.screenshot(path)
+          return Image.open(path).convert("RGB")
+
+      # A pixel at logical (x, y).
+      def pixel(picture, x, y):
+          scale = monitor()["scale"]
+          return picture.getpixel((round(x * scale), round(y * scale)))
+
+      def darker(a, b):
+          return all(x <= y for x, y in zip(a, b)) and sum(a) < sum(b)
+
+      # The sidebar's right edge on each of the recording's frames: the farthest pixel of the row's run of color.bg from x 0 (design.md 1.8, measuring the edge).
+      def edges(frames):
+          rows = machine.succeed(user_shell(f"ffmpeg -v error -i {RECORDING} -fps_mode passthrough -vf crop={EDGE_SPAN}:1:0:0 -f rawvideo -pix_fmt rgb24 - | od -An -v -tu1"))
+          values = [int(value) for value in rows.split()]
+          assert len(values) == frames * EDGE_SPAN * 3, (len(values), frames)
+          result = []
+          for f in range(frames):
+              row = values[f * EDGE_SPAN * 3:(f + 1) * EDGE_SPAN * 3]
+              x = 0
+              while x < EDGE_SPAN and all(abs(row[x * 3 + i] - BG[i]) <= 2 for i in range(3)):
+                  x += 1
+              result.append(x - 1)
+          return result
+
+      # One recording of `bar toggle` (the VM's scale is 1): the screen row EDGE_ROW from 300 ms before the toggle until 1500 ms after it, as framemd5 text and the edge on each frame.
+      def record_toggle():
+          machine.succeed(user_shell(f"rm -f {RECORDING}; setsid -f wf-recorder -D -y -c rawvideo -g '0,{EDGE_ROW} {EDGE_SPAN}x2' -f {RECORDING} >{RECORDING}.log 2>&1 </dev/null"))
+          time.sleep(0.3)
+          # At the lowest priority, the IPC client and su take less of the VM's CPU from the shell and the compositor while the motion starts.
+          output = machine.succeed(f"nice -n 19 {ipc_command('bar', 'toggle')}")
+          assert output == "", repr(output)
+          time.sleep(1.5)
+          md5 = machine.succeed(user_shell(f"pkill -INT -x wf-recorder; while pgrep -x wf-recorder >/dev/null; do sleep 0.05; done; cat {RECORDING}.log >&2; ffmpeg -v error -i {RECORDING} -fps_mode passthrough -f framemd5 -"))
+          recording = {"md5": md5, "edges": edges(sum(1 for line in md5.splitlines() if line.startswith("0,")))}
+          machine.succeed(f"rm -f {RECORDING} {RECORDING}.log")
+          return recording
+
+      # Judges recordings of one direction by design.md 1.8 rule 6 with tools/lib/reference.mjs, on the driver's side.
+      def judge(recordings, token, rebound):
+          motion = {"curve": MOTION["curve"][token], "ms": MOTION["duration"][token]}
+          if rebound:
+              motion["rebound"] = {"nudgePx": MOTION["distance"]["nudge"], "ms": MOTION["duration"]["fast"], "curve": MOTION["curve"]["decelerate"]}
+          script = (
+              f"const r = await import({json.dumps(REFERENCE)});"
+              "const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));"
+              "const recordings = input.recordings.map(({ md5, edges }) => r.framesFromMd5(md5).map((frame, i) => ({ ms: frame.ms, edge: edges[i] })));"
+              "const motion = r.tokenMotion(input.motion);"
+              "const ranges = input.rebound ? r.CLOSE : r.OPEN;"
+              "console.log(JSON.stringify(recordings));"
+              "console.log(JSON.stringify(r.judgeMotion(recordings, { ...ranges, peakOver: motion.peakOver, predicted: r.predictMotion(motion, input.travel) })));"
+          )
+          result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exit(1); }})"], input=json.dumps({"recordings": recordings, "motion": motion, "rebound": rebound, "travel": BAR_WIDTH - FRAME}), capture_output=True, text=True)
+          lines = result.stdout.splitlines()
+          for frames in json.loads(lines[0]) if lines else []:
+              machine.log(f"{token}: {[(frame['ms'], frame['edge']) for frame in frames]}")
+          # Fewer than five usable recordings is an error of the judge, reported like a failed check.
+          return json.loads(lines[1]) if result.returncode == 0 else {"failures": [result.stderr.strip()], "excluded": None}
 
       # A real pointer: the VM's USB tablet, driven through QMP with absolute coordinates (0–0x7fff across the screen).
       # QMPSession.send declares its arguments as dict[str, str], but input-send-event takes a list of events.
@@ -126,16 +203,65 @@ if pkgs.stdenv.hostPlatform.isLinux then
       start_all()
       wait_for_shell(machine)
 
-      with subtest("The ely-bar layer reserves exactly the bar height at the top"):
-          layers = wait_json("hyprctl -i 0 -j layers", lambda layers: any(layer["namespace"] == "ely-bar" for screen in layers.values() for level in screen["levels"].values() for layer in level))
+      with subtest("The ely-bar layers reserve the sidebar on the left and the frame on the other edges (B1)"):
+          layers = wait_json("hyprctl -i 0 -j layers", lambda layers: sum(layer["namespace"] == "ely-bar" for screen in layers.values() for level in screen["levels"].values() for layer in level) == 8)
           machine.log(json.dumps(layers))
-          wait_reserved_top(BAR_HEIGHT)
-          state = wait_bar(lambda state: state["exclusiveZone"] == BAR_HEIGHT)
-          assert state["rects"]["ai"]["y"] >= 0 and state["rects"]["ai"]["y"] + state["rects"]["ai"]["height"] <= BAR_HEIGHT, state["rects"]
+          machine.log(json.dumps(monitor()))
+          assert monitor()["scale"] == 1, monitor()
+          wait_reserved(BAR_WIDTH)
+          state = wait_bar(lambda state: state["edge"] == BAR_WIDTH)
+          assert state["input"] == {"x": 0, "y": 0, "width": BAR_WIDTH, "height": monitor()["height"]}, state["input"]
+          for name, rect in state["rects"].items():
+              assert rect["x"] >= FRAME and rect["x"] + rect["width"] <= BAR_WIDTH - FRAME and rect["y"] >= FRAME and rect["y"] + rect["height"] <= monitor()["height"] - FRAME, (name, rect)
+
+      with subtest("The frame is opaque color.bg with a rounded inner edge and a shadow on the desktop; inside it the paused wallpaper shows (B1, B2, B3, W2)"):
+          ipc_void("background", "toggle")
+          pointer_to({"x": 640, "y": 400, "width": 0, "height": 0})
+          time.sleep(1)
+          shown = screenshot("shown")
           ipc_void("bar", "toggle")
-          wait_reserved_top(0)
+          wait_reserved(FRAME)
+          # The hidden sidebar leaves only the frame, which takes no input.
+          assert wait_bar(lambda state: state["edge"] == FRAME)["input"]["width"] == 0
+          hidden = screenshot("hidden")
           ipc_void("bar", "toggle")
-          wait_reserved_top(BAR_HEIGHT)
+          wait_bar(lambda state: state["edge"] == BAR_WIDTH)
+          ipc_void("background", "toggle")
+          points = {name: (pixel(shown, x, y), pixel(hidden, x, y)) for name, (x, y) in {"sidebar": (30, 400), "top": (640, 5), "right": (1275, 400), "bottom": (640, 795), "corner": (65, 15), "arc": (BAR_WIDTH + RADIUS, FRAME + RADIUS), "shade": (62, 400), "clear": (80, 400), "middle": (600, 400)}.items()}
+          machine.log(f"frame pixels (shown, hidden): {points}")
+          for name in ["sidebar", "top", "right", "bottom", "corner"]:
+              assert points[name][0] == BG, (name, points[name])
+          for name in ["top", "right", "bottom"]:
+              assert points[name][1] == BG, (name, points[name])
+          assert points["arc"][0] == points["arc"][1], points["arc"]
+          assert darker(points["shade"][0], points["middle"][0]) and darker(points["shade"][0], points["shade"][1]), points
+          assert points["clear"][0] == points["clear"][1], points
+          # W2: inside the frame and clear of the shadow and the corners, the shown sidebar changes no wallpaper pixel.
+          inside = (BAR_WIDTH + RADIUS, FRAME + RADIUS, monitor()["width"] - FRAME - RADIUS, monitor()["height"] - FRAME - RADIUS)
+          assert shown.crop(inside).tobytes() == hidden.crop(inside).tobytes(), inside
+
+      with subtest("bar toggle grows the sidebar from the left with drawerIn and shrinks it with drawerOut and the rebound (B13)"):
+          # The VM's display offers 1280x800 only at 75 Hz, faster than its software rendering draws a frame, so motion is recorded at 60 Hz.
+          lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "1" })' % monitor()["name"]
+          machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [round(m["refreshRate"]) for m in monitors] == [60])
+          ipc_void("background", "toggle")
+          opening, closing = [], []
+          for _ in range(14):
+              closing.append(record_toggle())
+              wait_bar(lambda state: state["edge"] == FRAME)
+              opening.append(record_toggle())
+              wait_bar(lambda state: state["edge"] == BAR_WIDTH)
+          ipc_void("background", "toggle")
+          results = {}
+          for name, recordings, token, rebound, ends in [("open", opening, "drawerIn", False, (FRAME - 1, BAR_WIDTH - 1)), ("close", closing, "drawerOut", True, (BAR_WIDTH - 1, FRAME - 1))]:
+              for recording in recordings:
+                  assert (recording["edges"][0], recording["edges"][-1]) == ends, (name, recording["edges"])
+              result = judge(recordings, token, rebound)
+              machine.log(f"{name}: excluded {result['excluded']}, failures {result['failures']}")
+              results[name] = result
+          # D20: each recording's token settle is logged only; tools/lib/bar-motion.test.mjs asserts it on the sidebar's own motion.
+          assert all([failure for failure in result["failures"] if failure != "token settle"] == [] for result in results.values()), results
 
       with subtest("Without windows the title is bar.window.empty and no battery item shows"):
           wait_bar(lambda state: state["title"] == STRINGS["bar.window.empty"] and active_workspace(state) == 1)
@@ -154,15 +280,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # A shell would set its own title; sleep keeps the one given.
           dispatch(f'hl.dsp.exec_cmd("{FOOT} --title={TITLE} {SLEEP} infinity")')
           window = wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("class") == "foot" and window["title"] == TITLE)
-          wait_bar(lambda state: state["title"] == window["title"] and state["workspaces"]["dots"] == [{"id": 1, "active": True, "occupied": True, "x": SLOT / 2, "width": DOT}] and capsule_settled(state))
+          wait_bar(lambda state: state["title"] == window["title"] and state["workspaces"]["dots"] == [{"id": 1, "active": True, "occupied": True, "y": SLOT / 2, "height": DOT}] and capsule_settled(state))
           machine.send_key("meta_l-2")
           wait_bar(lambda state: state["title"] == STRINGS["bar.window.empty"] and active_workspace(state) == 2)
 
       with subtest("The wheel over the workspaces moves to the neighbouring workspace"):
-          state = wait_bar(lambda state: active_workspace(state) == 2 and capsule_settled(state) and state["workspaces"]["capsule"]["x"] == SLOT + TOKENS["space"]["xs"] + SLOT / 2)
+          state = wait_bar(lambda state: active_workspace(state) == 2 and capsule_settled(state) and state["workspaces"]["capsule"]["y"] == SLOT + TOKENS["space"]["xs"] + SLOT / 2)
           pointer_to(state["rects"]["workspaces"])
           press("wheel-up")
-          wait_bar(lambda state: active_workspace(state) == 1 and state["title"] == TITLE and capsule_settled(state) and state["workspaces"]["capsule"]["x"] == SLOT / 2)
+          wait_bar(lambda state: active_workspace(state) == 1 and state["title"] == TITLE and capsule_settled(state) and state["workspaces"]["capsule"]["y"] == SLOT / 2)
 
       with subtest("The clock shows the VM's time as common.format.time and the zh_CN weekday"):
           assert STRINGS["common.format.time"] == "HH:mm" and STRINGS["common.format.weekday_short"] == "ddd"
@@ -224,6 +350,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_ipc(lambda open: open == "false", "bar", "controlCenterOpen")
           wait_bar(lambda state: state["clockActive"] is False and state["statusActive"] is False)
 
+      with subtest("Hovering the session button shows its tool tip right of the sidebar, level with the button (design.md 2.5)"):
+          session = wait_bar(lambda state: state["edge"] == BAR_WIDTH)["rects"]["session"]
+          pointer_to(session)
+          # A column inside the tool tip's left padding: color.tooltipBg on its rows once it has faded in.
+          x = BAR_WIDTH + TOKENS["space"]["xs"] + 1
+          rows = []
+          for _ in range(50):
+              time.sleep(0.2)
+              picture = screenshot("tooltip")
+              rows = [y for y in range(picture.height) if picture.getpixel((x, y)) == TOOLTIP_BG]
+              if rows:
+                  break
+          machine.log(f"tool tip rows {rows[:1]}–{rows[-1:]}, session {session}")
+          assert rows and rows[-1] - rows[0] + 1 == len(rows), rows
+          assert abs((rows[0] + rows[-1] + 1) / 2 - (session["y"] + session["height"] / 2)) <= 1, (rows[0], rows[-1], session)
+          pointer_to({"x": 640, "y": 400, "width": 0, "height": 0})
+
       with subtest("Turning DND on adds its icon to the status area"):
           wait_bar(lambda state: state["status"]["dnd"] is False)
           ipc_void("notifications", "toggleDnd")
@@ -241,7 +384,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           dispatch(f"""hl.dsp.exec_cmd("{FOOT} --title='{markup}' {SLEEP} infinity")""")
           wait_bar(lambda state: state["title"] == markup and state["titleLines"] == 1)
 
-      with subtest("With six occupied workspaces a long title still ends before the clock"):
+      with subtest("With six occupied workspaces a long title still ends above the clock"):
           for workspace in [2, 3, 4, 6]:
               machine.send_key(f"meta_l-{workspace}")
               wait_bar(lambda state: active_workspace(state) == workspace)
@@ -250,17 +393,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
               wait_bar(lambda state: state["title"] == title)
           state = wait_bar(lambda state: [dot["id"] for dot in state["workspaces"]["dots"] if dot["occupied"]] == [1, 2, 3, 4, 5, 6] and capsule_settled(state))
           title, clock = state["rects"]["title"], state["rects"]["clock"]
-          assert title["x"] + title["width"] <= clock["x"] - TOKENS["space"]["sm"], (title, clock)
+          assert title["y"] + title["height"] <= clock["y"] - TOKENS["space"]["lg"], (title, clock)
 
-      with subtest("Screenshot of the bar with six workspaces, a long title, DND on and the wallpaper paused"):
+      with subtest("Screenshot of the frame and sidebar with six workspaces, a long title, DND on and the wallpaper paused"):
           ipc_void("background", "toggle")
-          pointer_to({"x": 0, "y": monitor()["height"] / monitor()["scale"] - 1, "width": 0, "height": 0})
+          pointer_to({"x": monitor()["width"] - 1, "y": monitor()["height"] - 1, "width": 0, "height": 0})
           wait_bar(lambda state: state["title"] == "W" * 200)
-          full = os.path.join(os.environ["TMPDIR"], "full.png")
-          machine.screenshot(full)
-          picture = Image.open(full)
-          screen = monitor()
-          picture.crop((0, 0, screen["width"], round(BAR_HEIGHT * screen["scale"] * 3))).save(os.path.join(machine.out_dir, "bar.png"))
+          machine.screenshot(os.path.join(machine.out_dir, "bar.png"))
     '';
   }
 else

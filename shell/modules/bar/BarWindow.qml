@@ -1,4 +1,4 @@
-// The bar on one screen (docs/design.md section 7): AI entry, workspaces and title on the left, the clock centred on the screen, status area and session button on the right.
+// The sidebar and the frame beside it on one screen (docs/design.md sections 2.8 and 7): a full-height surface radius.frame wider than the sidebar, which takes input only on the shown sidebar; the three FrameWindow strips draw the rest of the frame.
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -6,16 +6,18 @@ import Quickshell.Wayland
 import Ely.Generated
 import qs
 import qs.state
+import "motion.mjs" as Motion
 
 PanelWindow {
     id: window
 
     required property ShellScreen modelData
     required property bool shown
-    // False until the first frame, so the bar slides in when the session starts.
-    property bool entered: false
     readonly property HyprlandMonitor monitor: Hyprland.monitorFor(modelData)
-    readonly property real barHeight: Theme.size.bar.height
+    readonly property real thickness: Theme.size.frame.thickness
+    readonly property real barWidth: Theme.size.bar.width
+    // The sidebar's right edge: barWidth when shown, the frame's thickness when hidden.
+    property real edge: thickness
 
     function rect(item: Item): var {
         const origin = item.mapToItem(null, 0, 0);
@@ -27,20 +29,21 @@ PanelWindow {
         };
     }
 
-    // Test reader: what this screen's bar shows, and where its buttons are in screen-local logical pixels.
+    // Test reader: what this screen's sidebar shows, and where its items are in screen-local logical pixels.
     function snapshot(): var {
         return {
             screen: modelData.name,
-            exclusiveZone: exclusiveZone,
+            edge: edge,
+            input: rect(input),
             workspaces: workspaces.snapshot(),
             title: title.shown,
             titleLines: title.lines,
             clockActive: clockButton.active,
             statusActive: status.active,
-            clock: clock.text,
+            clock: clock.label,
             status: status.snapshot(),
             ai: {
-                label: aiLabel.text,
+                label: aiLabel.mode,
                 dot: String(logo.dotColor),
                 active: ai.active
             },
@@ -56,64 +59,101 @@ PanelWindow {
         };
     }
 
+    // The sidebar grows from the frame's thickness with drawerIn and shrinks back with drawerOut and the rebound (docs/design.md 1.8 rule 1).
+    // The edge follows the wall clock on each frame: Qt Quick's animations advance one refresh interval per frame, which runs slow or fast where frames do not come once per refresh (a virtual machine's display).
+    function move(): void {
+        console.info(`bar: sidebar ${shown ? "showing" : "hiding"} from edge ${edge}`);
+        motion.path = shown ? {
+            from: edge,
+            to: barWidth,
+            curve: Theme.motion.curve.drawerIn,
+            ms: Theme.motion.duration.drawerIn
+        } : {
+            from: edge,
+            to: thickness,
+            curve: Theme.motion.curve.drawerOut,
+            ms: Theme.motion.duration.drawerOut,
+            rebound: {
+                nudge: Theme.motion.distance.nudge,
+                ms: Theme.motion.duration.fast,
+                curve: Theme.motion.curve.decelerate
+            }
+        };
+        motion.startedAt = 0;
+        motion.restart();
+    }
+
+    onShownChanged: move()
+    Component.onCompleted: move()
+
     screen: modelData
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "ely-bar"
-    exclusionMode: ExclusionMode.Normal
-    exclusiveZone: shown ? barHeight : 0
-    // Below the bar, a click-through strip as tall as a tool tip and its gap.
-    implicitHeight: barHeight + Theme.space.xs + Math.ceil(tooltipFont.lineSpacing) + 2 * Theme.space.xs
+    exclusionMode: ExclusionMode.Ignore
     mask: Region {
-        item: content
+        item: input
     }
     color: "transparent"
-    visible: shown || content.y > -barHeight
+
+    implicitWidth: barWidth + Theme.radius.frame
 
     anchors {
         top: true
+        bottom: true
         left: true
-        right: true
     }
 
-    Component.onCompleted: entered = true
+    FrameAnimation {
+        id: motion
 
-    Rectangle {
-        id: content
+        property var path
+        // When the first frame of the motion was drawn: the motion starts there, so a slow first frame skips none of it.
+        property double startedAt
 
-        width: parent.width
-        height: window.barHeight
-        y: window.entered && window.shown ? 0 : -window.barHeight
-        color: Qt.rgba(Theme.color.bg.r, Theme.color.bg.g, Theme.color.bg.b, Theme.opacity.layer.bar)
-
-        Behavior on y {
-            NumberAnimation {
-                duration: Theme.motion.duration.slow
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [...(window.shown ? Theme.motion.curve.decelerate : Theme.motion.curve.accelerate), 1, 1]
-            }
+        onTriggered: {
+            if (startedAt === 0)
+                startedAt = Date.now();
+            const at = Motion.edgeAt(path, Date.now() - startedAt);
+            window.edge = Math.round(at.edge);
+            if (at.done)
+                stop();
         }
+    }
 
-        Rectangle {
-            anchors.bottom: parent.bottom
-            width: parent.width
-            height: Theme.border.width.hairline
-            color: Theme.color.border
-        }
+    Frame {
+        width: window.modelData.width
+        height: window.height
+        edge: window.edge
+    }
 
-        Row {
-            id: leftGroup
+    // Where the surface takes input: the sidebar while it is shown; the hidden sidebar leaves only the frame, which takes none.
+    Item {
+        id: input
 
-            anchors.left: parent.left
-            anchors.leftMargin: Theme.space.sm
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.space.sm
+        width: window.shown ? window.edge : 0
+        height: parent.height
+    }
+
+    // Laid out once at the full width; the growing edge reveals it.
+    Item {
+        id: sidebar
+
+        width: window.edge
+        height: parent.height
+        clip: true
+
+        Column {
+            id: topGroup
+
+            x: (window.barWidth - width) / 2
+            y: window.thickness
+            spacing: Theme.space.lg
 
             BarButton {
                 id: ai
 
                 readonly property color modeColor: AiState.mode === "local" ? Theme.color.ai.local : AiState.mode === "cloud" ? Theme.color.ai.cloud : Theme.color.fgSubtle
 
-                anchors.verticalCenter: parent.verticalCenter
                 active: PanelState.aiPanelOpen
                 tooltip: Strings.text("bar.ai.tooltip")
                 onClicked: aiCall.run()
@@ -122,7 +162,7 @@ PanelWindow {
                 Logo {
                     id: logo
 
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.horizontalCenter: parent.horizontalCenter
                     dotColor: AiState.unseenError ? Theme.color.danger : ai.modeColor
                     pulsing: AiState.busy && !PanelState.aiPanelOpen
                 }
@@ -130,12 +170,16 @@ PanelWindow {
                 Text {
                     id: aiLabel
 
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Strings.text({
+                    readonly property string mode: Strings.text({
                         local: "common.ai.mode.local",
                         cloud: "common.ai.mode.cloud",
                         none: "common.ai.mode.none"
                     }[AiState.mode])
+
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    // Chinese reads top to bottom one character per line.
+                    text: Array.from(mode).join("\n")
+                    horizontalAlignment: Text.AlignHCenter
                     color: ai.modeColor
                     font.family: Theme.font.family.sans
                     font.pixelSize: Theme.font.size.sm
@@ -152,59 +196,61 @@ PanelWindow {
             Workspaces {
                 id: workspaces
 
-                anchors.verticalCenter: parent.verticalCenter
+                anchors.horizontalCenter: parent.horizontalCenter
                 monitor: window.monitor
             }
 
             WindowTitle {
                 id: title
 
-                anchors.verticalCenter: parent.verticalCenter
-                available: clockButton.x - Theme.space.sm - leftGroup.x - x
+                anchors.horizontalCenter: parent.horizontalCenter
+                available: bottomGroup.y - Theme.space.lg - topGroup.y - y
             }
         }
 
-        BarButton {
-            id: clockButton
+        Column {
+            id: bottomGroup
 
-            anchors.centerIn: parent
-            active: PanelState.controlCenterOpen
-            tooltip: Strings.formatDate(clock.date, "common.format.date_long")
-            onClicked: controlCenterCall.run()
+            x: (window.barWidth - width) / 2
+            y: window.height - window.thickness - height
+            spacing: Theme.space.lg
 
-            Text {
-                id: clock
+            BarButton {
+                id: clockButton
 
-                readonly property date date: systemClock.date
+                active: PanelState.controlCenterOpen
+                tooltip: Strings.formatDate(clock.date, "common.format.date_long")
+                onClicked: controlCenterCall.run()
 
-                text: `${Strings.formatDate(date, "common.format.time")} ${Strings.formatDate(date, "common.format.weekday_short")}`
-                color: Theme.color.fg
-                font.family: Theme.font.family.sans
-                font.pixelSize: Theme.font.size.md
-                font.weight: Theme.font.weight.medium
-                font.features: {
-                    "tnum": 1
+                Text {
+                    id: clock
+
+                    readonly property date date: systemClock.date
+                    readonly property string time: Strings.formatDate(date, "common.format.time")
+                    readonly property string weekday: Strings.formatDate(date, "common.format.weekday_short")
+                    readonly property string label: `${time} ${weekday}`
+
+                    text: `${time}\n${weekday}`
+                    horizontalAlignment: Text.AlignHCenter
+                    color: Theme.color.fg
+                    font.family: Theme.font.family.sans
+                    font.pixelSize: Theme.font.size.sm
+                    font.weight: Theme.font.weight.medium
+                    font.features: {
+                        "tnum": 1
+                    }
                 }
             }
-        }
-
-        Row {
-            anchors.right: parent.right
-            anchors.rightMargin: Theme.space.sm
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.space.sm
 
             StatusArea {
                 id: status
 
-                anchors.verticalCenter: parent.verticalCenter
                 onClicked: controlCenterCall.run()
             }
 
             BarButton {
                 id: session
 
-                anchors.verticalCenter: parent.verticalCenter
                 tooltip: Strings.text("bar.session.tooltip")
                 onClicked: sessionCall.run()
 
@@ -213,13 +259,6 @@ PanelWindow {
                 }
             }
         }
-    }
-
-    FontMetrics {
-        id: tooltipFont
-
-        font.family: Theme.font.family.sans
-        font.pixelSize: Theme.font.size.sm
     }
 
     SystemClock {

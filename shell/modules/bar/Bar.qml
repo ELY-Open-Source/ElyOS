@@ -1,8 +1,9 @@
 pragma ComponentBehavior: Bound
 
-// The bar on every screen, and the bar IPC target.
+// The frame and sidebar on every screen (docs/design.md sections 2.8 and 7), and the bar IPC target.
 import Quickshell
 import Quickshell.Io
+import Ely.Generated
 import qs.state
 
 Scope {
@@ -38,8 +39,60 @@ Scope {
 
         model: Quickshell.screens
 
-        BarWindow {
-            shown: root.shown
+        Scope {
+            id: screenBar
+
+            required property ShellScreen modelData
+
+            function snapshot(): var {
+                return window.snapshot();
+            }
+
+            BarWindow {
+                id: window
+
+                modelData: screenBar.modelData
+                shown: root.shown
+            }
+
+            FrameWindow {
+                modelData: screenBar.modelData
+                edge: "top"
+            }
+
+            FrameWindow {
+                modelData: screenBar.modelData
+                edge: "right"
+            }
+
+            FrameWindow {
+                modelData: screenBar.modelData
+                edge: "bottom"
+            }
+
+            FrameZone {
+                modelData: screenBar.modelData
+                edge: "left"
+                size: root.shown ? Theme.size.bar.width : Theme.size.frame.thickness
+            }
+
+            FrameZone {
+                modelData: screenBar.modelData
+                edge: "top"
+                size: Theme.size.frame.thickness
+            }
+
+            FrameZone {
+                modelData: screenBar.modelData
+                edge: "right"
+                size: Theme.size.frame.thickness
+            }
+
+            FrameZone {
+                modelData: screenBar.modelData
+                edge: "bottom"
+                size: Theme.size.frame.thickness
+            }
         }
     }
 }

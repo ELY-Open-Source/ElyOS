@@ -179,11 +179,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           before = screenshot(os.path.join(os.environ["TMPDIR"], "paused.png"))
           machine.screenshot("theme")
           shot = Image.open(os.path.join(machine.out_dir, "theme.png")).convert("RGB")
-          # Only the wallpaper below the bar's surface is compared and measured: the bar's clock changes every minute.
+          # Only the wallpaper inside the bar's sidebar and frame surfaces is compared and measured: the sidebar's clock changes every minute.
           bar = [layer for screen in json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers"))).values() for level in screen["levels"].values() for layer in level if layer["namespace"] == "ely-bar"]
-          assert len(bar) == 1, bar
           scale = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))[0]["scale"]
-          wallpaper = (0, round((bar[0]["y"] + bar[0]["h"]) * scale), shot.width, shot.height)
+          width, height = shot.width / scale, shot.height / scale
+          inner = (max(l["x"] + l["w"] for l in bar if l["h"] == height and l["x"] == 0), max(l["y"] + l["h"] for l in bar if l["w"] == width and l["y"] == 0), min(l["x"] for l in bar if l["h"] == height and l["x"] > 0), min(l["y"] for l in bar if l["w"] == width and l["y"] > 0))
+          wallpaper = tuple(round(edge * scale) for edge in inner)
           picture = shot.crop(wallpaper)
           assert ImageChops.difference(before.crop(wallpaper), picture).getbbox() is None, "the paused wallpaper still changes"
           counts = picture.getcolors(maxcolors=1 << 24)

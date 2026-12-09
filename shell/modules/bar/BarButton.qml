@@ -1,4 +1,4 @@
-// A capsule button on the bar: hover and open-panel backgrounds, a left-click signal and a tool tip.
+// A capsule button on the sidebar: its content stacked top to bottom, hover and open-panel backgrounds, a left-click signal and a tool tip.
 import QtQuick
 import Ely.Generated
 
@@ -8,12 +8,12 @@ Item {
     property bool active: false
     property string tooltip: ""
     readonly property bool hovered: hover.hovered
-    default property alias content: row.data
+    default property alias content: column.data
 
     signal clicked
 
-    implicitWidth: row.implicitWidth + 2 * Theme.space.sm
-    implicitHeight: Theme.size.bar.height - 2 * Theme.space.xs
+    implicitWidth: Theme.size.bar.width - 2 * Theme.size.frame.thickness
+    implicitHeight: column.implicitHeight + 2 * Theme.space.sm
 
     Rectangle {
         anchors.fill: parent
@@ -34,8 +34,8 @@ Item {
         }
     }
 
-    Row {
-        id: row
+    Column {
+        id: column
 
         anchors.centerIn: parent
         spacing: Theme.space.xs

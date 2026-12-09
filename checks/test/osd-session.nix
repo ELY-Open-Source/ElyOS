@@ -108,7 +108,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       TIMES = "/tmp/ely-test-confirm-times"
       DEADLINE = f"session: lock failed: .* reached its deadline of {LOCK_CONFIRM_SECONDS} s"
       BACKLIGHT = "/sys/class/backlight/ely-test"
-      BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
+      FRAME = TOKENS["size"]["frame"]["thickness"]
+      RESERVED = [TOKENS["size"]["bar"]["width"], FRAME, FRAME, FRAME]
       NO_BACKLIGHT = "osd: no backlight device, the brightness OSD stays hidden"
 
       def fill(key, **values):
@@ -143,7 +144,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed(user_shell(shlex.join([WPCTL, *args])))
 
       def reserved_unchanged():
-          assert monitor()["reserved"] == [0, BAR_HEIGHT, 0, 0], monitor()["reserved"]
+          assert monitor()["reserved"] == RESERVED, monitor()["reserved"]
 
       # A real pointer: the VM's USB tablet, driven through QMP with absolute coordinates (0–0x7fff across the screen).
       # QMPSession.send declares its arguments as dict[str, str], but input-send-event takes a list of events.
@@ -241,8 +242,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert capsule["width"] == TOKENS["size"]["osd"]["width"] and capsule["height"] == TOKENS["size"]["osd"]["height"], capsule
           left = layer["x"] + capsule["x"]
           bottom = layer["y"] + capsule["y"] + capsule["height"]
-          assert left * 2 + capsule["width"] == screen["width"] / screen["scale"], (layer, capsule, screen)
-          assert bottom == screen["height"] / screen["scale"] - TOKENS["size"]["osd"]["bottomOffset"], (layer, capsule, screen)
+          # Centred in the area the bar and frame leave free: reserved is [left, top, right, bottom].
+          free_left, _, free_right, free_bottom = RESERVED
+          assert (left - free_left) * 2 + capsule["width"] == screen["width"] / screen["scale"] - free_left - free_right, (layer, capsule, screen)
+          assert bottom == screen["height"] / screen["scale"] - free_bottom - TOKENS["size"]["osd"]["bottomOffset"], (layer, capsule, screen)
           assert state["exclusiveZone"] == 0, state
           reserved_unchanged()
           machine.screenshot("osd")
