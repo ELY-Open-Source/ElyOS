@@ -14,6 +14,7 @@ let
     "py"
     "sh"
     "script"
+    "pl"
   ];
   src = lib.fileset.toSource {
     root = ../..;

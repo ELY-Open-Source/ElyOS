@@ -519,13 +519,20 @@
     - adopt-lock.sh 在打开 fd 8 与取得共享锁之间，ely-lock 可取得独占锁并删掉状态文件；接管方随后按路径重读失败，单元已回收时取 MainPID 也先丢掉结果。改法方向：读状态改读已持锁的 fd 8，并在取得共享锁后确认目录项仍是同一文件。
     - 状态文件可能无人删：adopt-lock.sh 在取 MainPID 或等待失败时直接退出，不走放锁后的删除；注销时两个等待方同时被杀，锁单元退出后只写文件，文件留在仍存活的用户运行目录。
     - 已部署的锁进程（HEAD 的启动脚本直接 exec Quickshell）没有每单元状态文件；带锁跨这次系统切换时新 shell 报状态文件缺失，这一代锁跨重启丢空闲重锁的行为仍在。
-- [>] T9b 启动器收尾（dev-3，接替 T9，基于 failed/T9）
+- [!] T9b 启动器收尾（dev-3，接替 T9，基于 failed/T9）
   - 内容：Terminal=true 的应用以目标程序的实际 exec 结果为回执（终端里最后一步的 exec 成功或失败传回启动器），据此关闭或显示 launch_failed；终端本身没起来也算失败。
   - 完成标准：Terminal=true 且 Exec 为“有执行权限但解释器不存在”的夹具 → launch_failed、启动器仍打开（先在 28d3e8d 上失败）；程序不存在、选不出终端、成功三种用例照常通过；test-launcher 原有断言不减；verify 退出 0；flake check 通过。
   - 依赖：T5
   - 文件：shell/modules/launcher/*, modules/nixos/ely-desktop/*, checks/test/launcher.nix
   - 第 1 轮 FAIL（1bee968）：3 阻断（代理式终端客户端先退出会被报成失败；S 在 exec 之前写出，不能证明 exec 成功；终端卡住时启动器永久占用）、1 待修（.pl 未纳入行数门禁）。已发回，lead 定方向：helper 先 fork，确认 exec 成功后才发成功回执；unit 正常结束不算失败；加具名的等待上限。
   - 第 2 轮 FAIL（97b1e41）：代理单元正常退出后继续等回执、.pl 进行数门禁已核对；新 3 阻断（只杀 fork 出的子进程时仍收到成功回执；systemd-run 阻塞时越过启动上限；超时已报失败的应用仍可被迟到的终端启动）。lead 读 diff 后定改法发回：EOF 后以子进程 comm 是否已变作为 exec 成功的证据；一个单调时钟截止时刻管发起单元和等回执；截止时刻传给 helper，exec 前检查读者与时刻，超时即作废。
+  - 合并 cindy/keen-hamilton 到 main（D16）：design.md 取 main 现行版，只保留 ModeBadge 高度改为令牌；hyprland.nix 保留 T22 的监督分支，有参数路径加 LC_ALL→LC_COLLATE 与 ELY_PERL；应用暂存补丁（打开期间窗口映射、关闭时键盘留在启动器的两个用例，输入失败时记录输入状态）。test-launcher 与 verify 退出 0（.cache/logs/t9b-launcher.log、verify-T9b.log）。
+  - 第 3 轮 FAIL（4400719 之上的合并）。三轮未过，标 [!]，合并照常提交。未解决：
+    - terminal.pl:93 以 comm 变化判 exec 成功不成立：内核在 ELF 装载完成前就改 comm，之后装载失败仍发 S；目标程序名恰为 `ely-pre-exec` 时成功会被判失败。
+    - terminal.pl:67 子进程过了 FIFO 读者与截止时刻检查后，仍可在 exec 前被阻塞（如 LD_PRELOAD 闸门），启动器报超时后目标仍被 exec。
+    - terminal.pl:156、159 发 SIGKILL 后与普通 waitpid 都不受截止时刻约束，runner 卡在不可中断 I/O 时越过 5 s 启动预算；测试只用可中断 FIFO，未断言预算。
+    - Launcher.qml:192 每次启动把 Desktop Entry 的完整 Exec 参数写进日志（经 T22 进 journal），可能持久记录私人路径或带认证的链接。
+    - 完成标准里单列的 `flake check` 未单独执行（verify 分项构建 checks）。
 - [>] T17 开机动画（dev-1）
   - 内容：按设计稿自制 Plymouth 主题（颜色取令牌，图形原创）；安静启动；交接到登录界面不闪黑、不露控制台文字（按设计稿 2.6 的交接帧；`plymouth quit --retain-splash` 排在 greetd 启动登录用 Hyprland 之前）；选项 `ely.desktop.boot.enable`。
   - 完成标准：`test-boot` 通过，同时启用开机动画和登录界面冷启动，断言：启动早期 `plymouth --ping` 成功、主题名为 ely、`/proc/cmdline` 含 quiet；从来宾首次出图到登录界面出现按固定间隔截不少于 8 帧并带时间戳，其中动画帧至少两帧互不相同；开机动画首帧之前不得出现控制台文字或光标（允许纯黑）；开机动画首帧到登录界面出现之间没有纯黑帧、没有控制台帧。导出这些帧到 `docs/screenshots/boot-*.png`，dev 逐帧看过并在回报里逐帧写明内容（有无控制台文字）；verify 退出 0。
