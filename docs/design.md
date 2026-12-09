@@ -1571,7 +1571,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `size.controlCenter.calendarCell` | 32 | 修改（原 28） | 第 10 节，观察值 |
 | `size.controlCenter.resourceRing` / `size.controlCenter.gauge` / `size.controlCenter.mediaArtLarge` | 64 / 160 / 200 | 新增 | 第 10 节 |
 | `size.aiPanel.width` | 432 | 修改（原 440） | 第 11 节，观察值 |
-| `size.osd.width` / `size.osd.height` | 30 / 150 | 修改（原 280 / 56，含义改为竖向滑条的宽与长） | 第 12 节，观察值 |
+| `size.osd.width` / `size.osd.height` | 30 / 150 | 修改（原 280 / 56，含义改为竖向滑条的宽与长；随 O1 的竖向 OSD 一起改，T1 保留原值） | 第 12 节，观察值 |
 | `size.osd.bottomOffset` | — | 删除 | 第 12 节 |
 | `size.session.button` | 80 | 修改（原 112） | 第 13 节，观察值 |
 | `size.lock.cardWidthRatio` / `size.lock.cardHeightRatio` / `size.lock.seed` / `size.lock.avatarWidth` | 0.78 / 0.7 / 300 / 230 | 新增 | 第 5 节，观察值 |
@@ -1958,7 +1958,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| H1 | `gaps_in` / `gaps_out` = `space.xs` / `space.sm`（4 / 8） | `size.window.gapsIn` / `size.window.gapsOut`（5 / 20） | `hyprctl getoption general:gaps_in` / `gaps_out` 的四边 == 5 / 20；一个窗口时 `hyprctl activewindow` 的 `at` == [60 + 20, 10 + 20] | `theme.nix:84–86` 的 `("general:gaps_in", "xs"), ("general:gaps_out", "sm")` |
+| H1 | `gaps_in` / `gaps_out` = `space.xs` / `space.sm`（4 / 8） | `size.window.gapsIn` / `size.window.gapsOut`（5 / 20） | `hyprctl getoption general:gaps_in` / `gaps_out` 的四边 == 5 / 20；一个平铺窗口时 `hyprctl activewindow` 的 `at` == 监视器保留区左 / 上 + `gapsOut` + `border.width.window`（`at` 在边框内侧；保留区取 `hyprctl -j monitors` 的 `reserved`） | `theme.nix:84–86` 的 `("general:gaps_in", "xs"), ("general:gaps_out", "sm")` |
 | H2 | `border_size` = 2；活动边框纯 `color.focus` | 1；活动边框 `color.focus` → `color.focusSubtle` 渐变 | `getoption general:border_size` == 1；`general:col.active_border` 的渐变含两个颜色 | `theme.nix:81–82`（`border_size`、`gradient(TOKENS["color"]["focus"], 1)`） |
 | H3 | `decoration:blur` 开启，`size` / `passes` 取 `blur.*`，图层规则 `ely-blur` | 关闭；删除 `ely-blur` | `getoption decoration:blur:enabled` 为假；`hyprctl configerrors` 为空 | `theme.nix:87–89` 的三条模糊断言 |
 | H4 | 窗口阴影取 `shadow.floating` 最后一层（黑色、y 8、blur 24） | `color.focus` 光晕，`range` = `size.window.glow`（10），无偏移；非活动窗口无光晕 | `getoption decoration:shadow:range` == 10，`offset` == [0, 0]，`color` == `color.focus` | `theme.nix:90–93` 的 `shadow.floating` 断言 |
@@ -1969,7 +1969,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| T1 | `design/tokens.json` 为原稿取值 | 14 节“新增与修改的令牌”表：新增 36 项、修改 16 项、删除或不再使用 15 项 | 令牌生成器输出含新路径；verify 的令牌检查通过；QML `Theme` 单例里能读到新路径 | 所有读取 `TOKENS["size"]["bar"]["height"]`、`TOKENS["blur"]`、`TOKENS["shadow"]["floating"]`、`motion.distance.dismiss` 的断言（见 B1、H3、H4、N4） |
+| T1 | `design/tokens.json` 为原稿取值 | 14 节“新增与修改的令牌”表：新增 36 项、修改 16 项（`size.icon.lg` 新旧同为 24；`size.osd.width/height` 随 O1 改）、删除或不再使用 15 项 | 令牌生成器输出含新路径；verify 的令牌检查通过；QML `Theme` 单例里能读到新路径 | 所有读取 `TOKENS["size"]["bar"]["height"]`、`TOKENS["blur"]`、`TOKENS["shadow"]["floating"]`、`motion.distance.dismiss` 的断言（见 B1、H3、H4、N4） |
 | T2 | `zh_CN.json` 没有 16 节新增的 12 个 key | 由 lead 找 writer 补文案、改写 `launcher.search.placeholder` | 文案检查：16 节每个 key 在 `zh_CN.json` 里都有 | 无 |
 
 条目统计：bar 14、launcher 4、notifications 7、control-center 7、osd 3、session 2、lock 7、background 2、ai-panel 3、greeter 3、boot 1、Hyprland 6、tokens 2，共 61 条。要改动现有 VM 测试断言或重新核对截图的 21 条：B1、B4、B5、B6、B7、B9、B10、N1、N2、N3、N4、C1、C6、K1、A1、G1、H1、H2、H3、H4、T1；其余各条只需新增断言。

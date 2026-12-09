@@ -57,8 +57,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(f"{name}: {reply}")
           return reply
 
-      def gradient(hex_color, alpha):
-          return f"{round(alpha * 255):02x}{hex_color.lstrip('#').lower()} 0deg"
+      def gradient(*colours):
+          # Hyprland prints each colour as ARGB hex without leading zeros.
+          return " ".join(f"{(round(alpha * 255) << 24) | int(hex_color.lstrip('#'), 16):x}" for hex_color, alpha in colours) + " 0deg"
+
+      # docs/design.md 2.9: leaf -> (duration token, curve token, style).
+      ANIMATIONS = {
+          "windowsIn": ("base", "emphasized", f"popin {round(TOKENS['motion']['scale']['window'] * 100)}%"),
+          "windowsOut": ("base", "accelerate", f"popin {round(TOKENS['motion']['scale']['window'] * 100)}%"),
+          "windowsMove": ("drawerIn", "drawerIn", ""),
+          "workspaces": ("slow", "drawerIn", "slide"),
+          "fade": ("base", "standard", ""),
+          "border": ("base", "standard", ""),
+          "borderangle": ("slow", "standard", "once"),
+      }
 
       def volume(output):
           found = re.fullmatch(r"Volume: ([0-9]+\.[0-9]{2})( \[MUTED\])?\n", output)
@@ -78,19 +90,29 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("Hyprland reads back the token values and reports no config errors"):
           assert option("decoration:rounding")["int"] == TOKENS["radius"]["xl"]
+          color = TOKENS["color"]
           assert option("general:border_size")["int"] == TOKENS["border"]["width"]["window"]
-          assert option("general:col.active_border")["gradient"] == gradient(TOKENS["color"]["focus"], 1)
-          assert option("general:col.inactive_border")["gradient"] == gradient(TOKENS["color"]["border"], 1)
-          for name, token in [("general:gaps_in", "xs"), ("general:gaps_out", "sm")]:
+          assert option("general:col.active_border")["gradient"] == gradient((color["focus"], 1), (color["focusSubtle"], 1))
+          assert option("general:col.inactive_border")["gradient"] == gradient((color["border"], 1))
+          for name, token in [("general:gaps_in", "gapsIn"), ("general:gaps_out", "gapsOut")]:
               sides = [int(side) for side in option(name)["css"].split()]
-              assert sides and all(side == TOKENS["space"][token] for side in sides), (name, sides)
-          assert option("decoration:blur:enabled")["bool"] is True
-          assert option("decoration:blur:size")["int"] == TOKENS["blur"]["size"]
-          assert option("decoration:blur:passes")["int"] == TOKENS["blur"]["passes"]
-          shadow = TOKENS["shadow"]["floating"][-1]
-          assert option("decoration:shadow:range")["int"] == shadow["blur"]
-          assert option("decoration:shadow:offset")["vec2"] == [shadow["x"], shadow["y"]]
-          assert option("decoration:shadow:color")["gradient"] == gradient(TOKENS["color"]["shadow"], shadow["opacity"])
+              assert sides and all(side == TOKENS["size"]["window"][token] for side in sides), (name, sides)
+          assert option("decoration:blur:enabled")["bool"] is False
+          assert option("decoration:shadow:range")["int"] == TOKENS["size"]["window"]["glow"]
+          assert option("decoration:shadow:offset")["vec2"] == [0, 0]
+          assert option("decoration:shadow:color")["gradient"] == gradient((color["focus"], 1))
+          assert option("decoration:shadow:color_inactive")["gradient"] == gradient((color["focus"], 0))
+          leaves, curves = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j animations")))
+          machine.log(f"animations: {leaves}")
+          found = {leaf["name"]: leaf for leaf in leaves}
+          for name, (duration, curve, style) in ANIMATIONS.items():
+              leaf = found[name]
+              assert leaf["overridden"] and leaf["enabled"], leaf
+              assert leaf["bezier"] == f"ely-{curve}" and leaf["style"] == style, (name, leaf)
+              assert abs(leaf["speed"] - TOKENS["motion"]["duration"][duration] / 100) < 0.006, (name, leaf, duration)
+          points = {bezier["name"]: [bezier["X0"], bezier["Y0"], bezier["X1"], bezier["Y1"]] for bezier in curves}
+          for name, expected in TOKENS["motion"]["curve"].items():
+              assert all(abs(a - b) < 0.006 for a, b in zip(points[f"ely-{name}"], expected)), (name, points.get(f"ely-{name}"), expected)
           errors = machine.succeed(user_shell("hyprctl -i 0 configerrors")).strip()
           assert errors == "", f"Hyprland config errors: {errors}"
 
@@ -182,6 +204,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_ipc(lambda paused: paused == "", "background", "pausedScreens")
           dispatch(f'hl.dsp.exec_cmd("{FOOT}")')
           wait_json("hyprctl -i 0 -j clients", lambda clients: [client["class"] for client in clients] == ["foot"])
+          # One tiled window's border sits size.window.gapsOut inside the area the shell's layers leave free; `at` is inside the border.
+          left, top, _, _ = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))[0]["reserved"]
+          gaps = TOKENS["size"]["window"]["gapsOut"] + TOKENS["border"]["width"]["window"]
+          window = wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("class") == "foot")
+          assert window["at"] == [left + gaps, top + gaps], (window["at"], left, top)
+          # After the opening animations (windowsIn, then borderangle), for docs/screenshots.
+          machine.sleep((TOKENS["motion"]["duration"]["base"] + TOKENS["motion"]["duration"]["slow"]) / 1000)
+          machine.screenshot(os.path.join(machine.out_dir, "window.png"))
           dispatch('hl.dsp.window.fullscreen({ action = "set" })')
           wait_ipc(lambda paused: paused == screen, "background", "pausedScreens")
           machine.log(f"paused screens with a fullscreen window: {screen}")

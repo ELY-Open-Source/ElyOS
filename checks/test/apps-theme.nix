@@ -142,6 +142,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       testScript = ''
         import configparser
         import struct
+        import time
         from typing import cast
         from PIL import Image
 
@@ -168,6 +169,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         # Inset from an entry's right end: inside its border, past its short text.
         ENTRY_INSET = 6
         TOLERANCE = 2
+        WINDOW_ANIMATION = max(TOKENS["motion"]["duration"][name] for name in ["base", "drawerIn"]) / 1000
         CURSOR_SIZE = 24
         CURSOR_TOLERANCE = 8
 
@@ -192,6 +194,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
             clients = wait_json("hyprctl -i 0 -j clients", lambda clients: any(c["class"] == name and c["mapped"] for c in clients))
             client = next(c for c in clients if c["class"] == name)
             values = json.loads(wait_for_output(machine, f"cat {report}", lambda output: output != ""))
+            # Hyprland's window animations (windowsIn, and windowsMove when others retile) end before any sampling.
+            machine.sleep(WINDOW_ANIMATION)
             machine.log(f"{name}: {client} {values}")
             return client, values
 
@@ -262,8 +266,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
                 # A second window takes the focus; the first one's entry keeps the token colour in the backdrop state.
                 other, _ = open_window(f"{name}-other", f"{command} {name}-other")
                 wait_json("hyprctl -i 0 -j activewindow", lambda active: active.get("pid") == other["pid"])
-                # Longest Hyprland window animation, then GTK 3's 200 ms entry transition.
-                machine.sleep((TOKENS["motion"]["duration"]["slow"] + 200) / 1000)
+                # GTK 3's 200 ms entry transition.
+                time.sleep(0.2)
                 client = next(c for c in json.loads(machine.succeed(user_shell("hyprctl -i 0 -j clients"))) if c["pid"] == client["pid"])
                 colours(f"{name}-backdrop", client, values["entry"])
                 close(other)

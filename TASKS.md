@@ -578,11 +578,15 @@
   - 假设（recommended option）：菜单开启延时 200 ms、关闭延时 300 ms（`motion.duration.menuOpenDelay`、`menuCloseDelay`）；对照里没有可量的子菜单（nm-applet 的菜单没有子菜单），设计稿与 PRD 没给值。
   - 事实（读锁定版本 caelestia shell `modules/bar/popouts/TrayMenu.qml`）：托盘子菜单在同一小窗里用 `StackView` 切入，菜单项之后、页底一行 `chevron_left` 返回；按 D17 优先改为侧向飞出，偏离写在设计稿 2.10。
   - 删去的 11 个未引用 key（`control.media.*`、`control.calendar.*`）由 T29b 按 882f3a4 的原文加回。
-- [ ] T25 返工：令牌与窗口动效（差距清单 T1、H1–H5）
+- [x] T25 返工：令牌与窗口动效（差距清单 T1、H1–H5）
   - 内容：按 design.md 14 节更新 design/tokens.json（新增与修改；仍被现有模块引用的旧令牌本任务不删）；Hyprland 的间距、边框、关闭模糊、活动窗口光晕、动画叶子按 2.9。
   - 完成标准：差距清单 T1、H1–H5 各条判据；`test-theme` 相应断言更新并通过；读取被改令牌的其他测试同步；verify 退出 0。
   - 依赖：T24c, T15c, T22（都改 hyprland.nix）
   - 文件：design/*, modules/nixos/ely-desktop/hyprland.nix, checks/test/theme.nix, 读取被改令牌的 checks/test/*.nix
+  - 事实：Hyprland 设置由 design/default.nix 的 `hyprlandLua` 生成（hyprland.nix 只引用它）。锁定版本的 Lua 渐变写法是 `{ colors = { … }, angle = … }`（src/config/lua/types/LuaConfigGradient.cpp）；`hyprctl getoption` 把颜色打印成不补零的 ARGB 十六进制，全透明的 `color.focus` 读回是 `69a1e8`。
+  - 事实：`hyprctl activewindow` 的 `at` 是边框内侧，H1 的判据按“保留区 + `size.window.gapsOut` + `border.width.window`”断言；保留区取 `hyprctl monitors` 的 `reserved`，T26 换成左侧栏和边框后同一断言照样成立。
+  - 决定：14 节的修改项按新值写入，包括含义改变的 `size.bar.workspaceActive`（32，现有工作区胶囊按新值变宽，T27 返工）。例外：`size.osd.width/height` 从横向胶囊的外框变为竖向滑条，现有 Osd.qml 按 30 宽排不下音量轨道（审查第 1 轮），本条保留 280/56，改值随 T30 的竖向 OSD 一起做。读取令牌的测试同步按令牌断言。`blur.size/passes/ignoreAlpha` 在 H3 后无引用，本条删除；其余“删除或不再使用”的令牌仍被现有模块引用，留到各自返工任务。
+  - 观察（截图 docs/screenshots/window.png）：光晕按 2.9 取 `color.focus` 全不透明，比 caelestia 实测（边框外侧 #151615 → #1b2928）亮得多；2.9 没给不透明度，按设计稿实现，未改。
 - [ ] T26 返工：边框、抽屉公共形态与侧栏骨架（B1–B3、B13、W2）
   - 内容：四周边框与左侧竖栏（独占区 [60,10,10,10]）、内圈圆角与阴影；供各面板复用的抽屉形态（与边框相接的内凹圆角、按 drawerIn/drawerOut 展开收回）；侧栏从左侧长出。现有顶栏内容先原样竖排放入，细节留给 T27。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； B1–B3、B13、W2 各条判据；`test-bar` 相应断言更新并通过；更新截图；verify 退出 0。
@@ -622,7 +626,8 @@
   - 内容：OSD 为右边框中段的窄抽屉（两根竖向滑条）；会话菜单为右边框中段的抽屉（竖排按钮、错误卡）；T15b 的逻辑与断言全部保留。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； O1–O3、S1–S2 各条判据；`test-osd-session` 通过；更新截图；verify 退出 0。
   - 依赖：T25a, T26, T15c
-  - 文件：shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
+  - 令牌：`size.osd.width/height` 在本条改为 14 节的 30/150（T25 保留了旧值）。
+  - 文件：design/tokens.json（仅 size.osd）, shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [ ] T31 返工：启动器外观（L1–L4、H6）
   - 内容：下边框中段的抽屉、搜索胶囊在下、列表自下而上、“问 AI”行位置、去掉提示行、单击 SUPER 打开；T9b 的启动逻辑保留。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； L1–L4、H6 各条判据；`test-launcher` 通过；更新截图；verify 退出 0。

@@ -106,7 +106,6 @@ let
     if lib.stringLength hex == 1 then "0${hex}" else hex;
   rgba = value: alpha: "rgba(${lib.toLower (lib.removePrefix "#" value)}${hex2 alpha})";
   lua = builtins.toJSON;
-  shadow = lib.last tokens.shadow.floating;
   curve = name: points: ''
     hl.curve(${lua "ely-${name}"}, { type = "bezier", points = { { ${lua (lib.elemAt points 0)}, ${lua (lib.elemAt points 1)} }, { ${lua (lib.elemAt points 2)}, ${lua (lib.elemAt points 3)} } } })
   '';
@@ -115,7 +114,7 @@ let
       lib.optionalString (style != null) ", style = ${lua style}"
     } })
   '';
-  popin = "popin ${toString (builtins.floor (motion.scale.enter * 100 + 0.5))}%";
+  popin = "popin ${toString (builtins.floor (motion.scale.window * 100 + 0.5))}%";
 in
 {
   inherit tokens;
@@ -136,32 +135,34 @@ in
     hl.config({
       general = {
         border_size = ${lua tokens.border.width.window},
-        gaps_in = ${lua tokens.space.xs},
-        gaps_out = ${lua tokens.space.sm},
+        gaps_in = ${lua tokens.size.window.gapsIn},
+        gaps_out = ${lua tokens.size.window.gapsOut},
         col = {
-          active_border = ${lua (rgba color.focus 1)},
+          active_border = { colors = { ${lua (rgba color.focus 1)}, ${lua (rgba color.focusSubtle 1)} } },
           inactive_border = ${lua (rgba color.border 1)},
         },
       },
       decoration = {
         rounding = ${lua tokens.radius.xl},
-        blur = { enabled = true, size = ${lua tokens.blur.size}, passes = ${lua tokens.blur.passes} },
+        blur = { enabled = false },
         shadow = {
           enabled = true,
-          range = ${lua shadow.blur},
-          offset = { ${lua shadow.x}, ${lua shadow.y} },
-          color = ${lua (rgba color.shadow shadow.opacity)},
+          range = ${lua tokens.size.window.glow},
+          offset = { 0, 0 },
+          color = ${lua (rgba color.focus 1)},
+          color_inactive = ${lua (rgba color.focus 0)},
         },
       },
       animations = { enabled = true },
     })
     ${lib.concatStrings (lib.mapAttrsToList curve motion.curve)}
     ${animation "windowsIn" motion.duration.base "emphasized" popin}
-    ${animation "windowsOut" motion.duration.fast "accelerate" popin}
-    ${animation "workspaces" motion.duration.slow "standard" "slide"}
-    ${animation "fade" motion.duration.fast "standard" null}
+    ${animation "windowsOut" motion.duration.base "accelerate" popin}
+    ${animation "windowsMove" motion.duration.drawerIn "drawerIn" null}
+    ${animation "workspaces" motion.duration.slow "drawerIn" "slide"}
+    ${animation "fade" motion.duration.base "standard" null}
     ${animation "border" motion.duration.base "standard" null}
-    hl.layer_rule({ name = "ely-blur", match = { namespace = "^ely-(bar|control-center|ai-panel|notifications|launcher|osd)$" }, blur = true, ignore_alpha = ${lua tokens.blur.ignoreAlpha} })
+    ${animation "borderangle" motion.duration.slow "standard" "once"}
     hl.layer_rule({ name = "ely-no-anim", match = { namespace = "^ely-.+$" }, no_anim = true })
   '';
 }
