@@ -199,20 +199,27 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.log(f"{name}: {client} {values}")
             return client, values
 
-        def assert_colour(name, what, picture, point, token, color):
+        def matches(name, what, picture, point, token, color):
             sample = cast(tuple[int, int, int], picture.getpixel(point))
             machine.log(f"{name}: {what} {sample} at {point}, {token} {rgb(token, color)}")
-            assert all(abs(a - b) <= TOLERANCE for a, b in zip(sample, rgb(token, color))), f"{name}: {what} {sample} at {point}, {token} {rgb(token, color)}"
+            return all(abs(a - b) <= TOLERANCE for a, b in zip(sample, rgb(token, color)))
 
+        # A window's first frames can reach the screen after the sleep in open_window when the host is loaded, so the samples are retried like the pointer's.
         def colours(name, client, entry, color=COLOR):
             path = os.path.join(machine.out_dir, f"apps-{name}.png")
-            machine.screenshot(path)
             (x, y), (w, h) = client["at"], client["size"]
-            picture = Image.open(path).convert("RGB").crop((x, y, x + w, y + h))
-            picture.save(path)
-            assert_colour(name, "background", picture, (w - 1 - INSET, h - 1 - INSET), "bg", color)
             ex, ey, ew, eh = entry
-            assert_colour(name, "entry", picture, (round(ex + ew) - ENTRY_INSET, round(ey + eh / 2)), "sunken", color)
+
+            def drawn(last_try):
+                machine.screenshot(path)
+                picture = Image.open(path).convert("RGB").crop((x, y, x + w, y + h))
+                picture.save(path)
+                samples = [matches(name, "background", picture, (w - 1 - INSET, h - 1 - INSET), "bg", color), matches(name, "entry", picture, (round(ex + ew) - ENTRY_INSET, round(ey + eh / 2)), "sunken", color)]
+                if last_try and not all(samples):
+                    raise AssertionError(f"{name}: background or entry is not the token colour, see the log above")
+                return all(samples)
+
+            retry(drawn, timeout=dt.timedelta(seconds=10))
 
         def cursor(name, client):
             """Puts the pointer over the window's bare background and compares the drawn pointer with the theme's own image over that background."""
