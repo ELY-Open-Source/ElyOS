@@ -23,7 +23,7 @@ let
   };
   # Roles the sources have no variable for.
   extraCss = pkgs.writeText "ely-gtk-extra.css" ''
-    entry { background-color: ${color.sunken}; }
+    entry, entry:backdrop { background-color: ${color.sunken}; }
     .dim-label { color: ${color.fgMuted}; opacity: 1; }
   '';
   theme =

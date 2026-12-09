@@ -259,6 +259,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
                     assert values[key] == expected[key], f"{name}: {key} is {values[key]!r}, the module sets {expected[key]!r}"
                 colours(name, client, values["entry"])
                 cursor(name, client)
+                # A second window takes the focus; the first one's entry keeps the token colour in the backdrop state.
+                other, _ = open_window(f"{name}-other", f"{command} {name}-other")
+                wait_json("hyprctl -i 0 -j activewindow", lambda active: active.get("pid") == other["pid"])
+                # Longest Hyprland window animation, then GTK 3's 200 ms entry transition.
+                machine.sleep((TOKENS["motion"]["duration"]["slow"] + 200) / 1000)
+                client = next(c for c in json.loads(machine.succeed(user_shell("hyprctl -i 0 -j clients"))) if c["pid"] == client["pid"])
+                colours(f"{name}-backdrop", client, values["entry"])
+                close(other)
                 close(client)
 
         def assert_qt(values, tokens):
