@@ -110,7 +110,11 @@ Scope {
                 aiPanelOpen: PanelState.aiPanelOpen,
                 settled: window.visible && window.shift === 0,
                 mode: AiState.mode,
-                modeText: Strings.text(`common.ai.mode.${AiState.mode}`),
+                modeText: Strings.text({
+                    local: "common.ai.mode.local",
+                    cloud: "common.ai.mode.cloud",
+                    none: "common.ai.mode.none"
+                }[AiState.mode]),
                 busy: AiState.busy,
                 unseenError: AiState.unseenError,
                 localOnly: conversation.localOnly,

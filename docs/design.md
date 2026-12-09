@@ -513,6 +513,55 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
   - 光晕用 `decoration:shadow`（窗口外侧），不用 `decoration:glow`：后者在锁定版本里是“inner glow”（`src/config/values/ConfigValues.cpp`），画在窗口内侧，与观察到的外侧光晕不符。
 - 外壳图层不由 Hyprland 做动画（1.7 的 `no_anim` 规则）。
 
+### 2.10 界面规则（D17）
+
+D17 的五条对所有界面生效，T26–T35 的完成标准都含此节。下面三张表给出可检查的内容；表里每一行对应一条返工任务。
+
+**次要操作及其出现条件**。“出现”指淡入，`motion.duration.fast` + `motion.curve.standard`；条件不再成立后淡出，同一时长。四种条件：指针在该区域内；键盘焦点在该区域内（含区域里的控件）；区域所在列表正在滚动（滚轮、键盘、拖动滚动条均算），滚动停止前视口内的每个区域；开始操作该区域（拖动、选中文字、按住）。下表“区域”一栏写明以哪块为准。
+
+| 界面 | 次要操作 | 区域 | 平时 | 归属 |
+| --- | --- | --- | --- | --- |
+| 通知气泡（第 9 节） | 展开 / 收起正文的 `expand_more` 按钮 | 该气泡 | 隐藏 | T28 |
+| 通知历史（第 9 节） | 每行的关闭按钮 | 该行 | 隐藏 | T28 |
+| 通知历史（第 9 节） | “清除全部” | 历史区 | 隐藏（历史为空时始终不显示） | T28 |
+| 控制中心媒体页（第 10 节） | 上一首、下一首（播放 / 暂停常显） | 媒体区 | 隐藏 | T29b |
+| 控制中心月历卡（第 10 节） | 左右翻月箭头、回到本月 | 月历卡 | 隐藏 | T29b |
+| AI 面板（第 11 节） | 回复底部的复制、重试 | 该条回复 | 隐藏（原稿“回复结束后出现”改为此条） | T34 |
+| AI 面板（第 11 节） | 头部的新对话按钮（关闭按钮、“只用本地”开关常显） | 面板头部 | 隐藏 | T34 |
+| 登录界面（第 4 节） | 上一个 / 下一个用户 | 头像与输入卡 | 隐藏（只有一个用户时始终不显示） | T33 |
+| 登录界面（第 4 节） | 重启、关机按钮 | 屏幕右下角电源区 | 隐藏 | T33 |
+
+侧栏、启动器、OSD、会话菜单、锁屏、壁纸没有次要操作：侧栏项和会话菜单的四项都是主操作，启动器的“问 AI”行只在输入后出现。
+
+**多级菜单**（只有托盘菜单，第 7 节，T27b）：
+
+| 项 | 值 |
+| --- | --- |
+| 开启延时 | `motion.duration.menuOpenDelay` = 200 ms：指针停在有子菜单的项上满 200 ms 才打开子菜单；点击或按 `→` 立即打开 |
+| 关闭延时 | `motion.duration.menuCloseDelay` = 300 ms：指针离开父项、子菜单和安全三角区满 300 ms 才关闭子菜单；指针在三角区内时不计时，回到三处任一处则取消关闭 |
+| 安全三角区 | 指针从父项移向子菜单时，以当前指针坐标与子菜单靠近父菜单一侧的上、下端点连成三角形；指针在三角形内时子菜单保持打开，途经的其他项不触发开启延时；指针离开三角形后按普通悬停处理 |
+| 展开方向 | 子菜单在父菜单右侧飞出，顶边与父项顶边对齐；右侧放不下时改到左侧，下沿越出屏幕时上移到贴住屏幕下沿 |
+| 键盘 | `↑` / `↓` 移动，`→` / `Enter` 打开子菜单并选中第一项，`←` / `Esc` 关闭当前子菜单回到父项 |
+
+延时取值是假设（取推荐项，TASKS.md T25a）。偏离 caelestia：它的托盘菜单在同一个小窗里切入子菜单（锁定版本 `modules/bar/popouts/TrayMenu.qml` 是 `StackView`，点有子菜单的项 `push` 子菜单页，子菜单页的菜单项之后、页底一行 `chevron_left` 返回；对照采集里 nm-applet 的菜单没有子菜单，序列看不到这一步）。D17(2) 要求父菜单与子菜单同时可见、有安全三角区，同窗切入做不到，按 D17 优先改为侧向飞出。
+
+**按 D17(4) 处理的文案 key**（标语、副标题、次级标签、解释文字；D4 的错误与空状态、D5 的本地 / 云端标识、只写控件名称的工具提示不在此列）：
+
+| key | 现文 | 处理 | 归属 |
+| --- | --- | --- | --- |
+| `launcher.search.placeholder` | 搜索应用 | writer 改短为控件名称，不提示前缀；W2 的改写“搜索应用，或先输入 ? 问AI”是解释文字，不采用 | T31 |
+| `launcher.hint.open`、`launcher.hint.ask_ai`、`launcher.hint.prefix`、`launcher.hint.ask_ai_prefix_mode`、`launcher.hint.close` | 提示行 | 删除提示行与这五个 key | T31 |
+| `session.greeting` | 要做什么，{user}？ | 删除 | T30 |
+| `session.hint` | Esc取消，L锁定，O注销，R重启，P关机 | 删除 | T30 |
+| `ai.welcome.title` | 有什么想问的 | 删除；空对话只显示建议按钮 | T34 |
+| `ai.welcome.body` | 在下面输入即可开始，上方会显示这次用的是本地还是云端。 | 删除 | T34 |
+| `ai.local_only.hint` | 打开后，对话内容不会离开这台电脑，也不会发到云端。 | 删除；开关只用 `ai.local_only.label` | T34 |
+| `ai.provider.picker` | 选择本地或云端的AI | writer 改写为控件名称 | T34 |
+| `bar.session.tooltip` | 锁定、注销、重启或关机 | writer 改写为控件名称 | T27 |
+| `bar.dnd.tooltip` | 勿扰已打开，普通通知不再弹出 | writer 改写为状态名称 | T27 |
+
+T25a 删去了当时没有任何源码引用的 11 个 key（`control.media.*` 7 个、`control.calendar.*` 4 个，原文见提交 882f3a4 的 `shell/strings/zh_CN.json`）；T29b 实现媒体页与月历时按原文加回。此后 `rule-strings-used` 要求 `zh_CN.json` 的每个 key 都被 `shell/`、`greeter/`、`lock/` 的源码引用：完整 key 出现在某个引号里（任何字符串都算，包括与取文案无关的）。源码不用模板字符串拼 key；拼出来的 key 会被判为未引用。
+
 ## 3. 开机动画（Plymouth）
 
 ### caelestia 的表现
@@ -1000,7 +1049,7 @@ T16 必须以测试覆盖的场景：
 - 结果列表：在搜索胶囊上方 `space.sm`，从下往上排：匹配度最高的一行紧贴搜索胶囊。行高 `size.launcher.rowHeight`（改为 64，观察值），`radius.xxl`，左内边距 `space.md`；应用图标 `size.icon.xl`；右侧两行：应用名 `font.size.md`、`color.fg`，说明（desktop 文件的 `GenericName` 或 `Comment`）`font.size.sm`、`color.fgSubtle`。选中行 `color.active` 底。原稿左边缘的 `color.focus` 竖条去掉（caelestia 只有底块）。
 - 列表最多 `size.launcher.maxRows`（7）行，含“问 AI”行，超出部分滚动。
 - **“问 AI”行**：输入非空时固定在列表最上（离搜索胶囊最远的一端，对应原稿“固定最后”；前缀模式下是唯一一行）。图标位置画标志（点为当前模式色）；标题 `launcher.ask_ai`（`{query}` 为将发送的文本，超长省略）；右侧一个 `ModeBadge`。
-- 提示行：去掉（caelestia 没有提示行，只在占位文字里提示前缀）。占位文字 `launcher.search.placeholder` 改为同时提示 `?` 前缀，需要 writer 改写现有文案（16 节）；`launcher.hint.*` 不再使用。
+- 提示行：去掉（caelestia 没有提示行，只在占位文字里提示前缀）。占位文字 `launcher.search.placeholder` 由 writer 改短为控件名称，不提示 `?` 前缀（D17，见 2.10）；`launcher.hint.*` 不再使用。
 - 前缀：`?` / `？` 进入“问 AI”模式（2.3，不变）。caelestia 的 `>` 动作（换壁纸、配色、计算器、关机等）不做：换壁纸与配色与 ElyOS 的“颜色沿用令牌”冲突（第 6 节）；关机等在会话菜单里。`@` 特殊前缀不做。偏离理由：功能范围不变，只改外观与动效。
 
 匹配与排序：对应用名、`GenericName`、`Keywords`、可执行名做不区分大小写的子串匹配；名称前缀匹配排在前，其余按名称 `localeCompare`（zh_CN）。空输入时显示全部应用按同一规则排序。“排在前”指离搜索胶囊最近。
@@ -1572,7 +1621,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 **T23 的变化**（本稿只列 key，不改 `zh_CN.json`；缺的文案由 lead 找 writer）：
 
 - 新增：`common.format.hour`、`common.format.minute`、`notifications.history.count`、`control.tab.overview`、`control.tab.media`、`control.tab.performance`、`control.tab.notifications`、`control.resource.cpu`、`control.resource.memory`、`control.resource.storage`、`control.resource.battery`、`control.media.position`。下面各组表里标“T23 新增”。
-- 需要改写：`launcher.search.placeholder`（同时提示 `?` 前缀，因为提示行去掉了，第 8 节）。
+- 需要改写：`launcher.search.placeholder`，D17 之后改短为控件名称，见 2.10。
 - 用途改变：`bar.*.tooltip` 改为侧栏弹出小窗里的文字（第 7 节）；`session.lock`、`session.logout`、`session.reboot`、`session.poweroff` 改为工具提示和屏幕阅读器名称（第 13 节）；`osd.volume.muted` 只作屏幕阅读器名称（第 12 节）；`lock.notifications.count` 仍是屏幕阅读器名称，数量在锁屏右栏显示（第 5 节）。
 - 不再使用（实现删掉引用后，由 lead 决定是否从 `zh_CN.json` 删除）：`launcher.hint.open`、`launcher.hint.ask_ai`、`launcher.hint.prefix`、`launcher.hint.ask_ai_prefix_mode`、`launcher.hint.close`、`session.greeting`、`session.hint`、`bar.workspace.tooltip`、`bar.control_center.tooltip`、`common.format.weekday_short`（侧栏时钟只有时、分）、`notifications.history.title`（被 `notifications.history.count` 取代）。
 

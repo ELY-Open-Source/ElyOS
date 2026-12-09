@@ -7,7 +7,11 @@ Rectangle {
     id: badge
 
     property string mode: "none"
-    property string text: Strings.text(`common.ai.mode.${mode}`)
+    property string text: Strings.text({
+        local: "common.ai.mode.local",
+        cloud: "common.ai.mode.cloud",
+        none: "common.ai.mode.none"
+    }[mode])
     readonly property color foreground: mode === "local" ? Theme.color.ai.local : mode === "cloud" ? Theme.color.ai.cloud : Theme.color.fgSubtle
 
     implicitWidth: row.implicitWidth + 2 * Theme.space.sm

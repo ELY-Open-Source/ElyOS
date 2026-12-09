@@ -36,7 +36,11 @@ Rectangle {
 
             textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
-            text: Strings.text(`common.ai.mode.${badge.known ? badge.mode : "none"}`)
+            text: Strings.text({
+                local: "common.ai.mode.local",
+                cloud: "common.ai.mode.cloud",
+                none: "common.ai.mode.none"
+            }[badge.known ? badge.mode : "none"])
             color: badge.foreground
             font.family: Theme.font.family.sans
             font.pixelSize: Theme.font.size.sm

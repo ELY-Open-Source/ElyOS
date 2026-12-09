@@ -131,7 +131,11 @@ PanelWindow {
                     id: aiLabel
 
                     anchors.verticalCenter: parent.verticalCenter
-                    text: Strings.text(`common.ai.mode.${AiState.mode}`)
+                    text: Strings.text({
+                        local: "common.ai.mode.local",
+                        cloud: "common.ai.mode.cloud",
+                        none: "common.ai.mode.none"
+                    }[AiState.mode])
                     color: ai.modeColor
                     font.family: Theme.font.family.sans
                     font.pixelSize: Theme.font.size.sm

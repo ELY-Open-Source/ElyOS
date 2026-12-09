@@ -78,7 +78,10 @@ Rectangle {
 
                     Label {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: Strings.text(`ai.provider.group.${group.modelData}`)
+                        text: Strings.text({
+                            local: "ai.provider.group.local",
+                            cloud: "ai.provider.group.cloud"
+                        }[group.modelData])
                         color: Theme.color.fgSubtle
                         font.pixelSize: Theme.font.size.sm
                         font.weight: Theme.font.weight.medium

@@ -570,11 +570,14 @@
     - modules/nixos/ely-desktop/apps-theme.nix:122 用户服务 `ely-qt6ct-config` 挂在 default.target，只在用户管理器启动时跑；管理器被同 UID 的其他会话或 linger 保持时，退出再登录不会重跑，同名普通文件可留下并覆盖系统外观。改法：按登录会话触发（如 graphical-session.target 或会话启动命令里建链接），并加“管理器不重启时重新登录”的测试。
     - checks/test/apps-theme.nix:18 换代回归的 specialisation 只改 bg 与字号，两代 sunken 相同，证明不了 QSS 随系统代更新。改法：specialisation 同时改 `color.sunken`，换代后输入框取样等于新值。
   - 后续修复（2026-12-09，T25a 的 verify 中 test-apps-theme 偶发失败时发现）：GTK 3 源主题的 `entry:backdrop` 选择器比 extraCss 的 `entry` 更具体，失焦窗口的输入框是 #2f2f2f 而不是 `color.sunken`，聚焦时 200 ms 过渡，截图落在过渡中取到 (35,35,35)。改为 `entry, entry:backdrop`；test-apps-theme 加失焦取样（未修复时失败于 (47,47,47)，修复后通过）。单独提交。
-- [ ] T25a 设计补充：D17 的界面规则（来源：advisor 时刻 a 审查）
+- [x] T25a 设计补充：D17 的界面规则（来源：advisor 时刻 a 审查）
   - 内容：在 docs/design.md 新增一节：(1) 逐界面列出“次要操作”及其出现条件；(2) 菜单开启延时、关闭延时的令牌值与子菜单展开方向，先查 `.cache/reference/` 的托盘菜单序列确认 caelestia 子菜单是侧向飞出还是同窗切入，同窗切入则写明偏离 D13 的理由；(3) 按 D17(4) 列出要删或要由 writer 改短的文案 key 及其归属任务；design/tokens.json 加两个延时令牌；verify 新增规则 `rule-strings-used`：`shell/strings/zh_CN.json` 的每个 key 都被 shell/、greeter/、lock/ 下的源码引用。
   - 完成标准：design.md 新节三张表齐全，每行可对应到 T26–T35 中的一条；`rule-strings-used` 对一个临时未引用 key 失败、删掉后通过（回报给输出）；本条删去当前未被引用的 key；verify 退出 0。
   - 依赖：T23c, T24c
-  - 文件：docs/design.md, design/tokens.json, checks/rule/strings-used.nix, shell/strings/zh_CN.json
+  - 文件：docs/design.md, design/tokens.json, checks/rule/strings-used.nix, shell/strings/zh_CN.json；另加 6 处用模板拼 key 的调用点改为完整字面量：shell/modules/ai-panel/{AiPanel,Chat,ModeBadge,ProviderMenu}.qml、shell/modules/bar/BarWindow.qml、shell/modules/launcher/ModeBadge.qml（advisor 时刻 b：模板拼出的 key 无法静态判定，规则只认完整 key；界面文字不变）
+  - 假设（recommended option）：菜单开启延时 200 ms、关闭延时 300 ms（`motion.duration.menuOpenDelay`、`menuCloseDelay`）；对照里没有可量的子菜单（nm-applet 的菜单没有子菜单），设计稿与 PRD 没给值。
+  - 事实（读锁定版本 caelestia shell `modules/bar/popouts/TrayMenu.qml`）：托盘子菜单在同一小窗里用 `StackView` 切入，菜单项之后、页底一行 `chevron_left` 返回；按 D17 优先改为侧向飞出，偏离写在设计稿 2.10。
+  - 删去的 11 个未引用 key（`control.media.*`、`control.calendar.*`）由 T29b 按 882f3a4 的原文加回。
 - [ ] T25 返工：令牌与窗口动效（差距清单 T1、H1–H5）
   - 内容：按 design.md 14 节更新 design/tokens.json（新增与修改；仍被现有模块引用的旧令牌本任务不删）；Hyprland 的间距、边框、关闭模糊、活动窗口光晕、动画叶子按 2.9。
   - 完成标准：差距清单 T1、H1–H5 各条判据；`test-theme` 相应断言更新并通过；读取被改令牌的其他测试同步；verify 退出 0。

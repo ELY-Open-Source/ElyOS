@@ -43,7 +43,11 @@ Scope {
 
     function viaText(mode: string, modelName: string): string {
         return ChatText.fill(Strings.text("ai.message.via"), {
-            mode: Strings.text(`common.ai.mode.${mode}`),
+            mode: Strings.text({
+                local: "common.ai.mode.local",
+                cloud: "common.ai.mode.cloud",
+                none: "common.ai.mode.none"
+            }[mode]),
             model: modelName
         });
     }
