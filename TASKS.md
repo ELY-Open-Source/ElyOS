@@ -40,6 +40,7 @@
 - D18 lead 决定（2026-12-08，advisor 时刻 c 的判断）：放宽 T17 “开机动画首帧到登录界面之间没有纯黑帧”。实测（test-boot 的 DRM 采样：/sys/kernel/debug/dri/0/state 的主平面 fb 归属与 CRTC active）：CRTC 始终 active；主平面的 fb 由 plymouthd 换成登录用 Hyprland 的那一刻起出现纯黑，直到 Hyprland 在同一缓冲上画出首帧（VM 的 llvmpipe 上约 1 s）。即 Hyprland 首次设模式提交的是还没画的 swapchain 缓冲。不给 Hyprland 或 aquamarine 打补丁（每次 verify 要从源码编译并跟上游维护）。判据：fb 仍属 Plymouth 时不许黑帧、不许控制台帧；fb 换成登录用 Hyprland 的之后、它的第一张非黑帧之前，放行一段连续纯黑；之后不许再黑；控制台帧始终失败；不设时长上限，时长打进日志。交付核对表记“未验证：真机上交接黑帧的时长”。T33 接手开机末帧与登录首帧的比对时按此写判据。
   - 同时：`fbcon=vc:2-63` 只在启用登录界面且未设 autoLogin.user 时加（greetd 清 tty1 的问题只在那时存在）。代价：tty1 没有文本控制台。登录用 Hyprland 起不来时切 tty2 由 logind 起 getty；开机失败进 emergency shell 时屏幕上看不到它（sulogin 在前台 tty1，emergency 模式下 tty2 没有 getty），恢复靠启动菜单选上一代或去掉该内核参数；已写进设计稿 2.6。
   - 测量界限（advisor 时刻 b）：sysinit 之后由来宾探针判（采样粒度约 20 ms）；initrd 阶段只有宿主截帧（0.1 s 粒度）。宿主黑帧须落进来宾 Hyprland 黑区间，放宽量 = 时钟映射往返（十次取最短）+ uptime 的 10 ms 步长 + 截帧耗时 + 探针在黑区间两端采样间隙的较大者，上限 0.1 s，超限失败并打出实测值。
+- D19 lead 决定（2026-12-09，advisor 时刻 b 的判断）：Qt 应用不用 `radius.md`。Fusion 的控件圆角是固定值；只给部分控件写 QSS 圆角，各控件反而不一致；给全部控件写全套 QSS（背景、边框、各状态）等于另写一套 Qt 样式，超出 T18。`radius.md` 只用于 GTK，设计稿第 14 节已改。Qt 外观归系统管：每个普通用户登录时，`~/.config/qt6ct/qt6ct.conf` 被链接到 `/etc/xdg/qt6ct/qt6ct.conf`（已有的同名文件被替换），qt6ct 设置程序不安装，用户不能单独改 Qt 外观（完整设置中心按 D9 延期）。此配置没有发布过，不存在要保留的用户文件。
 
 ## 需要你本人提供
 
@@ -551,11 +552,23 @@
   - 第 3 轮 FAIL。三轮未过，标 [!]。未解决：
     - checks/test/boot.nix:226 end 只证明探针进程活到关停，不证明最后一次成功读帧晚于登录就绪：ENOENT 可持续跳过读帧，end 照样写出。改法：记录最后一次成功采样时刻并据此断言。
     - checks/test/boot.nix:246 黑段外沿与放宽量没有计入单次 DRM 读取耗时：采样时刻取在读 plane 和映射像素之前，读的过程被调度延迟时，首次见到非黑可能晚于所用上界。改法：采样后再取一次时刻，外沿与放宽量用读完的时刻。
-- [ ] T18 GTK/Qt 配色、光标、图标主题
+- [!] T18 GTK/Qt 配色、光标、图标主题
   - 内容：从令牌生成 GTK3、GTK4、Qt 配色；光标和图标用 nixpkgs 里许可证可随 MIT 项目分发的开源主题。
   - 完成标准：`test-apps-theme` 通过，会话里各开一个 GTK3、GTK4、Qt 测试窗口，断言三张窗口截图的背景取样色等于令牌背景色（给定容差）；光标主题和图标主题的生效值等于模块设定值。导出 `docs/screenshots/apps-gtk3.png`、`apps-gtk4.png`、`apps-qt.png`；verify 退出 0。
   - 依赖：T5
   - 文件：modules/nixos/ely-desktop/apps-theme.nix, design/gtk.nix, checks/test/apps-theme.nix, docs/screenshots/apps-*.png
+  - 假设（recommended option）：GTK3/GTK4 主题用锁定 nixpkgs 的 `gtk3.src`、`gtk4.src` 里 GTK 自带主题的 SCSS（Adwaita / Default），构建时把 `_colors.scss` 的基础变量换成令牌、`$button_radius` 换成 `radius.md`，再用 sassc 编译；派生色（标题栏、背景态、滚动条）由源码按基础变量推算。生成的 CSS 只在构建时产生，不入库。
+  - 假设：Qt 配色不用 PRD 提到的 Kvantum，改用 qt6ct 平台主题（`QT_QPA_PLATFORMTHEME=qt6ct`，nixpkgs `qt6Packages.qt6ct` 0.11，`QT_PLUGIN_PATH` 只加它的插件目录）：模块写 `/etc/xdg/qt6ct/qt6ct.conf`、`colors/ely.conf`、`qss/ely.qss`，配色按 QPalette 角色从令牌生成，QLineEdit 用一条样式表取 `color.sunken`。理由：调色板逐角色可设，复用现成插件。
+  - 事实（读 qt6ct 0.11 `qt6ct.cpp` 的 `initConfig`）：qt6ct 只读 `~/.config/qt6ct/qt6ct.conf`；该文件不存在时把系统文件复制一次。复制件会停在旧一代（第 2 轮阻断）。改法：用户服务 `ely-qt6ct-config`（`ConditionUser=!@system`，登录界面的系统用户跳过）登录时把该文件链接到 `/etc/xdg/qt6ct/qt6ct.conf`；配置里的配色与样式表路径也在 `/etc` 下。见 D19。
+  - 假设：第 14 节没列的 QPalette 角色取相近令牌：Light=hover、Midlight=overlay、Dark=sunken、Mid=border、Shadow=shadow、Link 与 LinkVisited=link、ToolTipBase=tooltipBg、ToolTipText=tooltipFg、PlaceholderText=fgMuted、Accent=focus；Disabled 组的 WindowText、Text、BrightText、ButtonText、PlaceholderText、HighlightedText 取 fgDisabled；其余角色三组相同。test-apps-theme 按这张表比对 Active、Inactive、Disabled 三组的全部角色。
+  - 光标生效值的判定：把指针移到各测试窗口的空白处，截屏里的指针与 phinger 主题 24 px 图像（按令牌背景合成）逐像素比较，不读环境变量。
+  - 事实（读 GTK 4.24.1 源码 `gtk/gtkcssprovider.c`、`gtk/gtksettings.c`）：深色配色方案下 GTK4 按名字找 `gtk-dark.css`，找不到就回退到内置 Default 主题，所以 Ely 主题同时提供 `gtk-dark.css`（指向 `gtk.css`）。
+  - 事实（读 qtbase 6.12.0 `src/plugins/platformthemes/gtk3/qgtk3storage.cpp` 的 `createMapping`）：Qt 自带的 gtk3 平台主题把 Window、Button、Base 都取 GTK 的同一个背景色，HighlightedText 取 GTK 文本色，Disabled 文本取混色，令牌里的 sunken、onAccent、fgDisabled 无法经它表达，所以第 1 轮后改用 qt6ct。
+  - 事实：会话里有 xdg-desktop-portal-gtk 与 dconf（`programs.dconf.enable` 已为 true），带 GSettings 模式的 GTK 应用读 dconf 的 `org.gnome.desktop.interface`，不读 settings.ini；模块两处都写，值同源。
+  - 第 2 轮 FAIL：1 阻断（qt6ct 复制件固定旧一代路径，换代与回收后失效）、2 待修（Disabled 组 PlaceholderText 仍为 fgMuted；Qt 没用 `radius.md`）。advisor 时刻 b：根因分别是 qt6ct 的每用户一次性快照、断言只覆盖少数角色、第 14 节与 T18 内容不一致。已修：链接用户配置并改 `/etc` 路径；测试先断言链接，再切到改了背景色与字号的 specialisation，新开 Qt 窗口取样与字号等于新值；按表比对三组全部角色；圆角按 D19 记为偏离。
+  - 第 3 轮 FAIL。三轮未过，标 [!]。未解决：
+    - modules/nixos/ely-desktop/apps-theme.nix:122 用户服务 `ely-qt6ct-config` 挂在 default.target，只在用户管理器启动时跑；管理器被同 UID 的其他会话或 linger 保持时，退出再登录不会重跑，同名普通文件可留下并覆盖系统外观。改法：按登录会话触发（如 graphical-session.target 或会话启动命令里建链接），并加“管理器不重启时重新登录”的测试。
+    - checks/test/apps-theme.nix:18 换代回归的 specialisation 只改 bg 与字号，两代 sunken 相同，证明不了 QSS 随系统代更新。改法：specialisation 同时改 `color.sunken`，换代后输入框取样等于新值。
 - [ ] T25a 设计补充：D17 的界面规则（来源：advisor 时刻 a 审查）
   - 内容：在 docs/design.md 新增一节：(1) 逐界面列出“次要操作”及其出现条件；(2) 菜单开启延时、关闭延时的令牌值与子菜单展开方向，先查 `.cache/reference/` 的托盘菜单序列确认 caelestia 子菜单是侧向飞出还是同窗切入，同窗切入则写明偏离 D13 的理由；(3) 按 D17(4) 列出要删或要由 writer 改短的文案 key 及其归属任务；design/tokens.json 加两个延时令牌；verify 新增规则 `rule-strings-used`：`shell/strings/zh_CN.json` 的每个 key 都被 shell/、greeter/、lock/ 下的源码引用。
   - 完成标准：design.md 新节三张表齐全，每行可对应到 T26–T35 中的一条；`rule-strings-used` 对一个临时未引用 key 失败、删掉后通过（回报给输出）；本条删去当前未被引用的 key；verify 退出 0。

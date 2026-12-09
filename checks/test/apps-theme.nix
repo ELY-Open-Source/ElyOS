@@ -1,0 +1,291 @@
+# Opens a GTK 3, a GTK 4 and a Qt window in the session: each window's background and entry have the token colours, the pointer drawn over it is the module's cursor theme, the icon theme and font each toolkit uses are the module's, and the Qt palette is TASKS.md T18's table; after a switch to changed tokens, a new Qt window has the new ones.
+{
+  pkgs,
+  lib,
+  self,
+}:
+let
+  desktop = import ./lib/desktop.nix {
+    inherit self;
+    user = "alice";
+  };
+  python = pkgs.python3.withPackages (p: [
+    p.pygobject3
+    p.pyqt6
+  ]);
+  tokens = lib.importJSON ../../design/tokens.json;
+  # The specialisation's changed tokens: the window background and the font size.
+  recoloured = lib.recursiveUpdate tokens {
+    color.bg = "#2a3340";
+    font.size.md = tokens.font.size.md + 2;
+  };
+  # A few widgets in the top-left corner; the rest of the window is bare background. After the first frame, writes the settings GTK uses and the entry's rectangle in window coordinates to the report file.
+  gtkScript = pkgs.writeScript "ely-test-gtk" ''
+    #!${python.interpreter}
+    import json, os, sys
+    import gi
+    version, name, report = sys.argv[1:]
+    from gi.repository import GLib
+    GLib.set_prgname(name)
+    gi.require_version("Gtk", version)
+    from gi.repository import Gtk
+
+    gtk4 = Gtk.get_major_version() == 4
+    window = Gtk.Window(title=name)
+    window.set_default_size(800, 600)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.START, valign=Gtk.Align.START, margin_top=24, margin_start=24)
+    entry = Gtk.Entry(text=name)
+    for widget in [Gtk.Label(label=name), entry, Gtk.Button(label=name), Gtk.CheckButton(label=name, active=True)]:
+        box.append(widget) if gtk4 else box.add(widget)
+    window.set_child(box) if gtk4 else window.add(box)
+
+    def write_report():
+        settings = Gtk.Settings.get_default()
+        values = {key: settings.get_property(key) for key in ["gtk-theme-name", "gtk-icon-theme-name", "gtk-cursor-theme-name", "gtk-font-name"]}
+        if gtk4:
+            found, bounds = entry.compute_bounds(window)
+            assert found
+            values["entry"] = [bounds.get_x(), bounds.get_y(), bounds.get_width(), bounds.get_height()]
+        else:
+            *_, x, y = entry.translate_coordinates(window, 0, 0)
+            values["entry"] = [x, y, entry.get_allocated_width(), entry.get_allocated_height()]
+        with open(report + ".part", "w") as out:
+            json.dump(values, out)
+        os.rename(report + ".part", report)
+
+    def mapped(*_):
+        clock = window.get_frame_clock()
+
+        def painted(*_):
+            clock.disconnect(handler)
+            write_report()
+
+        handler = clock.connect("after-paint", painted)
+
+    window.connect("map", mapped)
+    if gtk4:
+        window.present()
+        GLib.MainLoop().run()
+    else:
+        window.show_all()
+        Gtk.main()
+  '';
+  # Built like a nixpkgs GTK app: wrapGAppsHook gives it the typelibs and the GSettings schemas.
+  gtkApp =
+    version: hook: gtk:
+    pkgs.stdenv.mkDerivation {
+      name = "ely-test-gtk${version}";
+      dontUnpack = true;
+      nativeBuildInputs = [
+        hook
+        pkgs.gobject-introspection
+      ];
+      buildInputs = [ gtk ];
+      installPhase = "install -Dm755 ${gtkScript} $out/bin/ely-test-gtk${version}";
+      preFixup = "gappsWrapperArgs+=(--add-flags ${version}.0)";
+    };
+  gtk3App = gtkApp "3" pkgs.wrapGAppsHook3 pkgs.gtk3;
+  gtk4App = gtkApp "4" pkgs.wrapGAppsHook4 pkgs.gtk4;
+  qtApp = pkgs.writeScript "ely-test-qt" ''
+    #!${python.interpreter}
+    import json, os, sys
+    from PyQt6.QtCore import QPoint, Qt, QTimer
+    from PyQt6.QtGui import QIcon, QPalette
+    from PyQt6.QtWidgets import QApplication, QCheckBox, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+    name, report = sys.argv[1:]
+    app = QApplication([name])
+    app.setDesktopFileName(name)
+    window = QWidget()
+    window.setWindowTitle(name)
+    window.resize(800, 600)
+    layout = QVBoxLayout(window)
+    layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+    entry = QLineEdit(name)
+    # Fixed, so the reported rectangle holds after the compositor resizes the window.
+    entry.setFixedWidth(200)
+    check = QCheckBox(name)
+    check.setChecked(True)
+    for widget in [QLabel(name), entry, QPushButton(name), check]:
+        layout.addWidget(widget)
+    window.show()
+
+    def roles(group):
+        return {role.name: app.palette().color(group, role).name() for role in QPalette.ColorRole if role.name not in ("NoRole", "NColorRoles")}
+
+    def shown():
+        origin = entry.mapTo(window, QPoint(0, 0))
+        values = {
+            "platform": app.platformName(),
+            "icon": QIcon.themeName(),
+            "font": [app.font().family(), app.font().pointSizeF()],
+            "palette": {group: roles(getattr(QPalette.ColorGroup, group)) for group in ["Active", "Inactive", "Disabled"]},
+            "entry": [origin.x(), origin.y(), entry.width(), entry.height()],
+        }
+        with open(report + ".part", "w") as out:
+            json.dump(values, out)
+        os.rename(report + ".part", report)
+
+    QTimer.singleShot(0, shown)
+    app.exec()
+  '';
+in
+if pkgs.stdenv.hostPlatform.isLinux then
+  pkgs.testers.runNixOSTest (
+    { nodes, ... }:
+    {
+      name = "apps-theme";
+      nodes.machine = {
+        imports = [ desktop.node ];
+        specialisation.recoloured.configuration.ely.desktop.tokens = lib.mkForce recoloured;
+      };
+      extraPythonPackages = python: [ python.pillow ];
+      testScript = ''
+        import configparser
+        import struct
+        from typing import cast
+        from PIL import Image
+
+        ${desktop.pythonHelpers}
+        ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+
+        TOKENS = json.load(open("${../../design/tokens.json}"))
+        SETTINGS = {}
+        for name, text in [("gtk-3.0", ${
+          builtins.toJSON nodes.machine.environment.etc."xdg/gtk-3.0/settings.ini".text
+        }), ("gtk-4.0", ${builtins.toJSON nodes.machine.environment.etc."xdg/gtk-4.0/settings.ini".text})]:
+            parser = configparser.ConfigParser()
+            parser.read_string(text)
+            SETTINGS[name] = parser["Settings"]
+        CURSOR = SETTINGS["gtk-3.0"]["gtk-cursor-theme-name"]
+        ICONS = SETTINGS["gtk-3.0"]["gtk-icon-theme-name"]
+        COLOR = TOKENS["color"]
+        RECOLOURED = json.loads(${builtins.toJSON (builtins.toJSON recoloured)})
+        # TASKS.md T18's QPalette role to token table.
+        ACTIVE = {"WindowText": "fg", "Button": "surface", "Light": "hover", "Midlight": "overlay", "Dark": "sunken", "Mid": "border", "Text": "fg", "BrightText": "fg", "ButtonText": "fg", "Base": "surface", "Window": "bg", "Shadow": "shadow", "Highlight": "focus", "HighlightedText": "onAccent", "Link": "link", "LinkVisited": "link", "AlternateBase": "surface", "ToolTipBase": "tooltipBg", "ToolTipText": "tooltipFg", "PlaceholderText": "fgMuted", "Accent": "focus"}
+        DISABLED = ACTIVE | {role: "fgDisabled" for role in ["WindowText", "Text", "BrightText", "ButtonText", "HighlightedText", "PlaceholderText"]}
+        # Inset from the window's bottom-right corner, clear of the border and the rounded corner.
+        INSET = 24
+        # Inset from an entry's right end: inside its border, past its short text.
+        ENTRY_INSET = 6
+        TOLERANCE = 2
+        CURSOR_SIZE = 24
+        CURSOR_TOLERANCE = 8
+
+        def rgb(token, color=COLOR):
+            return tuple(int(color[token][i:i + 2], 16) for i in (1, 3, 5))
+
+        def xcursor(path, size):
+            """Returns width, height, hotspot and premultiplied ARGB pixels of the image of nominal size `size` in an Xcursor file."""
+            data = open(path, "rb").read()
+            magic, header, _, count = struct.unpack_from("<4sIII", data, 0)
+            assert magic == b"Xcur", path
+            for index in range(count):
+                kind, nominal, position = struct.unpack_from("<III", data, header + 12 * index)
+                if kind == 0xFFFD0002 and nominal == size:
+                    width, height, xhot, yhot = struct.unpack_from("<4I", data, position + 16)
+                    return width, height, xhot, yhot, struct.unpack_from(f"<{width * height}I", data, position + 36)
+            raise AssertionError(f"{path}: no {size} px image")
+
+        def open_window(name, command):
+            report = f"/tmp/{name}.json"
+            dispatch(f'hl.dsp.exec_cmd("{command} {report}")')
+            clients = wait_json("hyprctl -i 0 -j clients", lambda clients: any(c["class"] == name and c["mapped"] for c in clients))
+            client = next(c for c in clients if c["class"] == name)
+            values = json.loads(wait_for_output(machine, f"cat {report}", lambda output: output != ""))
+            machine.log(f"{name}: {client} {values}")
+            return client, values
+
+        def assert_colour(name, what, picture, point, token, color):
+            sample = cast(tuple[int, int, int], picture.getpixel(point))
+            machine.log(f"{name}: {what} {sample} at {point}, {token} {rgb(token, color)}")
+            assert all(abs(a - b) <= TOLERANCE for a, b in zip(sample, rgb(token, color))), f"{name}: {what} {sample} at {point}, {token} {rgb(token, color)}"
+
+        def colours(name, client, entry, color=COLOR):
+            path = os.path.join(machine.out_dir, f"apps-{name}.png")
+            machine.screenshot(path)
+            (x, y), (w, h) = client["at"], client["size"]
+            picture = Image.open(path).convert("RGB").crop((x, y, x + w, y + h))
+            picture.save(path)
+            assert_colour(name, "background", picture, (w - 1 - INSET, h - 1 - INSET), "bg", color)
+            ex, ey, ew, eh = entry
+            assert_colour(name, "entry", picture, (round(ex + ew) - ENTRY_INSET, round(ey + eh / 2)), "sunken", color)
+
+        def cursor(name, client):
+            """Puts the pointer over the window's bare background and compares the drawn pointer with the theme's own image over that background."""
+            (x, y), (w, h) = client["at"], client["size"]
+            px, py = x + w // 2, y + h * 3 // 4
+            dispatch(f"hl.dsp.cursor.move({{ x = {px}, y = {py} }})")
+            width, height, xhot, yhot, pixels = CURSOR_IMAGE
+            background = rgb("bg")
+            expected = [tuple((p >> shift & 0xFF) + b * (255 - (p >> 24)) // 255 for shift, b in zip((16, 8, 0), background)) for p in pixels]
+            path = os.path.join(machine.out_dir, f"cursor-{name}.png")
+
+            def drawn(last_try):
+                machine.screenshot(path)
+                region = Image.open(path).convert("RGB").crop((px - xhot, py - yhot, px - xhot + width, py - yhot + height))
+                shown = [cast(tuple[int, int, int], region.getpixel((i % width, i // width))) for i in range(width * height)]
+                worst = max(abs(a - b) for got, want in zip(shown, expected) for a, b in zip(got, want))
+                machine.log(f"{name}: the drawn pointer differs from {CURSOR}'s by at most {worst}")
+                if last_try and worst > CURSOR_TOLERANCE:
+                    raise AssertionError(f"{name}: the drawn pointer differs from {CURSOR}'s by {worst}, more than {CURSOR_TOLERANCE}")
+                return worst <= CURSOR_TOLERANCE
+
+            retry(drawn, timeout=dt.timedelta(seconds=60))
+            # Kept only when the check fails; docs/screenshots takes every picture in the output.
+            os.remove(path)
+
+        def close(client):
+            machine.succeed(f"kill {client['pid']}")
+            wait_json("hyprctl -i 0 -j clients", lambda clients: all(c["pid"] != client["pid"] for c in clients))
+
+        CURSOR_IMAGE = xcursor(f"${pkgs.phinger-cursors}/share/icons/{CURSOR}/cursors/default", CURSOR_SIZE)
+
+        machine.start()
+        wait_for_shell(machine)
+        monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
+        assert len(monitors) == 1 and monitors[0]["scale"] == 1, monitors
+
+        with subtest("The cursor theme's license text and attribution are installed"):
+            licenses = "/run/current-system/sw/share/licenses/phinger-cursors"
+            machine.succeed(f"test -s {licenses}/CC-BY-SA-4.0.txt")
+            machine.log(machine.succeed(f"cat {licenses}/ATTRIBUTION"))
+
+        for version, command in [("3", "${gtk3App}/bin/ely-test-gtk3"), ("4", "${gtk4App}/bin/ely-test-gtk4")]:
+            with subtest(f"A GTK {version} window has the token colours, the module's theme, icons and font, and draws the module's cursor"):
+                name = f"gtk{version}"
+                client, values = open_window(name, f"{command} {name}")
+                expected = SETTINGS[f"gtk-{version}.0"]
+                for key in ["gtk-theme-name", "gtk-icon-theme-name", "gtk-cursor-theme-name", "gtk-font-name"]:
+                    assert values[key] == expected[key], f"{name}: {key} is {values[key]!r}, the module sets {expected[key]!r}"
+                colours(name, client, values["entry"])
+                cursor(name, client)
+                close(client)
+
+        def assert_qt(values, tokens):
+            assert values["platform"] == "wayland", values
+            assert values["icon"] == ICONS, values
+            assert values["font"] == [tokens["font"]["family"]["sans"], tokens["font"]["size"]["md"] * 0.75], values
+            color = tokens["color"]
+            expected = {group: {role: color[token] for role, token in table.items()} for group, table in [("Active", ACTIVE), ("Inactive", ACTIVE), ("Disabled", DISABLED)]}
+            assert values["palette"] == expected, f"palette {values['palette']}, expected {expected}"
+
+        with subtest("A Qt window has the token colours, the module's icons and font, and draws the module's cursor"):
+            config = machine.succeed(user_shell("readlink ~/.config/qt6ct/qt6ct.conf")).strip()
+            assert config == "/etc/xdg/qt6ct/qt6ct.conf", f"~/.config/qt6ct/qt6ct.conf links to {config!r}"
+            client, values = open_window("qt", "${qtApp} qt")
+            assert_qt(values, TOKENS)
+            colours("qt", client, values["entry"])
+            cursor("qt", client)
+            close(client)
+
+        with subtest("After a system switch to changed tokens, a new Qt window has the new colours and font"):
+            machine.succeed("/run/current-system/specialisation/recoloured/bin/switch-to-configuration test")
+            client, values = open_window("qt-recoloured", "${qtApp} qt-recoloured")
+            assert_qt(values, RECOLOURED)
+            colours("qt-recoloured", client, values["entry"], RECOLOURED["color"])
+            close(client)
+      '';
+    }
+  )
+else
+  null
