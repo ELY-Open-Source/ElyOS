@@ -19,17 +19,17 @@
 
 ### 1.1 理念：安静的外壳，看得见的 AI
 
-1. **形态跟随 caelestia：一圈边框，面板是边框长出来的抽屉。** 屏幕四周是一圈不透明的边框（2.8），左边加宽成竖向侧栏（第 7 节）；桌面和窗口在边框围出的圆角矩形里。所有面板都是从某一段边框“鼓出来”的抽屉：与边框同色、无描边，和边框相接处是内凹圆角，展开、收回都是这块形状在长大、缩回，而不是一张浮在桌面上的卡片飞进飞出。
+1. **形态跟随 caelestia：一圈边框，面板是边框长出来的抽屉。** 屏幕四周是一圈不透明的边框（2.8），上边加宽成顶栏（第 7 节；caelestia 是左侧竖栏，D22 改到上沿）；桌面和窗口在边框围出的圆角矩形里。所有面板都是从某一段边框“鼓出来”的抽屉：与边框同色、无描边，和边框相接处是内凹圆角，展开、收回都是这块形状在长大、缩回，而不是一张浮在桌面上的卡片飞进飞出。
 2. **AI 是唯一有“AI 色”的东西。** 青绿 `color.ai.local` 代表“在本机算”，雪青 `color.ai.cloud` 代表“发到云端”，只用于 AI：AI 入口、模式标识、AI 面板，以及壁纸和开机动画里的两团光。caelestia 用主色（Material 3 的 primary）标“选中、打开、当前”的地方，ElyOS 在这些地方用 `color.focus`（1.2 的角色映射），不挪用 AI 两色。
 3. **颜色从不单独表意。** 本地/云端标识永远是“颜色 + 图标 + 文字”三者一起出现（图标 `memory` / `cloud`，文字 `common.ai.mode.local` / `common.ai.mode.cloud`），色弱用户和截图测试都能读出模式。
-4. **从哪里来，回哪里去。** 每个抽屉都从唤起它的那段边框（或侧栏上的那个图标旁）长出，关闭时缩回原处；动效带一点过冲再回稳（1.8）。
-5. **一个标志贯穿开机到桌面。** ElyOS 标志（1.10）在开机动画、登录界面、侧栏顶端（caelestia 放发行版标志的位置）、启动器“问 AI”一行里是同一个图形，开机到登录之间它不消失、只移动（2.6）。
+4. **从哪里来，回哪里去。** 每个抽屉都从唤起它的那段边框（或顶栏上的那个图标下）长出，关闭时缩回原处；动效带一点过冲再回稳（1.8）。
+5. **一个标志贯穿开机到桌面。** ElyOS 标志（1.10）在开机动画、登录界面、顶栏左端（caelestia 放发行版标志的位置）、启动器“问 AI”一行里是同一个图形，开机到登录之间它不消失、只移动（2.6）。
 
 ### 1.2 配色（深色，默认且唯一）
 
 | 令牌 | 值 | 用途 | 来源 |
 | --- | --- | --- | --- |
-| `color.bg` | #252525 | 边框、侧栏、所有抽屉的底色（1.2 下表）；窗口背景（GTK/Qt） | 〔Ely〕dark.bg |
+| `color.bg` | #252525 | 边框、顶栏、所有抽屉的底色（1.2 下表）；窗口背景（GTK/Qt） | 〔Ely〕dark.bg |
 | `color.surface` | #2c2c2c | 面板、气泡、卡片底色 | 〔Ely〕dark.surface |
 | `color.sunken` | #202020 | 输入框、滑块轨道、代码块 | 〔Ely〕dark.sunken |
 | `color.overlay` | #323232 | 面板内的浮起层（菜单、下拉） | 〔Ely〕dark.overlay |
@@ -124,7 +124,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 
 **caelestia 的表现**（`border/all-panels`、`background/desktop-empty`、`lock/locked`）：
 
-- 边框、侧栏和所有抽屉是同一种不透明的底色（README：`appearance.transparency.enabled = false`），没有描边，抽屉之间、抽屉与边框之间看不出接缝；同时打开多个抽屉（Super + K，`border/all-panels`）时，它们各自从自己那段边框长出，后打开的盖住先打开的。
+- 边框、顶栏和所有抽屉是同一种不透明的底色（README：`appearance.transparency.enabled = false`），没有描边，抽屉之间、抽屉与边框之间看不出接缝；同时打开多个抽屉（Super + K，`border/all-panels`）时，它们各自从自己那段边框长出，后打开的盖住先打开的。
 - 阴影只在“边框围出的圆角矩形”的内侧：边框内边向桌面投一圈柔和的暗边。量法：`background/wallpaper-2` 第 300 行，壁纸底色 #1e1e2e，从边框内边 x = 60 起依次是 #151520、#191926、#1a1a28……到 x ≈ 71 回到 #1e1e2e；第 640 列从 y = 10 到 y ≈ 20 同样。即内边处约暗 30%，约 12 px 内淡到 0。抽屉伸进桌面区域后，暗边沿着抽屉外轮廓走（`dashboard/tab-dashboard-static`）。
 - 遮罩只有锁屏一处：锁屏把壁纸模糊并压暗（`lock/locked`：`background/wallpaper-2` 上宽约 30 px 的斜条纹在锁屏后完全糊成渐变）。启动器、会话菜单打开时桌面不压暗（`launcher/apps`、`session/menu`）。
 
@@ -133,7 +133,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 | 模块 | layer-shell 层 | namespace | 键盘 | 独占区 | 阴影 | 底色与透明度 |
 | --- | --- | --- | --- | --- | --- | --- |
 | background | Background | `ely-background` | 无 | 无 | 无 | 不透明 |
-| bar（含边框，2.8） | Top | `ely-bar` | 无 | 左 `size.bar.width`，上、右、下各 `size.frame.thickness` | `shadow.frame`，投向桌面内侧 | `color.bg`，不透明 |
+| bar（含边框，2.8） | Top | `ely-bar` | 无 | 上 `size.bar.height`，左、右、下各 `size.frame.thickness` | `shadow.frame`，投向桌面内侧 | `color.bg`，不透明 |
 | control-center | Top | `ely-control-center` | 按需 | 无 | `shadow.frame`（沿抽屉外轮廓） | `color.bg`，不透明 |
 | ai-panel | Top | `ely-ai-panel` | 按需 | 无 | 同上 | `color.bg`，不透明 |
 | notifications | Overlay | `ely-notifications` | 无 | 无 | 同上 | `color.bg`，不透明 |
@@ -313,7 +313,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 
 ### 1.9 图标
 
-外壳图标全部用 `font.family.icon` 的字形，尺寸 `size.icon.sm`（行内）、`size.icon.md`（侧栏、行首）、`size.icon.lg`（控制中心标签）、`size.icon.xl`（会话菜单）。应用图标从图标主题取（第 15 节），取不到时画一个 `radius.lg` 的 `color.overlay` 方块，中间写应用名首字（`font.size.lg`、`font.weight.medium`）。
+外壳图标全部用 `font.family.icon` 的字形，尺寸 `size.icon.sm`（行内）、`size.icon.md`（顶栏、行首）、`size.icon.lg`（控制中心标签）、`size.icon.xl`（会话菜单）。应用图标从图标主题取（第 15 节），取不到时画一个 `radius.lg` 的 `color.overlay` 方块，中间写应用名首字（`font.size.lg`、`font.weight.medium`）。
 
 本稿用到的字形名：`memory`（本地）、`cloud`（云端）、`wifi`、`wifi_off`、`signal_wifi_0_bar`、`network_wifi_1_bar`、`network_wifi_2_bar`、`network_wifi_3_bar`、`signal_wifi_4_bar`、`lan`、`volume_up`、`volume_down`、`volume_mute`、`volume_off`、`battery_0_bar` 至 `battery_full`、`battery_charging_full`、`bluetooth`、`bluetooth_disabled`、`brightness_medium`、`notifications`、`notifications_off`、`do_not_disturb_on`、`power_settings_new`、`lock`、`logout`、`restart_alt`、`search`、`arrow_forward`、`stop`、`send`、`content_copy`、`refresh`、`add_comment`、`close`、`play_arrow`、`pause`、`skip_next`、`skip_previous`、`chevron_left`、`chevron_right`、`keyboard_capslock`、`error`、`music_note`、`expand_more`、`check`；T23 新增 `calendar_month`、`dashboard`、`speed`、`developer_board`、`memory_alt`、`hard_drive`、`clear_all`。以上字形名已逐个核对锁定的 `material-symbols`（源码 google/material-design-icons@737e3324）里 `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].codepoints`，全部存在（T23 新增的 7 个于 2026-12-08 在同一文件里核对）；该字体没有 `signal_wifi_1_bar` 至 `signal_wifi_3_bar`，中间三档要用 `network_wifi_*`。
 
@@ -340,7 +340,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | 模块 | 函数 | 说明 |
 | --- | --- | --- |
 | background | `toggle()` | 暂停/继续壁纸漂移（截图测试可先暂停以得到确定的画面） |
-| bar | `toggle()` | 隐藏/显示侧栏与边框（隐藏时独占区一并取消） |
+| bar | `toggle()` | 隐藏/显示顶栏（收到边框厚度，独占区随之改回边框厚度） |
 | launcher | `toggle()`、`open()`、`close()` | |
 | notifications | `toggleDnd()`、`clearAll()` | 勿扰开关、清空历史 |
 | control-center | `toggle()`、`open()`、`close()` | |
@@ -407,7 +407,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 - 当前模式 = AI 面板里当前选中的提供方的 `kind`（D5：`ely.desktop.ai.providers.<名>.kind`），由 `AiState.mode` 提供给其他模块；打开“只用本地”时只能选 `local`。
 - 每条回复另有自己的去向标识：在发出请求的那一刻按实际请求的提供方确定，等待、流式输出、结束、出错期间一直显示，之后不随选择变化（第 11 节）。
 - 标识组件 `ModeBadge`：胶囊（`radius.full`），高 `size.control.badgeHeight`，左右内边距 `space.sm`，图标 `memory` 或 `cloud`（`size.icon.sm`）+ 文字 `common.ai.mode.local` 或 `common.ai.mode.cloud`（`font.size.sm`、`font.weight.medium`）；本地是 `color.ai.localSubtle` 底、`color.ai.local` 字，云端是 `color.ai.cloudSubtle` 底、`color.ai.cloud` 字。未配置任何提供方时显示 `common.ai.mode.none`，`color.sunken` 底、`color.fgSubtle` 字（7.0:1）。这个状态下入口仍可点（打开的面板说明如何配置），所以文字不用禁用色。
-- 出现位置：侧栏 AI 入口（竖排，第 7 节）、启动器“问 AI”行、AI 面板标题栏、AI 面板每条回复的底部（记录这一条实际用的模式，切换模式后旧回复的标识不变）。
+- 出现位置：顶栏 AI 入口（横排，第 7 节）、启动器“问 AI”行、AI 面板标题栏、AI 面板每条回复的底部（记录这一条实际用的模式，切换模式后旧回复的标识不变）。
 
 ### 2.5 共用控件
 
@@ -445,7 +445,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 ### 2.7 日期与时间
 
-- 所有界面（侧栏、登录、锁屏、通知历史、控制中心月历）的日期、星期、月份一律按 zh_CN 区域格式化，与系统或进程的 `LANG` 无关（登录界面以 greeter 用户运行，不能依赖其环境的区域设置）。
+- 所有界面（顶栏、登录、锁屏、通知历史、控制中心月历）的日期、星期、月份一律按 zh_CN 区域格式化，与系统或进程的 `LANG` 无关（登录界面以 greeter 用户运行，不能依赖其环境的区域设置）。
 - 唯一写法：`Qt.locale("zh_CN").toString(<Date>, <格式串>)`，格式串取 `common.format.*` 的文案值。QML 的 `Locale.toString(Date, string)` 自 Qt 6.5 起提供，锁定的 `qt6.qtbase` 是 6.12.0。
 - 禁止用 `Qt.formatDateTime` / `Qt.formatDate` / `Qt.formatTime` 传字符串格式。在锁定的 Qt 6.12.0 上用 `qml` 运行器实测（offscreen，`LANG=C.UTF-8`，日期 2026-12-07 周一 14:32）：
   - `Qt.formatDateTime(d, "M月d日 dddd ddd")` → `12月7日 Monday Mon`（英文，不可用）
@@ -476,13 +476,13 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 **ElyOS 的做法**（与它一致）：
 
-- **边框**：由 bar 模块绘制（第 7 节），每块屏一组。边框上、右、下厚 `size.frame.thickness`（新增，10），左边是宽 `size.bar.width`（新增，60）的侧栏；颜色 `color.bg`，不透明；内圈圆角 `radius.frame`（新增，25）；向桌面内侧投 `shadow.frame`。
-- **独占区**：显示器的保留区为左 `size.bar.width`、上右下各 `size.frame.thickness`；窗口再离保留区边 `size.window.gapsOut`（2.9）。实现提示：layer-shell 表面只能在一条边上声明独占区，可用四个只声明独占区的表面（namespace 同为 `ely-bar`）加一个铺满全屏、只在边框处接收输入的绘制表面；具体做法由实现任务定并测试。
+- **边框**：由 bar 模块绘制（第 7 节），每块屏一组。边框左、右、下厚 `size.frame.thickness`（新增，10），上边是高 `size.bar.height`（40）的顶栏（D22；caelestia 是左边 60 宽的竖栏）；颜色 `color.bg`，不透明；内圈圆角 `radius.frame`（新增，25）；向桌面内侧投 `shadow.frame`。
+- **独占区**：显示器的保留区为上 `size.bar.height`、左右下各 `size.frame.thickness`；窗口再离保留区边 `size.window.gapsOut`（2.9）。实现提示：layer-shell 表面只能在一条边上声明独占区，可用四个只声明独占区的表面（namespace 同为 `ely-bar`）加一个铺满全屏、只在边框处接收输入的绘制表面；具体做法由实现任务定并测试。
 - **抽屉**：control-center、ai-panel、launcher、notifications、osd、session 都画成抽屉：
   - 形状：一个 QML `Shape`，贴边框的一边向外延伸 `size.frame.thickness` 盖住边框（看不出接缝），两侧与边框相接处画半径 `radius.frame` 的内凹圆角，外角 `radius.frame`；填充 `color.bg`；阴影 `shadow.frame`。
   - 位置：各节“ElyOS 的做法”写明依附的边和对齐方式，沿用上表 caelestia 的位置。
   - 动效：1.8 规则 1：展开时贴边的那条边不动，形状沿展开方向长大；内容按最终尺寸布局、随形状裁切显出。
-- **控制中心的悬停展开**：跟随 caelestia。指针在上边框中段（dashboard 抽屉的宽度范围内）停留 `motion.duration.tooltipDelay` 后，直接展开，不先加厚这段边框（caelestia 也没有单独的加厚一步，见上）；指针离开抽屉区域即收回。点击侧栏时钟、状态区和 `SUPER + N` 仍然可以打开（2.2），用这些方式打开时，指针离开不收回，按 `Esc` 或点抽屉外收回。悬停延迟取 `motion.duration.tooltipDelay` 是偏离：caelestia 从指针到达到第一帧展开 121–233 ms（5 次，见上），ElyOS 取已有的悬停延迟。
+- **控制中心的悬停展开**：跟随 caelestia。指针在上边框中段（dashboard 抽屉的宽度范围内）停留 `motion.duration.tooltipDelay` 后，直接展开，不先加厚这段边框（caelestia 也没有单独的加厚一步，见上）；指针离开抽屉区域即收回。点击顶栏时钟、状态区和 `SUPER + N` 仍然可以打开（2.2），用这些方式打开时，指针离开不收回，按 `Esc` 或点抽屉外收回。悬停延迟取 `motion.duration.tooltipDelay` 是偏离：caelestia 从指针到达到第一帧展开 121–233 ms（5 次，见上），ElyOS 取已有的悬停延迟。
 - 互斥：control-center 与 ai-panel 的互斥（2.1）保留：组件逻辑不变，抽屉形态只改视觉。
 
 ### 2.9 窗口与工作区（Hyprland）
@@ -532,7 +532,7 @@ D17 的五条对所有界面生效，T26–T35 的完成标准都含此节。下
 | 登录界面（第 4 节） | 上一个 / 下一个用户 | 头像与输入卡 | 隐藏（只有一个用户时始终不显示） | T33 |
 | 登录界面（第 4 节） | 重启、关机按钮 | 屏幕右下角电源区 | 隐藏 | T33 |
 
-侧栏、启动器、OSD、会话菜单、锁屏、壁纸没有次要操作：侧栏项和会话菜单的四项都是主操作，启动器的“问 AI”行只在输入后出现。
+顶栏、启动器、OSD、会话菜单、锁屏、壁纸没有次要操作：顶栏项和会话菜单的四项都是主操作，启动器的“问 AI”行只在输入后出现。
 
 **多级菜单**（只有托盘菜单，第 7 节，T27b）：
 
@@ -541,8 +541,8 @@ D17 的五条对所有界面生效，T26–T35 的完成标准都含此节。下
 | 开启延时 | `motion.duration.menuOpenDelay` = 200 ms：指针停在有子菜单的项上满 200 ms 才打开子菜单；点击或按 `→` 立即打开，另一项已打开的子菜单随即关闭；悬停时另一项的子菜单已打开，等它按关闭延时关闭后再打开；到期时按指针当时所在的项重新判断，该项已不在指针下（指针移动或列表滚动）、不可用或没有子菜单则不打开；滚动把另一项带到指针下时，该项重新计 200 ms |
 | 关闭延时 | `motion.duration.menuCloseDelay` = 300 ms：指针离开父项、子菜单和安全三角区满 300 ms 才关闭子菜单；指针在三角区内时不计时，回到三处任一处则取消关闭；指针离开整个小窗时同样先等子菜单按关闭延时关闭，小窗随后收起；滚动把已打开子菜单的父项带离指针时按指针离开处理 |
 | 安全三角区 | 指针从父项移向子菜单时，以当前指针坐标与子菜单靠近父菜单一侧的上、下端点连成三角形（指针每移动一次，新位置在旧三角形内则以新位置为顶点）；指针在三角形内时子菜单保持打开，途经的其他项不触发开启延时；指针离开三角形后按普通悬停处理 |
-| 展开方向 | 子菜单在父菜单右侧飞出，第一项的顶边与父项顶边对齐；右侧放不下时改到左侧，两侧都放不下时贴住屏幕左沿；下沿越出屏幕时上移到贴住屏幕下沿 |
-| 尺寸上限 | 每一级菜单的宽、高都有上限：第一级宽不超过 `size.bar.popoutPreview`、高不超过边框两个转角之间的高度，子菜单宽、高不超过屏幕。超高时内容竖向滚动，每次打开的子菜单从顶部开始，滚动后按指针所在的项重新判断悬停，键盘选中项（含按键打开时的第一项）滚入视野；超宽时宽取上限，标签末尾省略，不横向滚动 |
+| 展开方向 | 子菜单在父菜单右侧飞出，第一项的顶边与父项顶边对齐；右侧放不下时改到左侧，两侧都放不下时贴住屏幕左沿；更深一级沿上一级的方向继续，那一侧放不下时才换到另一侧；下沿越出屏幕时上移到贴住屏幕下沿 |
+| 尺寸上限 | 每一级菜单的宽、高都有上限：第一级宽不超过 `size.bar.popoutPreview` 与左右边框转角之间的宽度，高不超过栏下沿到下边框转角的高度，子菜单宽、高不超过屏幕。超高时内容竖向滚动，每次打开的子菜单从顶部开始，滚动后按指针所在的项重新判断悬停，键盘选中项（含按键打开时的第一项）滚入视野；超宽时宽取上限，标签末尾省略，不横向滚动 |
 | 外观 | 子菜单是小抽屉：`color.bg`、`radius.xxl`、`shadow.floating`，内边距 `space.sm`；菜单项上下内边距 `space.sm`，指针或键盘所在项与已打开子菜单的父项底色 `color.hover`（`radius.lg`）；复选项前 `check_box` / `check_box_outline_blank`，单选项前 `radio_button_checked` / `radio_button_unchecked`；不可用项 `opacity.disabled` |
 | 键盘 | 点击菜单后菜单取得键盘，小窗换到其他内容或其他程序的菜单时交还；`↑` / `↓` 移动，`→` / `Enter` 打开子菜单并选中第一项（`Enter` 在无子菜单的项上执行该项），`←` / `Esc` 关闭当前子菜单回到父项；指针停在该父项上不重新打开它，指针离开该项后恢复悬停打开 |
 
@@ -670,7 +670,7 @@ caelestia 没有登录界面（README 不涉及；对照虚拟机由 greetd 自�
 - 卡内自上而下，间距 `space.lg`：标志（`size.mark.greeter`）；时钟与日期（写法同第 5 节中栏）；头像（同第 5 节的六边形，用户没有 `~/.face` 时六边形里画用户名首字，`font.size.xl`、`color.fgMuted`）；用户名（`font.size.lg`、`font.weight.medium`）；密码胶囊（同第 5 节，占位 `greeter.password.placeholder`）；提示行（`font.size.sm`：错误 `color.danger`，大写锁定 `color.warning` + `keyboard_capslock`）。
 - 多于一个可登录用户时，头像左右 `space.lg` 处出现 `chevron_left` / `chevron_right` 按钮；只有一个时不显示。默认选上次登录的用户。
 - 右下角距边框内边 `space.xl`：重启、关机两个方形按钮（`restart_alt`、`power_settings_new`；边长 `size.control.height` + `space.sm`，`radius.xxl`，`color.bg` 底，形态同第 13 节会话菜单按钮的缩小版）。
-- 登录界面没有边框和侧栏（它们属于用户会话的 bar 模块）。
+- 登录界面没有边框和顶栏（它们属于用户会话的 bar 模块）。
 - 不显示会话选择（只有 Hyprland 一个会话）。
 
 #### 状态
@@ -844,7 +844,7 @@ T16 必须以测试覆盖的场景：
 
 ### ElyOS 的做法
 
-- 跟随：壁纸铺满全屏，边框和侧栏（2.8）盖在它上面，桌面只露出边框内的部分；桌面上不放部件。
+- 跟随：壁纸铺满全屏，边框和顶栏（2.8）盖在它上面，桌面只露出边框内的部分；桌面上不放部件。
 - 偏离：壁纸仍由 QML 生成，不用图片，也不提供切换壁纸、从壁纸取色。理由：用户要求颜色沿用 ElyOS 令牌；壁纸的两团光是 AI 两种模式色（1.1），换成任意图片后这层含义就没有了；ElyOS 不随系统分发壁纸图片素材（15 节）。
 - 因为没有切换壁纸，caelestia 的交叉淡变只用在“壁纸首次出现”上：光团从 0 到目标值时，整层同时从 102% 缩放到 100%，`motion.duration.wallpaperFade` + `motion.curve.standard`（取代原来的 `motion.duration.handoff`）。
 
@@ -898,7 +898,7 @@ T16 必须以测试覆盖的场景：
 
 无。壁纸层不接收鼠标和键盘。`qs ipc call background toggle` 暂停/继续漂移。
 
-## 7. 侧栏（bar）
+## 7. 顶栏（bar）
 
 ### caelestia 的表现
 
@@ -922,52 +922,35 @@ T16 必须以测试覆盖的场景：
 
 ### ElyOS 的做法
 
-跟随：竖向侧栏、边框的一部分、常驻、悬停弹出小窗、工作区胶囊的三种槽位形态与切换动效、滚轮手势。顶栏改为侧栏，模块名、namespace（`ely-bar`）与 IPC 不变。偏离逐条写在各项下。
+跟随：边框的一部分、常驻、悬停弹出小窗、工作区胶囊的三种槽位形态与切换动效、滚轮手势。偏离（D22，用户要求，类似 macOS）：栏在屏幕上沿横排，不是 caelestia 的左侧竖栏；小窗从栏下沿长出。模块名、namespace（`ely-bar`）与 IPC 不变。其他偏离逐条写在各项下。
 
 #### 布局
 
-宽 `size.bar.width`（新增，60），贴屏幕左边、全高；底色 `color.bg`，不透明，无描边，与边框（2.8）是一个整体。独占区见 2.8。元素在竖栏中线上水平居中，自上而下，元素之间 `space.lg`；胶囊宽 `size.bar.width` − 2 × `size.frame.thickness`（即 40）。
+高 `size.bar.height`（新增，40；假设，与原竖栏胶囊宽相同），贴屏幕上沿、全宽；底色 `color.bg`，不透明，无描边，与边框（2.8）是一个整体。独占区见 2.8。元素在栏的中线上垂直居中，分左右两组：左组从左边框内沿起自左向右，右组到右边框内沿止；同组元素之间 `space.lg`；胶囊高 `size.bar.height` − 2 × `space.xs`（即 32）。
 
 ```
-┌────┐
-│ ◜◝●│ 1. AI 入口（标志 + 模式图标 + 竖排模式文字）
-│ 本 │
-│ 地 │
-│╭──╮│ 2. 工作区胶囊：5 个槽位
-││● ││    当前：color.focus 胶囊 + 圆点 + 应用图标
-││▣ ││
-││· ││    空：小圆点
-││▪ ││    有窗口：小方块 + 应用图标
-││· ││
-│╰──╯│
-│ ▣  │ 3. 活动窗口：应用图标
-│ F  │    竖排标题（旋转 90°）
-│ i  │
-│ ⋮  │
-│ ▣  │ 4. 托盘
-│ 📅 │ 5. 时钟：日历图标
-│ 14 │    时
-│ 32 │    分
-│╭──╮│ 6. 状态胶囊：网络、勿扰、音量、电量竖排
-││≋ ││
-││🔊││
-│╰──╯│
-│ ⏻  │ 7. 会话按钮（color.danger）
-└────┘
+┌──────────────────────────────────────────────────────────────────────────┐
+│ ◜◝● ▣ 本地  ╭─────────────────╮  ▣ 窗口标题…        ▣ ▣ ⋯  ╭────╮ 14:32 ⏻ │
+│             │ ● ▣  ·  ▪▣  ·   │                           │≋ 🔊│        │
+│             ╰─────────────────╯                           ╰────╯        │
+└──────────────────────────────────────────────────────────────────────────┘
+  1. AI 入口   2. 工作区胶囊       3. 活动窗口           4. 托盘 6. 状态 5. 时钟 7. 会话
 ```
 
-1. **AI 入口**（caelestia 放发行版标志的位置，1.1 第 5 条）：标志（`size.mark.bar`，点为当前模式色），其下 `space.xs` 处模式图标（`memory` / `cloud`，`size.icon.sm`，模式色），再下面模式文字（`common.ai.mode.*`，`font.size.xs`、`font.weight.medium`、模式色），中文竖排：每字一行，不旋转。颜色 + 图标 + 文字三者一起出现（1.1 第 3 条）。悬停底色 `color.hover`（`radius.full`）。偏离：caelestia 这里是不可交互的发行版标志，ElyOS 这里是 AI 入口，这是 ElyOS 的核心入口。
-2. **工作区胶囊**：`color.surface` 底、`radius.full`，固定 `size.bar.workspacesShown`（新增，5）个槽位，槽高 `size.bar.workspaceSlot`（新增，36）。槽位 5 个一页（1–5、6–10……），只显示当前工作区所在的一页（跟随 caelestia，D21）。胶囊可用的高度（到下方一组为止，留出标题的间距）放不下各槽的全部应用图标时，各槽列出的图标数统一减少到放得下为止，最少 0 个。槽位三种形态：
+1. **AI 入口**（caelestia 放发行版标志的位置，1.1 第 5 条）：标志（`size.mark.bar`，点为当前模式色），右边 `space.xs` 处模式图标（`memory` / `cloud`，`size.icon.sm`，模式色），再右边模式文字（`common.ai.mode.*`，`font.size.xs`、`font.weight.medium`、模式色），横排。颜色 + 图标 + 文字三者一起出现（1.1 第 3 条）。悬停底色 `color.hover`（`radius.full`）。偏离：caelestia 这里是不可交互的发行版标志，ElyOS 这里是 AI 入口，这是 ElyOS 的核心入口。
+2. **工作区胶囊**：`color.surface` 底、`radius.full`，固定 `size.bar.workspacesShown`（新增，5）个槽位，槽宽 `size.bar.workspaceSlot`（新增，36）。槽位 5 个一页（1–5、6–10……），只显示当前工作区所在的一页（跟随 caelestia，D21）。胶囊可用的宽度（栏宽减去两侧边框、AI 入口、右组中托盘以外的各项、各项间距与标题的最小宽度）放不下各槽的全部应用图标时，各槽列出的图标数统一减少到放得下为止，最少 0 个。槽位三种形态：
    - 空：直径 `size.bar.workspaceDot` 的圆点，`color.fgDisabled`。
-   - 有窗口、非当前：边长 `size.bar.workspaceDot` 的小方块（`radius.sm`），`color.fgMuted`；其下列出该工作区窗口的应用图标（`size.icon.sm`，单色 `color.fgMuted`，最多 3 个，同一应用只列一次），槽位随之加高。
-   - 当前：宽 `size.bar.workspaceActive`（改为 32）、`radius.full` 的 `color.focus` 胶囊，里面上方一个直径 `size.bar.workspaceDot` × 2 的 `color.onAccent` 实心圆（ElyOS 自己的标记，代替 caelestia 的花形），下方是该工作区窗口的应用图标（`color.onAccent`）。
-3. **活动窗口**：应用图标（`size.icon.md`），其下窗口标题顺时针旋转 90°（从上往下读），`font.size.md`、`color.fgMuted`；标题占据工作区胶囊与托盘之间的剩余高度，超出末尾省略。无聚焦窗口时显示 `bar.window.empty`（`color.fgSubtle`）。`size.bar.titleMaxWidth` 不再使用（14 节）。
-4. **托盘**（新增，跟随 caelestia）：系统托盘（StatusNotifierItem）每个程序一个图标，`size.icon.md`，竖排，间距 `space.sm`；没有托盘程序时整项不显示（不占位）。
-5. **时钟**：`calendar_month` 图标（`size.icon.md`），其下竖排两行：时、分（`common.format.hour`、`common.format.minute`，按 2.7 格式化），`font.size.md`、`font.weight.medium`、`color.fg`、等宽数字。24 小时制，不显示上午 / 下午（偏离：zh_CN 用 24 小时制）。
-6. **状态胶囊**：`color.surface` 底、`radius.full`，内含网络、勿扰（仅开启时）、音量、电量（仅有电池时）图标竖排，`size.icon.md`、`color.fg`，间距 `space.sm`。图标选择规则同原稿：网络按信号强度 0–4 档依次为 `signal_wifi_0_bar`、`network_wifi_1_bar`、`network_wifi_2_bar`、`network_wifi_3_bar`、`signal_wifi_4_bar` / `lan`（有线）/ `wifi_off`（无连接）；音量 `volume_off`（静音）/ `volume_mute`（0）/ `volume_down`（≤50%）/ `volume_up`；电量 `battery_0_bar`–`battery_full`（按 1/7 分档）/ `battery_charging_full`；勿扰 `notifications_off`。
+   - 有窗口、非当前：边长 `size.bar.workspaceDot` 的小方块（`radius.sm`），`color.fgMuted`；其右列出该工作区窗口的应用图标（`size.icon.sm`，单色 `color.fgMuted`，最多 3 个，同一应用只列一次），槽位随之加宽。
+   - 当前：高 `size.bar.workspaceActive`（改为 24）、`radius.full` 的 `color.focus` 胶囊，里面左边一个直径 `size.bar.workspaceDot` × 2 的 `color.onAccent` 实心圆（ElyOS 自己的标记，代替 caelestia 的花形），右边是该工作区窗口的应用图标（`color.onAccent`）。
+3. **活动窗口**：应用图标（`size.icon.md`），右边 `space.xs` 处窗口标题一行，`font.size.md`、`color.fgMuted`；标题占据工作区胶囊与右组之间的剩余宽度，超出末尾省略。无聚焦窗口时显示 `bar.window.empty`（`color.fgSubtle`）。
+4. **托盘**（新增，跟随 caelestia）：系统托盘（StatusNotifierItem）每个程序一个图标，`size.icon.md`，横排，间距 `space.sm`；没有托盘程序时整项不显示（不占位）。溢出：标题的宽度不足 `size.bar.titleMinWidth`（新增，120；假设）时，托盘只留下能让标题保有这个宽度的图标，其余收进托盘末尾的 `more_horiz` 项（`size.icon.md`），至少收进一个；全部收进后标题仍不足，标题继续缩短，最少 0（几何为纯函数，`shell/modules/bar/layout.mjs`）。
+5. **时钟**：一行“时:分”（`common.format.time`，按 2.7 格式化），`font.size.md`、`font.weight.medium`、`color.fg`、等宽数字。24 小时制，不显示上午 / 下午（偏离：zh_CN 用 24 小时制）。
+6. **状态胶囊**：`color.surface` 底、`radius.full`，内含网络、勿扰（仅开启时）、音量、电量（仅有电池时）图标横排，`size.icon.md`、`color.fg`，间距 `space.sm`。图标选择规则同原稿：网络按信号强度 0–4 档依次为 `signal_wifi_0_bar`、`network_wifi_1_bar`、`network_wifi_2_bar`、`network_wifi_3_bar`、`signal_wifi_4_bar` / `lan`（有线）/ `wifi_off`（无连接）；音量 `volume_off`（静音）/ `volume_mute`（0）/ `volume_down`（≤50%）/ `volume_up`；电量 `battery_0_bar`–`battery_full`（按 1/7 分档）/ `battery_charging_full`；勿扰 `notifications_off`。
 7. **会话按钮**：`power_settings_new`（`size.icon.md`），`color.danger`（caelestia 的电源图标是 error 色）。
 
-**弹出小窗**（抽屉，2.8）：悬停侧栏项 `motion.duration.tooltipDelay` 后，从侧栏右沿长出，中心与该项对齐（贴近屏幕上下边时向内收，不越过边框）；内边距 `space.lg`，内容如下。小窗取代原稿的工具提示：原来工具提示里的信息都移进小窗，文案 key 不变。
+右组的次序是托盘、天气（T27f 加入）、状态胶囊、时钟、会话按钮。最窄的屏按 640 逻辑像素宽（1280 × 800、缩放 2）验收：右组之外的固定项约占 570 px，更窄的屏放不下（D22 的假设）。
+
+**弹出小窗**（抽屉，2.8）：悬停栏项 `motion.duration.tooltipDelay` 后，从栏下沿长出，水平中心与该项对齐（贴近屏幕左右边时向内收，不越过边框转角）；内容的宽不超过左右边框转角之间，高不超过栏下沿到下边框转角；内边距 `space.lg`，内容如下。小窗取代原稿的工具提示：原来工具提示里的信息都移进小窗，文案 key 不变。
 
 | 悬停项 | 小窗内容 |
 | --- | --- |
@@ -978,6 +961,7 @@ T16 必须以测试覆盖的场景：
 | 时钟 | 无小窗（跟随 caelestia）；完整日期 `common.format.date_long` 在控制中心里可见（第 10 节） |
 | 状态胶囊里的某个图标 | 该项的说明：网络 `bar.network.*`，音量 `bar.volume.*` + 一条横向滑块（同第 10 节），电量 `bar.battery.*`，勿扰 `bar.dnd.tooltip` + 勿扰开关 |
 | 会话按钮 | `bar.session.tooltip` |
+| 托盘的 `more_horiz` 项 | 收进来的托盘图标竖排；左键激活该程序，右键在同一小窗里显示它的菜单 |
 
 #### 状态
 
@@ -997,9 +981,9 @@ T16 必须以测试覆盖的场景：
 
 #### 动效
 
-- 侧栏随会话出现：从左侧 `size.bar.width` 处滑入，`motion.duration.drawerIn` + `motion.curve.drawerIn`；`bar toggle` 隐藏 / 显示同此动画反向（收回用 `motion.duration.drawerOut` + `motion.curve.drawerOut`）。
-- 工作区切换（依据 `bar/workspace-click-3`）：当前工作区胶囊的上沿和下沿分别移动到新槽位：朝移动方向的那条沿先走（`motion.duration.base`），另一条沿后到（`motion.duration.slow`），两者都用 `motion.curve.emphasized`，于是胶囊在途中拉长、到位后收短。这里允许动高度：只改胶囊自己的高度，不触发其他元素重排。
-- 弹出小窗：首次出现用 `motion.duration.popout` + `motion.curve.popout`，与抽屉一样是形状在长大（1.8）；指针移到另一项时，同一个小窗的位置和大小同时变到新项，`motion.duration.base` + `motion.curve.emphasized`，内容交叉淡变 `motion.duration.fast`；指针离开侧栏和小窗后按抽屉收回。
+- 顶栏随会话出现：从上沿长到 `size.bar.height`，`motion.duration.drawerIn` + `motion.curve.drawerIn`；`bar toggle` 隐藏 / 显示同此动画反向（收回用 `motion.duration.drawerOut` + `motion.curve.drawerOut`）。
+- 工作区切换（依据 `bar/workspace-click-3`）：当前工作区胶囊的左沿和右沿分别移动到新槽位：朝移动方向的那条沿先走（`motion.duration.base`），另一条沿后到（`motion.duration.slow`），两者都用 `motion.curve.emphasized`，于是胶囊在途中拉长、到位后收短。这里允许动宽度：只改胶囊自己的宽度，不触发其他元素重排。
+- 弹出小窗：首次出现用 `motion.duration.popout` + `motion.curve.popout`，与抽屉一样是形状在长大（1.8）；指针移到另一项时，同一个小窗的位置和大小同时变到新项，`motion.duration.base` + `motion.curve.emphasized`，内容交叉淡变 `motion.duration.fast`；指针离开栏和小窗后按抽屉收回。小窗的左右沿留在两侧边框圆角之间，下沿不低于下边框圆角，右沿不越过左沿：首次出现和移动时的过冲要越过这些界限，那条沿就停在界限上，其他沿照常过冲回落。
 - 窗口标题变化：旧标题淡出、新标题淡入，`motion.duration.fast`。
 - 图标切换：交叉淡变 `motion.duration.fast`。
 - AI 模式切换：点、模式图标和文字的颜色在 `motion.duration.base` 内过渡，点按 `motion.curve.emphasized` 做一次 1 → 1.3 → 1 的弹跳。
@@ -1017,7 +1001,7 @@ T16 必须以测试覆盖的场景：
 | 状态胶囊 | 左键：`control-center toggle`；在音量图标上滚轮：音量 ±5%（触发 OSD）；悬停：小窗 | `SUPER + N` |
 | 会话按钮 | 左键：`session toggle` | `SUPER + Escape` |
 
-亮度滚轮（README：`bar.scrollActions.brightness`）不做：竖栏上没有亮度图标，滚动的目标不明确。侧栏本身不接收键盘焦点。
+亮度滚轮（README：`bar.scrollActions.brightness`）不做：栏上没有亮度图标，滚动的目标不明确。栏本身不接收键盘焦点。
 
 ## 8. 启动器（launcher）
 
@@ -1153,7 +1137,7 @@ T16 必须以测试覆盖的场景：
 | --- | --- |
 | 普通通知 | 弹出 `expire_timeout`，未指定或为 −1 时 `motion.duration.notificationTimeout`；悬停时暂停计时 |
 | 紧急通知 | 不自动消失；勿扰开启时也弹出 |
-| 勿扰开启 | 普通和低优先级通知不弹出，只进历史；侧栏状态胶囊显示 `notifications_off` |
+| 勿扰开启 | 普通和低优先级通知不弹出，只进历史；顶栏状态胶囊显示 `notifications_off` |
 | 无应用名 | 历史组头显示 `notifications.app.unknown` |
 | 无图标 | 圆形图标底里画 `notifications` 字形 |
 | 带图片 | 图片裁成圆形填满图标底 |
@@ -1274,7 +1258,7 @@ T16 必须以测试覆盖的场景：
 
 | 输入 | 行为 |
 | --- | --- |
-| `SUPER + N`、点侧栏时钟或状态胶囊 | 打开/关闭 |
+| `SUPER + N`、点顶栏时钟或状态胶囊 | 打开/关闭 |
 | `Esc`、点抽屉外 | 关闭 |
 | `Tab` / `SHIFT + Tab` | 在磁贴、滑块、媒体按钮、月历箭头、通知条目间移动焦点 |
 | `Space` / `Enter` | 切换聚焦的磁贴，按下聚焦的按钮 |
@@ -1355,7 +1339,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 | 连接失败 | 错误块 `ai.error.network`（`{detail}`） |
 | 超时（60 秒内无首段） | 错误块 `ai.error.timeout` |
 | 流中途断开 | 保留已收到的文字，下面接错误块 `ai.error.interrupted` |
-| 面板关闭时仍在回复 | 继续接收；侧栏 AI 入口的点脉动（第 7 节） |
+| 面板关闭时仍在回复 | 继续接收；顶栏 AI 入口的点脉动（第 7 节） |
 
 **错误块**：`color.dangerSubtle` 底、`radius.lg`、内边距 `space.sm` × `space.md`，`error` 图标（`color.danger`）+ 错误文案（`color.fg`）+ 右侧文字按钮 `ai.retry`。错误块也带模式标识（这次请求本来要发往本地还是云端）。错误块不会被当作对话内容发给模型。
 
@@ -1380,7 +1364,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 | 输入 | 行为 |
 | --- | --- |
-| `SUPER + A`、点侧栏 AI 入口 | 打开/关闭 |
+| `SUPER + A`、点顶栏 AI 入口 | 打开/关闭 |
 | 启动器 `?` 前缀 / “问 AI”行 / `CTRL + Enter` | 经 `ai-panel ask` 打开并发送 |
 | `Enter` | 发送（输入为空时无效果；回复进行中时无效果） |
 | `SHIFT + Enter` | 换行 |
@@ -1461,7 +1445,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 - 位置与形态：从右边框中段长出的抽屉（2.8），左沿 x 1168，垂直居中（y 约 150–650）。桌面不压暗，没有问候语和文字标签。
 - 里面一列五项，每项约 80 × 80、圆角约 26：注销、关机、一张动图（装饰）、休眠、重启（README：`session.icons` 为 `logout`、`power_settings_new`、`downloading`、`cached`）。当前焦点项是 primary container 色底，其他是 `color.surface` 角色的底；图标约 36。
-- 唤起：Ctrl + Alt + Delete 或点侧栏电源图标；`Esc` 收回。打开时焦点在第一项；方向键移动焦点，焦点底色移到新项（`session/focus-down`）。
+- 唤起：Ctrl + Alt + Delete 或点顶栏会话按钮；`Esc` 收回。打开时焦点在第一项；方向键移动焦点，焦点底色移到新项（`session/focus-down`）。
 - 动效：展开 5 次中位数 162 ms 首次越过终点、260 ms 停稳，收回中位数 179 ms 首次越过终点、218 ms 停稳，过冲 1–3 px（1.8）。
 
 ### ElyOS 的做法
@@ -1515,7 +1499,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 输入 | 行为 |
 | --- | --- |
-| `SUPER + Escape`、点侧栏会话按钮 | 打开 / 关闭 |
+| `SUPER + Escape`、点顶栏会话按钮 | 打开 / 关闭 |
 | `CTRL + ALT + Delete` | 打开 |
 | `Up` / `Down`、`Tab` / `SHIFT + Tab` | 移动焦点（按钮竖排，所以用上下键） |
 | `Enter` / `Space` | 执行聚焦的项 |
@@ -1559,10 +1543,11 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `motion.distance.dismiss` | — | 不再使用 | 第 9 节 |
 | `motion.scale.window` | 0.85 | 新增 | 2.9，观察值 |
 | `size.frame.thickness` | 10 | 新增 | 2.8，README：`border.thickness` |
-| `size.bar.width` | 60 | 新增 | 第 7 节，观察值 |
-| `size.bar.height` | — | 删除（被 `size.bar.width` 取代） | 第 7 节 |
+| `size.bar.height` | 40 | 修改（原 36；D22 顶栏的高，假设） | 第 7 节 |
+| `size.bar.width` | — | 删除（D22 改为顶栏，由 `size.bar.height` 取代） | 第 7 节 |
+| `size.bar.titleMinWidth` | 120 | 新增（假设） | 第 7 节，托盘溢出 |
 | `size.bar.workspacesShown` / `size.bar.workspaceSlot` | 5 / 36 | 新增 | README：`bar.workspaces.shown`；观察值 |
-| `size.bar.workspaceActive` | 32 | 修改（原 20；现在是当前工作区胶囊的宽） | 第 7 节 |
+| `size.bar.workspaceActive` | 24 | 修改（原 20；D22 起是当前工作区胶囊的高） | 第 7 节 |
 | `size.bar.titleMaxWidth` | — | 删除 | 第 7 节 |
 | `size.bar.popoutPreview` | 400 | 新增 | 第 7 节，观察值 |
 | `size.window.gapsIn` / `size.window.gapsOut` / `size.window.glow` | 5 / 20 / 10 | 新增 | 2.9，观察值 |
@@ -1625,7 +1610,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 - 新增：`common.format.hour`、`common.format.minute`、`notifications.history.count`、`control.tab.overview`、`control.tab.media`、`control.tab.performance`、`control.tab.notifications`、`control.resource.cpu`、`control.resource.memory`、`control.resource.storage`、`control.resource.battery`、`control.media.position`。下面各组表里标“T23 新增”。
 - 需要改写：`launcher.search.placeholder`，D17 之后改短为控件名称，见 2.10。
-- 用途改变：`bar.*.tooltip` 改为侧栏弹出小窗里的文字（第 7 节）；`session.lock`、`session.logout`、`session.reboot`、`session.poweroff` 改为工具提示和屏幕阅读器名称（第 13 节）；`osd.volume.muted` 只作屏幕阅读器名称（第 12 节）；`lock.notifications.count` 仍是屏幕阅读器名称，数量在锁屏右栏显示（第 5 节）。
+- 用途改变：`bar.*.tooltip` 改为顶栏弹出小窗里的文字（第 7 节）；`session.lock`、`session.logout`、`session.reboot`、`session.poweroff` 改为工具提示和屏幕阅读器名称（第 13 节）；`osd.volume.muted` 只作屏幕阅读器名称（第 12 节）；`lock.notifications.count` 仍是屏幕阅读器名称，数量在锁屏右栏显示（第 5 节）。
 - 不再使用（实现删掉引用后，由 lead 决定是否从 `zh_CN.json` 删除）：`launcher.hint.open`、`launcher.hint.ask_ai`、`launcher.hint.prefix`、`launcher.hint.ask_ai_prefix_mode`、`launcher.hint.close`、`session.greeting`、`session.hint`、`bar.workspace.tooltip`、`bar.control_center.tooltip`、`common.format.weekday_short`（侧栏时钟只有时、分）、`notifications.history.title`（被 `notifications.history.count` 取代）。
 
 ### common（多处复用）
@@ -1641,8 +1626,8 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `common.format.weekday_short` | 星期简写格式（模式串） |
 | `common.format.date_long` | 完整日期格式（模式串，含月、日、星期），登录、锁屏、顶栏时钟提示用 |
 | `common.format.date_short` | 短日期格式（模式串，月、日），通知历史中超过昨天的时间用 |
-| `common.format.hour` | 小时格式串（两位，24 小时制；侧栏时钟、锁屏与登录界面大时钟）（T23 新增） |
-| `common.format.minute` | 分钟格式串（两位）（T23 新增） |
+| `common.format.hour` | 小时格式串（两位，24 小时制；锁屏与登录界面大时钟）（T23 新增；D22 起顶栏用 `common.format.time`，T27d 从 `zh_CN.json` 删去，用到它的任务再加回） |
+| `common.format.minute` | 分钟格式串（两位）（同上） |
 
 ### greeter（登录界面）
 
@@ -1853,19 +1838,19 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| B1 | 顶部横条，高 `size.bar.height`（36），独占区只在上边 | 左侧竖栏 `size.bar.width`（60）+ 上右下边框 `size.frame.thickness`（10），2.8 | `hyprctl -j monitors` 的 `reserved` == `[60, 10, 10, 10]`；截图 (30, 400)、(640, 5)、(1275, 400)、(640, 795) 的像素 == `color.bg` | `bar.nix` 的 `wait_reserved_top(BAR_HEIGHT)` / `wait_reserved_top(0)`（`[0, BAR_HEIGHT, 0, 0]`）、`state["exclusiveZone"] == BAR_HEIGHT`、`rects["ai"]` 的 y 落在 `BAR_HEIGHT` 内 |
-| B2 | 没有边框 | 边框内圈圆角 `radius.frame`，向桌面投 `shadow.frame` | 截图：(65, 15) == `color.bg`（圆角内），(60 + `radius.frame`, 10 + `radius.frame`) 是壁纸；(62, 400) 比 (600, 400) 暗、(80, 400) 与 (600, 400) 相同 | 无 |
-| B3 | 底色 `color.bg` × `opacity.layer.bar`，经模糊 | 不透明 `color.bg`，无描边 | 截图 (30, 400) 像素与 `color.bg` 完全相等（换任何壁纸都一样） | `theme.nix` 的模糊断言见 H3 |
-| B4 | AI 入口是横向胶囊：标志 + 模式文字 | 竖排：标志、模式图标、竖排模式文字 | `state()` 的 AI 入口：x 落在 [0, 60]；模式图标字形 == `memory` / `cloud`；文字 == `common.ai.mode.*` | `bar.nix` 对 `rects["ai"]` 的 y 范围断言 |
-| B5 | 工作区：每个存在的工作区一个点，当前是宽 `size.bar.workspaceActive`（20）的横向胶囊 | 竖向工作区胶囊，固定 5 个槽位，显示当前工作区所在的一页，空 / 有窗口 / 当前三种形态，列应用图标 | `state()` 的槽位数 == 5、编号是当前工作区所在页的 5 个；图标放不下时各槽图标数相同且胶囊下沿不越过托盘上沿 − 2 × `space.lg`；每个槽位的 `kind` ∈ {empty, occupied, active}；当前槽位的胶囊 y == 槽位 y、宽 == `size.bar.workspaceActive`；打开 foot 后该槽位的应用图标列表含 foot | `bar.nix` 的 `dots` 与 `capsule` 断言（`[dot["id"] ...] == [1]`、`capsule == {"visible": True, "x": ..., "width": SLOT}`、`capsule["x"] == SLOT + ...`、`dot["width"] == DOT`） |
-| B6 | 工作区切换：胶囊位置与宽度 `motion.duration.base` 平移 | 前沿先走（`base`）、后沿后到（`slow`），途中拉长 | 录制切换 1 → 3：胶囊长度先大于槽高再回到槽高；`state()` 的 `settled` 最终为真 | `bar.nix` 的 `capsule_settled` 仍可用，判定条件随 B5 改 |
-| B7 | 窗口标题横排，最大宽 `size.bar.titleMaxWidth` | 顺时针旋转 90° 的竖排标题，占工作区与托盘之间的高度 | `state()` 的标题区：x 落在 [0, 60]，下沿 ≤ 托盘上沿 − `space.lg`；200 个 W 的标题 `titleLines` == 1 | `bar.nix:253` 的 `title["x"] + title["width"] <= clock["x"] - TOKENS["space"]["sm"]` |
+| B1 | 顶部横条，高 `size.bar.height`（36），独占区只在上边 | 顶栏 `size.bar.height`（40）+ 左右下边框 `size.frame.thickness`（10），2.8（D22；原目标是左侧竖栏） | `hyprctl -j monitors` 的 `reserved` == `[10, 40, 10, 10]`；截图 (800, 20)、(5, 400)、(1275, 400)、(640, 795) 的像素 == `color.bg`；各项在栏内、垂直居中，左组 AI 入口、工作区、标题，右组托盘、状态胶囊、时钟、会话按钮，同组相隔 `space.lg` | `bar.nix` 的 `wait_reserved(BAR_HEIGHT)` / `wait_reserved(FRAME)`（`[FRAME, 上边, FRAME, FRAME]`）、`check_bar` 的各项在栏内、垂直居中、次序与间距断言 |
+| B2 | 没有边框 | 边框内圈圆角 `radius.frame`，向桌面投 `shadow.frame` | 截图：(15, 45) == `color.bg`（圆角内），(10 + `radius.frame`, 40 + `radius.frame`) 是壁纸；(800, 42) 比 (600, 400) 暗、比栏收起时暗，(800, 60) 与栏收起时相同 | 无 |
+| B3 | 底色 `color.bg` × `opacity.layer.bar`，经模糊 | 不透明 `color.bg`，无描边 | 截图 (800, 20) 像素与 `color.bg` 完全相等（换任何壁纸都一样） | `theme.nix` 的模糊断言见 H3 |
+| B4 | AI 入口是横向胶囊：标志 + 模式文字 | 横排：标志、模式图标、模式文字（D22） | `state()` 的 AI 入口在栏内、垂直居中；模式图标字形 == `memory` / `cloud`；文字 == `common.ai.mode.*` | `bar.nix` 对 `rects["ai"]` 的 y 范围断言 |
+| B5 | 工作区：每个存在的工作区一个点，当前是宽 `size.bar.workspaceActive`（20）的横向胶囊 | 横向工作区胶囊，固定 5 个槽位，显示当前工作区所在的一页，空 / 有窗口 / 当前三种形态，列应用图标（D22 改横向） | `state()` 的槽位数 == 5、编号是当前工作区所在页的 5 个；最窄屏（640 逻辑像素）上图标放不下时各槽图标数相同 | `bar.nix` 的 `dots` 与 `capsule` 断言（`[dot["id"] ...] == [1]`、`capsule == {"visible": True, "x": ..., "width": SLOT}`、`capsule["x"] == SLOT + ...`、`dot["width"] == DOT`） |
+| B6 | 工作区切换：胶囊位置与宽度 `motion.duration.base` 平移 | 前沿先走（`base`）、后沿后到（`slow`），途中拉长 | 录制空工作区 2 → 空槽 4：胶囊长度先大于槽宽再回到槽宽，超出不少于 1/4 槽宽；`state()` 的 `settled` 最终为真 | `bar.nix` 的 `capsule_settled` 仍可用，判定条件随 B5 改 |
+| B7 | 窗口标题横排，最大宽 `size.bar.titleMaxWidth` | 应用图标 + 一行标题，占工作区与右组之间的剩余宽度，末尾省略；不足 `size.bar.titleMinWidth` 时托盘收进 `more_horiz`（D22） | `state()` 的标题区：右沿 ≤ 托盘左沿 − `space.lg`；200 个 W 的标题 `titleLines` == 1；最窄屏上托盘收进 `more_horiz`，小窗不越出屏幕 | `bar.nix:253` 的 `title["x"] + title["width"] <= clock["x"] - TOKENS["space"]["sm"]` |
 | B8 | 没有托盘 | 系统托盘（StatusNotifierItem） | 启动 `nm-applet --indicator` 后 `state()` 的托盘项数 == 1，退出后 == 0 且不占位 | 无 |
-| B9 | 时钟一行“时:分 星期”（`common.format.time` + `common.format.weekday_short`） | 日历图标 + 竖排两行“时 / 分”（`common.format.hour`、`common.format.minute`，2 个新 key） | `state()` 的时钟 == [时, 分]，与 `date +%H`、`date +%M` 一致 | `bar.nix:168` 的格式串断言与 `:176` 的 `f"{time} {WEEKDAYS[...]}"` |
+| B9 | 时钟一行“时:分 星期”（`common.format.time` + `common.format.weekday_short`） | 一行“时:分”（`common.format.time`）（D22；原目标是竖排两行） | `state()` 的时钟 == `date +%H:%M` | `bar.nix:168` 的格式串断言与 `:176` 的 `f"{time} {WEEKDAYS[...]}"` |
 | B10 | 悬停显示工具提示（`bar.*.tooltip`） | 悬停弹出小窗（抽屉），工具提示文案移进小窗 | 指针停在音量图标上 `motion.duration.tooltipDelay` 后，`state()` 的小窗 == {项: volume, 文字: `bar.volume.tooltip` 填好的值}；`hyprctl -j layers` 多出小窗表面或 bar 表面的输入区扩大；小窗首次出现的动效判据见 B11 | `bar.nix:186`、`:189`、`:204` 等 `status` 断言里的 `"tooltip"` 字段 |
-| B11 | 无 | 活动窗口小窗（标题、应用 id、实时缩略图）、托盘菜单小窗、AI 入口小窗；在项之间移动时同一小窗变形 | 悬停活动窗口：`state()` 小窗项 == window、标题 == `hyprctl activewindow` 的标题；从活动窗口移到托盘：小窗不先消失（`state()` 的 `shown` 一直为真）且最终项 == tray；截图核对缩略图区域不是纯色；录制首次悬停活动窗口不少于 5 次：按 1.8 规则 6 与 `bar/hover-active-window` 比，小窗右沿 t50、首次越过终点、停稳的区间分别与 0.0–75.9、49.2–155.6、294.5–417.2 ms 有交集并包含按 `popout` 推算的值，过冲比例的中位数在 3.71–3.94%，中段至少 2 个位置 | 无 |
+| B11 | 无 | 活动窗口小窗（标题、应用 id、实时缩略图）、托盘菜单小窗、AI 入口小窗；在项之间移动时同一小窗变形 | 悬停活动窗口：`state()` 小窗项 == window、标题 == `hyprctl activewindow` 的标题；从活动窗口移到托盘：小窗不先消失（`state()` 的 `shown` 一直为真）且最终项 == tray；截图核对缩略图区域不是纯色；录制首次悬停 AI 入口不少于 5 次（在空工作区录：foot 的底色与 `color.bg` 太近，盖住小窗边沿）：按 1.8 规则 6 与 `bar/hover-active-window` 比，小窗下沿（在小窗水平中线上自下而上取样，避开底角圆弧和内容）t50、首次越过终点、停稳的区间分别与 0.0–75.9、49.2–155.6、294.5–417.2 ms 有交集并包含按 `popout` 推算的值，过冲比例的中位数在 3.71–3.94%，中段至少 2 个位置 | 无 |
 | B12 | 会话按钮 `color.fg` | `color.danger` | `state()` 或截图：会话图标像素 == `color.danger` | 无 |
-| B13 | 侧栏从上方滑入（`slow` + `decelerate`） | 从左侧长出（`drawerIn`） | 录制 `bar toggle` 显示、隐藏各不少于 5 次：侧栏右沿按 1.8 规则 6 的四项与展开组 / 收回组的并集比，中段至少 2 个位置 | 无 |
+| B13 | 侧栏从上方滑入（`slow` + `decelerate`） | 从上沿长出（`drawerIn`）（D22） | 录制 `bar toggle` 显示、隐藏各不少于 5 次：栏下沿按 1.8 规则 6 的四项与展开组 / 收回组的并集比，中段至少 2 个位置 | 无 |
 | B14 | 无 | 指针碰到上边框中段时展开控制中心（2.8） | 见 C2 | 无 |
 
 ### launcher（第 8 节）

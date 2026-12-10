@@ -25,6 +25,8 @@ Item {
     property Flickable view: null
     // Marks the first entry once the entries arrive, for a menu opened by a key.
     property bool pick: false
+    // The side this menu's child menus go to first: the one this menu went to, so a deeper menu keeps going the same way.
+    property bool toRight: true
     // The entry whose children are open, the one marked by the pointer or the keys, and the one waiting for menuOpenDelay.
     property int opened: -1
     property int selected: -1
@@ -49,8 +51,9 @@ Item {
     readonly property var entries: opener.children.values
     readonly property point pointer: tracker.hovered ? tracker.point.position : Qt.point(-1, -1)
     readonly property TrayMenu child: opened < 0 ? null : childLoader.item as TrayMenu
+    // The lowest screen row an open child menu at any depth reaches, for the popout's surface.
+    readonly property real lowest: opened < 0 ? 0 : Math.max(card.y + card.height, child?.lowest ?? 0)
     // The right end of the open child menus, for the surface's width.
-    readonly property real far: opened < 0 ? 0 : Math.max(card.x + card.width, child?.far ?? 0)
 
     // An entry without children was run.
     signal chosen
@@ -286,9 +289,10 @@ Item {
         }, {
             width: screen.width,
             height: screen.height
-        });
+        }, toRight);
     }
 
+    onToRightChanged: Qt.callLater(place)
     onPointerChanged: track()
     onHandleChanged: reset()
     // The program changed its entries: indexes may point at others now, so the open child menu goes unless its entry is still there, and the hover starts over.
@@ -552,6 +556,8 @@ Item {
                 id: childLoader
 
                 width: scroller.width
+                // Bound, not copied: the side is known only once place() has run for this child menu.
+                onLoaded: (item as TrayMenu).toRight = Qt.binding(() => menu.spot.right)
             }
         }
     }

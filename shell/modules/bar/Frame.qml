@@ -8,11 +8,11 @@ import Ely.Generated
 Item {
     id: frame
 
-    // The sidebar's right edge, where the hole starts.
+    // The bar's bottom edge, where the hole starts.
     required property real edge
     readonly property real thickness: Theme.size.frame.thickness
     readonly property real radius: Theme.radius.frame
-    readonly property rect hole: Qt.rect(edge, thickness, width - thickness - edge, height - 2 * thickness)
+    readonly property rect hole: Qt.rect(thickness, edge, width - 2 * thickness, height - thickness - edge)
     readonly property real reach: Theme.shadow.frame[0].blur
     readonly property color dark: Qt.rgba(0, 0, 0, Theme.shadow.frame[0].opacity)
     readonly property color mid: Qt.rgba(0, 0, 0, Theme.shadow.frame[0].opacity * 0.35)
@@ -143,14 +143,14 @@ Item {
 
     // The frame: four strips, and a concave corner where the hole rounds, turned 0, 90, 180 and 270 degrees; only positions and sizes change with edge.
     Rectangle {
-        width: frame.edge
-        height: frame.height
+        width: frame.width
+        height: frame.edge
         color: Theme.color.bg
     }
 
     Rectangle {
-        width: frame.width
-        height: frame.thickness
+        width: frame.thickness
+        height: frame.height
         color: Theme.color.bg
     }
 

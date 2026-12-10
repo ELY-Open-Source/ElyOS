@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the frame and sidebar (docs/design.md sections 2.8 and 7): their layers, exclusive zones and pixels, the sidebar's show and hide motion and the popout's opening (1.8 rule 6), the AI entry, workspace slots from real keys, clicks and the wheel with the capsule's switch, the window title, the tray, the clock, volume, network, battery and DND, the popouts, the tray menu's child menus, and real mouse clicks on its entries.
+# Boots ely.desktop, with one AI provider whose name and model are long, and checks the frame and top bar (docs/design.md sections 2.8 and 7): their layers, exclusive zones and pixels, the items' order and alignment, the bar's show and hide motion and the popout's opening (1.8 rule 6), the AI entry, workspace slots from real keys, clicks and the wheel with the capsule's switch, the window title, the tray, the clock, volume, network, battery and DND, the popouts, the tray menu's child menus, real mouse clicks on its entries, and the narrowest screen's fold.
 {
   pkgs,
   lib,
@@ -9,69 +9,12 @@ let
     inherit self;
     user = "alice";
   };
-  # A StatusNotifierItem program whose menu has child menus two levels deep and one wider and taller than the screen (docs/design.md 2.10); it prints each entry it runs, SIGUSR1 takes Alpha out of its menu or puts it back, and SIGUSR2 turns Sub off or on 100 ms later.
+  # A StatusNotifierItem program whose menu has child menus two levels deep and one wider and taller than the screen (docs/design.md 2.10); it prints each entry it runs, SIGUSR1 takes Alpha out of its menu or puts it back, and SIGUSR2 turns Sub off or on 100 ms later. With the argument plain it has no menu and a tooltip longer than a popout.
   trayTest = pkgs.writeShellScript "ely-tray-test" ''
     export QT_QPA_PLATFORM=wayland QT_PLUGIN_PATH=${pkgs.qt6.qtwayland}/lib/qt-6/plugins
     exec ${
       pkgs.python3.withPackages (python: [ python.pyqt6 ])
-    }/bin/python3 ${pkgs.writeText "ely-tray-test.py" ''
-      import signal
-      import sys
-      from PyQt6.QtCore import QTimer
-      from PyQt6.QtGui import QColor, QIcon, QPixmap
-      from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
-
-      app = QApplication(sys.argv)
-      app.setApplicationName("ely-tray-test")
-      app.setQuitOnLastWindowClosed(False)
-
-
-      def fill(menu, texts):
-          for text in texts:
-              menu.addAction(text).triggered.connect(lambda _=False, text=text: print(text, flush=True))
-
-
-      root = QMenu()
-      alpha = root.addMenu("Alpha")
-      fill(alpha, ["Alpha one", "Alpha two", "Alpha three"])
-      fill(alpha.addMenu("Alpha deep"), ["Deep one", "Deep two"])
-      fill(root.addMenu("Beta"), ["Beta one", "Beta two"])
-      fill(root, ["Gamma"])
-      root.addSeparator()
-      fill(root, ["Delta"])
-      wide = root.addMenu(" ".join(["Wide"] * 60))
-      fill(wide, [" ".join(["Wide one"] * 40)])
-      sub = wide.addMenu("Sub")
-      fill(sub, ["Sub one"])
-      fill(wide, [f"Row {n}" for n in range(1, 29)])
-
-
-      def toggle(*_):
-          if alpha.menuAction() in root.actions():
-              root.removeAction(alpha.menuAction())
-          else:
-              root.insertAction(root.actions()[0], alpha.menuAction())
-          print(f"entries {len(root.actions())}", flush=True)
-
-
-      def flip():
-          sub.menuAction().setEnabled(not sub.menuAction().isEnabled())
-          print(f"sub enabled {sub.menuAction().isEnabled()}", flush=True)
-
-
-      signal.signal(signal.SIGUSR1, toggle)
-      signal.signal(signal.SIGUSR2, lambda *_: QTimer.singleShot(100, flip))
-      # Python runs the handler between Qt events; the timer makes sure there are some.
-      ticker = QTimer()
-      ticker.timeout.connect(lambda: None)
-      ticker.start(10)
-      pixmap = QPixmap(32, 32)
-      pixmap.fill(QColor("#4c8bf5"))
-      tray = QSystemTrayIcon(QIcon(pixmap))
-      tray.setContextMenu(root)
-      tray.show()
-      sys.exit(app.exec())
-    ''} >/tmp/ely-tray-test.out 2>&1
+    }/bin/python3 ${./lib/ely-tray-test.py} "$@" >/tmp/ely-tray-test.out 2>&1
   '';
 in
 if pkgs.stdenv.hostPlatform.isLinux then
@@ -86,6 +29,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
         # Installed, as a user would, so its tray icons are in the icon theme.
         pkgs.networkmanagerapplet
       ];
+      # Its name and model are longer than the AI entry's popout has room for; nothing sends it a request.
+      ely.desktop.ai = {
+        enable = true;
+        providers.${lib.strings.replicate 60 "p"} = {
+          kind = "local";
+          endpoint = "http://127.0.0.1:9/v1";
+          model = lib.strings.replicate 60 "m";
+        };
+      };
       # The VM has no sound card; a null sink gives the bar a default sink.
       services.pipewire.extraConfig.pipewire."90-ely-test-sink"."context.objects" = [
         {
@@ -139,19 +91,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
       REFERENCE = "${../../tools/lib}/reference.mjs"
       FRAME = TOKENS["size"]["frame"]["thickness"]
       BAR = TOKENS["size"]["bar"]
-      BAR_WIDTH = BAR["width"]
+      BAR_HEIGHT = BAR["height"]
       RADIUS = TOKENS["radius"]["frame"]
       MOTION = TOKENS["motion"]
+      GAP = TOKENS["space"]["lg"]
       RECORDING = "/tmp/ely-bar.nut"
-      # The row the sidebar's edge is read on, in the empty space between the window title and the clock, and how much of it is recorded.
-      EDGE_ROW, EDGE_SPAN = 500, 128
-      # How much of a row the popout's right edge is read on, from the sidebar's last column.
-      POPOUT_SPAN = 512
+      # The column the bar's edge is read on, in the empty space between the window title and the tray, and how much of it is recorded.
+      EDGE_COLUMN, EDGE_SPAN = 800, 64
+      # How much of a column the popout's bottom edge is read on, from the bar's last row.
+      POPOUT_SPAN = 256
       TITLE = "ely-bar-test"
-      # A workspace slot with n apps is this high (docs/design.md section 7).
+      # A workspace slot with n apps is this wide (docs/design.md section 7).
       SLOT = BAR["workspaceSlot"]
       APP_STEP = TOKENS["size"]["icon"]["sm"] + TOKENS["space"]["xs"]
-      PAD = (BAR_WIDTH - 2 * FRAME - BAR["workspaceActive"]) / 2
+      PAD = (BAR_HEIGHT - 2 * TOKENS["space"]["xs"] - BAR["workspaceActive"]) / 2
       MODES = {STRINGS[f"common.ai.mode.{mode}"]: "cloud" if mode == "cloud" else "memory" for mode in ["local", "cloud", "none"]}
 
       def rgb(name):
@@ -184,10 +137,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
       # Once its edges have arrived the capsule covers the active slot exactly.
       def capsule_settled(state):
           active = [slot for slot in state["workspaces"]["slots"] if slot["kind"] == "active"]
-          return len(active) == 1 and state["workspaces"]["capsule"] == {"visible": True, "y": active[0]["y"], "height": active[0]["height"], "width": BAR["workspaceActive"], "settled": True}
+          return len(active) == 1 and state["workspaces"]["capsule"] == {"visible": True, "x": active[0]["x"], "width": active[0]["width"], "height": BAR["workspaceActive"], "settled": True}
 
       def shell_log():
           return machine.succeed(user_shell(qs_line("log", "--no-color")))
+
+      # A popout is no wider than a preview and its lines end inside its padding; a line longer than its room elides, and a line starting with each text in `long` is among those.
+      def check_lines(popout, long):
+          rect = popout["rect"]
+          machine.log(f"{popout['item']} popout {rect}: {popout['lines']}")
+          assert rect["width"] <= BAR["popoutPreview"] + 2 * GAP, popout
+          for line in popout["lines"]:
+              assert line["x"] + line["width"] <= rect["x"] + rect["width"] - GAP + 0.5 and line["truncated"] == (line["implicitWidth"] > line["width"] + 0.5), (line, rect)
+          assert all(any(line["text"].startswith(text) and line["truncated"] for line in popout["lines"]) for text in long), (long, popout["lines"])
 
       def popout_closed(state):
           return state["popout"]["engaged"] is False and state["popout"]["item"] == ""
@@ -197,8 +159,34 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert len(monitors) == 1, monitors
           return monitors[0]
 
-      def wait_reserved(left):
-          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["reserved"] for m in monitors] == [[left, FRAME, FRAME, FRAME]])
+      # reserved is [left, top, right, bottom].
+      def wait_reserved(top):
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["reserved"] for m in monitors] == [[FRAME, top, FRAME, FRAME]])
+
+      # The bar's items left to right with their screen rects, without the ones not shown: an empty tray, the more item while nothing folds, DND while off.
+      def bar_items(state):
+          hidden = {"tray"} if state["tray"] == [] or not any(not item["folded"] for item in state["tray"]) else set()
+          hidden |= set() if state["folding"] else {"more"}
+          hidden |= set() if state["status"]["dnd"] else {"dnd"}
+          return [(name, state["rects"][name]) for name in ["ai", "workspaces", "title", "tray", "more", "status", "clock", "session"] if name not in hidden]
+
+      # Each item inside the bar and centred on its height, the left group and the right group each GAP apart, the title clear of the right group.
+      def check_bar(state):
+          width = monitor()["width"] / monitor()["scale"]
+          items = bar_items(state)
+          for name, rect in items + [(name, state["rects"][name]) for name in ["network", "volume"]]:
+              assert rect["x"] >= FRAME and rect["x"] + rect["width"] <= width - FRAME and rect["y"] >= 0 and rect["y"] + rect["height"] <= BAR_HEIGHT, (name, rect)
+              assert abs(rect["y"] + rect["height"] / 2 - BAR_HEIGHT / 2) <= 0.5, (name, rect)
+          names = [name for name, _ in items]
+          assert names[:3] == ["ai", "workspaces", "title"] and names[-3:] == ["status", "clock", "session"], names
+          for (left, a), (right, b) in zip(items, items[1:]):
+              between = b["x"] - (a["x"] + a["width"])
+              if left == "tray" and right == "more":
+                  assert abs(between - TOKENS["space"]["sm"]) <= 0.5, (left, a, right, b)
+              elif left == "title":
+                  assert between >= GAP - 0.5, (left, a, right, b)
+              else:
+                  assert abs(between - GAP) <= 0.5, (left, a, right, b)
 
       def layer_namespaces():
           layers = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))
@@ -241,23 +229,27 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed(f"rm -f {RECORDING} {RECORDING}.log {RECORDING}.rgb")
           return {"md5": md5, "pixels": [[tuple(values[(f * size + i) * 3:(f * size + i) * 3 + 3]) for i in range(size)] for f in range(frames)]}
 
-      # The farthest pixel of a row's run of color.bg from its start, on each frame (design.md 1.8, measuring the edge).
-      def edges(recording):
+      # Each frame's edge: the last color.bg pixel of the run from the start, or with `upward` the first one from the end, past what lies under the drawer.
+      def edges(recording, upward=False):
           result = []
           for row in recording["pixels"]:
               x = 0
               while x < len(row) and near(row[x], BG):
                   x += 1
+              if upward:
+                  x = len(row)
+                  while x > 0 and not near(row[x - 1], BG):
+                      x -= 1
               result.append(x - 1)
           return {"md5": recording["md5"], "edges": result}
 
-      # One recording of `bar toggle`: the screen row EDGE_ROW from 300 ms before the toggle until 1500 ms after it.
+      # One recording of `bar toggle`: the screen column EDGE_COLUMN from 300 ms before the toggle until 1500 ms after it.
       def record_toggle():
           def toggle():
               # At the lowest priority, the IPC client and su take less of the VM's CPU from the shell and the compositor while the motion starts.
               output = machine.succeed(f"nice -n 19 {ipc_command('bar', 'toggle')}")
               assert output == "", repr(output)
-          return edges(record(f"0,{EDGE_ROW} {EDGE_SPAN}x2", toggle, 1.5))
+          return edges(record(f"{EDGE_COLUMN},0 2x{EDGE_SPAN}", toggle, 1.5, column=True))
 
       # Judges recordings of one action by design.md 1.8 rule 6 with tools/lib/reference.mjs, on the driver's side; `ranges` names its export.
       def judge(recordings, token, rebound, ranges, travel):
@@ -298,7 +290,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           events = [{"type": "abs", "data": {"axis": axis, "value": round(position / size * 0x7FFF)}} for axis, position, size in [("x", x, screen["width"]), ("y", y, screen["height"])]]
           send_events(events)
 
-      # The desktop's middle, away from the sidebar; waits until no popout is left.
+      # The desktop's middle, away from the bar; waits until no popout is left.
       def pointer_away():
           pointer_to({"x": 640, "y": 400, "width": 0, "height": 0})
           return wait_bar(popout_closed)
@@ -317,16 +309,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
       start_all()
       wait_for_shell(machine)
 
-      with subtest("The ely-bar layers reserve the sidebar on the left and the frame on the other edges (B1)"):
+      with subtest("The ely-bar layers reserve the bar at the top and the frame on the other edges; the items sit in order on the bar's middle line (B1)"):
           layers = wait_json("hyprctl -i 0 -j layers", lambda layers: sum(layer["namespace"] == "ely-bar" for screen in layers.values() for level in screen["levels"].values() for layer in level) == 8)
           machine.log(json.dumps(layers))
           machine.log(json.dumps(monitor()))
           assert monitor()["scale"] == 1, monitor()
-          wait_reserved(BAR_WIDTH)
-          state = wait_bar(lambda state: state["edge"] == BAR_WIDTH)
-          assert state["input"] == {"x": 0, "y": 0, "width": BAR_WIDTH, "height": monitor()["height"]}, state["input"]
-          for name, rect in state["rects"].items():
-              assert rect["x"] >= FRAME and rect["x"] + rect["width"] <= BAR_WIDTH - FRAME and rect["y"] >= FRAME and rect["y"] + rect["height"] <= monitor()["height"] - FRAME, (name, rect)
+          wait_reserved(BAR_HEIGHT)
+          state = wait_bar(lambda state: state["edge"] == BAR_HEIGHT)
+          assert state["input"] == {"x": 0, "y": 0, "width": monitor()["width"], "height": BAR_HEIGHT}, state["input"]
+          check_bar(state)
 
       with subtest("The frame is opaque color.bg with a rounded inner edge and a shadow on the desktop; inside it the paused wallpaper shows (B1, B2, B3, W2)"):
           ipc_void("background", "toggle")
@@ -335,26 +326,26 @@ if pkgs.stdenv.hostPlatform.isLinux then
           shown = screenshot("shown")
           ipc_void("bar", "toggle")
           wait_reserved(FRAME)
-          # The hidden sidebar leaves only the frame, which takes no input.
+          # The hidden bar leaves only the frame, which takes no input.
           assert wait_bar(lambda state: state["edge"] == FRAME)["input"]["width"] == 0
           hidden = screenshot("hidden")
           ipc_void("bar", "toggle")
-          wait_bar(lambda state: state["edge"] == BAR_WIDTH)
+          wait_bar(lambda state: state["edge"] == BAR_HEIGHT)
           ipc_void("background", "toggle")
-          points = {name: (pixel(shown, x, y), pixel(hidden, x, y)) for name, (x, y) in {"sidebar": (30, 400), "top": (640, 5), "right": (1275, 400), "bottom": (640, 795), "corner": (65, 15), "arc": (BAR_WIDTH + RADIUS, FRAME + RADIUS), "shade": (62, 400), "clear": (80, 400), "middle": (600, 400)}.items()}
+          points = {name: (pixel(shown, x, y), pixel(hidden, x, y)) for name, (x, y) in {"bar": (EDGE_COLUMN, 20), "left": (5, 400), "right": (1275, 400), "bottom": (640, 795), "corner": (15, BAR_HEIGHT + 5), "arc": (FRAME + RADIUS, BAR_HEIGHT + RADIUS), "shade": (EDGE_COLUMN, BAR_HEIGHT + 2), "clear": (EDGE_COLUMN, BAR_HEIGHT + 20), "middle": (600, 400)}.items()}
           machine.log(f"frame pixels (shown, hidden): {points}")
-          for name in ["sidebar", "top", "right", "bottom", "corner"]:
+          for name in ["bar", "left", "right", "bottom", "corner"]:
               assert points[name][0] == BG, (name, points[name])
-          for name in ["top", "right", "bottom"]:
+          for name in ["left", "right", "bottom"]:
               assert points[name][1] == BG, (name, points[name])
           assert points["arc"][0] == points["arc"][1], points["arc"]
           assert darker(points["shade"][0], points["middle"][0]) and darker(points["shade"][0], points["shade"][1]), points
           assert points["clear"][0] == points["clear"][1], points
-          # W2: inside the frame and clear of the shadow and the corners, the shown sidebar changes no wallpaper pixel.
-          inside = (BAR_WIDTH + RADIUS, FRAME + RADIUS, monitor()["width"] - FRAME - RADIUS, monitor()["height"] - FRAME - RADIUS)
+          # W2: inside the frame and clear of the shadow and the corners, the shown bar changes no wallpaper pixel.
+          inside = (FRAME + RADIUS, BAR_HEIGHT + RADIUS, monitor()["width"] - FRAME - RADIUS, monitor()["height"] - FRAME - RADIUS)
           assert shown.crop(inside).tobytes() == hidden.crop(inside).tobytes(), inside
 
-      with subtest("bar toggle grows the sidebar from the left with drawerIn and shrinks it with drawerOut and the rebound (B13)"):
+      with subtest("bar toggle grows the bar from the top with drawerIn and shrinks it with drawerOut and the rebound (B13)"):
           # The VM's display offers 1280x800 only at 75 Hz, faster than its software rendering draws a frame, so motion is recorded at 60 Hz.
           lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "1" })' % monitor()["name"]
           machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
@@ -365,25 +356,25 @@ if pkgs.stdenv.hostPlatform.isLinux then
               closing.append(record_toggle())
               wait_bar(lambda state: state["edge"] == FRAME)
               opening.append(record_toggle())
-              wait_bar(lambda state: state["edge"] == BAR_WIDTH)
+              wait_bar(lambda state: state["edge"] == BAR_HEIGHT)
           ipc_void("background", "toggle")
           results = {}
-          for name, recordings, token, rebound, ranges, ends in [("open", opening, "drawerIn", False, "OPEN", (FRAME - 1, BAR_WIDTH - 1)), ("close", closing, "drawerOut", True, "CLOSE", (BAR_WIDTH - 1, FRAME - 1))]:
+          for name, recordings, token, rebound, ranges, ends in [("open", opening, "drawerIn", False, "OPEN", (FRAME - 1, BAR_HEIGHT - 1)), ("close", closing, "drawerOut", True, "CLOSE", (BAR_HEIGHT - 1, FRAME - 1))]:
               for recording in recordings:
                   assert (recording["edges"][0], recording["edges"][-1]) == ends, (name, recording["edges"])
-              result = judge(recordings, token, rebound, ranges, BAR_WIDTH - FRAME)
+              result = judge(recordings, token, rebound, ranges, BAR_HEIGHT - FRAME)
               machine.log(f"{name}: excluded {result['excluded']}, failures {result['failures']}")
               results[name] = result
           assert all(judged(result) for result in results.values()), results
 
-      with subtest("The AI entry stacks the mark, the mode's icon and the mode's name one character per line (B4)"):
-          state = wait_bar(lambda state: state["edge"] == BAR_WIDTH)
+      with subtest("The AI entry shows the mark, the mode's icon and the mode's name in a row (B4)"):
+          state = wait_bar(lambda state: state["edge"] == BAR_HEIGHT)
           assert state["ai"]["label"] in MODES and state["ai"]["glyph"] == MODES[state["ai"]["label"]], state["ai"]
 
       with subtest("Without windows the title is bar.window.empty, five empty slots follow the active first one, and no battery item shows (B5)"):
           state = wait_bar(lambda state: state["title"] == STRINGS["bar.window.empty"] and active_workspace(state) == 1 and capsule_settled(state))
-          assert [(slot["id"], slot["kind"], slot["apps"], slot["height"]) for slot in state["workspaces"]["slots"]] == [(1, "active", [], SLOT)] + [(n, "empty", [], SLOT) for n in range(2, 6)], state["workspaces"]
-          assert state["workspaces"]["slots"][0]["y"] == PAD, state["workspaces"]
+          assert [(slot["id"], slot["kind"], slot["apps"], slot["width"]) for slot in state["workspaces"]["slots"]] == [(1, "active", [], SLOT)] + [(n, "empty", [], SLOT) for n in range(2, 6)], state["workspaces"]
+          assert state["workspaces"]["slots"][0]["x"] == PAD, state["workspaces"]
           devices = machine.succeed(f"{UPOWER} -e").split()
           machine.log(f"upower devices: {devices}")
           assert not any("battery" in device for device in devices), devices
@@ -400,9 +391,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           dispatch(f'hl.dsp.exec_cmd("{FOOT} --title={TITLE} {SLEEP} infinity")')
           window = wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("class") == "foot" and window["title"] == TITLE)
           state = wait_bar(lambda state: state["title"] == window["title"] and capsule_settled(state) and state["workspaces"]["slots"][0]["apps"] == ["foot"])
-          assert state["workspaces"]["slots"][0]["height"] == SLOT + APP_STEP, state["workspaces"]
-          title = state["rects"]["title"]
-          assert title["x"] >= 0 and title["x"] + title["width"] <= BAR_WIDTH, title
+          assert state["workspaces"]["slots"][0]["width"] == SLOT + APP_STEP, state["workspaces"]
+          check_bar(state)
           machine.send_key("meta_l-2")
           state = wait_bar(lambda state: state["title"] == STRINGS["bar.window.empty"] and active_workspace(state) == 2 and capsule_settled(state))
           assert state["workspaces"]["slots"][0]["kind"] == "occupied", state["workspaces"]
@@ -413,18 +403,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_bar(lambda state: active_workspace(state) == 1 and state["title"] == TITLE and capsule_settled(state))
 
       with subtest("Clicking an empty slot switches to it; the capsule's leading edge leaves first and it lengthens on the way (B5, B6)"):
-          # Empty workspace 2 to empty slot 4: both slots are SLOT high, so any extra length is the stretch (design.md 7, B6).
+          # Empty workspace 2 to empty slot 4: both slots are SLOT wide, so any extra length is the stretch (design.md 7, B6).
           machine.send_key("meta_l-2")
           wait_bar(lambda state: active_workspace(state) == 2 and capsule_settled(state))
           state = pointer_away()
           workspaces = state["rects"]["workspaces"]
           slot = state["workspaces"]["slots"][3]
-          assert [state["workspaces"]["slots"][i]["height"] for i in (1, 3)] == [SLOT, SLOT], state["workspaces"]
-          # A column inside the capsule's left side, clear of the marks in the middle.
-          x = workspaces["x"] + PAD + 4
-          height = workspaces["height"] + workspaces["height"] % 2
-          recording = record(f"{round(x)},{round(workspaces['y'])} 2x{round(height)}", lambda: click({"x": workspaces["x"], "y": workspaces["y"] + slot["y"], "width": workspaces["width"], "height": slot["height"]}), 1.5, column=True)
-          lengths = [sum(near(p, FOCUS) for p in column) for column in recording["pixels"]]
+          assert [state["workspaces"]["slots"][i]["width"] for i in (1, 3)] == [SLOT, SLOT], state["workspaces"]
+          # A row inside the capsule's top side, clear of the marks in the middle.
+          y = workspaces["y"] + PAD + 2
+          width = workspaces["width"] + workspaces["width"] % 2
+          recording = record(f"{round(workspaces['x'])},{round(y)} {round(width)}x2", lambda: click({"x": workspaces["x"] + slot["x"], "y": workspaces["y"], "width": slot["width"], "height": workspaces["height"]}), 1.5)
+          lengths = [sum(near(p, FOCUS) for p in row) for row in recording["pixels"]]
           machine.log(f"capsule lengths: {lengths}")
           state = wait_bar(lambda state: active_workspace(state) == 4 and capsule_settled(state))
           # The token motion peaks 16 px over SLOT on this two-slot move; a quarter slot leaves room for dropped frames.
@@ -432,13 +422,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("meta_l-1")
           wait_bar(lambda state: active_workspace(state) == 1 and capsule_settled(state))
 
-      with subtest("The clock shows the VM's hour and minute in two lines (B9)"):
-          assert STRINGS["common.format.hour"] == "HH" and STRINGS["common.format.minute"] == "mm"
-          date = "date '+%H %M'"
+      with subtest("The clock shows the VM's hour and minute on one line (B9)"):
+          assert STRINGS["common.format.time"] == "HH:mm"
+          date = "date '+%H:%M'"
 
           def clock_matches(output):
               before, state, after = output.split("\n")[:3]
-              return before == after and screen_state(state)["clock"] == before.split()
+              return before == after and screen_state(state)["clock"] == before
 
           output = wait_for_output(machine, user_shell(f"{date}; {ipc_line('bar', 'state')}; {date}"), clock_matches)
           machine.log(output)
@@ -468,8 +458,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # The shell's own clock: from the pointer reaching the icon to the popout opening.
           assert state["popout"]["wait"] >= MOTION["duration"]["tooltipDelay"], state["popout"]
           assert state["popout"]["text"] == STRINGS["bar.volume.tooltip"].replace("{percent}", "55"), state["popout"]
-          volume = state["rects"]["volume"]
-          assert abs(state["popout"]["rect"]["y"] + state["popout"]["rect"]["height"] / 2 - (volume["y"] + volume["height"] / 2)) <= 1 or state["popout"]["rect"]["y"] + state["popout"]["rect"]["height"] == monitor()["height"] - FRAME - 2 * RADIUS, state["popout"]
+          volume, rect = state["rects"]["volume"], state["popout"]["rect"]
+          # Under the icon's centre, or kept clear of the frame's right corner.
+          assert rect["y"] == BAR_HEIGHT and (abs(rect["x"] + rect["width"] / 2 - (volume["x"] + volume["width"] / 2)) <= 1 or rect["x"] + rect["width"] == monitor()["width"] - FRAME - 2 * RADIUS), state["popout"]
           assert "ely-bar-popout" in layer_namespaces(), layer_namespaces()
           pointer_away()
 
@@ -514,7 +505,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           preview = state["popout"]["preview"]
           box = tuple(round(v) for v in (preview["x"], preview["y"], preview["x"] + preview["width"], preview["y"] + preview["height"]))
           colors = screenshot("preview").crop(box).getcolors(maxcolors=1 << 20)
-          machine.log(f"preview {box}: {len(colors)} colours")
+          machine.log(f"preview {box}: {len(colors)} colours {colors[:4]}")
           assert len(colors) > 1, box
           pointer_to(state["tray"][0])
           seen = []
@@ -531,7 +522,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert shell_log().count("bar: popout resizing") == resizes, resizes
           pointer_away()
 
-      with subtest("The popout opens from the sidebar's edge with popout (B11)"):
+      with subtest("The popout opens from the bar's edge with popout (B11)"):
           # On an empty workspace: foot's background (#242424) is within near() of color.bg and would hide the edge.
           machine.send_key("meta_l-2")
           wait_bar(lambda state: active_workspace(state) == 2 and capsule_settled(state))
@@ -539,12 +530,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ai = bar_state()["rects"]["ai"]
           pointer_to(ai)
           state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "ai")
-          popout_row = state["popout"]["rect"]["y"] + TOKENS["space"]["lg"] // 2
+          # The drawer's middle column, read from below past the desktop: clear of its bottom corners, whose arcs move the edge seen beside them, and of its contents.
+          popout_column = state["popout"]["rect"]["x"] + state["popout"]["rect"]["width"] // 2
           pointer_away()
           recordings = []
           # As for bar toggle: more than rule 6's 5, so frame gaps from a busy host leave enough.
           for _ in range(14):
-              recordings.append(edges(record(f"{BAR_WIDTH - 1},{popout_row} {POPOUT_SPAN}x2", lambda: pointer_to(ai), MOTION["duration"]["tooltipDelay"] / 1000 + 1.2)))
+              recordings.append(edges(record(f"{popout_column},{BAR_HEIGHT - 1} 2x{POPOUT_SPAN}", lambda: pointer_to(ai), MOTION["duration"]["tooltipDelay"] / 1000 + 1.2, column=True), upward=True))
               pointer_away()
           ipc_void("background", "toggle")
           machine.send_key("meta_l-1")
@@ -556,10 +548,32 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(f"popout: excluded {result['excluded']}, failures {result['failures']}")
           assert judged(result), result
 
+      with subtest("Moving from the AI entry to the session item, the popout's right edge stops at the frame's corner where its overshoot would pass it (D22)"):
+          bound = monitor()["width"] - FRAME - 2 * RADIUS
+          state = bar_state()
+          pointer_to(state["rects"]["ai"])
+          wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "ai")
+          time.sleep(1)
+          start = bar_state()["popout"]["rect"]
+          logged = len(shell_log())
+          pointer_to(state["rects"]["session"])
+          wait_bar(lambda state: state["popout"]["item"] == "session" and state["popout"]["rect"]["x"] + state["popout"]["rect"]["width"] == bound)
+          time.sleep(1)
+          log = shell_log()[logged:]
+          motions = re.findall(r"popout motion ended at left (-?\d+), right (-?\d+), reach (-?\d+); the edges reached left (-?\d+), right (-?\d+), reach (-?\d+)", log)
+          machine.log(f"popout from {start} to the session item, bound {bound}: {motions}")
+          assert motions and int(motions[-1][1]) == bound, log
+          # Unbounded, emphasized's peak progress of 1.043 would carry the right edge over a pixel past the bound.
+          assert bound - (start["x"] + start["width"]) > 24, (start, bound)
+          assert all(int(motion[4]) <= bound and int(motion[3]) >= FRAME + 2 * RADIUS for motion in motions), motions
+          pointer_away()
+          wait_bar(popout_closed)
+
       with subtest("A tray program's exit removes its icon and its place (B8)"):
           machine.succeed("pkill -f nm-applet")
           state = wait_bar(lambda state: state["tray"] == [])
-          assert state["rects"]["tray"]["height"] == 0, state["rects"]["tray"]
+          assert state["rects"]["tray"]["width"] == 0, state["rects"]["tray"]
+          assert "Tray.qml" not in shell_log(), "the tray logged a warning on the program's exit"
 
       MENU_OPEN, MENU_CLOSE = MOTION["duration"]["menuOpenDelay"], MOTION["duration"]["menuCloseDelay"]
       CARD_PAD = TOKENS["space"]["sm"]
@@ -598,10 +612,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(f"tray menu: {json.dumps(menu)}")
           assert menu["openedAfter"] >= MENU_OPEN, menu
 
-          # On the drawer's right edge, its first entry level with Alpha; the card takes its place once its size is known.
+          # On the drawer's right edge, or its left where the screen ends first, its first entry level with Alpha; the card takes its place once its size is known.
           def placed(state):
               menu, popout = state["popout"]["menu"], state["popout"]["rect"]
-              return menu["child"] is not None and abs(menu["card"]["x"] - (popout["x"] + popout["width"])) < 0.5 and abs(menu["child"]["entries"][0]["y"] - alpha["y"]) < 0.5
+              return menu["child"] is not None and (abs(menu["card"]["x"] - (popout["x"] + popout["width"])) < 0.5 or abs(menu["card"]["x"] + menu["card"]["width"] - popout["x"]) < 0.5) and abs(menu["child"]["entries"][0]["y"] - alpha["y"]) < 0.5
 
           try:
               wait_bar(placed)
@@ -623,11 +637,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           menu = bar_state()["popout"]["menu"]
           card = menu["card"]
           apex = centre(alpha)
-          # A point over Beta inside the triangle from Alpha's middle to the child menu's left side.
+          # A point over Beta inside the triangle from Alpha's middle to the child menu's near side.
+          right = card["x"] >= alpha["x"] + alpha["width"] - 0.5
+          side = card["x"] if right else card["x"] + card["width"]
           y = beta["y"] + beta["height"] / 2
-          low = apex[0] + (y - apex[1]) * (card["x"] - apex[0]) / (card["y"] + card["height"] - apex[1])
-          over = ((low + min(beta["x"] + beta["width"], card["x"])) / 2, y)
-          assert low < over[0] < beta["x"] + beta["width"], (low, over, beta, card)
+          low = apex[0] + (y - apex[1]) * (side - apex[0]) / (card["y"] + card["height"] - apex[1])
+          over = ((low + (min(beta["x"] + beta["width"], side) if right else max(beta["x"], side))) / 2, y)
+          assert (low < over[0] < beta["x"] + beta["width"]) if right else (beta["x"] < over[0] < low), (low, over, beta, card)
           for t in [0.25, 0.5, 0.75, 1]:
               pointer_at((apex[0] + t * (over[0] - apex[0]), apex[1] + t * (over[1] - apex[1])), screen)
               time.sleep(0.05)
@@ -760,14 +776,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("A second level opens beside the first; its entry runs in the program and closes the popout (T27b)"):
           pointer_away()
           menu = tray_menu_shown(screen)
+          drawer = bar_state()["popout"]["rect"]
           pointer_to(menu["entries"][0], screen)
-          menu = tray_menu(lambda menu: menu["opened"] == 0 and menu["child"] is not None and len(menu["child"]["entries"]) == 4)
+          # The first child menu once its card has taken its place on one side of the drawer.
+          menu = tray_menu(lambda menu: menu["opened"] == 0 and menu["child"] is not None and len(menu["child"]["entries"]) == 4 and (abs(menu["card"]["x"] - (drawer["x"] + drawer["width"])) < 0.5 or abs(menu["card"]["x"] + menu["card"]["width"] - drawer["x"]) < 0.5))
           deep = menu["child"]["entries"][3]
           assert deep["text"] == "Alpha deep" and deep["children"] is True, deep
           pointer_to(deep, screen)
-          # Beside the first child menu, its first entry level with Alpha deep, once the card takes its place.
-          menu = tray_menu(lambda menu: menu["child"] is not None and menu["child"]["opened"] == 3 and menu["child"]["child"] is not None and len(menu["child"]["child"]["entries"]) == 2 and abs(menu["child"]["card"]["x"] - (menu["card"]["x"] + menu["card"]["width"])) < 0.5 and abs(menu["child"]["child"]["entries"][0]["y"] - deep["y"]) < 0.5)
+          # Beside the first child menu on the side that one went (left of the drawer here, where the screen ends first), its first entry level with Alpha deep, once the card takes its place.
+          left = menu["card"]["x"] < drawer["x"]
+
+          def beside(menu):
+              inner, outer = menu["child"]["card"], menu["card"]
+              return abs(inner["x"] + inner["width"] - outer["x"]) < 0.5 if left else abs(inner["x"] - (outer["x"] + outer["width"])) < 0.5
+
+          menu = tray_menu(lambda menu: menu["child"] is not None and menu["child"]["opened"] == 3 and menu["child"]["child"] is not None and len(menu["child"]["child"]["entries"]) == 2 and beside(menu) and abs(menu["child"]["child"]["entries"][0]["y"] - deep["y"]) < 0.5)
           inner, outer = menu["child"]["card"], menu["card"]
+          assert inner["x"] + inner["width"] <= drawer["x"] + 0.5 or inner["x"] >= drawer["x"] + drawer["width"] - 0.5, (inner, drawer)
           time.sleep(0.5)
           machine.screenshot(os.path.join(machine.out_dir, "bar-tray-menu.png"))
           picture = screenshot("tray-menu")
@@ -815,7 +840,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           dispatch(f"""hl.dsp.exec_cmd("{FOOT} --title='{markup}' {SLEEP} infinity")""")
           wait_bar(lambda state: state["title"] == markup and state["titleLines"] == 1)
 
-      with subtest("With six occupied workspaces the capsule shows the page of five that holds the active one, and a long title still ends above the tray (B5, B7)"):
+      with subtest("With six occupied workspaces the capsule shows the page of five that holds the active one, and a long title still ends before the tray (B5, B7)"):
           dispatch(f'hl.dsp.exec_cmd("{NM_APPLET} --indicator")')
           wait_bar(lambda state: len(state["tray"]) == 1)
           for workspace in [2, 3, 4, 6]:
@@ -831,15 +856,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("meta_l-6")
           state = wait_bar(lambda state: active_workspace(state) == 6 and capsule_settled(state) and state["title"] == "W" * 200)
           title, tray = state["rects"]["title"], state["rects"]["tray"]
-          assert tray["height"] > 0 and title["y"] + title["height"] <= tray["y"] - TOKENS["space"]["lg"], (title, tray)
+          assert tray["width"] > 0 and title["x"] + title["width"] <= tray["x"] - GAP, (title, tray)
+          check_bar(state)
 
-      with subtest("Screenshot of the frame and sidebar with six workspaces, a long title, DND on and the wallpaper paused"):
+      with subtest("Screenshot of the frame and bar with six workspaces, a long title, DND on and the wallpaper paused"):
           ipc_void("background", "toggle")
           pointer_to({"x": monitor()["width"] - 1, "y": monitor()["height"] - 1, "width": 0, "height": 0})
           wait_bar(lambda state: state["title"] == "W" * 200 and popout_closed(state))
           machine.screenshot(os.path.join(machine.out_dir, "bar.png"))
 
-      with subtest("Slots with more app icons than the sidebar holds list fewer, the same number in each; the wheel steps to the next workspace"):
+      with subtest("On the narrowest screen, 640 logical pixels at scale 2, with a long title and 13 tray programs, slots list fewer app icons, the same number in each, the tray folds into the more item, whose list scrolls to its last icon, and popouts stay on the screen; the wheel steps to the next workspace"):
           for workspace in [7, 8, 9, 10]:
               machine.send_key(f"meta_l-{workspace % 10}")
               wait_bar(lambda state: active_workspace(state) == workspace)
@@ -849,17 +875,72 @@ if pkgs.stdenv.hostPlatform.isLinux then
               wait_json("hyprctl -i 0 -j clients", lambda clients: sum(client["workspace"]["id"] == workspace for client in clients) == 3)
           machine.send_key("meta_l-6")
           wait_bar(lambda state: active_workspace(state) == 6)
+          LONG_APP = "ely-test-6-" + "a" * 150
           for n in range(2):
-              dispatch(f'hl.dsp.exec_cmd("{FOOT} --app-id=ely-test-6-{n} {SLEEP} infinity")')
+              dispatch(f'hl.dsp.exec_cmd("{FOOT} --app-id={LONG_APP}-{n} --title={"W" * 200} {SLEEP} infinity")')
           wait_json("hyprctl -i 0 -j clients", lambda clients: sum(client["workspace"]["id"] == 6 for client in clients) == 3)
-          state = wait_bar(lambda state: [slot["id"] for slot in state["workspaces"]["slots"]] == [6, 7, 8, 9, 10] and all(slot["kind"] != "empty" for slot in state["workspaces"]["slots"]) and capsule_settled(state))
+          state = wait_bar(lambda state: [slot["id"] for slot in state["workspaces"]["slots"]] == [6, 7, 8, 9, 10] and all(len(slot["apps"]) == 3 for slot in state["workspaces"]["slots"]) and capsule_settled(state) and state["title"] == "W" * 200)
+          assert state["folding"] is False, state["tray"]
+          # Long texts elide inside their popouts: the provider and model, the window's title and app ID, and a menu-less tray program's tooltip.
+          before = [item["id"] for item in state["tray"]]
+          dispatch(f'hl.dsp.exec_cmd("{TRAY_TEST} plain")')
+          state = wait_bar(lambda state: len(state["tray"]) == 2)
+          plain = next(item for item in state["tray"] if item["id"] not in before)
+          for item, rect, long in [("ai", state["rects"]["ai"], ["p" * 60, "m" * 60]), ("window", state["rects"]["title"], ["W" * 200, LONG_APP]), ("tray", plain, [" ".join(["Plain"] * 60)])]:
+              pointer_away()
+              pointer_to(rect)
+              wait_bar(lambda shown: shown["popout"]["shown"] is True and shown["popout"]["item"] == item and shown["popout"]["rect"]["height"] > 0)
+              time.sleep(1)
+              check_lines(bar_state()["popout"], long)
+          pointer_away()
+          # Twelve more tray programs: more folded icons than the more item's popout has room for at 400 logical pixels high.
+          for _ in range(12):
+              dispatch(f'hl.dsp.exec_cmd("{TRAY_TEST}")')
+          wait_bar(lambda state: len(state["tray"]) == 14)
+          lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "2" })' % monitor()["name"]
+          machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["scale"] for m in monitors] == [2])
+          state = wait_bar(lambda state: len({len(slot["apps"]) for slot in state["workspaces"]["slots"]}) == 1 and state["folding"] is True and capsule_settled(state))
           counts = {len(slot["apps"]) for slot in state["workspaces"]["slots"]}
-          workspaces, tray = state["rects"]["workspaces"], state["rects"]["tray"]
-          machine.log(f"app icons per slot: {counts}, capsule {workspaces}, tray {tray}")
-          assert len(counts) == 1 and counts.pop() < 3, state["workspaces"]
-          assert workspaces["y"] + workspaces["height"] <= tray["y"] - 2 * TOKENS["space"]["lg"], (workspaces, tray)
+          machine.log(f"app icons per slot: {counts}, capsule {state['rects']['workspaces']}, title {state['rects']['title']}, more {state['rects']['more']}")
+          assert counts.pop() < 3, state["workspaces"]
+          # The last icons fold, enough of them to pass the popout's room; the title keeps its least width while an icon stays beside the more item.
+          folded = [item for item in state["tray"] if item["folded"]]
+          assert len(folded) >= 10 and folded == state["tray"][len(state["tray"]) - len(folded):], state["tray"]
+          assert state["titleLines"] == 1 and (state["rects"]["title"]["width"] >= BAR["titleMinWidth"] - 0.5 or len(folded) == len(state["tray"])), (state["rects"]["title"], state["tray"])
+          check_bar(state)
           slot, capsule = state["workspaces"]["slots"][0], state["workspaces"]["capsule"]
-          assert (capsule["y"], capsule["height"]) == (slot["y"], slot["height"]), state["workspaces"]
+          assert (capsule["x"], capsule["width"]) == (slot["x"], slot["width"]), state["workspaces"]
+          width, height = 1280 / 2, 800 / 2
+          for item in ["more", "title"]:
+              pointer_away()
+              pointer_to(state["rects"][item])
+              wait_bar(lambda shown: shown["popout"]["shown"] is True and shown["popout"]["item"] == {"more": "more", "title": "window"}[item] and shown["popout"]["rect"]["height"] > 0)
+              time.sleep(1)
+              popout = bar_state()["popout"]
+              rect = popout["rect"]
+              check_lines(popout, {"more": [], "title": ["W" * 200]}[item])
+              assert rect["x"] >= FRAME + 2 * RADIUS and rect["x"] + rect["width"] <= width - FRAME - 2 * RADIUS and rect["y"] + rect["height"] <= height - FRAME - 2 * RADIUS, rect
+          # The more item's popout lists the folded icons; the last is past its room until the wheel scrolls the list, and a right click on it shows that program's menu there.
+          pointer_away()
+          pointer_to(state["rects"]["more"])
+          popout = wait_bar(lambda shown: shown["popout"]["shown"] is True and shown["popout"]["item"] == "more" and len(shown["popout"]["more"]) == len(folded) and shown["popout"]["rect"]["height"] > 0)["popout"]
+          time.sleep(1)
+          popout = bar_state()["popout"]
+          assert [icon["id"] for icon in popout["more"]] == [item["id"] for item in folded], popout["more"]
+          bottom = popout["rect"]["y"] + popout["rect"]["height"]
+          assert popout["more"][-1]["y"] + popout["more"][-1]["height"] > bottom, (popout["more"][-1], popout["rect"])
+          pointer_to(popout["more"][0])
+          for _ in range(30):
+              last = bar_state()["popout"]["more"][-1]
+              if last["y"] + last["height"] <= bottom:
+                  break
+              press("wheel-down")
+          assert last["y"] + last["height"] <= bottom and last["y"] >= popout["rect"]["y"], (last, popout["rect"])
+          pointer_to(last)
+          press("right")
+          wait_bar(lambda shown: shown["popout"]["item"] == "tray" and len(shown["popout"]["menu"]["entries"]) > 0)
+          pointer_away()
           pointer_to(state["rects"]["workspaces"])
           press("wheel-down")
           wait_bar(lambda state: active_workspace(state) == 7 and capsule_settled(state))

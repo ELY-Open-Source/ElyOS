@@ -109,7 +109,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       DEADLINE = f"session: lock failed: .* reached its deadline of {LOCK_CONFIRM_SECONDS} s"
       BACKLIGHT = "/sys/class/backlight/ely-test"
       FRAME = TOKENS["size"]["frame"]["thickness"]
-      RESERVED = [TOKENS["size"]["bar"]["width"], FRAME, FRAME, FRAME]
+      RESERVED = [FRAME, TOKENS["size"]["bar"]["height"], FRAME, FRAME]
       NO_BACKLIGHT = "osd: no backlight device, the brightness OSD stays hidden"
 
       def fill(key, **values):

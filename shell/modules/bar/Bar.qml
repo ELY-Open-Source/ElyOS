@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// The frame and sidebar on every screen (docs/design.md sections 2.8 and 7), and the bar IPC target.
+// The frame and top bar on every screen (docs/design.md sections 2.8 and 7), and the bar IPC target.
 import Quickshell
 import Quickshell.Io
 import Ely.Generated
@@ -66,7 +66,7 @@ Scope {
 
             FrameWindow {
                 modelData: screenBar.modelData
-                edge: "top"
+                edge: "left"
             }
 
             FrameWindow {
@@ -81,13 +81,13 @@ Scope {
 
             FrameZone {
                 modelData: screenBar.modelData
-                edge: "left"
-                size: root.shown ? Theme.size.bar.width : Theme.size.frame.thickness
+                edge: "top"
+                size: root.shown ? Theme.size.bar.height : Theme.size.frame.thickness
             }
 
             FrameZone {
                 modelData: screenBar.modelData
-                edge: "top"
+                edge: "left"
                 size: Theme.size.frame.thickness
             }
 

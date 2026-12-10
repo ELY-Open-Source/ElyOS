@@ -1,4 +1,4 @@
-// The sidebar and the frame beside it on one screen (docs/design.md sections 2.8 and 7): a full-height surface radius.frame wider than the sidebar, which takes input only on the shown sidebar; the three FrameWindow strips draw the rest of the frame.
+// The top bar and the frame under it on one screen (docs/design.md sections 2.8 and 7): a full-width surface radius.frame taller than the bar, which takes input only on the shown bar; the three FrameWindow strips draw the rest of the frame.
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -8,6 +8,7 @@ import Ely.Generated
 import qs
 import qs.state
 import "motion.mjs" as Motion
+import "layout.mjs" as Layout
 
 PanelWindow {
     id: window
@@ -16,12 +17,18 @@ PanelWindow {
     required property bool shown
     readonly property HyprlandMonitor monitor: Hyprland.monitorFor(modelData)
     readonly property real thickness: Theme.size.frame.thickness
-    readonly property real barWidth: Theme.size.bar.width
-    // The sidebar's right edge: barWidth when shown, the frame's thickness when hidden.
+    readonly property real barHeight: Theme.size.bar.height
+    // The bar's bottom edge: barHeight when shown, the frame's thickness when hidden.
     property real edge: thickness
+    readonly property real gap: Theme.space.lg
+    // The width left for the window title and the tray, between the workspaces and the status capsule, with a gap after each item.
+    readonly property real free: width - 2 * thickness - ai.width - workspaces.width - statusItem.width - clockButton.width - session.width - 5 * gap
+    // How many tray icons the bar shows and the title's width (layout.mjs).
+    readonly property var fit: Layout.fold(free, tray.items.length, Theme.size.icon.md + Theme.space.sm, gap - Theme.space.sm, Theme.size.bar.titleMinWidth)
     readonly property bool hovered: hover.hovered
     readonly property WindowTitle title: titleItem
     readonly property StatusArea status: statusItem
+    readonly property Tray trayArea: tray
     // The item under the pointer for the popout: a key of Popout's contents, "none" over an item without a popout, "" elsewhere.
     property string pointed: ""
     property Item pointedItem: null
@@ -29,16 +36,6 @@ PanelWindow {
 
     // A tray icon was right-clicked: its menu opens at once.
     signal asked
-
-    component ClockLine: Text {
-        color: Theme.color.fg
-        font.family: Theme.font.family.sans
-        font.pixelSize: Theme.font.size.md
-        font.weight: Theme.font.weight.medium
-        font.features: {
-            "tnum": 1
-        }
-    }
 
     function point(key: string, item: Item, on: bool, tray: SystemTrayItem): void {
         if (on) {
@@ -62,7 +59,7 @@ PanelWindow {
         };
     }
 
-    // Test reader: what this screen's sidebar shows, and where its items are in screen-local logical pixels.
+    // Test reader: what this screen's bar shows, and where its items are in screen-local logical pixels.
     function snapshot(): var {
         return {
             screen: modelData.name,
@@ -74,7 +71,8 @@ PanelWindow {
             tray: tray.snapshot(),
             clockActive: clockButton.active,
             statusActive: statusItem.active,
-            clock: [hour.text, minute.text],
+            clock: clock.text,
+            folding: tray.folding,
             status: statusItem.snapshot(),
             ai: {
                 glyph: aiIcon.glyph,
@@ -87,6 +85,7 @@ PanelWindow {
                 workspaces: rect(workspaces),
                 title: rect(titleItem),
                 tray: rect(tray),
+                more: rect(tray.moreItem),
                 clock: rect(clockButton),
                 status: rect(statusItem),
                 network: rect(statusItem.networkItem),
@@ -97,13 +96,13 @@ PanelWindow {
         };
     }
 
-    // The sidebar grows from the frame's thickness with drawerIn and shrinks back with drawerOut and the rebound (docs/design.md 1.8 rule 1).
+    // The bar grows from the frame's thickness with drawerIn and shrinks back with drawerOut and the rebound (docs/design.md 1.8 rule 1).
     // The edge follows the wall clock on each frame: Qt Quick's animations advance one refresh interval per frame, which runs slow or fast where frames do not come once per refresh (a virtual machine's display).
     function move(): void {
-        console.info(`bar: sidebar ${shown ? "showing" : "hiding"} from edge ${edge}`);
+        console.info(`bar: bar ${shown ? "showing" : "hiding"} from edge ${edge}`);
         motion.path = shown ? {
             from: edge,
-            to: barWidth,
+            to: barHeight,
             curve: Theme.motion.curve.drawerIn,
             ms: Theme.motion.duration.drawerIn
         } : {
@@ -133,12 +132,12 @@ PanelWindow {
     }
     color: "transparent"
 
-    implicitWidth: barWidth + Theme.radius.frame
+    implicitHeight: barHeight + Theme.radius.frame
 
     anchors {
         top: true
-        bottom: true
         left: true
+        right: true
     }
 
     FrameAnimation {
@@ -159,44 +158,43 @@ PanelWindow {
     }
 
     Frame {
-        width: window.modelData.width
-        height: window.height
+        width: window.width
+        height: window.modelData.height
         edge: window.edge
     }
 
-    // Where the surface takes input: the sidebar while it is shown; the hidden sidebar leaves only the frame, which takes none.
+    // Where the surface takes input: the bar while it is shown; the hidden bar leaves only the frame, which takes none.
     Item {
         id: input
 
-        width: window.shown ? window.edge : 0
-        height: parent.height
+        width: window.shown ? parent.width : 0
+        height: window.edge
     }
 
-    // Laid out once at the full width; the growing edge reveals it.
+    // Laid out once at the full height; the growing edge reveals it.
     Item {
-        id: sidebar
+        id: bar
 
-        width: window.edge
-        height: parent.height
+        width: parent.width
+        height: window.edge
         clip: true
 
-        // Hover reaches an item's ancestors, not its siblings: on the entries' parent it covers the whole sidebar.
+        // Hover reaches an item's ancestors, not its siblings: on the entries' parent it covers the whole bar.
         HoverHandler {
             id: hover
         }
 
-        Column {
-            id: topGroup
-
-            x: (window.barWidth - width) / 2
-            y: window.thickness
-            spacing: Theme.space.lg
+        Row {
+            x: window.thickness
+            height: window.barHeight
+            spacing: window.gap
 
             BarButton {
                 id: ai
 
                 readonly property color modeColor: AiState.mode === "local" ? Theme.color.ai.local : AiState.mode === "cloud" ? Theme.color.ai.cloud : Theme.color.fgSubtle
 
+                anchors.verticalCenter: parent.verticalCenter
                 active: PanelState.aiPanelOpen
                 onClicked: aiCall.run()
                 onModeColorChanged: logo.bounce()
@@ -204,7 +202,7 @@ PanelWindow {
                 Logo {
                     id: logo
 
-                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.verticalCenter: parent.verticalCenter
                     dotColor: AiState.unseenError ? Theme.color.danger : ai.modeColor
                     pulsing: AiState.busy && !PanelState.aiPanelOpen
                 }
@@ -212,7 +210,7 @@ PanelWindow {
                 Icon {
                     id: aiIcon
 
-                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.verticalCenter: parent.verticalCenter
                     glyph: AiState.mode === "cloud" ? "cloud" : "memory"
                     size: Theme.size.icon.sm
                     color: ai.modeColor
@@ -233,10 +231,8 @@ PanelWindow {
                         none: "common.ai.mode.none"
                     }[AiState.mode])
 
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    // Chinese reads top to bottom one character per line.
-                    text: Array.from(mode).join("\n")
-                    horizontalAlignment: Text.AlignHCenter
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: mode
                     color: ai.modeColor
                     font.family: Theme.font.family.sans
                     font.pixelSize: Theme.font.size.xs
@@ -257,10 +253,10 @@ PanelWindow {
             Workspaces {
                 id: workspaces
 
-                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.verticalCenter: parent.verticalCenter
                 monitor: window.monitor
-                // Down to the bottom group, keeping the spacing to a title of no height.
-                room: bottomGroup.y - 2 * Theme.space.lg - topGroup.y - y
+                // What is left once the title has its least and the right group, without the tray, its place.
+                room: window.width - 2 * window.thickness - ai.width - statusItem.width - clockButton.width - session.width - 5 * window.gap - Theme.size.bar.titleMinWidth
 
                 HoverHandler {
                     onHoveredChanged: window.point("none", workspaces, hovered, null)
@@ -270,54 +266,57 @@ PanelWindow {
             WindowTitle {
                 id: titleItem
 
-                anchors.horizontalCenter: parent.horizontalCenter
-                available: bottomGroup.y - Theme.space.lg - topGroup.y - y
+                anchors.verticalCenter: parent.verticalCenter
+                available: window.fit.title
 
                 HoverHandler {
-                    onHoveredChanged: window.point(titleItem.window === null ? "none" : "window", titleItem, hovered, null)
+                    onHoveredChanged: window.point(titleItem.focused === null ? "none" : "window", titleItem, hovered, null)
                 }
             }
         }
 
-        Column {
-            id: bottomGroup
-
-            x: (window.barWidth - width) / 2
-            // The screen's height, which the full-height window takes once Hyprland configures it (0 before).
-            y: window.modelData.height - window.thickness - height
-            spacing: Theme.space.lg
+        Row {
+            // The bar's width, which the full-width window takes once Hyprland configures it (0 before).
+            x: window.width - window.thickness - width
+            height: window.barHeight
+            spacing: window.gap
 
             Tray {
                 id: tray
 
-                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.verticalCenter: parent.verticalCenter
+                shown: window.fit.shown
                 onPointed: (icon, item, on) => window.point("tray", icon, on, item)
+                onPointedMore: (icon, on) => window.point("more", icon, on, null)
                 onAsked: window.asked()
+            }
+
+            StatusArea {
+                id: statusItem
+
+                anchors.verticalCenter: parent.verticalCenter
+                onClicked: controlCenterCall.run()
+                onPointed: (key, icon, on) => window.point(key, icon, on, null)
             }
 
             BarButton {
                 id: clockButton
 
+                anchors.verticalCenter: parent.verticalCenter
                 active: PanelState.controlCenterOpen
                 onClicked: controlCenterCall.run()
 
-                Icon {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    glyph: "calendar_month"
-                }
+                Text {
+                    id: clock
 
-                ClockLine {
-                    id: hour
-
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: Strings.formatDate(systemClock.date, "common.format.hour")
-                }
-
-                ClockLine {
-                    id: minute
-
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: Strings.formatDate(systemClock.date, "common.format.minute")
+                    text: Strings.formatDate(systemClock.date, "common.format.time")
+                    color: Theme.color.fg
+                    font.family: Theme.font.family.sans
+                    font.pixelSize: Theme.font.size.md
+                    font.weight: Theme.font.weight.medium
+                    font.features: {
+                        "tnum": 1
+                    }
                 }
 
                 HoverHandler {
@@ -325,16 +324,10 @@ PanelWindow {
                 }
             }
 
-            StatusArea {
-                id: statusItem
-
-                onClicked: controlCenterCall.run()
-                onPointed: (key, icon, on) => window.point(key, icon, on, null)
-            }
-
             BarButton {
                 id: session
 
+                anchors.verticalCenter: parent.verticalCenter
                 onClicked: sessionCall.run()
 
                 Icon {

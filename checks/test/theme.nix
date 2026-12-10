@@ -179,7 +179,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           before = screenshot(os.path.join(os.environ["TMPDIR"], "paused.png"))
           machine.screenshot("theme")
           shot = Image.open(os.path.join(machine.out_dir, "theme.png")).convert("RGB")
-          # Only the wallpaper inside the bar's sidebar and frame surfaces is compared and measured: the sidebar's clock changes every minute.
+          # Only the wallpaper inside the bar's surfaces is compared and measured: the bar's clock changes every minute.
           bar = [layer for screen in json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers"))).values() for level in screen["levels"].values() for layer in level if layer["namespace"] == "ely-bar"]
           scale = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))[0]["scale"]
           width, height = shot.width / scale, shot.height / scale

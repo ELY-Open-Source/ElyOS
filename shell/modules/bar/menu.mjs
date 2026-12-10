@@ -10,9 +10,10 @@ export function inSafeTriangle(point, apex, side) {
     return !(signs.includes(1) && signs.includes(-1)) && (signs.some((sign) => sign !== 0) || (point.x === apex.x && point.y === apex.y));
 }
 
-// A child menu of `size` beside the `parent` menu with its top at `top`: on the right, on the left where the screen ends first, at the screen's left edge where neither fits; moved up to end at the screen's bottom.
-export function flyout(parent, top, size, screen) {
-    const right = parent.x + parent.width + size.width <= screen.width;
+// A child menu of `size` beside the `parent` menu with its top at `top`: on the side `toRight` asks for, on the other where the screen ends first, at the screen's left edge where neither fits; moved up to end at the screen's bottom.
+export function flyout(parent, top, size, screen, toRight) {
+    const fitsRight = parent.x + parent.width + size.width <= screen.width;
+    const right = fitsRight && (toRight || parent.x < size.width);
     return {
         x: right ? parent.x + parent.width : Math.max(0, parent.x - size.width),
         y: Math.max(0, Math.min(top, screen.height - size.height)),

@@ -28,3 +28,14 @@ export function edgeAt({ from, to, curve, ms, rebound }, t) {
     const out = u < half ? bezier(rebound.curve, u / half) : 1 - bezier(rebound.curve, (u - half) / half);
     return { edge: to + Math.sign(to - from) * rebound.nudge * out, done: false };
 }
+
+// Where the popout's edges are t ms after they start, each path as edgeAt's: its sides between bounds.left and bounds.right with the right one never left of the left one, its bottom edge no deeper than bounds.reach; an edge whose overshoot would pass a bound stops there (docs/design.md section 7).
+export function drawerAt(paths, t, bounds) {
+    const at = (name) => edgeAt(paths[name], t);
+    const edges = { reach: Math.min(bounds.reach, at("reach").edge) };
+    if (paths.left) {
+        edges.left = Math.max(bounds.left, Math.min(bounds.right, at("left").edge));
+        edges.right = Math.max(edges.left, Math.min(bounds.right, at("right").edge));
+    }
+    return { edges: edges, done: Object.keys(paths).every((name) => at(name).done) };
+}

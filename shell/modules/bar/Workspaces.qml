@@ -10,22 +10,22 @@ Rectangle {
     id: workspaces
 
     required property HyprlandMonitor monitor
-    // The height the capsule may take; past it the slots list fewer app icons (docs/design.md section 7).
+    // The width the capsule may take; past it the slots list fewer app icons (docs/design.md section 7).
     property real room: Infinity
     readonly property list<HyprlandWorkspace> list: Hyprland.workspaces.values.filter(workspace => workspace.id > 0 && workspace.monitor === monitor)
     readonly property int activeId: monitor?.activeWorkspace?.id ?? 0
-    readonly property real pad: (width - Theme.size.bar.workspaceActive) / 2
+    readonly property real pad: (height - Theme.size.bar.workspaceActive) / 2
     readonly property real iconStep: Theme.size.icon.sm + Theme.space.xs
-    // The page's workspaces, top to bottom: {id, kind, apps} with every app of each.
+    // The page's workspaces, left to right: {id, kind, apps} with every app of each.
     readonly property var page: pageOf()
     // The app icons each slot lists at most: 3, less when the page does not fit room.
     readonly property int cap: fit()
-    // One entry per slot, top to bottom: {id, kind, apps, y, height}; always size.bar.workspacesShown long.
+    // One entry per slot, left to right: {id, kind, apps, x, width}; always size.bar.workspacesShown long.
     readonly property var slots: place()
     readonly property var activeSlot: slots.find(slot => slot.kind === "active") ?? null
     readonly property bool hasActive: activeSlot !== null
-    readonly property real targetTop: hasActive ? activeSlot.y : 0
-    readonly property real targetBottom: hasActive ? activeSlot.y + activeSlot.height : 0
+    readonly property real targetLeft: hasActive ? activeSlot.x : 0
+    readonly property real targetRight: hasActive ? activeSlot.x + activeSlot.width : 0
 
     function pageOf(): var {
         const shown = Theme.size.bar.workspacesShown;
@@ -53,32 +53,32 @@ Rectangle {
     }
 
     function place(): var {
-        let y = pad;
+        let x = pad;
         return page.map(slot => {
             const apps = slot.apps.slice(0, cap);
-            const height = Theme.size.bar.workspaceSlot + apps.length * iconStep;
+            const width = Theme.size.bar.workspaceSlot + apps.length * iconStep;
             const placed = {
                 id: slot.id,
                 kind: slot.kind,
                 apps: apps,
-                y: y,
-                height: height
+                x: x,
+                width: width
             };
-            y += height;
+            x += width;
             return placed;
         });
     }
 
-    // Test reader: the slots top to bottom, y in this item's coordinates, and the capsule.
+    // Test reader: the slots left to right, x in this item's coordinates, and the capsule.
     function snapshot(): var {
         return {
             slots: slots,
             capsule: {
                 visible: capsule.visible,
-                y: capsule.upper,
-                height: capsule.lower - capsule.upper,
-                width: capsule.width,
-                settled: !edges.running && capsule.upper === targetTop && capsule.lower === targetBottom
+                x: capsule.leading,
+                width: capsule.trailing - capsule.leading,
+                height: capsule.height,
+                settled: !edges.running && capsule.leading === targetLeft && capsule.trailing === targetRight
             }
         };
     }
@@ -90,24 +90,24 @@ Rectangle {
 
     // The edge on the side it moves to leaves first and arrives in motion.duration.base, the other in motion.duration.slow (docs/design.md section 7).
     function move(): void {
-        const down = targetTop > capsule.upper;
-        topEdge.to = targetTop;
-        bottomEdge.to = targetBottom;
-        topEdge.duration = down ? Theme.motion.duration.slow : Theme.motion.duration.base;
-        bottomEdge.duration = down ? Theme.motion.duration.base : Theme.motion.duration.slow;
+        const right = targetLeft > capsule.leading;
+        leftEdge.to = targetLeft;
+        rightEdge.to = targetRight;
+        leftEdge.duration = right ? Theme.motion.duration.slow : Theme.motion.duration.base;
+        rightEdge.duration = right ? Theme.motion.duration.base : Theme.motion.duration.slow;
         edges.restart();
     }
 
     onCapChanged: console.info(`bar: at most ${cap} app icons per workspace slot to fit ${room} px`)
-    onTargetTopChanged: Qt.callLater(move)
-    onTargetBottomChanged: Qt.callLater(move)
+    onTargetLeftChanged: Qt.callLater(move)
+    onTargetRightChanged: Qt.callLater(move)
     Component.onCompleted: {
-        capsule.upper = targetTop;
-        capsule.lower = targetBottom;
+        capsule.leading = targetLeft;
+        capsule.trailing = targetRight;
     }
 
-    implicitWidth: Theme.size.bar.width - 2 * Theme.size.frame.thickness
-    implicitHeight: 2 * pad + slots.reduce((sum, slot) => sum + slot.height, 0)
+    implicitWidth: 2 * pad + slots.reduce((sum, slot) => sum + slot.width, 0)
+    implicitHeight: Theme.size.bar.height - 2 * Theme.space.xs
     radius: Theme.radius.full
     color: Theme.color.surface
 
@@ -119,10 +119,10 @@ Rectangle {
             required property int index
             readonly property var entry: workspaces.slots[index]
 
-            x: workspaces.pad
-            y: entry.y
-            width: Theme.size.bar.workspaceActive
-            height: entry.height
+            x: entry.x
+            y: workspaces.pad
+            width: entry.width
+            height: Theme.size.bar.workspaceActive
             radius: Theme.radius.full
             color: Theme.color.hover
             opacity: hover.hovered && entry.kind !== "active" ? 1 : 0
@@ -142,14 +142,14 @@ Rectangle {
     Rectangle {
         id: capsule
 
-        property real upper
-        property real lower
+        property real leading
+        property real trailing
 
         visible: workspaces.hasActive
-        x: workspaces.pad
-        y: upper
-        width: Theme.size.bar.workspaceActive
-        height: lower - upper
+        x: leading
+        y: workspaces.pad
+        width: trailing - leading
+        height: Theme.size.bar.workspaceActive
         radius: Theme.radius.full
         color: Theme.color.focus
     }
@@ -158,19 +158,19 @@ Rectangle {
         id: edges
 
         NumberAnimation {
-            id: topEdge
+            id: leftEdge
 
             target: capsule
-            property: "upper"
+            property: "leading"
             easing.type: Easing.BezierSpline
             easing.bezierCurve: [...Theme.motion.curve.emphasized, 1, 1]
         }
 
         NumberAnimation {
-            id: bottomEdge
+            id: rightEdge
 
             target: capsule
-            property: "lower"
+            property: "trailing"
             easing.type: Easing.BezierSpline
             easing.bezierCurve: [...Theme.motion.curve.emphasized, 1, 1]
         }
@@ -186,14 +186,14 @@ Rectangle {
             readonly property var entry: workspaces.slots[index]
             readonly property string kind: entry.kind
 
-            x: workspaces.pad
-            y: entry.y
-            width: Theme.size.bar.workspaceActive
-            height: entry.height
+            x: entry.x
+            y: workspaces.pad
+            width: entry.width
+            height: Theme.size.bar.workspaceActive
 
             Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: (Theme.size.bar.workspaceSlot - height) / 2
+                anchors.verticalCenter: parent.verticalCenter
+                x: (Theme.size.bar.workspaceSlot - width) / 2
                 width: slot.kind === "active" ? 2 * Theme.size.bar.workspaceDot : Theme.size.bar.workspaceDot
                 height: width
                 // radius.sm on the 8 px square would draw a circle (TASKS.md T27).
@@ -216,8 +216,8 @@ Rectangle {
 
                     appId: modelData
                     tint: slot.kind === "active" ? Theme.color.onAccent : Theme.color.fgMuted
-                    x: (Theme.size.bar.workspaceActive - Theme.size.icon.sm) / 2
-                    y: Theme.size.bar.workspaceSlot - Theme.space.sm + index * workspaces.iconStep
+                    x: Theme.size.bar.workspaceSlot - Theme.space.sm + index * workspaces.iconStep
+                    y: (Theme.size.bar.workspaceActive - Theme.size.icon.sm) / 2
                     implicitSize: Theme.size.icon.sm
                 }
             }

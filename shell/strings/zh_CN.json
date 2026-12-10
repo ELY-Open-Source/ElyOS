@@ -7,8 +7,6 @@
   "common.format.time": "HH:mm",
   "common.format.date_long": "M月d日 dddd",
   "common.format.date_short": "M月d日",
-  "common.format.hour": "HH",
-  "common.format.minute": "mm",
   "greeter.password.placeholder": "输入密码",
   "greeter.submit": "登录",
   "greeter.verifying": "正在登录…",

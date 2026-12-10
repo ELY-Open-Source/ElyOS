@@ -1,28 +1,35 @@
 pragma ComponentBehavior: Bound
 
-// The system tray of docs/design.md section 7: one StatusNotifierItem icon per program, top to bottom; nothing at all without programs.
+// The system tray of docs/design.md section 7: one StatusNotifierItem icon per program, left to right, the first `shown` of them and a more item for the rest; nothing at all without programs.
 import QtQuick
 import Quickshell.Services.SystemTray
-import Quickshell.Widgets
 import Ely.Generated
 
-Column {
+Row {
     id: tray
 
     readonly property list<SystemTrayItem> items: SystemTray.items.values
+    // How many icons the bar has room for; the rest go into the more item's popout.
+    property int shown: items.length
+    readonly property bool folding: shown < items.length
+    readonly property Item moreItem: more
 
     // The pointer entered (on) or left an icon.
     signal pointed(Item icon, SystemTrayItem item, bool on)
+    // The pointer entered (on) or left the more item.
+    signal pointedMore(Item icon, bool on)
     // An icon was right-clicked, for its menu.
     signal asked
 
-    // Test reader: the programs' ids and their icons' places in screen-local logical pixels.
+    // Test reader: the programs' ids, whether each is folded into the more item, and their icons' places (the more item's for the folded) in screen-local logical pixels.
     function snapshot(): var {
         return items.map((item, index) => {
-            const icon = icons.itemAt(index);
+            const folded = index >= shown;
+            const icon = folded ? more : icons.itemAt(index);
             const origin = icon.mapToItem(null, 0, 0);
             return {
                 id: item.id,
+                folded: folded,
                 x: origin.x,
                 y: origin.y,
                 width: icon.width,
@@ -39,34 +46,23 @@ Column {
 
         model: tray.items
 
-        IconImage {
-            id: icon
+        TrayIcon {
+            required property int index
 
-            required property SystemTrayItem modelData
+            visible: index < tray.shown
+            onPointed: (icon, item, on) => tray.pointed(icon, item, on)
+            onAsked: tray.asked()
+        }
+    }
 
-            // A program's exit destroys its item before the Repeater removes this delegate (TASKS.md T27).
-            source: modelData?.icon ?? ""
-            implicitSize: Theme.size.icon.md
+    Icon {
+        id: more
 
-            HoverHandler {
-                onHoveredChanged: tray.pointed(icon, icon.modelData, hovered)
-            }
+        visible: tray.folding
+        glyph: "more_horiz"
 
-            TapHandler {
-                acceptedButtons: Qt.LeftButton
-                onTapped: {
-                    console.info(`bar: activating tray item ${icon.modelData.id}`);
-                    icon.modelData.activate();
-                }
-            }
-
-            TapHandler {
-                acceptedButtons: Qt.RightButton
-                onTapped: {
-                    console.info(`bar: tray item ${icon.modelData.id} asks for its menu`);
-                    tray.asked();
-                }
-            }
+        HoverHandler {
+            onHoveredChanged: tray.pointedMore(more, hovered)
         }
     }
 }
