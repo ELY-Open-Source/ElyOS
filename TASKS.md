@@ -43,6 +43,17 @@
 - D19 lead 决定（2026-12-09，advisor 时刻 b 的判断）：Qt 应用不用 `radius.md`。Fusion 的控件圆角是固定值；只给部分控件写 QSS 圆角，各控件反而不一致；给全部控件写全套 QSS（背景、边框、各状态）等于另写一套 Qt 样式，超出 T18。`radius.md` 只用于 GTK，设计稿第 14 节已改。Qt 外观归系统管：每个普通用户登录时，`~/.config/qt6ct/qt6ct.conf` 被链接到 `/etc/xdg/qt6ct/qt6ct.conf`（已有的同名文件被替换），qt6ct 设置程序不安装，用户不能单独改 Qt 外观（完整设置中心按 D9 延期）。此配置没有发布过，不存在要保留的用户文件。
 - D20 lead 决定（2026-12-09，advisor 时刻 c 的判断）：用 `shell/modules/bar/motion.mjs` 按墙钟推进的抽屉，规则 6 ② 的“停稳逐次判定”改在单元测试里断言：`tools/lib/bar-motion.test.mjs` 把该函数的外沿按 0.01 ms 取帧、整数像素，用 `predictMotion` 同一量法求 t50、首次越过终点、停稳与备选值，要求与令牌推算完全相同。VM 测试照常断言规则 6 其余各项（①、② 的 t50 与首次越过终点、③、④、有效次数），逐次停稳只记日志。原因：T26 的 B13 在 VM 里两个方向都有录制的停稳落在允许值外（bar-15：展开 5 次有效中 1 次、收回 7 次中 3 次；bar-16 外沿取整到像素后仍失败），逐像素对到令牌时刻拟合（含尾段，未只取中段复核），录屏取到画面的时刻相对动画时刻在同一次录制内漂移 10–27 ms，原因未分清是录屏还是 Qt 的出帧延迟。外沿取整到像素排除了“显示像素与推算取整差半像素”的假设。用 Qt 自带动画的抽屉没有这项单元证明，不适用本条。已知界限：`Date.now()` 是墙钟，动效途中系统时间跳变会让外沿跳到别处。B13 每个方向录 14 次，避免有效次数卡在 5 次的下限。
 - D21 lead 决定（2026-12-09，advisor 时刻 b 的判断）：工作区胶囊改为 5 个一页，只显示当前工作区所在的一页（跟随 caelestia 的 `bar.workspaces.shown` 分组；设计稿第 7 节原写“编号大于 5 时胶囊加长”，是对 caelestia 的偏离）。原因：T27 审查第 2 轮，十个各有应用的工作区让加长的胶囊盖住时钟，设计稿没有写超出时怎么办；分页让槽数恒为 5。仍可能超出的情形（5 个槽各 3 个图标，在 800 px 高的屏上胶囊需 473 px，可用约 365 px）由第 7 节新增的一句处理：各槽列出的图标数统一减少到放得下。托盘程序多时侧栏同样没有上界，未处理，登记在 T27 下。滚轮在当前编号 ± 1 之间移动（不小于 1），可跨页。
+- D22 用户要求（2026-12-09，原话）：“请把左边的底栏放到顶上，类似mac，而且，AI界面不要有这个全屏的，而是类似那个AI预览小弹窗的有点Q弹和黏在底栏的那种感觉，天气和设置同理，都需要在对应的位置，所有界面都是这种液态流动（Liquid Motion）的感觉动画。”附图是侧栏 AI 入口的预览小窗（“打开AI / 未设置”）从栏里长出的样子。lead 的决定（取推荐选项）：
+  - (1) 栏移到屏幕上沿，横排，全宽（与 PRD 4.5 的“顶栏”一致）；左、右、下边框厚度不变。此条覆盖 D13 里“竖向侧栏跟随 caelestia”的部分，其余仍跟随 caelestia。
+  - (2) AI 面板不再是右边框的全高抽屉，改为从顶栏 AI 入口长出、黏着顶栏的弹窗，与预览小窗同一形态；高度随内容，有上限。
+  - (3) 天气：顶栏加天气项（图标 + 温度），悬停或点击长出天气弹窗。这推翻设计稿第 10 节“不做天气”。数据源取 Open-Meteo（无需密钥）；位置只取 NixOS 选项 `ely.desktop.weather.location`（经纬度与名称）里写明的值，不做 IP 定位；未设置时不发请求，天气项显示未设置状态。发出前经纬度取 2 位小数；对方看得到该经纬度与本机 IP，记进设计稿的隐私说明。Open-Meteo 数据按 CC BY 4.0 署名，署名写在 README 与设计稿（界面不放说明文字）；其条款（免费档用途与调用次数）在 T27f 落笔前核对原文。
+  - (4) “设置”指控制中心（快捷设置）：从顶栏状态胶囊长出的弹窗，取代上边框中段的 dashboard 抽屉与“悬停上边框展开”（上沿现在是栏）。
+  - (5) 液态流动：所有弹窗与抽屉开合用带回弹的弹簧动效（有过冲，“Q 弹”）；弹窗与栏相接的内凹圆角随展开拉伸、收回时缩回，像液体从栏里流出；同一弹窗在栏项之间移动时位置与大小用同一弹簧。具体曲线、过冲幅度与形状写进设计稿 1.8 和第 14 节令牌，几何为纯函数并有属性测试。这不再以 caelestia 的减速曲线为基准（D15 的 5 次录制量法保留，判据改为令牌推算值）。适用范围：shell 的全部弹窗与抽屉（栏小窗、托盘菜单、AI、天气、控制中心、会话菜单、通知、启动器、OSD）以及锁屏与登录界面的大卡入场用弹簧；Hyprland 窗口动效（T25）与壁纸淡入（T35）不改，它们不是从栏里长出的面。
+  - (8) 同一时刻只开一个从栏长出的面。悬停打开的面随指针离开收回；点击（或快捷键）打开的面钉住，钉住期间悬停别的栏项不替换它，按 `Esc`、点面外或再点该栏项收回。规则写进设计稿 2.8（T27e）。
+  - (9) 假设（recommended option）：左、右、下的细边框保留（用户只要求栏移到顶部，没有要求去掉边框；弹窗与栏相接的形状不依赖边框）。
+  - (10) 假设（recommended option）：交付主机与预览不设天气位置，默认不向外发请求；README 写明如何设置。
+  - (6) 按 AGENTS.md 规则“产品方向变更时同步更新 agents.md”：AGENTS.md 已被用户在工作区删除（D16：不恢复、不提交），无法同步；方向记录在本条与设计稿。
+  - (7) 用户未提交的 `hosts/vm/default.nix` 改为 `-device virtio-gpu-pci,xres=1920,yres=1080`；它不入 lead 的提交，但 test-greeter 与 test-boot 会读到它。T27c 让 VM 测试不受该行影响。
 
 ## 需要你本人提供
 
@@ -648,17 +659,52 @@
     - TrayMenu.qml:357 关闭计时到期时无条件关闭旧子菜单：子菜单在等待中变尺寸、移到未动的指针下时仍关闭。改法：到期时复核指针是否在子菜单内。
     - Popout.qml:730 一级菜单宽度未按屏幕剩余空间限制（400 逻辑像素宽的屏，小窗右沿到 492，274 行把表面限在 400，菜单被裁）。
     - 没有完整 verify 退出 0 的证据（见上一条）。
-    - 栏移到顶部（T27c）会重做小窗与菜单的方向，以上几何问题在 T27c 里一并处理。
+    - 栏移到顶部（T27d、T27d2）会重做小窗与菜单的方向，以上几何问题在 T27c 里一并处理。
+- [ ] T27c VM 测试不受 hosts/vm 显示参数影响
+  - 内容：test-greeter 的 stub 节点、test-boot 与 test-lock 都 import hosts/vm；hosts/vm 的 `-device virtio-gpu-pci,...` 会盖过测试自己设的分辨率。测试节点用 `lib.mkForce` 写出完整的 `virtualisation.qemu.options`（`-vga none` 与带分辨率的显示设备行），各写明自己的分辨率（greeter 的 stub 1920×1440；boot、lock 写出它们原先实际得到的默认值），注释里“hosts/vm as shipped”改为“显示设备除外”；test-boot 的 slack 失败（0.106 s > 0.1 s，本次截帧 1920x1080）固定分辨率后看 `ended - begun` 是否回到原值，并把它与帧尺寸写进日志；0.1 s 的上限不放宽；固定后仍超，补日志并记“信息不足”。
+  - 完成标准：在工作区带着用户的 1080p 改动时，test-greeter、test-boot、test-lock 通过；`nix eval` 三个测试节点的 `virtualisation.qemu.options`，不含 hosts/vm 的显示设备行（证明该行改不改都不影响）；verify 退出 0。
+  - 依赖：无
+  - 文件：checks/test/greeter.nix, checks/test/boot.nix, checks/test/lock.nix
+- [ ] T27d 顶栏：栏移到屏幕上沿（D22 (1)）
+  - 内容：边框：上沿为栏，高 `size.bar.height`（假设，recommended option：40，与竖栏胶囊宽同），左、右、下 `size.frame.thickness`；独占区随之改。栏内横排：左组 AI 入口（标志 + 模式图标 + 模式文字横排）、工作区胶囊（横向 5 槽）、活动窗口（图标 + 标题）；右组托盘、天气位（T27f 填）、状态胶囊、时钟（时:分 一行）、会话按钮。溢出：活动窗口标题占剩余宽度、末尾省略，最小宽度 `size.bar.titleMinWidth`（假设 120）；标题到最小宽度仍放不下时，放不下的托盘图标收进托盘末尾的 `more_horiz` 项，悬停它的小窗竖排列出这些图标。弹出小窗从栏下沿长出，水平中心对齐悬停项，贴近左右边时向内收。设计稿第 7 节、2.8 改写为顶栏。托盘菜单的方向与几何在 T27d2。
+  - 完成标准：D17 (1)–(5) 核对；`hyprctl -j monitors` 的保留区为上 40、左右下 10；栏元素顺序与对齐的 `state()` 断言；小窗在 1280×800、1920×1080 与 400 逻辑像素宽的屏上都不越出屏幕；最窄屏上托盘程序多、标题长时的溢出断言；`test-bar` 通过；更新截图；verify 退出 0。
+  - 依赖：T27c
+  - 文件：shell/modules/bar/*, design/tokens.json（size.bar.*）, docs/design.md（2.8、第 7 节、第 14 节）, checks/test/bar.nix, tools/lib/bar-*.test.mjs, docs/screenshots/bar*.png
+- [ ] T27e 液态流动动效（一）：规格与纯函数（D22 (5)）
+  - 内容：不动界面。设计稿 1.8 写液态动效：开合用欠阻尼弹簧（令牌 `motion.spring.*`：刚度、阻尼比），过冲幅度与停稳时刻由令牌推算；弹窗与栏相接处的内凹圆角随展开进度拉伸（展开初期颈部窄、随后变宽到 `radius.frame`），收回时反向；小窗在栏项之间移动用同一弹簧。先写清有振荡时 1.8 规则 6 的“首次越过终点”“停稳”的定义。设计稿 2.8 写 D22 (8) 的互斥与钉住规则。弹簧用阻尼振子闭式解、按墙钟推进（同 `motion.mjs`），不用 Qt 的 `SpringAnimation`（T26 查明 VM 里 Qt 动画按假定刷新率步进，D20 的单元证明不适用）。弹簧与颈部几何写成纯函数，属性测试覆盖：形状连续、不自交、终态等于静态形状、过冲有界、停稳时刻与令牌推算一致。
+  - 完成标准：属性测试通过；设计稿 1.8、2.8、第 14 节与令牌一致（令牌检查通过）；verify 退出 0。
+  - 依赖：T27c
+  - 文件：design/tokens.json（motion.*）, docs/design.md（1.8、2.8、第 14 节）, shell/modules/bar/motion.mjs, tools/lib/*.test.mjs
+- [ ] T27e2 液态流动动效（二）：从栏项长出的面
+  - 内容：交出唯一一个“从栏项长出的面”（形状、颈部、弹簧、互斥与钉住），栏的悬停小窗改用它；AI、天气、控制中心、会话菜单、托盘菜单只往里放内容，不另写几何。
+  - 完成标准：栏小窗展开、收回、换项各录制不少于 5 次（D15 量法），过冲幅度与首次越过终点与令牌推算一致，停稳按 D20 由单元证明；互斥与钉住的断言（钉住时悬停别的栏项不替换）；`test-bar` 通过；更新截图；verify 退出 0。
+  - 依赖：T27d, T27e
+  - 文件：shell/modules/bar/*, checks/test/bar.nix, docs/screenshots/bar*.png
+- [ ] T27d2 托盘菜单改为从顶栏向下（接手 T27b 遗留）
+  - 内容：托盘菜单与子菜单从栏下沿向下展开，用 T27e2 交出的同一个从栏项长出的面；开启延时、关闭延时、安全三角区改纵向；处理 T27b 第 3 轮的三项遗留：子菜单不盖父菜单（尺寸上限扣掉父菜单所占的一侧）、关闭计时到期复核指针是否在子菜单内、一级菜单宽度按屏幕剩余空间。
+  - 完成标准：D17 (2) 各条断言改纵向后通过；三项遗留各有回归断言（宽且高的子菜单与父菜单同时可见；等待中子菜单移到指针下时不关；400 逻辑像素宽的屏上一级菜单不被裁）；几何属性测试通过；`test-bar` 通过；更新 `bar-tray-menu.png`；verify 退出 0。
+  - 依赖：T27d, T27e2
+  - 文件：shell/modules/bar/*, tools/lib/bar-menu.test.mjs, checks/test/bar.nix, docs/design.md（2.10）, docs/screenshots/bar-tray-menu.png
+- [ ] T34 返工：AI 弹窗（A1–A3 按 D22 (2) 改）
+  - 内容：AI 面板改为从顶栏 AI 入口长出的弹窗（与栏小窗同一形状与液态动效），宽 `size.aiPanel.width`，高随消息增长，上限为屏高减去栏与下边框再减 `space.xl`；标题栏、消息区、输入区排在一个面里，不做卡套卡；下拉小抽屉、发送按钮颜色照 A1–A3；对话逻辑（T13c）保留。悬停 AI 入口仍是预览小窗；点击时预览小窗就地长成 AI 弹窗（同一形状变形，不先收回再展开）。设计稿第 11 节改写。
+  - 完成标准：D17 (1)–(5) 核对；弹窗上沿贴栏下沿、水平对齐 AI 入口（贴近屏幕边时内收）；预览小窗到 AI 弹窗的变形连续（录制中形状外沿单调长大，无收回帧）；`test-ai-panel` 通过；更新截图；verify 退出 0。
+  - 依赖：T27e2, T27d2
+  - 文件：shell/modules/ai-panel/*, shell/modules/bar/*（入口与变形）, docs/design.md（第 11 节）, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
+- [ ] T29 返工：控制中心改为顶栏状态胶囊的弹窗（一）：弹窗、标签页、磁贴与动效（C1–C4、C7、B14 按 D22 (4) 改）
+  - 内容：控制中心从顶栏状态胶囊长出（液态动效），不再是上边框中段的抽屉，不再悬停上边框展开；点状态胶囊、时钟或 `SUPER + N` 打开；四个标签页与切换时的变形、胶囊磁贴照旧。设计稿第 10 节与 2.8 改写。
+  - 完成标准：D17 (1)–(5) 核对；弹窗上沿贴栏下沿、水平对齐状态胶囊（贴近屏幕右边时内收）；C1–C4、C7、B14 中仍适用的判据；`test-control-center` 通过；更新截图；verify 退出 0。
+  - 依赖：T27e2, T11b, W2
+  - 文件：shell/modules/control-center/*, shell/modules/bar/*（入口）, docs/design.md, checks/test/control-center*.nix, docs/screenshots/control-center.png
+- [ ] T27f 天气：顶栏天气项与天气弹窗（D22 (3)）
+  - 内容：NixOS 选项 `ely.desktop.weather.location`（latitude、longitude、name，默认空）；设置后 shell 每 30 分钟向 Open-Meteo 请求当前天气与 5 天预报（请求与失败写日志）；顶栏天气项显示天气图标 + 温度；悬停长出天气弹窗：当前温度、天气、位置名、5 天预报（日、图标、高低温）。未设置位置：天气项显示未设置态，点开弹窗只显示未设置状态，不发请求。请求失败：弹窗显示错误状态并保留上次数据的时间。文案由 writer 写（天气状况名、未设置、出错、星期）。设计稿第 7 节加天气项、第 10 节删“不做天气”、新增天气小节与隐私说明。
+  - 完成标准：D17 (1)–(5) 核对；VM 里用本地桩代替 Open-Meteo（地址选项 `internal = true`、不进文档，断言其默认值是 Open-Meteo 的地址）：设置位置后天气项与弹窗显示桩数据；未设置时无任何对外请求（桩日志为空）；桩返回错误时显示错误状态；`test-bar` 或新检查 `test-weather` 通过；更新截图；verify 退出 0。
+  - 依赖：T27e2, W（天气文案）
+  - 文件：shell/modules/bar/*（天气项）, shell/modules/weather/*（新）, modules/nixos/ely-desktop/*（weather 选项）, docs/design.md, shell/strings/zh_CN.json, checks/test/weather.nix（新）, docs/screenshots/weather.png
 - [ ] T28 返工：通知（N1–N7）
-  - 内容：弹出改为右上角抽屉卡、去掉关闭按钮改展开、紧急样式、拖动阈值、圆形图标底；历史按应用分组并保留逐条删除。
+  - 内容：弹出改为右上角抽屉卡（贴顶栏下沿与右边框，液态动效）、去掉关闭按钮改展开、紧急样式、拖动阈值、圆形图标底；历史按应用分组并保留逐条删除。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； N1–N7 各条判据；`test-notifications` 与 `test-notifications-race` 通过；更新截图；verify 退出 0。
-  - 依赖：T25a, T26, W2（notifications.history.count）
+  - 依赖：T27e2, W2（notifications.history.count）
   - 文件：shell/modules/notifications/*, checks/test/notifications*.nix, docs/screenshots/notifications.png
-- [ ] T29 返工：控制中心改 dashboard（一）：抽屉、标签页、磁贴与动效（C1–C4、C7、B14）
-  - 内容：上边框中段的抽屉、悬停上边框展开、四个标签页与变形、胶囊磁贴、从上边框长出的动效。
-  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对；C1–C4、C7、B14 各条判据；`test-control-center` 通过；更新截图；verify 退出 0。
-  - 依赖：T25a, T26, T11b, W2
-  - 文件：shell/modules/control-center/*, checks/test/control-center*.nix, docs/screenshots/control-center.png
 - [ ] T29b 控制中心（二）：各页内容（C5；并入 T12 的媒体、月历、通知历史）
   - 内容：概览页（媒体竖卡、时钟竖卡、月历、资源环）、媒体页、性能页、通知页（挂 T28 的历史）。
   - 完成标准：D17 (1)(3)(4)(5) 核对；C5 判据与 T12 中媒体、月历、通知历史的完成标准；`test-control-center` 通过；更新截图；verify 退出 0。
@@ -670,15 +716,15 @@
   - 依赖：T29b
   - 文件：shell/modules/control-center/*, shell/modules/ai-panel/*（仅互斥）, checks/test/control-center*.nix
 - [ ] T30 返工：OSD 与会话菜单外观（O1–O3、S1–S2）
-  - 内容：OSD 为右边框中段的窄抽屉（两根竖向滑条）；会话菜单为右边框中段的抽屉（竖排按钮、错误卡）；T15b 的逻辑与断言全部保留。
+  - 内容：OSD 为右边框中段的窄抽屉（两根竖向滑条；没有栏入口，留在右边框）；会话菜单改为从顶栏会话按钮长出的面（D22，用 T27e2 的面；竖排按钮、错误卡）；T15b 的逻辑与断言全部保留。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； O1–O3、S1–S2 各条判据；`test-osd-session` 通过；更新截图；verify 退出 0。
-  - 依赖：T25a, T26, T15c
+  - 依赖：T27e2, T15c（开合用 D22 (5) 的液态动效）
   - 令牌：`size.osd.width/height` 在本条改为 14 节的 30/150（T25 保留了旧值）。
   - 文件：design/tokens.json（仅 size.osd）, shell/modules/osd/*, shell/modules/session/*, checks/test/osd-session.nix, docs/screenshots/osd.png, docs/screenshots/session-menu.png
 - [ ] T31 返工：启动器外观（L1–L4、H6）
   - 内容：下边框中段的抽屉、搜索胶囊在下、列表自下而上、“问 AI”行位置、去掉提示行、单击 SUPER 打开；T9b 的启动逻辑保留。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； L1–L4、H6 各条判据；`test-launcher` 通过；更新截图；verify 退出 0。
-  - 依赖：T25a, T26, T9b, W2（占位文字）
+  - 依赖：T27e2, T9b, W2（占位文字）（开合用 D22 (5) 的液态动效）
   - 文件：shell/modules/launcher/*, checks/test/launcher.nix, modules/nixos/ely-desktop/hyprland.nix（仅单击 SUPER 的绑定）, docs/screenshots/launcher.png
 - [ ] T32 返工：锁屏（K1–K7）
   - 内容：正中三栏大卡、壁纸模糊压暗、方块展开入场、输错不抖动、大卡常显、解锁缩回、时钟样式；认证与空闲重锁逻辑（T14c、T14d）保留。
@@ -690,11 +736,6 @@
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； G1–G3、P1 各条判据；开机动画末帧与登录界面首帧的像素比对（T17 登记）；登录界面首帧不含 Hyprland 自带 logo（T17 登记）；`test-greeter` 通过；更新截图；verify 退出 0。
   - 依赖：T25a, T32, T17
   - 文件：greeter/*, checks/test/greeter.nix, docs/screenshots/greeter.png
-- [ ] T34 返工：AI 面板（A1–A3）
-  - 内容：右边框的全高抽屉、三张卡、下拉小抽屉、发送按钮颜色；对话逻辑（T13c）保留。
-  - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； A1–A3 各条判据；`test-ai-panel` 通过；更新截图；verify 退出 0。
-  - 依赖：T25a, T26
-  - 文件：shell/modules/ai-panel/*, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
 - [ ] T35 返工：壁纸首次出现动效（W1）
   - 内容：光团淡入同时整层 102% → 100%，时长取 wallpaperFade。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； W1 判据；`test-theme` 里壁纸的现有断言保留并通过；verify 退出 0。
@@ -711,12 +752,12 @@
   - 依赖：T17
   - 文件：docs/design.md, boot/plymouth/*, checks/test/boot-luks.nix, docs/screenshots/boot-password*.png
 - [ ] T38 界面规则全面核查（D17）
-  - 内容：逐界面（侧栏、启动器、通知、控制中心、AI 面板、OSD、会话菜单、锁屏、登录、开机动画）核对 D17；只做小修（单界面一处以内），超过的另开任务；删去 T25 留下的未引用旧令牌。各界面“次要按钮不可见”的断言由各返工任务写，本条只核对。
+  - 内容：逐界面（顶栏、天气、启动器、通知、控制中心、AI 面板、OSD、会话菜单、锁屏、登录、开机动画）核对 D17；只做小修（单界面一处以内），超过的另开任务；删去 T25 留下的未引用旧令牌。各界面“次要按钮不可见”的断言由各返工任务写，本条只核对。
   - 完成标准：核对表逐界面写明结论与截图文件名；`rule-strings-used` 通过；design/tokens.json 无未被引用的令牌（给出查的命令与结果）；verify 退出 0。
   - 依赖：T21, T25–T37
   - 文件：docs/design.md, design/tokens.json, 小修涉及的界面文件
 - [ ] T20 全流程检查与交付文档
-  - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点侧栏 AI 入口（AI 面板打开）→ 悬停上边框（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
+  - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 弹窗打开）→ 点顶栏状态胶囊（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；主分支该提交的 CI Linux 任务成功。
   - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15c, T16b, T17, T18, T19, T21, T22, T23c, T24c, T25–T38
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
