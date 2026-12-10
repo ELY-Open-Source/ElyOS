@@ -70,6 +70,7 @@ PanelWindow {
     // When the pointer reached an item with the popout closed, and how long after that it opened.
     property double pointedAt: 0
     property double wait: 0
+    property bool keyed: false
 
     // Test reader: what the popout shows and where, in screen-local logical pixels.
     function snapshot(): var {
@@ -78,6 +79,9 @@ PanelWindow {
         return {
             engaged: engaged,
             shown: open,
+            focus: trayMenu.activeFocus,
+            keyed: keyed,
+            menu: trayMenu.snapshot(),
             wait: wait,
             item: current,
             text: texts[current] ?? "",
@@ -170,6 +174,8 @@ PanelWindow {
     function close(): void {
         console.info(`bar: popout closing from ${current}`);
         open = false;
+        keyed = false;
+        trayMenu.reset();
         run({
             reach: {
                 from: reach,
@@ -216,7 +222,9 @@ PanelWindow {
         console.info(`bar: popout pointer ${bar.hovered ? "on the sidebar" : hover.hovered ? "on the popout" : "outside"}, engaged ${engaged}`);
         if (bar.hovered || hover.hovered)
             leave.stop();
-        else if (engaged)
+        else
+        // An open child menu of the tray menu closes after menuCloseDelay first; its closing calls this again.
+        if (engaged && trayMenu.opened < 0)
             leave.restart();
     }
 
@@ -242,19 +250,28 @@ PanelWindow {
         if (!engaged)
             current = "";
     }
+    // The keys belong to the tray menu that was clicked, not to other contents or another program's menu.
+    onCurrentChanged: keyed = false
+    onTrayItemChanged: keyed = false
+    onKeyedChanged: console.info(`bar: the popout ${keyed ? "takes" : "gives back"} the keys`)
     onTargetReachChanged: Qt.callLater(retarget)
     onTargetSpanChanged: Qt.callLater(retarget)
 
     screen: modelData
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "ely-bar-popout"
+    // A click on the tray menu takes the keys until the popout closes (docs/design.md 2.10); OnDemand while hovering made the pointer flap between the sidebar and this surface (TASKS.md T27b).
+    WlrLayershell.keyboardFocus: keyed ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     exclusionMode: ExclusionMode.Ignore
     visible: engaged
     color: "transparent"
     mask: Region {
+        id: input
+
         item: body
     }
-    implicitWidth: Theme.size.bar.width + Theme.size.bar.popoutPreview + 2 * pad + radius + shade
+    // Wider while the tray menu's child menus and their shadow.floating reach past the widest drawer, up to the screen.
+    implicitWidth: Math.min(modelData.width, Math.max(Theme.size.bar.width + Theme.size.bar.popoutPreview + 2 * pad + radius + shade, trayMenu.far + Theme.shadow.floating[1].y + Theme.shadow.floating[1].blur))
 
     anchors {
         top: true
@@ -276,6 +293,15 @@ PanelWindow {
         function onShownChanged(): void {
             if (!popout.bar.shown && popout.open)
                 popout.close();
+        }
+
+        // A right click on a tray icon opens its menu without tooltipDelay.
+        function onAsked(): void {
+            if (popout.open || popout.bar.pointed !== "tray")
+                return;
+            delay.stop();
+            popout.engaged = true;
+            popout.show("tray");
         }
     }
 
@@ -345,12 +371,6 @@ PanelWindow {
             y: popout.top
             width: popout.open ? popout.drawn : 0
             height: popout.span
-
-            HoverHandler {
-                id: hover
-
-                onHoveredChanged: popout.leaveCheck()
-            }
         }
 
         // shadow.frame around the drawer as gradients, as the frame draws it (Frame.qml), clipped away rather than hidden while closed so it is built before the first frame.
@@ -698,7 +718,39 @@ PanelWindow {
                 Line {
                     id: trayText
 
+                    visible: !trayView.visible
                     text: popout.trayItem === null ? "" : popout.trayItem.tooltipTitle || popout.trayItem.title || popout.trayItem.id
+                }
+
+                // The first level, like the child menus, is no larger than its room: as wide as a preview and as tall as the space between the frame's corners; past that it scrolls and elides.
+                Flickable {
+                    id: trayView
+
+                    visible: popout.trayItem?.hasMenu ?? false
+                    width: Math.min(trayMenu.implicitWidth, Theme.size.bar.popoutPreview)
+                    height: Math.min(trayMenu.implicitHeight, popout.height - 2 * (Theme.size.frame.thickness + 2 * popout.radius + popout.pad))
+                    contentWidth: width
+                    contentHeight: trayMenu.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+
+                    TrayMenu {
+                        id: trayMenu
+
+                        width: trayView.width
+                        focus: true
+                        handle: popout.trayItem?.menu ?? null
+                        sheet: surface
+                        mask: input
+                        tracker: hover
+                        outline: body
+                        screen: Qt.size(popout.modelData.width, popout.modelData.height)
+                        view: trayView
+                        onChosen: popout.close()
+                        onTapped: popout.keyed = true
+                        onOpenedChanged: popout.leaveCheck()
+                        Keys.onPressed: event => event.accepted = trayMenu.press(event.key)
+                    }
                 }
             }
 
@@ -779,6 +831,19 @@ PanelWindow {
                     text: popout.texts.session
                 }
             }
+        }
+    }
+
+    // The whole surface: the pointer anywhere on its input region, and the tray menu's child menus above the drawer.
+    Item {
+        id: surface
+
+        anchors.fill: parent
+
+        HoverHandler {
+            id: hover
+
+            onHoveredChanged: popout.leaveCheck()
         }
     }
 

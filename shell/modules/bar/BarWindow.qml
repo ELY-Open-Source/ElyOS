@@ -27,6 +27,9 @@ PanelWindow {
     property Item pointedItem: null
     property SystemTrayItem pointedTray: null
 
+    // A tray icon was right-clicked: its menu opens at once.
+    signal asked
+
     component ClockLine: Text {
         color: Theme.color.fg
         font.family: Theme.font.family.sans
@@ -289,6 +292,7 @@ PanelWindow {
 
                 anchors.horizontalCenter: parent.horizontalCenter
                 onPointed: (icon, item, on) => window.point("tray", icon, on, item)
+                onAsked: window.asked()
             }
 
             BarButton {

@@ -13,6 +13,8 @@ Column {
 
     // The pointer entered (on) or left an icon.
     signal pointed(Item icon, SystemTrayItem item, bool on)
+    // An icon was right-clicked, for its menu.
+    signal asked
 
     // Test reader: the programs' ids and their icons' places in screen-local logical pixels.
     function snapshot(): var {
@@ -55,6 +57,14 @@ Column {
                 onTapped: {
                     console.info(`bar: activating tray item ${icon.modelData.id}`);
                     icon.modelData.activate();
+                }
+            }
+
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: {
+                    console.info(`bar: tray item ${icon.modelData.id} asks for its menu`);
+                    tray.asked();
                 }
             }
         }

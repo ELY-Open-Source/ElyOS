@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the frame and sidebar (docs/design.md sections 2.8 and 7): their layers, exclusive zones and pixels, the sidebar's show and hide motion and the popout's opening (1.8 rule 6), the AI entry, workspace slots from real keys, clicks and the wheel with the capsule's switch, the window title, the tray, the clock, volume, network, battery and DND, the popouts, and real mouse clicks on its entries.
+# Boots ely.desktop and checks the frame and sidebar (docs/design.md sections 2.8 and 7): their layers, exclusive zones and pixels, the sidebar's show and hide motion and the popout's opening (1.8 rule 6), the AI entry, workspace slots from real keys, clicks and the wheel with the capsule's switch, the window title, the tray, the clock, volume, network, battery and DND, the popouts, the tray menu's child menus, and real mouse clicks on its entries.
 {
   pkgs,
   lib,
@@ -9,6 +9,70 @@ let
     inherit self;
     user = "alice";
   };
+  # A StatusNotifierItem program whose menu has child menus two levels deep and one wider and taller than the screen (docs/design.md 2.10); it prints each entry it runs, SIGUSR1 takes Alpha out of its menu or puts it back, and SIGUSR2 turns Sub off or on 100 ms later.
+  trayTest = pkgs.writeShellScript "ely-tray-test" ''
+    export QT_QPA_PLATFORM=wayland QT_PLUGIN_PATH=${pkgs.qt6.qtwayland}/lib/qt-6/plugins
+    exec ${
+      pkgs.python3.withPackages (python: [ python.pyqt6 ])
+    }/bin/python3 ${pkgs.writeText "ely-tray-test.py" ''
+      import signal
+      import sys
+      from PyQt6.QtCore import QTimer
+      from PyQt6.QtGui import QColor, QIcon, QPixmap
+      from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+      app = QApplication(sys.argv)
+      app.setApplicationName("ely-tray-test")
+      app.setQuitOnLastWindowClosed(False)
+
+
+      def fill(menu, texts):
+          for text in texts:
+              menu.addAction(text).triggered.connect(lambda _=False, text=text: print(text, flush=True))
+
+
+      root = QMenu()
+      alpha = root.addMenu("Alpha")
+      fill(alpha, ["Alpha one", "Alpha two", "Alpha three"])
+      fill(alpha.addMenu("Alpha deep"), ["Deep one", "Deep two"])
+      fill(root.addMenu("Beta"), ["Beta one", "Beta two"])
+      fill(root, ["Gamma"])
+      root.addSeparator()
+      fill(root, ["Delta"])
+      wide = root.addMenu(" ".join(["Wide"] * 60))
+      fill(wide, [" ".join(["Wide one"] * 40)])
+      sub = wide.addMenu("Sub")
+      fill(sub, ["Sub one"])
+      fill(wide, [f"Row {n}" for n in range(1, 29)])
+
+
+      def toggle(*_):
+          if alpha.menuAction() in root.actions():
+              root.removeAction(alpha.menuAction())
+          else:
+              root.insertAction(root.actions()[0], alpha.menuAction())
+          print(f"entries {len(root.actions())}", flush=True)
+
+
+      def flip():
+          sub.menuAction().setEnabled(not sub.menuAction().isEnabled())
+          print(f"sub enabled {sub.menuAction().isEnabled()}", flush=True)
+
+
+      signal.signal(signal.SIGUSR1, toggle)
+      signal.signal(signal.SIGUSR2, lambda *_: QTimer.singleShot(100, flip))
+      # Python runs the handler between Qt events; the timer makes sure there are some.
+      ticker = QTimer()
+      ticker.timeout.connect(lambda: None)
+      ticker.start(10)
+      pixmap = QPixmap(32, 32)
+      pixmap.fill(QColor("#4c8bf5"))
+      tray = QSystemTrayIcon(QIcon(pixmap))
+      tray.setContextMenu(root)
+      tray.show()
+      sys.exit(app.exec())
+    ''} >/tmp/ely-tray-test.out 2>&1
+  '';
 in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
@@ -53,6 +117,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     };
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
+      import re
       import subprocess
       import time
       from typing import Any
@@ -66,6 +131,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
       NMCLI = "${lib.getExe' pkgs.networkmanager "nmcli"}"
       NM_APPLET = "${lib.getExe' pkgs.networkmanagerapplet "nm-applet"}"
+      TRAY_TEST = "${trayTest}"
       UPOWER = "${lib.getExe pkgs.upower}"
       FOOT = "${lib.getExe pkgs.foot}"
       SLEEP = "${lib.getExe' pkgs.coreutils "sleep"}"
@@ -208,7 +274,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           )
           result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exit(1); }})"], input=json.dumps({"recordings": recordings, "motion": motion, "ranges": ranges, "travel": travel}), capture_output=True, text=True)
           lines = result.stdout.splitlines()
-          for frames in json.loads(lines[0]) if lines else []:
+          for frames in json.loads(lines[0]) if result.returncode == 0 else []:
               machine.log(f"{token}: {[(frame['ms'], frame['edge']) for frame in frames]}")
           # Fewer than five usable recordings is an error of the judge, reported like a failed check.
           return json.loads(lines[1]) if result.returncode == 0 else {"failures": [result.stderr.strip()], "excluded": None}
@@ -225,8 +291,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           arguments: Any = {"events": events}
           qmp.send("input-send-event", arguments)
 
-      def pointer_to(rect):
-          screen = monitor()
+      def pointer_to(rect, screen=None):
+          screen = screen or monitor()
           x = (rect["x"] + rect["width"] / 2) * screen["scale"]
           y = (rect["y"] + rect["height"] / 2) * screen["scale"]
           events = [{"type": "abs", "data": {"axis": axis, "value": round(position / size * 0x7FFF)}} for axis, position, size in [("x", x, screen["width"]), ("y", y, screen["height"])]]
@@ -494,6 +560,225 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed("pkill -f nm-applet")
           state = wait_bar(lambda state: state["tray"] == [])
           assert state["rects"]["tray"]["height"] == 0, state["rects"]["tray"]
+
+      MENU_OPEN, MENU_CLOSE = MOTION["duration"]["menuOpenDelay"], MOTION["duration"]["menuCloseDelay"]
+      CARD_PAD = TOKENS["space"]["sm"]
+
+      def centre(rect):
+          return (rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
+
+      # A pointer at (x, y), with the screen read once for a path of several moves.
+      def pointer_at(point, screen):
+          pointer_to({"x": point[0], "y": point[1], "width": 0, "height": 0}, screen)
+
+      # On a timeout the shell's own log, the compositor's surfaces and the pointer go to the test's log, as the journal on the console drops lines.
+      def tray_menu(predicate):
+          try:
+              return wait_bar(lambda state: state["popout"]["item"] == "tray" and predicate(state["popout"]["menu"]))["popout"]["menu"]
+          except Exception:
+              machine.log(shell_log()[-20000:])
+              machine.log(machine.succeed(user_shell("hyprctl -i 0 -j layers; hyprctl -i 0 -j clients; hyprctl -i 0 cursorpos; cat /tmp/ely-tray-test.out")))
+              raise
+
+      # The drawer at its full width, so the pointer can go on to the menu without leaving the popout.
+      def tray_menu_shown(screen):
+          pointer_to(bar_state()["tray"][0], screen)
+          state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "tray" and len(state["popout"]["menu"]["entries"]) == 6 and state["popout"]["rect"]["width"] == state["popout"]["menu"]["entries"][0]["width"] + 2 * TOKENS["space"]["lg"])
+          return state["popout"]["menu"]
+
+      with subtest("A tray program's menu shows in the popout; an entry with children opens them beside it after menuOpenDelay and closes them after menuCloseDelay (T27b)"):
+          dispatch(f'hl.dsp.exec_cmd("{TRAY_TEST}")')
+          wait_bar(lambda state: len(state["tray"]) == 1)
+          screen = monitor()
+          menu = tray_menu_shown(screen)
+          assert [(entry["text"], entry["separator"], entry["children"]) for entry in menu["entries"]] == [("Alpha", False, True), ("Beta", False, True), ("Gamma", False, False), ("", True, False), ("Delta", False, False), (" ".join(["Wide"] * 60), False, True)], menu["entries"]
+          alpha, beta, gamma = menu["entries"][:3]
+          pointer_to(alpha, screen)
+          menu = tray_menu(lambda menu: menu["opened"] == 0 and menu["child"] is not None and len(menu["child"]["entries"]) == 4)
+          machine.log(f"tray menu: {json.dumps(menu)}")
+          assert menu["openedAfter"] >= MENU_OPEN, menu
+
+          # On the drawer's right edge, its first entry level with Alpha; the card takes its place once its size is known.
+          def placed(state):
+              menu, popout = state["popout"]["menu"], state["popout"]["rect"]
+              return menu["child"] is not None and abs(menu["card"]["x"] - (popout["x"] + popout["width"])) < 0.5 and abs(menu["child"]["entries"][0]["y"] - alpha["y"]) < 0.5
+
+          try:
+              wait_bar(placed)
+          except Exception:
+              machine.log(json.dumps(bar_state()["popout"]))
+              raise
+          pointer_to(gamma, screen)
+          menu = tray_menu(lambda menu: menu["opened"] == -1)
+          assert menu["closedAfter"] >= MENU_CLOSE, menu
+          pointer_to(alpha, screen)
+          tray_menu(lambda menu: menu["opened"] == 0)
+          # Back on the entry before menuCloseDelay: the child menu stays.
+          pointer_to(gamma, screen)
+          pointer_to(alpha, screen)
+          time.sleep(MENU_CLOSE / 1000 + 0.3)
+          assert bar_state()["popout"]["menu"]["opened"] == 0, bar_state()["popout"]["menu"]
+
+      with subtest("Across the safe triangle the child menu stays and Beta, passed on the way, does not open; straight down to Beta it does (T27b)"):
+          menu = bar_state()["popout"]["menu"]
+          card = menu["card"]
+          apex = centre(alpha)
+          # A point over Beta inside the triangle from Alpha's middle to the child menu's left side.
+          y = beta["y"] + beta["height"] / 2
+          low = apex[0] + (y - apex[1]) * (card["x"] - apex[0]) / (card["y"] + card["height"] - apex[1])
+          over = ((low + min(beta["x"] + beta["width"], card["x"])) / 2, y)
+          assert low < over[0] < beta["x"] + beta["width"], (low, over, beta, card)
+          for t in [0.25, 0.5, 0.75, 1]:
+              pointer_at((apex[0] + t * (over[0] - apex[0]), apex[1] + t * (over[1] - apex[1])), screen)
+              time.sleep(0.05)
+          time.sleep((MENU_OPEN + MENU_CLOSE) / 1000 + 0.2)
+          menu = bar_state()["popout"]["menu"]
+          assert menu["opened"] == 0, menu
+          target = centre(menu["child"]["entries"][2])
+          for t in [0.5, 1]:
+              pointer_at((over[0] + t * (target[0] - over[0]), over[1] + t * (target[1] - over[1])), screen)
+              time.sleep(0.05)
+          menu = tray_menu(lambda menu: menu["child"] is not None and menu["child"]["selected"] == 2)
+          assert menu["opened"] == 0, menu
+          assert "tray menu opening Beta" not in shell_log()
+          pointer_at(apex, screen)
+          time.sleep(0.1)
+          pointer_to(beta, screen)
+          menu = tray_menu(lambda menu: menu["opened"] == 1)
+          machine.log(f"tray menu after Beta: {json.dumps(menu)}")
+          assert menu["openedAfter"] >= MENU_OPEN and menu["closedAfter"] >= MENU_CLOSE, menu
+
+      with subtest("Leaving the whole popout closes the open child menu after menuCloseDelay, then the popout (T27b)"):
+          start = len(shell_log())
+          pointer_away()
+          log = shell_log()[start:]
+          closing = re.findall(r"tray menu closing Beta ([0-9]+) ms after the pointer left it", log)
+          assert closing and int(closing[0]) >= MENU_CLOSE, log[-3000:]
+          assert log.index("tray menu closing Beta") < log.index("popout closing from tray"), log[-3000:]
+
+      with subtest("When the program drops an entry, an open child menu does not move to the entry that takes its index (T27b)"):
+          menu = tray_menu_shown(screen)
+          pointer_to(menu["entries"][1], screen)
+          tray_menu(lambda menu: menu["opened"] == 1 and menu["child"] is not None)
+          machine.succeed("pkill -USR1 -f ely-tray-test")
+          menu = tray_menu(lambda menu: len(menu["entries"]) == 5)
+          machine.log(f"tray menu without Alpha: {json.dumps(menu)}")
+          assert menu["opened"] == -1 or (menu["entries"][menu["opened"]]["text"] == "Beta" and menu["child"]["entries"][0]["text"] == "Beta one"), menu
+          machine.succeed("pkill -USR1 -f ely-tray-test")
+          tray_menu(lambda menu: len(menu["entries"]) == 6 and menu["entries"][0]["text"] == "Alpha")
+
+      with subtest("A click on an entry with children opens them and gives the menu the keys: arrows, Enter, Left and Esc move, open and close (T27b)"):
+          pointer_away()
+          menu = tray_menu_shown(screen)
+          click(menu["entries"][0])
+          wait_bar(lambda state: state["popout"]["menu"]["opened"] == 0 and state["popout"]["focus"] is True)
+          for key, check in [
+              ("left", lambda menu: menu["opened"] == -1 and menu["selected"] == 0),
+              ("right", lambda menu: menu["opened"] == 0 and menu["child"]["selected"] == 0),
+              ("down", lambda menu: menu["opened"] == 0 and menu["child"]["selected"] == 1),
+              ("esc", lambda menu: menu["opened"] == -1 and menu["selected"] == 0),
+              ("down", lambda menu: menu["opened"] == -1 and menu["selected"] == 1),
+              ("ret", lambda menu: menu["opened"] == 1 and menu["child"]["selected"] == 0),
+          ]:
+              machine.send_key(key)
+              tray_menu(check)
+          # A click on another entry with children switches at once.
+          click(menu["entries"][0])
+          menu = tray_menu(lambda menu: menu["opened"] == 0)
+          assert menu["openedAfter"] == 0 and menu["closedAfter"] == 0, menu
+          assert bar_state()["popout"]["keyed"] is True
+          # Other contents in the popout give the keys back.
+          pointer_to(bar_state()["rects"]["volume"], screen)
+          state = wait_bar(lambda state: state["popout"]["item"] == "volume")
+          assert state["popout"]["keyed"] is False, state["popout"]
+
+      with subtest("A right click on the tray icon opens its menu without tooltipDelay (T27b)"):
+          pointer_away()
+          pointer_to(bar_state()["tray"][0], screen)
+          time.sleep(0.05)
+          press("right")
+          state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "tray")
+          assert state["popout"]["wait"] < MOTION["duration"]["tooltipDelay"], state["popout"]
+          assert "asks for its menu" in shell_log()
+
+      with subtest("A menu past its room is capped: the first level at a preview's width, a child menu at the screen; it scrolls, a scroll during menuOpenDelay re-reads the entry under the pointer, and a key-opened menu shows its first entry (T27b)"):
+          pointer_away()
+          menu = tray_menu_shown(screen)
+          width, height = screen["width"] / screen["scale"], screen["height"] / screen["scale"]
+          rect = bar_state()["popout"]["rect"]
+          wide = menu["entries"][5]
+          assert wide["width"] == BAR["popoutPreview"] and rect["x"] + rect["width"] <= width, (wide, rect)
+          click(wide)
+          menu = tray_menu(lambda menu: menu["opened"] == 5 and menu["child"] is not None and len(menu["child"]["entries"]) == 30 and menu["card"]["width"] == width and menu["card"]["height"] == height)
+          card, long = menu["card"], menu["child"]["entries"][0]
+          assert (card["x"], card["y"]) == (0, 0), card
+          assert abs(long["x"] - CARD_PAD) < 0.5 and abs(long["x"] + long["width"] - (width - CARD_PAD)) < 0.5, long
+          sub = menu["child"]["entries"][1]
+          assert sub["text"] == "Sub" and sub["children"] is True, sub
+          # Sub turns off 100 ms after the signal, inside menuOpenDelay from the pointer's arrival: the waiting entry is read again when it is due.
+          start = len(shell_log())
+          machine.succeed("pkill -USR2 -f ely-tray-test")
+          pointer_to(sub, screen)
+          wait_for_output(machine, "cat /tmp/ely-tray-test.out", lambda output: "sub enabled False" in output.splitlines())
+          time.sleep((MENU_OPEN + MENU_CLOSE) / 1000 + 0.3)
+          menu = bar_state()["popout"]["menu"]
+          assert menu["child"]["entries"][1]["enabled"] is False and menu["child"]["opened"] == -1, menu["child"]
+          log = shell_log()[start:]
+          assert "tray menu not opening entry 1" in log and "tray menu opening Sub" not in log, log[-3000:]
+          machine.succeed("pkill -USR2 -f ely-tray-test")
+          tray_menu(lambda menu: menu["child"]["entries"][1]["enabled"] is True)
+          # Off Sub and back, so the pointer's arrival starts menuOpenDelay again; the wheel takes Sub away during it.
+          pointer_to(long, screen)
+          start = len(shell_log())
+          pointer_to(sub, screen)
+          for _ in range(3):
+              press("wheel-down")
+          below = sub["y"] + sub["height"] / 2
+          menu = tray_menu(lambda menu: menu["child"]["entries"][1]["y"] + menu["child"]["entries"][1]["height"] < below)
+          time.sleep((MENU_OPEN + MENU_CLOSE) / 1000 + 0.3)
+          menu = bar_state()["popout"]["menu"]
+          machine.log(f"tray menu after the scroll: {json.dumps(menu)}")
+          under = [index for index, entry in enumerate(menu["child"]["entries"]) if entry["y"] <= below < entry["y"] + entry["height"]]
+          assert menu["child"]["opened"] == -1 and menu["child"]["selected"] in under, (under, menu["child"]["selected"], menu["child"]["opened"])
+          assert "tray menu opening Sub" not in shell_log()[start:]
+          # ← leaves the child menu closed under the still pointer; → opens it again at its top, not at the last scroll, with its first entry marked and shown.
+          pointer_at(centre(wide), screen)
+          start = len(shell_log())
+          machine.send_key("left")
+          tray_menu(lambda menu: menu["opened"] == -1 and menu["selected"] == 5)
+          time.sleep(MENU_OPEN / 1000 + 0.3)
+          assert bar_state()["popout"]["menu"]["opened"] == -1
+          assert "tray menu opening Wide" not in shell_log()[start:]
+          machine.send_key("right")
+          menu = tray_menu(lambda menu: menu["opened"] == 5 and menu["child"] is not None and len(menu["child"]["entries"]) == 30 and menu["child"]["selected"] == 0)
+          first = menu["child"]["entries"][0]
+          assert menu["card"]["y"] <= first["y"] and first["y"] + first["height"] <= menu["card"]["y"] + menu["card"]["height"], (first, menu["card"])
+          machine.send_key("esc")
+          tray_menu(lambda menu: menu["opened"] == -1)
+          pointer_away()
+
+      with subtest("A second level opens beside the first; its entry runs in the program and closes the popout (T27b)"):
+          pointer_away()
+          menu = tray_menu_shown(screen)
+          pointer_to(menu["entries"][0], screen)
+          menu = tray_menu(lambda menu: menu["opened"] == 0 and menu["child"] is not None and len(menu["child"]["entries"]) == 4)
+          deep = menu["child"]["entries"][3]
+          assert deep["text"] == "Alpha deep" and deep["children"] is True, deep
+          pointer_to(deep, screen)
+          # Beside the first child menu, its first entry level with Alpha deep, once the card takes its place.
+          menu = tray_menu(lambda menu: menu["child"] is not None and menu["child"]["opened"] == 3 and menu["child"]["child"] is not None and len(menu["child"]["child"]["entries"]) == 2 and abs(menu["child"]["card"]["x"] - (menu["card"]["x"] + menu["card"]["width"])) < 0.5 and abs(menu["child"]["child"]["entries"][0]["y"] - deep["y"]) < 0.5)
+          inner, outer = menu["child"]["card"], menu["card"]
+          time.sleep(0.5)
+          machine.screenshot(os.path.join(machine.out_dir, "bar-tray-menu.png"))
+          picture = screenshot("tray-menu")
+          for card in [outer, inner]:
+              assert near(pixel(picture, card["x"] + CARD_PAD / 2, card["y"] + card["height"] / 2), BG), card
+          pointer_to(menu["child"]["child"]["entries"][0], screen)
+          press("left")
+          wait_bar(popout_closed)
+          wait_for_output(machine, "cat /tmp/ely-tray-test.out", lambda output: "Deep one" in output.splitlines())
+          machine.succeed("pkill -f ely-tray-test")
+          wait_bar(lambda state: state["tray"] == [])
 
       with subtest("The session icon is color.danger (B12)"):
           session = bar_state()["rects"]["session"]
