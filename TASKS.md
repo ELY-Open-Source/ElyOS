@@ -660,7 +660,7 @@
     - Popout.qml:730 一级菜单宽度未按屏幕剩余空间限制（400 逻辑像素宽的屏，小窗右沿到 492，274 行把表面限在 400，菜单被裁）。
     - 没有完整 verify 退出 0 的证据（见上一条）。
     - 栏移到顶部（T27d、T27d2）会重做小窗与菜单的方向，以上几何问题在 T27c 里一并处理。
-- [ ] T27c VM 测试不受 hosts/vm 显示参数影响
+- [x] T27c VM 测试不受 hosts/vm 显示参数影响
   - 内容：test-greeter 的 stub 节点、test-boot 与 test-lock 都 import hosts/vm；hosts/vm 的 `-device virtio-gpu-pci,...` 会盖过测试自己设的分辨率。测试节点用 `lib.mkForce` 写出完整的 `virtualisation.qemu.options`（`-vga none` 与带分辨率的显示设备行），各写明自己的分辨率（greeter 的 stub 1920×1440；boot、lock 写出它们原先实际得到的默认值），注释里“hosts/vm as shipped”改为“显示设备除外”；test-boot 的 slack 失败（0.106 s > 0.1 s，本次截帧 1920x1080）固定分辨率后看 `ended - begun` 是否回到原值，并把它与帧尺寸写进日志；0.1 s 的上限不放宽；固定后仍超，补日志并记“信息不足”。
   - 完成标准：在工作区带着用户的 1080p 改动时，test-greeter、test-boot、test-lock 通过；`nix eval` 三个测试节点的 `virtualisation.qemu.options`，不含 hosts/vm 的显示设备行（证明该行改不改都不影响）；verify 退出 0。
   - 依赖：无

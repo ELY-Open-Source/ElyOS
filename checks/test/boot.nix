@@ -17,11 +17,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
     nodes.machine =
       { config, ... }:
       {
+        # QEMU's default virtio-gpu size.
         imports = [
-          (
-            { self, modulesPath, ... }:
-            builtins.removeAttrs (import ../../hosts/vm { inherit self modulesPath; }) [ "nixpkgs" ]
-          )
+          (import ./lib/delivery.nix {
+            xres = 1280;
+            yres = 800;
+          })
         ];
         ely.desktop.boot.enable = true;
         # The test instrumentation's level 7 would print kernel messages on the screen this test looks at.

@@ -107,12 +107,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
       idle = node 5 60;
       # The delivery VM as shipped, logged in at boot, with idle locking after a few seconds.
       delivery = {
-        # hosts/vm as shipped, minus nixpkgs.hostPlatform, which the test framework sets itself.
+        # QEMU's default virtio-gpu size.
         imports = [
-          (
-            { self, modulesPath, ... }:
-            builtins.removeAttrs (import ../../hosts/vm { inherit self modulesPath; }) [ "nixpkgs" ]
-          )
+          (import ./lib/delivery.nix {
+            xres = 1280;
+            yres = 800;
+          })
         ];
         ely.desktop = {
           autoLogin.user = "ely";

@@ -11,15 +11,13 @@ let
     inherit self;
     user = "ely";
   };
-  # hosts/vm as shipped, minus nixpkgs.hostPlatform, which the test framework sets itself.
-  delivery = {
-    imports = [
-      (
-        { self, modulesPath, ... }:
-        builtins.removeAttrs (import ../../hosts/vm { inherit self modulesPath; }) [ "nixpkgs" ]
-      )
-    ];
-  };
+  # QEMU's default virtio-gpu size.
+  delivery.imports = [
+    (import ./lib/delivery.nix {
+      xres = 1280;
+      yres = 800;
+    })
+  ];
   stubDir = "/run/ely-greetd-stub";
   # Put first on the greeter's PATH, where the test places a systemctl or hyprctl of its own.
   testBin = "/run/ely-greeter-test/bin";
@@ -54,7 +52,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
       stub =
         { config, ... }:
         {
-          imports = [ delivery ];
+          # 1440 physical pixels high: scale 2 by docs/design.md section 2.6.
+          imports = [
+            (import ./lib/delivery.nix {
+              xres = 1920;
+              yres = 1440;
+            })
+          ];
           ely.desktop.greeter.timeoutSeconds = 5;
           # Sorted before ely, so the greeter starts on bob until a login is remembered.
           users.users.bob.isNormalUser = true;
@@ -71,11 +75,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
             "d ${testBin} 0755 root root -"
           ];
           systemd.services.ely-greetd-stub.serviceConfig.ExecStart = stub;
-          # 1440 physical pixels high: scale 2 by docs/design.md section 2.6.
-          virtualisation.qemu.options = [
-            "-global virtio-gpu-device.xres=1920"
-            "-global virtio-gpu-device.yres=1440"
-          ];
         };
     };
     testScript = ''
