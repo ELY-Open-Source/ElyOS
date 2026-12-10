@@ -63,8 +63,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       machine.screenshot("session")
 
+      assert_shell_kept(machine)
+
       with subtest("Leaving the session shows the login screen instead of logging in again"):
           machine.succeed(user_shell("hyprctl -i 0 dispatch 'hl.dsp.exit()'"))
+          since = shell_ended(machine)
           greeter_state(machine, ready, timeout=300)
           assert owners(machine, "Hyprland") == ["greeter"], owners(machine, "Hyprland")
           machine.succeed("test -e /run/greetd.run")
@@ -73,13 +76,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           greeter_login(machine, PASSWORD)
           wait_for_shell(machine)
 
+      assert_shell_kept(machine, since=since)
       machine.shutdown()
 
       with subtest("With the login screen off, leaving the auto-login session shows the agreety login instead of logging in again"):
           agreety.start()
           wait_for_shell(agreety)
+          assert_shell_kept(agreety)
           agreety.succeed(user_shell("hyprctl -i 0 dispatch 'hl.dsp.exit()'"))
           agreety.wait_until_fails(HYPRLAND, timeout=60)
+          since = shell_ended(agreety)
           wait_for_prompt(agreety, "login: ")
           assert owners(agreety, "agreety") == ["greeter"], owners(agreety, "agreety")
           agreety.fail(HYPRLAND)
@@ -90,6 +96,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           login(agreety, PASSWORD, None)
           wait_for_shell(agreety)
 
+      assert_shell_kept(agreety, since=since)
       agreety.shutdown()
 
       with subtest("With the login screen off and no autoLogin.user the boot shows agreety, which survives giving up and then logs the user in"):
@@ -104,6 +111,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           fail_logins_until_greetd_restarts(nouser, AGREETY_MAX_FAILURES)
           login(nouser, PASSWORD, None)
           wait_for_shell(nouser)
+      assert_shell_kept(nouser)
     '';
   }
 else

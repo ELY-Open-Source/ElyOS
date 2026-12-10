@@ -145,6 +145,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           journal = machine.succeed("journalctl --no-pager -o cat")
           assert "greeter: -> post_auth_message_response (answer)" in journal and LONG_WRONG not in journal, "the greeter's log of the delivery host"
 
+      assert_shell_kept(machine)
       machine.shutdown()
 
       with subtest("With autoLogin.user the boot goes straight into the session, without the greeter"):
@@ -152,6 +153,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_for_shell(auto)
           auto.fail("pgrep -u greeter")
 
+      assert_shell_kept(auto)
       auto.shutdown()
 
       def stub_log():

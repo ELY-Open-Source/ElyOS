@@ -154,6 +154,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_layers(lambda found: found == [], timeout=BASE // 1000 + 60)
 
       check("A bubble that is leaving takes no input: clicking the action and the body of the old bubble after a replacement sends nothing, the new bubble's action works", stale_action)
+      assert_shell_kept(machine)
     '';
   }
 else

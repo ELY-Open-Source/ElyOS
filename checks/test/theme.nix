@@ -248,6 +248,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.wait_until_fails(QUICKSHELL, timeout=60)
           dispatch('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")')
           wait_ipc(lambda value: value == str(ROUNDER), "background", "token", "radius.xl")
+      assert_shell_kept(machine)
     '';
   }
 else

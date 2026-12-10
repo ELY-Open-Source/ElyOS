@@ -441,14 +441,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_chars(PASSWORD + "\n")
           wait_for_output(machine, user_shell("hyprctl -i 0 locked"), lambda output: output == "false\n")
 
+      assert_shell_kept(machine)
+
       with subtest("O in the menu logs out to the login, and the user can log in again"):
           open_menu()
           machine.send_key("o")
           machine.wait_until_fails(HYPRLAND, timeout=60)
+          since = shell_ended(machine)
           wait_for_prompt(machine, "login: ")
           assert owners(machine, "agreety") == ["greeter"], owners(machine, "agreety")
           login(machine, PASSWORD, None)
           wait_for_shell(machine)
+
+      assert_shell_kept(machine, since=since)
 
       with subtest("Reboot in the menu restarts the VM into the session"):
           before = boot_id()
@@ -461,6 +466,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.connected = False
           wait_for_shell(machine)
           assert boot_id() != before
+
+      assert_shell_kept(machine)
 
       with subtest("P in the menu powers the VM off"):
           open_menu()

@@ -762,6 +762,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           close_with_esc()
           ipc_void("background", "toggle")
           check_log()
+      assert_shell_kept(machine)
     '';
   }
 else

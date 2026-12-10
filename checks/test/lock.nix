@@ -682,6 +682,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           delivery.wait_until_succeeds(ely_shell("hyprctl -i 0 layers") + " | grep -q 'namespace: ely-background'", timeout=300)
           wait_for_output(delivery, ely_shell("hyprctl -i 0 locked"), lambda output: output == "true\n", timeout=120)
           idle_unlock(delivery, "ely", ely_shell)
+      assert_shell_kept(machine, 2)
+      assert_shell_kept(idle, 1)
+      assert_shell_kept(delivery)
     '';
   }
 else

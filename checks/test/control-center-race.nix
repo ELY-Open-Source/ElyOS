@@ -201,6 +201,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_writes_idle()
           found = wait_state(lambda found: found["brightness"]["percent"] == 50)
           assert machine.succeed("cat /sys/class/backlight/ely-test/brightness") == "50\n"
+      assert_shell_kept(machine)
     '';
   }
 else

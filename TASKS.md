@@ -54,6 +54,7 @@
   - (10) 假设（recommended option）：交付主机与预览不设天气位置，默认不向外发请求；README 写明如何设置。
   - (6) 按 AGENTS.md 规则“产品方向变更时同步更新 agents.md”：AGENTS.md 已被用户在工作区删除（D16：不恢复、不提交），无法同步；方向记录在本条与设计稿。
   - (7) 用户未提交的 `hosts/vm/default.nix` 改为 `-device virtio-gpu-pci,xres=1920,yres=1080`；它不入 lead 的提交，但 test-greeter 与 test-boot 会读到它。T27c 让 VM 测试不受该行影响。
+- D23 lead 决定（2026-12-10，T27h）：motion.mjs 抽屉的规则 6 ②“首次越过终点的中位数区间包含推算值”与 D20 的逐次停稳一样，在 VM 里只记日志，由 `tools/lib/bar-motion.test.mjs` 在函数上断言。原因：小窗曲线起步近乎跳变，录到的帧时刻滞后于画面，计时起点的前一帧界不住真实起点，实测比推算早约 10 ms，B11 的判定在推算值两侧起伏（见 T27h）。advisor 倾向改用 shell 自己的帧时刻判定，这项改动面大，留给 T27e 重写规则 6 时处理，本条只按 D20 的先例处理。
 
 ## 需要你本人提供
 
@@ -677,13 +678,64 @@
   - 评审第 2 轮（FAIL）与顾问（时刻 b）：根因是换项动画只约束终点，左、右沿的过冲没有界限，设计稿也没写贴边时怎么办。改为动画左、右沿（span 由两沿派生），`motion.mjs` 的 `drawerAt` 把左右沿夹在两侧边框圆角之间、右沿不越过左沿、下沿不低于下边框圆角，设计稿第 7 节写明这条规则；属性测试 2000 组随机起止验证界限与远离界限时与 `edgeAt` 一致；VM 里 AI → 会话按钮记录整段动效的边沿极值（日志 `bar: popout motion ended …`），右沿最大 1220 = 界限。长文案限宽改为断言结果：小窗宽不超过 `popoutPreview` + 2 × `space.lg`、每行在内边距内、超长行处于省略状态；测试机配置一个名称与模型各 60 字的 AI 提供方、150 字以上的应用 ID、无菜单的托盘程序（200 字提示），变异核对：去掉提供方行或应用 ID 行的限宽，用例失败（小窗宽 907、476）。网络、音量、电池、勿扰、会话与 AI 提示是固定文案，外部无法加长；可用宽度在最窄屏（640）上是 488，大于 400，所以 `textRoom` 的 `roomWidth` 分支在支持的屏幕上不触发。删除未引用的 `moreView`、`leftGroup`、`rightGroup`；`Popout.qml` 的 `Content`、`Line` 移到 `PopoutContent.qml`、`PopoutLine.qml`，托盘测试程序移到 `checks/test/lib/ely-tray-test.py`（两文件均超过 1000 行）。B11 的下沿改在小窗中线自下而上取样：原取样列在底角圆弧内，小窗变高后圆弧的亚像素偏移让首次越过终点晚一帧。
   - 评审第 3 轮（FAIL），未解决：小窗打开时屏幕变窄（如缩放 1→1.25，1280→1024 宽、高不变），`bounds` 随屏宽变，已停稳的左右沿不重新定位；`retarget` 在内容宽高不变时于 `Popout.qml` 第 310 行提前返回。音量小窗停在 x 788–1220，新右界 964，指针留在小窗内不触发收回，右侧内容被裁。VM 用例只在关掉小窗后切换缩放。同轮两处注释问题（`bar.nix` 边沿采样的旧注释、`Popout.qml` `linesIn` 上方的 snapshot 注释）已改，未复审。
   - 文件：shell/modules/bar/*, design/tokens.json（size.bar.*）, docs/design.md（2.8、第 7 节、第 14 节）, checks/test/bar.nix, checks/test/lib/ely-tray-test.py, tools/lib/bar-*.test.mjs, docs/screenshots/bar*.png
-- [ ] T27g Shell 在 Wayland 协议错误后退出
+- [x] T27i Hyprland 不为正在关闭的窗口建导出帧
+  - 内容：T27h 第 2 轮修复后的完整 verify 中，test-bar 的 T27g 用例（窗口小窗开着时关掉被预览的窗口）失败。shell 记 `preview has no frame`、`preview captures nothing`，随后 `wl_display#1: error 0: invalid object 89` 与 `The Wayland connection experienced a fatal error`，IPC 断开。前一次完整 verify 中同一用例通过：这是竞态，T27g 只缩小了它。
+  - 根因：Quickshell 0.3.2 的 `ScreencopyManager::createContext`（src/wayland/screencopy/manager.cpp）对窗口只走 `hyprland_toplevel_export`。实时预览每帧发一次 `capture_toplevel_with_wlr_toplevel_handle`。Hyprland 0.57.2 `src/protocols/ToplevelExport.cpp` 的 `captureToplevel` 在句柄已找不到窗口时直接返回，不建客户端已分配 id 的帧对象。客户端随后 `destroy` 该 id，服务端报 `invalid object` 并断开连接。协议有 `failed` 事件，帧的构造函数在没有 session 时已会发它；问题只在这条提前返回。shell 侧无法预知窗口何时关闭，只要预览是实时的，每次取帧都可能撞上。
+  - 改动：`modules/nixos/ely-desktop/hyprland-toplevel-export-closed.patch` 让找不到窗口时也建帧对象，session 为空，由现有构造函数发 `failed`；`default.nix` 的 `programs.hyprland.package` 用 `overrideAttrs` 加这个补丁。Quickshell 收到 `failed` 结束录制，由 T27g 的 500 ms 重开接上。
+  - 环境：WSL 出站 TCP 不通，宿主有网络，宿主到 WSL 的入站也被拦，只有宿主 localhost 到 WSL 的转发可用。构建时用 `.cache` 里的临时隧道：宿主 node 向 WSL 的 127.0.0.1:18081 开空闲连接，WSL 的 python 把 nix-daemon 在 127.0.0.1:18080 的代理请求配到这些连接上；nix-daemon 只在运行期 `systemctl set-environment` 设 `http_proxy`、`https_proxy`，不写文件；用完撤销、脚本删除。
+  - 完成标准：test-bar 的 T27g 用例连跑 3 次 shell 不断连；verify 退出 0。
+  - 验证：构建日志有 `applying patch …hyprland-toplevel-export-closed.patch`。test-bar 连跑 3 次（1 次构建、2 次 `--rebuild`，退出 1 只因输出与上次不同），T27g 用例与末尾的 `shell connection losses and restarts` 均为 `[]`；用例里预览 `failed` 后 500 ms 重开、再有画面。3 次都没撞上“窗口已找不到”的时机，补丁那条分支没被走到；它的正确性依据是上面的源码。完整 verify 退出 0。
+  - 依赖：无
+  - 文件：modules/nixos/ely-desktop/default.nix, modules/nixos/ely-desktop/hyprland-toplevel-export-closed.patch
+- [!] T27h test-bar 的偶发失败：动效录制的主机条件与托盘右键
+  - 内容：T27g 的完整 verify 中 test-bar 两次失败在 B11（AI 小窗展开）：一次 14 次录制只有 2 次可用；一次 11/14 可用，但 `token cross` 失败。工作区单跑 test-bar 时，窄屏用例的托盘右键超时过一次。
+  - 对照：HEAD b5f77c4 与工作区各按 verify 的顺序跑 ai-panel、apps-theme、bar 三轮。B11 六次全过（排除次数：HEAD 0、1、2，工作区 0、0、0），失败不是 T27g 引入的。verify 逐个构建检查，测试之间不并行。失败那次 test-bar 运行期间（13:35–13:39 UTC），WSL 里 nix-daemon 没有其他构建；负载来源在 WSL 之外，信息不足。
+  - 改动：每次录制记主机 loadavg 和 VM 的 steal 时间（`recording: host load …, VM steal … ticks`）；判据日志记每次录制的最长帧间隔。
+  - B11 根因：加日志后的完整 verify 里 B11 又失败，这次 0 次排除、VM steal 0、主机 load 约 3，与负载无关。按日志里的帧逐次算首次越过终点：小窗曲线 `[0, 1.01, 0, 1.12]` 起步几乎是跳变（5 px 在 0.003 ms），录到的第一帧移动已到 52–70 px，即动效开始后 6–20 ms；录到的帧时刻滞后于画面（D20 的 10–27 ms 漂移），前一帧界不住真实起点。各次实测首次越过终点约早 10 ms，推算 68.82 ms 正好在中位数区间上端附近：失败那次上端 68.5，HEAD 与工作区通过的各次 70.4–73.0，T27d 时 71.8、73.2。是判据贴边，不是 T27g 的改动。
+  - 处理（D23）：照 D20，motion.mjs 抽屉的“令牌首次越过终点”在 VM 里只记日志，`tools/lib/bar-motion.test.mjs` 已在函数上断言（与令牌推算完全相同）；① 的首次越过终点、t50、过冲、中段与有效次数照常判。设计稿 1.8 规则 6 写明。改用 shell 自己记的帧时刻判定，留给 T27e 重写规则 6 判据时处理。
+  - 窄屏用例：失败那次 shell 没有记 `tray item nm-applet asks for its menu`，右键没到图标。“更多”小窗的列表滚到底后测试立即右键；推断滚动未停时的按下被 Flickable 吃掉。改为连续两次读到同一位置后再右键。
+  - 评审第 1 轮（FAIL）：
+    - `bar-motion.test.mjs` 的规则 6 用例只走 `edgeAt`，小窗实际走 `drawerAt`；把 `drawerAt` 开启放慢到 0.8 倍，测试仍全过。改为小窗两行经 `drawerAt` 取底边，边界按 1920×1080 屏由令牌算出（底边上限 980 px，小窗过冲到不了）；同样的 0.8 倍改动下该用例失败。
+    - 判据出错（不足五次可用）时 Python 不记帧，最需要的诊断缺失。帧在判据之前打印，改为只要有输出就逐次记录最长帧间隔。
+    - 窄屏用例把小窗底边当成列表视口底边。视口是小窗减去 `space.lg` 内边距；改用视口的上下边断言最后一个图标完整可见。
+  - 第 1 轮修复后验证：完整 verify 退出 1，只有 test-boot 失败，是 T17 的精度保护（slack 0.132 s > 0.1 s；按公式，宿主与来宾的往返约 95 ms）。test-boot 不用本条改动的文件；单跑 test-boot 退出 0，9 个黑帧 slack 均为 0.068–0.070 s。其余检查全部通过，包括 test-bar、test-session、test-osd-session 和 node-test。B11 的排除次数为 open 0、close 2、popout 2，失败只有允许的 `token settle`。各会话的 `shell connection losses and restarts` 都是 `[]`。
+  - 完成标准：test-bar 通过；verify 退出 0。
+  - 评审第 2 轮（FAIL）与顾问（时刻 b）：
+    - 判据出错时帧间隔诊断仍丢失：`process.exit(1)` 在管道写完前退出，Linux 上 stdout 被截到 65536 字节，Python 解析帧行报 JSONDecodeError，盖掉判据原文。改为 `process.exitCode = 1`；Python 解析帧行失败时，报错带上判据的退出码与 stderr。复现（`.cache/judge-repro.py`，4 次录制、帧行 133130 字节、stdout 为管道，各跑 3 次）：Linux node 旧写法 3 次都截到 65536 字节、帧行不可读，新写法 3 次都 133130 字节、帧行可读、stderr 为 `only 4 of 4 recordings are usable, rule 6 needs 5`；Windows node 两种写法都不截断。其余 `process.exit(`（verify.mjs、check-env.mjs 只写一行短输出；preview.mjs 先等写完；vm-supervisor.mjs 同步写状态；nix.mjs 继承 stdio）已查，不涉及。
+    - `verify` 未退出 0：唯一失败是 test-boot 的精度保护。
+    - T27g 附审：测试驱动在 `set -euo pipefail` 下执行命令，分号后的 `test` 走不到。改为 `grep -rqx … || test $? -ne 1`，去掉 `-s`，读错时 grep 的报错留在日志里。实测（`.cache/grep-table.sh`，同样的 shell 选项）：匹配时旧写法 0、新写法 0；无匹配时旧 1、新 1；有文件不可读时旧 2（误判为结束）、新 0（继续等，stderr 为 `grep: …: Permission denied`）。
+    - 不采纳顾问另立一条“含计时保护的测试与其他 VM 测试错开跑”：verify 本就逐个构建检查，测试之间不并行；test-boot 那次的往返来自宿主。
+  - 第 2 轮修复后验证：完整 verify 退出 1，test-bar 的 T27g 用例 shell 断连（`invalid object 89`），根因见 T27i。T27i 之后：test-bar 连跑 3 次通过；完整 verify 退出 0（test-bar 复用第 1 次的结果）。各会话的 `shell connection losses and restarts` 都是 `[]`，只有测试自己的 SIGKILL（lock：machine 2、idle 1；notifications：machine 1）。B11 失败只有允许的 `token settle`，排除次数：open 6、4、2，close 8、2、2，popout 8、1、6。本轮完整 verify 共 3 次：退出 1（test-boot slack 0.132 s）、退出 1（test-bar，T27i）、退出 0。
+  - 评审第 3 轮（FAIL），未解决：只录到 1 帧时，`judge()` 记帧间隔的 `max()` 对空序列抛 ValueError，盖掉判据的“可用录制不足”原文（checks/test/bar.nix 的帧间隔日志行）。长帧行已完整写出；T27g 的 grep 退出码 0、1、2 在驱动选项下映射为 0、1、0，评审确认。
+  - 依赖：T27i（test-bar 的 T27g 用例）
+  - 文件：checks/test/bar.nix, docs/design.md（1.8 规则 6）, tools/lib/bar-motion.test.mjs
+- [!] T27g Shell 在 Wayland 协议错误后退出
   - 内容：T27d 的 verify 中 test-apps-theme 的 shell 日志有 `wl_display#1: error 0: invalid object <n>` 与 `The Wayland connection experienced a fatal error: Invalid argument`，shell 退出后由 systemd 重启；HEAD（c7a64f0）上同一测试每次也出现 2 次（约 29 s、36 s，GTK 窗口打开或关闭前后），测试仍通过，因为它不查 shell 是否重启过。查出是哪个请求用了服务端已销毁的对象（`WAYLAND_DEBUG=client` 只在出错前后截取），修根因；各 VM 测试结束时断言 shell 进程未重启、日志无 `fatal error`。
   - 完成标准：test-apps-theme 连跑 3 次无该错误；各测试的“shell 未重启”断言通过；verify 退出 0。
   - 依赖：无
-  - 文件：待查
+  - 排错：shell 以 `WAYLAND_DEBUG=client` 运行、stderr 写文件后取回。出错前 shell 发 `hyprland_toplevel_export_manager_v1.capture_toplevel_with_wlr_toplevel_handle(new id frame#84, …, handle#…81)`，同一批事件里该 handle 收到 `closed()`；shell 随后 `frame#84.destroy()`，Hyprland 回 `invalid object 84`。Hyprland 源码 `src/protocols/ToplevelExport.cpp` 的 `captureToplevel`：handle 找不到窗口时直接返回，不建 frame 资源，客户端已分配的 id 在服务端不存在。根因：栏的窗口小窗里 `ScreencopyView` 常驻，`captureSource` 始终绑定聚焦窗口，小窗关着时聚焦切换（GTK 窗口开关、launcher 里 foot 打开）也会抓一帧；目标窗口正在关闭时 Hyprland 丢掉这个 frame 对象，shell 的 destroy 便引用了已不存在的对象。launcher 测试的同一错误（foot 打开时）同源。
+  - 修复：`captureSource` 只在窗口小窗显示时绑定聚焦窗口，其余时间为 null。`desktop.nix` 加 `assert_shell_kept(killed)`：每台已启动的机器 journal 里无 `experienced a fatal error`，ely-shell 的 `, starting it again` 只有测试自己 SIGKILL shell 的那几次（lock：machine 2、idle 1；notifications：machine 1），且都是退出码 137；除 shell-supervision（故意重启 shell）外每个 VM 测试末尾调用。test-bar 加用例：窗口小窗开着时关掉被预览的窗口，预览转到下一个窗口并有画面，shell 不断连。这条用例暴露第二个问题：剩下的窗口在重排尺寸时，Hyprland 对尺寸已变的帧回 `failed`（`shareFrame` 的 `ERROR_BUFFER_SIZE`），Quickshell 0.3.2 `HyprlandScreencopyContext` 收到 `failed` 就结束录制、QML 无信号，预览一直空白。改为：实时预览 500 ms 无画面时先置空 `captureSource` 再接回、重开录制，并记 `bar: preview of … has no frame after 500 ms, capturing again`；`captureSource` 与 `hasContent` 变化也记日志。修复后同一追踪里 `capture_toplevel` 0 次、`invalid object` 0 次。
+  - 验证：test-apps-theme 连跑 3 次（1 次构建、2 次 `--rebuild`），`assert_shell_kept` 均为 `[]`（`--rebuild` 退出 1 只因截图输出与上次不同）。第 2 次完整 verify 中 test-bar 的 B11（AI 小窗展开，空工作区，不涉及预览）只有 2/14 次录制可用（帧间隔超 20 ms 的被排除）；单跑 test-bar 退出 0，13/14 可用；第 1 次完整 verify 的 test-bar 通过。判断为主机并行负载，不是本条改动。
+  - 评审第 1 轮（FAIL）：`current` 在悬停延时开始时就设，关闭后要到收回结束才清，预览在小窗显示前、关闭后仍会抓帧；改为 `live` 取 `open && current === "window"`，`captureSource` 跟随 `live`。`assert_shell_kept` 跳过已停机的机器，greeter、session、osd-session 的检查空跑；改为按机器调用 `assert_shell_kept(node, killed)`，放在该机器停机或合成器退出之前（greeter 的 machine、auto 在 shutdown 前；session 的 machine 在 shutdown 前、agreety 在 `hl.dsp.exit()` 前、nouser 在末尾；osd-session 在注销用例前；lock 三台在末尾）。journal 查询去掉 `|| true`，改为只放过 grep 的“无匹配”（退出码 1），journalctl 失败照常报错。预览日志去掉窗口标题与应用 ID，只记有无源、有无画面。
+  - 第 1 轮修复后验证：完整 verify 除 test-bar 外全部通过，所有调用点的 `shell connection losses and restarts` 为 `[]`，lock（machine 2、idle 1）与 notifications（machine 1）只有测试自己的 SIGKILL；test-bar 失败在 B11（AI 小窗展开，11/14 可用，`token cross`、`token settle`），部分录制帧间隔 12–20 ms；单跑 test-bar 退出 0（B11 只有允许的 `token settle`），T27g 用例里预览重开一次后有画面。B11 不涉及预览，判断为并行负载。
+  - 评审第 2 轮（FAIL）与顾问（时刻 b）：根因是断言以整台机器的 journal 为单位。会话正常结束时 shell 可能合法丢连，所以断言只能放在退出前，退出后的会话没人查。改为以会话为单位：
+    - `assert_shell_kept(node, killed, since)` 只查 `-t ely-shell` 的日志，即 ely-shell 与 shell 本身的输出（登录界面的 Quickshell 标识为 ely-greeter，不计）。有 cursor `since` 时查它之后，没有时查本次启动以来。
+    - `shell_ended(node)` 在合成器退出后等 journald 读完 ely-shell 的流（`/run/systemd/journal/streams` 里不再有 `IDENTIFIER=ely-shell`），再取 cursor 交给下一个会话。不按退出次数计数：会话结束时是否打出 `fatal error` 取决于时序。
+    - 断言之后到合成器退出完成之间无法区分合法与否，不检查。
+    - boot 测试没有用户会话，去掉它的断言。
+  - 会话覆盖：
+    - session 的 machine：自动登录的会话在 `hl.dsp.exit()` 前断言；登录界面登录的会话在 shutdown 前，从 `shell_ended` 的 cursor 起断言。
+    - session 的 agreety：同上，第二个会话是 agreety 登录。
+    - session 的 nouser：唯一会话，末尾断言。
+    - osd-session：会话 1 在注销前断言；注销后登录的会话在重启前从 cursor 起断言；重启后的会话在关机前查本次启动。
+    - greeter：machine（登录界面登录）、auto（自动登录）各一个会话，停机前断言。
+    - lock：三台各一个会话，末尾断言，killed 分别为 2、1、0。notifications 末尾断言，killed 为 1。
+    - ai-panel、apps-theme、bar、control-center、control-center-race、launcher、notifications-race、theme：各一个会话，末尾断言（apps-theme 的 switch-to-configuration 不结束会话）。
+    - shell-supervision 故意杀 shell 并注销，有自己的断言，不调用。
+  - 评审第 3 轮（FAIL），未解决：`shell_ended` 用 `wait_until_fails` 等 grep 失败，grep 读流文件出错（文件中途消失，退出码 2）也算“流已读完”，旧会话的尾日志可能归入下一会话（verify 日志出现过 `No such file or directory`）。第 3 轮后改为 `grep -rsqx … streams; test $? -ne 1`，只有退出码 1（读完全部文件且无匹配）算结束；这项改动随 T27h 第 2 轮送审，本条按规则标 [!]。第 2 轮附审又指出分号写法在 `set -e` 下无效，改为 `|| test $? -ne 1`（见 T27h）。窗口关闭时取帧的竞态没有消除，根因在 Hyprland，见 T27i。
+  - 文件：shell/modules/bar/Popout.qml, checks/test/lib/desktop.nix, checks/test/*.nix（会话断言）, checks/test/bar.nix
 - [ ] T27e 液态流动动效（一）：规格与纯函数（D22 (5)）
-  - 内容：不动界面。设计稿 1.8 写液态动效：开合用欠阻尼弹簧（令牌 `motion.spring.*`：刚度、阻尼比），过冲幅度与停稳时刻由令牌推算；弹窗与栏相接处的内凹圆角随展开进度拉伸（展开初期颈部窄、随后变宽到 `radius.frame`），收回时反向；小窗在栏项之间移动用同一弹簧。先写清有振荡时 1.8 规则 6 的“首次越过终点”“停稳”的定义。设计稿 2.8 写 D22 (8) 的互斥与钉住规则。弹簧用阻尼振子闭式解、按墙钟推进（同 `motion.mjs`），不用 Qt 的 `SpringAnimation`（T26 查明 VM 里 Qt 动画按假定刷新率步进，D20 的单元证明不适用）。弹簧与颈部几何写成纯函数，属性测试覆盖：形状连续、不自交、终态等于静态形状、过冲有界、停稳时刻与令牌推算一致。
+  - 内容：不动界面。设计稿 1.8 写液态动效：开合用欠阻尼弹簧（令牌 `motion.spring.*`：刚度、阻尼比），过冲幅度与停稳时刻由令牌推算；弹窗与栏相接处的内凹圆角随展开进度拉伸（展开初期颈部窄、随后变宽到 `radius.frame`），收回时反向；小窗在栏项之间移动用同一弹簧。先写清有振荡时 1.8 规则 6 的“首次越过终点”“停稳”的定义。规则 6 的计时改用 shell 自己记的帧时刻，取代 D20、D23 的“只记日志”（T27h 查明录到的帧时刻滞后于画面）。设计稿 2.8 写 D22 (8) 的互斥与钉住规则。弹簧用阻尼振子闭式解、按墙钟推进（同 `motion.mjs`），不用 Qt 的 `SpringAnimation`（T26 查明 VM 里 Qt 动画按假定刷新率步进，D20 的单元证明不适用）。弹簧与颈部几何写成纯函数，属性测试覆盖：形状连续、不自交、终态等于静态形状、过冲有界、停稳时刻与令牌推算一致。
   - 完成标准：属性测试通过；设计稿 1.8、2.8、第 14 节与令牌一致（令牌检查通过）；verify 退出 0。
   - 依赖：T27c
   - 文件：design/tokens.json（motion.*）, docs/design.md（1.8、2.8、第 14 节）, shell/modules/bar/motion.mjs, tools/lib/*.test.mjs

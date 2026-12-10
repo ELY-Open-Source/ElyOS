@@ -303,6 +303,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert_qt(values, RECOLOURED)
             colours("qt-recoloured", client, values["entry"], RECOLOURED["color"])
             close(client)
+        assert_shell_kept(machine)
       '';
     }
   )

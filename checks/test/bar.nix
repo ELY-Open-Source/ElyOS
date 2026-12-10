@@ -208,9 +208,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
       # One recording (the VM's scale is 1) of the screen area `geometry` ("x,y wxh") from 300 ms before `action` until `seconds` after it: framemd5 text and each frame's first column (`column`) or first row as RGB pixels.
       def record(geometry, action, seconds, column=False):
           machine.succeed(user_shell(f"rm -f {RECORDING}; setsid -f wf-recorder -D -y -c rawvideo -g '{geometry}' -f {RECORDING} >{RECORDING}.log 2>&1 </dev/null"))
+          stolen = int(machine.succeed("head -1 /proc/stat").split()[8])
           time.sleep(0.3)
           action()
           time.sleep(seconds)
+          # A recording's timing depends on the host: its load and the VM's CPU time taken by it (steal, in ticks of 10 ms) while it ran.
+          machine.log(f"recording: host load {os.getloadavg()}, VM steal {int(machine.succeed('head -1 /proc/stat').split()[8]) - stolen} ticks")
           md5 = machine.succeed(user_shell(f"pkill -INT -x wf-recorder; while pgrep -x wf-recorder >/dev/null; do sleep 0.05; done; cat {RECORDING}.log >&2; ffmpeg -v error -i {RECORDING} -fps_mode passthrough -f framemd5 -"))
           frames = sum(1 for line in md5.splitlines() if line.startswith("0,"))
           width, height = (int(n) for n in geometry.split()[1].split("x"))
@@ -264,16 +267,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
               "console.log(JSON.stringify(recordings));"
               "console.log(JSON.stringify(r.judgeMotion(recordings, { ...r[input.ranges], peakOver: motion.peakOver, predicted: r.predictMotion(motion, input.travel) })));"
           )
-          result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exit(1); }})"], input=json.dumps({"recordings": recordings, "motion": motion, "ranges": ranges, "travel": travel}), capture_output=True, text=True)
+          result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exitCode = 1; }})"], input=json.dumps({"recordings": recordings, "motion": motion, "ranges": ranges, "travel": travel}), capture_output=True, text=True)
           lines = result.stdout.splitlines()
-          for frames in json.loads(lines[0]) if result.returncode == 0 else []:
-              machine.log(f"{token}: {[(frame['ms'], frame['edge']) for frame in frames]}")
+          # The frames print before the judging, so a judge error still logs them; an unreadable frame line reports the judge's exit code and stderr.
+          try:
+              logged = json.loads(lines[0]) if lines else []
+          except json.JSONDecodeError as error:
+              raise AssertionError(f"{token}: the judge's frame line is unreadable ({error}); exit {result.returncode}: {result.stderr.strip()}") from error
+          for frames in logged:
+              machine.log(f"{token}: longest frame interval {max(b['ms'] - a['ms'] for a, b in zip(frames, frames[1:]))} ms: {[(frame['ms'], frame['edge']) for frame in frames]}")
           # Fewer than five usable recordings is an error of the judge, reported like a failed check.
           return json.loads(lines[1]) if result.returncode == 0 else {"failures": [result.stderr.strip()], "excluded": None}
 
-      # D20: a recording's token settle is logged only; tools/lib/bar-motion.test.mjs asserts it on the edges' own motion.
+      # D20, D23: a recording's token settle and token crossing are logged only; tools/lib/bar-motion.test.mjs asserts them on the edges' own motion.
       def judged(result):
-          return [failure for failure in result["failures"] if failure != "token settle"] == []
+          return [failure for failure in result["failures"] if failure not in ["token settle", "token cross"]] == []
 
       # A real pointer: the VM's USB tablet, driven through QMP with absolute coordinates (0–0x7fff across the screen).
       # QMPSession.send declares its arguments as dict[str, str], but input-send-event takes a list of events.
@@ -521,6 +529,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
           time.sleep(1)
           assert shell_log().count("bar: popout resizing") == resizes, resizes
           pointer_away()
+
+      with subtest("Closing the previewed window with its popout open moves the preview to the next window; the shell keeps its Wayland connection (T27g)"):
+          dispatch(f'hl.dsp.exec_cmd("{FOOT} --title=ely-bar-closing {SLEEP} infinity")')
+          closing = wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("title") == "ely-bar-closing")
+          state = wait_bar(lambda state: state["title"] == "ely-bar-closing")
+          pointer_to(state["rects"]["title"])
+          wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "window" and state["popout"]["preview"]["live"] is True)
+          machine.succeed(f"kill {closing['pid']}")
+          wait_bar(lambda state: state["title"] == TITLE and state["popout"]["text"] == TITLE and state["popout"]["preview"]["live"] is True)
+          pointer_away()
+          wait_bar(lambda state: state["popout"]["shown"] is False)
+          assert_shell_kept(machine)
 
       with subtest("The popout opens from the bar's edge with popout (B11)"):
           # On an empty workspace: foot's background (#242424) is within near() of color.bg and would hide the edge.
@@ -928,7 +948,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           time.sleep(1)
           popout = bar_state()["popout"]
           assert [icon["id"] for icon in popout["more"]] == [item["id"] for item in folded], popout["more"]
-          bottom = popout["rect"]["y"] + popout["rect"]["height"]
+          # The list's viewport: the drawer less its padding (Popout.qml's pad).
+          top, bottom = popout["rect"]["y"] + TOKENS["space"]["lg"], popout["rect"]["y"] + popout["rect"]["height"] - TOKENS["space"]["lg"]
           assert popout["more"][-1]["y"] + popout["more"][-1]["height"] > bottom, (popout["more"][-1], popout["rect"])
           pointer_to(popout["more"][0])
           for _ in range(30):
@@ -936,7 +957,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
               if last["y"] + last["height"] <= bottom:
                   break
               press("wheel-down")
-          assert last["y"] + last["height"] <= bottom and last["y"] >= popout["rect"]["y"], (last, popout["rect"])
+          # A press while the list still scrolls stops the scroll and reaches no icon, so the right click waits for two reads of one place.
+          while (now := bar_state()["popout"]["more"][-1]) != last:
+              last = now
+          assert last["y"] + last["height"] <= bottom and last["y"] >= top, (last, popout["rect"])
           pointer_to(last)
           press("right")
           wait_bar(lambda shown: shown["popout"]["item"] == "tray" and len(shown["popout"]["menu"]["entries"]) > 0)
@@ -945,6 +969,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           press("wheel-down")
           wait_bar(lambda state: active_workspace(state) == 7 and capsule_settled(state))
           assert "Workspaces.qml" not in shell_log(), "the workspace capsule logged a warning"
+      assert_shell_kept(machine)
     '';
   }
 else

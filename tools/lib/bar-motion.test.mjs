@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { drawerAt, edgeAt } from "../../shell/modules/bar/motion.mjs";
 import { predictMotion, tokenMotion } from "./reference.mjs";
 
-const motion = JSON.parse(readFileSync(new URL("../../design/tokens.json", import.meta.url), "utf8")).motion;
+const tokens = JSON.parse(readFileSync(new URL("../../design/tokens.json", import.meta.url), "utf8"));
+const motion = tokens.motion;
 const rebound = { nudge: motion.distance.nudge, ms: motion.duration.fast, curve: motion.curve.decelerate };
 
 test("growing follows drawerIn from where the edge is and rests at the end", () => {
@@ -77,12 +78,14 @@ test("an opening popout's bottom edge stops at its bound and its closing rebound
   assert.deepEqual(Object.keys(drawerAt(close, 0, bounds).edges), ["reach"]);
 });
 
-// design.md 1.8 rule 6 ② for the sidebar and its popout (D20): their edges, in whole pixels on 0.01 ms frames, have the token's t50, crossing and settle, alternatives included.
+// design.md 1.8 rule 6 ② for the sidebar and its popout (D20, D23): their edges as BarWindow.qml (edgeAt) and Popout.qml (drawerAt, a 1080 px screen's bounds) move them, in whole pixels on 0.01 ms frames, have the token's t50, crossing and settle, alternatives included.
 test("the sidebar's and the popout's edges have the tokens' rule 6 moments", () => {
-  for (const [token, from, to, withRebound] of [["drawerIn", 10, 60, false], ["drawerOut", 60, 10, true], ["popout", 0, 432, false], ["drawerOut", 432, 0, true]]) {
+  const corner = tokens.size.frame.thickness + 2 * tokens.radius.frame;
+  const bounds = { left: corner, right: 1920 - corner, reach: 1080 - tokens.size.bar.height - corner };
+  for (const [token, from, to, withRebound, popout] of [["drawerIn", 10, 60, false, false], ["drawerOut", 60, 10, true, false], ["popout", 0, 432, false, true], ["drawerOut", 432, 0, true, true]]) {
     const path = { from, to, curve: motion.curve[token], ms: motion.duration[token], rebound: withRebound ? rebound : undefined };
     const travel = Math.abs(to - from);
-    const edge = (t) => (edgeAt(path, t).edge - from) / (to - from);
+    const edge = (t) => ((popout ? drawerAt({ reach: path }, t, bounds).edges.reach : edgeAt(path, t).edge) - from) / (to - from);
     const reference = tokenMotion({ curve: path.curve, ms: path.ms, rebound: withRebound ? { nudgePx: rebound.nudge, ms: rebound.ms, curve: rebound.curve } : undefined });
     assert.deepEqual(predictMotion(edge, travel), predictMotion(reference, travel), `${token} ${from} → ${to}`);
   }

@@ -51,6 +51,10 @@ in
 
   config = lib.mkIf cfg.enable {
     programs.hyprland.enable = true;
+    # Hyprland 0.57.2 makes no frame object for a capture of a window that is closing, so the shell's destroy of it is a protocol error that ends its connection (T27i).
+    programs.hyprland.package = pkgs.hyprland.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [ ./hyprland-toplevel-export-closed.patch ];
+    });
 
     services.greetd = {
       enable = true;

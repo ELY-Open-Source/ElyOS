@@ -1,0 +1,20 @@
+--- a/src/protocols/ToplevelExport.cpp
++++ b/src/protocols/ToplevelExport.cpp
+@@ -28,12 +28,12 @@
+ }
+ 
+ void CToplevelExportClient::captureToplevel(uint32_t frame, int32_t overlayCursor_, PHLWINDOW handle) {
+-    if UNLIKELY (!handle) {
++    // A closed window's frame still gets its object, without a session, so it sends failed and the client's destroy finds it.
++    WP<CScreenshareSession> session;
++    if UNLIKELY (!handle)
+         LOG(Log::ERR, "Couldn't capture (window doesn't exist)");
+-        return;
+-    }
+-
+-    auto session = Screenshare::mgr()->getManagedSession(m_resource->client(), handle);
++    else
++        session = Screenshare::mgr()->getManagedSession(m_resource->client(), handle);
+ 
+     // create a frame
+     const auto FRAME = PROTO::toplevelExport->m_frames.emplace_back(

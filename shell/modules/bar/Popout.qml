@@ -785,9 +785,27 @@ PanelWindow {
                     ScreencopyView {
                         id: capture
 
+                        property bool restarting: false
+
                         anchors.fill: parent
-                        captureSource: popout.bar.title.toplevel
-                        live: popout.current === "window"
+                        // Only while it shows: a capture of a closing window makes Hyprland drop the frame, and the frame's destroy then ends the shell's Wayland connection.
+                        captureSource: live && !restarting ? popout.bar.title.toplevel : null
+                        live: popout.open && popout.current === "window"
+
+                        onCaptureSourceChanged: console.info(`bar: preview ${captureSource === null ? "captures nothing" : "captures the focused window"}`)
+                        onHasContentChanged: console.info(`bar: preview ${hasContent ? "has a frame" : "has no frame"}`)
+                    }
+
+                    // Hyprland fails a frame whose window resizes during the copy, and Quickshell then ends the recording without a signal; a live preview without a frame captures again.
+                    Timer {
+                        interval: 500
+                        repeat: true
+                        running: capture.live && capture.captureSource !== null && !capture.hasContent
+                        onTriggered: {
+                            console.warn(`bar: preview has no frame after ${interval} ms, capturing again`);
+                            capture.restarting = true;
+                            capture.restarting = false;
+                        }
                     }
 
                     TapHandler {

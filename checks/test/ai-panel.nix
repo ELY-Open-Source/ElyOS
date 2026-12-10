@@ -866,6 +866,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               machine.log(f"quickshell {pid}: {line}")
               assert KEY not in line, line
           machine.fail("test -e /tmp/ely-curl-trace")
+      assert_shell_kept(machine)
     '';
   }
 else

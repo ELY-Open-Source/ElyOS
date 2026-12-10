@@ -290,6 +290,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_prop("1", "historyCount")
 
       check("Another daemon holding the bus name shows the error bar in the history; once it quits, the shell takes the name back and the bar goes; one name-owner monitor runs, the shell's own", service_taken)
+      assert_shell_kept(machine, 1)
     '';
   }
 else

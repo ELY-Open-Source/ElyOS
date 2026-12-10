@@ -315,6 +315,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("tab")
           wait_state(lambda found: found["focused"] == "dnd")
           assert module_warnings() == warnings, log_lines("/modules/control-center/")[warnings:]
+      assert_shell_kept(machine)
     '';
   }
 else

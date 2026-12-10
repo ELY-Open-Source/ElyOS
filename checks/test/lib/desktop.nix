@@ -117,6 +117,24 @@
             machine.log(f"{executable} runs as {found}")
             assert found == [USER], f"{executable} runs as {found}, expected [{USER!r}]"
         machine.wait_until_succeeds(user_shell("hyprctl -i 0 layers") + " | grep -q 'namespace: ely-background'", timeout=120)
+
+    # Each test but shell-supervision's calls it for every session of the main shell, before the machine stops or the session's compositor exits (the end of a session can cut the connection legally): in the journal of ely-shell and the shell after the cursor since, or else of this boot, the shell never lost its Wayland connection, and ely-shell restarted it only after the `killed` SIGKILLs the test sent it.
+    def assert_shell_kept(node, killed=0, since=None):
+        start = f"--after-cursor={shlex.quote(since)}" if since else "-b"
+        lines = node.succeed(f"journalctl --no-pager -o cat -t ely-shell {start}").splitlines()
+        lost = [line for line in lines if "experienced a fatal error" in line or line.endswith(", starting it again")]
+        node.log(f"shell connection losses and restarts in {len(lines)} lines since {since or 'the boot'}: {lost}")
+        assert lines, f"{node.name}: no shell output since {since or 'the boot'}"
+        assert lost == ["ely-shell: the shell exited with 137, starting it again"] * killed, f"{node.name}: {lost}"
+
+    # After a session's compositor exits, once journald has read ely-shell's stream to its end: the cursor the next session's assert_shell_kept starts after.
+    def shell_ended(node):
+        # Under the driver's set -euo pipefail only grep's 1 (every stream file read, none matched) ends the wait; its 2 (a file gone mid-read) keeps waiting, with grep's error in the log.
+        node.wait_until_fails("grep -rqx IDENTIFIER=ely-shell /run/systemd/journal/streams || test $? -ne 1", timeout=60)
+        cursor = node.succeed("journalctl --no-pager -n 1 -o cat --show-cursor").splitlines()[-1]
+        assert cursor.startswith("-- cursor: "), cursor
+        node.log(f"the session's shell ended at {cursor}")
+        return cursor.removeprefix("-- cursor: ")
   '';
 
   # The shell's IPC through `qs` (its path is the argument), after pythonHelpers: qs_line and ipc_line build quoted command lines, ipc, ipc_void and wait_ipc call a target's function, wait_prop waits for a property, wait_json waits for a command's JSON, dispatch runs one Hyprland dispatch.
