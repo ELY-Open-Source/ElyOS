@@ -191,6 +191,16 @@ export function tokenMotion({ curve: [x1, y1, x2, y2], ms, rebound }) {
   return motion;
 }
 
+/** Progress of the liquid-motion spring token {stiffness, dampingRatio} at t ms from rest over a travel passed as the second argument, written from the damped oscillator's step response (design.md 1.8) and held at roomPx past the end, where the surface's range stops it; a closing motion rests at the end from its first crossing on. peakOver is the free first overshoot, e^(−πζ/√(1−ζ²)). */
+export function springMotion({ stiffness, dampingRatio: z }, { closing = false, roomPx = Infinity } = {}) {
+  const w = Math.sqrt(stiffness), root = Math.sqrt(1 - z * z), wd = w * root;
+  const crossMs = ((Math.PI - Math.atan(root / z)) / wd) * 1000;
+  const free = (t) => (t <= 0 ? 0 : closing && t >= crossMs ? 1 : 1 - Math.exp((-z * w * t) / 1000) * (Math.cos((wd * t) / 1000) + (z / root) * Math.sin((wd * t) / 1000)));
+  const motion = (t, travel) => Math.min(free(t), 1 + roomPx / travel);
+  motion.peakOver = closing ? 0 : Math.exp((-Math.PI * z) / root);
+  return motion;
+}
+
 /** Frames of a synthetic recording: one at phase − interval before the motion starts at 0, then one every interval from the phase until untilMs; the edge is the travel times the progress, in whole pixels. */
 export function sampleEdge(motion, travel, intervalMs, phaseMs, untilMs = 1500) {
   const frames = [];
