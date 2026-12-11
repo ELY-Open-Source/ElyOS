@@ -10,12 +10,17 @@ export function inSafeTriangle(point, apex, side) {
     return !(signs.includes(1) && signs.includes(-1)) && (signs.some((sign) => sign !== 0) || (point.x === apex.x && point.y === apex.y));
 }
 
-// A child menu of `size` beside the `parent` menu with its top at `top`: on the side `toRight` asks for, on the other where the screen ends first, at the screen's left edge where neither fits; moved up to end at the screen's bottom.
+// The most a child menu beside `parent` takes: the wider of the screen's two sides of the parent, and the screen's height, so it never covers the parent.
+export function room(parent, screen) {
+    return { width: Math.max(parent.x, screen.width - (parent.x + parent.width)), height: screen.height };
+}
+
+// A child menu of `size`, within room(parent, screen), beside the `parent` menu with its top at `top`: on the side `toRight` asks for, on the other where the screen ends first; moved up to end at the screen's bottom.
 export function flyout(parent, top, size, screen, toRight) {
-    const fitsRight = parent.x + parent.width + size.width <= screen.width;
-    const right = fitsRight && (toRight || parent.x < size.width);
+    // Compared with room()'s own terms, so a child exactly at its cap is not lost to rounding.
+    const right = size.width <= screen.width - (parent.x + parent.width) && (toRight || size.width > parent.x);
     return {
-        x: right ? parent.x + parent.width : Math.max(0, parent.x - size.width),
+        x: right ? parent.x + parent.width : parent.x - size.width,
         y: Math.max(0, Math.min(top, screen.height - size.height)),
         right: right,
     };
@@ -24,4 +29,14 @@ export function flyout(parent, top, size, screen, toRight) {
 // The child menu's side facing its parent, for the safe triangle.
 export function nearSide(child, right) {
     return { x: right ? child.x : child.x + child.width, top: child.y, bottom: child.y + child.height };
+}
+
+// The close delay (docs/design.md 2.10): when the pointer left the open entry, its child menus and the triangle, 0 while it is on them; only leaving them (`was` on, `inside` off) starts the time, so a child menu opened by a key under a pointer elsewhere has none.
+export function leftSince(left, was, inside, now) {
+    return inside ? 0 : was ? now : left;
+}
+
+// Whether the child menu closes at `now`: the pointer has been off for `delay` since it left.
+export function closes(left, now, delay) {
+    return left > 0 && now - left >= delay;
 }

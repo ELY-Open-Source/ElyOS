@@ -107,107 +107,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
       PAD = (BAR_HEIGHT - 2 * TOKENS["space"]["xs"] - BAR["workspaceActive"]) / 2
       MODES = {STRINGS[f"common.ai.mode.{mode}"]: "cloud" if mode == "cloud" else "memory" for mode in ["local", "cloud", "none"]}
 
-      def rgb(name):
-          value = TOKENS["color"][name]
-          return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
-
-      BG, FOCUS, DANGER = rgb("bg"), rgb("focus"), rgb("danger")
-
-      def near(pixel, color):
-          return all(abs(pixel[i] - color[i]) <= 2 for i in range(3))
-
-      def screen_state(output):
-          screens = json.loads(output)
-          assert len(screens) == 1, screens
-          return screens[0]
-
-      def wait_bar(predicate):
-          state = screen_state(wait_ipc(lambda output: predicate(screen_state(output)), "bar", "state"))
-          machine.log(f"bar: {json.dumps(state, ensure_ascii=False)}")
-          return state
-
-      def bar_state():
-          return screen_state(ipc("bar", "state"))
-
-      def active_workspace(state):
-          active = [slot["id"] for slot in state["workspaces"]["slots"] if slot["kind"] == "active"]
-          assert len(active) <= 1, state["workspaces"]
-          return active[0] if active else None
-
-      # Once its edges have arrived the capsule covers the active slot exactly.
-      def capsule_settled(state):
-          active = [slot for slot in state["workspaces"]["slots"] if slot["kind"] == "active"]
-          return len(active) == 1 and state["workspaces"]["capsule"] == {"visible": True, "x": active[0]["x"], "width": active[0]["width"], "height": BAR["workspaceActive"], "settled": True}
-
-      def shell_log():
-          return machine.succeed(user_shell(qs_line("log", "--no-color")))
-
-      # A popout is no wider than a preview and its lines end inside its padding; a line longer than its room elides, and a line starting with each text in `long` is among those.
-      def check_lines(popout, long):
-          rect = popout["rect"]
-          machine.log(f"{popout['item']} popout {rect}: {popout['lines']}")
-          assert rect["width"] <= BAR["popoutPreview"] + 2 * GAP, popout
-          for line in popout["lines"]:
-              assert line["x"] + line["width"] <= rect["x"] + rect["width"] - GAP + 0.5 and line["truncated"] == (line["implicitWidth"] > line["width"] + 0.5), (line, rect)
-          assert all(any(line["text"].startswith(text) and line["truncated"] for line in popout["lines"]) for text in long), (long, popout["lines"])
-
-      def popout_closed(state):
-          return state["popout"]["engaged"] is False and state["popout"]["item"] == ""
-
-      def monitor():
-          monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
-          assert len(monitors) == 1, monitors
-          return monitors[0]
-
-      # reserved is [left, top, right, bottom].
-      def wait_reserved(top):
-          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["reserved"] for m in monitors] == [[FRAME, top, FRAME, FRAME]])
-
-      # The bar's items left to right with their screen rects, without the ones not shown: an empty tray, the more item while nothing folds, DND while off.
-      def bar_items(state):
-          hidden = {"tray"} if state["tray"] == [] or not any(not item["folded"] for item in state["tray"]) else set()
-          hidden |= set() if state["folding"] else {"more"}
-          hidden |= set() if state["status"]["dnd"] else {"dnd"}
-          return [(name, state["rects"][name]) for name in ["ai", "workspaces", "title", "tray", "more", "status", "clock", "session"] if name not in hidden]
-
-      # Each item inside the bar and centred on its height, the left group and the right group each GAP apart, the title clear of the right group.
-      def check_bar(state):
-          width = monitor()["width"] / monitor()["scale"]
-          items = bar_items(state)
-          for name, rect in items + [(name, state["rects"][name]) for name in ["network", "volume"]]:
-              assert rect["x"] >= FRAME and rect["x"] + rect["width"] <= width - FRAME and rect["y"] >= 0 and rect["y"] + rect["height"] <= BAR_HEIGHT, (name, rect)
-              assert abs(rect["y"] + rect["height"] / 2 - BAR_HEIGHT / 2) <= 0.5, (name, rect)
-          names = [name for name, _ in items]
-          assert names[:3] == ["ai", "workspaces", "title"] and names[-3:] == ["status", "clock", "session"], names
-          for (left, a), (right, b) in zip(items, items[1:]):
-              between = b["x"] - (a["x"] + a["width"])
-              if left == "tray" and right == "more":
-                  assert abs(between - TOKENS["space"]["sm"]) <= 0.5, (left, a, right, b)
-              elif left == "title":
-                  assert between >= GAP - 0.5, (left, a, right, b)
-              else:
-                  assert abs(between - GAP) <= 0.5, (left, a, right, b)
-
-      def layer_namespaces():
-          layers = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))
-          return [layer["namespace"] for screen in layers.values() for level in screen["levels"].values() for layer in level]
-
-      def screenshot(name):
-          path = os.path.join(os.environ["TMPDIR"], f"{name}.png")
-          machine.screenshot(path)
-          return Image.open(path).convert("RGB")
-
-      # A pixel at logical (x, y).
-      def pixel(picture, x, y):
-          scale = monitor()["scale"]
-          return picture.getpixel((round(x * scale), round(y * scale)))
-
-      def darker(a, b):
-          return all(x <= y for x, y in zip(a, b)) and sum(a) < sum(b)
+      ${builtins.readFile ./lib/bar-state.py}
 
       ${builtins.readFile ./lib/bar-motion.py}
 
       ${builtins.readFile ./lib/bar-pointer.py}
+
+      ${builtins.readFile ./lib/bar-tray-close.py}
 
       def volume_set(*args):
           machine.succeed(user_shell(" ".join([WPCTL, *args])))
@@ -742,7 +648,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("esc")
           pointer_away()
 
-      with subtest("A menu past its room is capped: the first level at a preview's width, a child menu at the screen; it scrolls, a scroll during menuOpenDelay re-reads the entry under the pointer, and a key-opened menu shows its first entry (T27b)"):
+      check_tray_closing(screen)
+
+      with subtest("A menu past its room is capped: the first level at a preview's width, a child menu at the wider side of its parent and the screen's height; it scrolls, a scroll during menuOpenDelay re-reads the entry under the pointer, and a key-opened menu shows its first entry (T27b)"):
           pointer_away()
           menu = tray_menu_shown(screen)
           width, height = screen["width"] / screen["scale"], screen["height"] / screen["scale"]
@@ -750,10 +658,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wide = menu["entries"][5]
           assert wide["width"] == BAR["popoutPreview"] and rect["x"] + rect["width"] <= width, (wide, rect)
           click(wide)
-          menu = tray_menu(lambda menu: menu["opened"] == 5 and menu["child"] is not None and len(menu["child"]["entries"]) == 30 and menu["card"]["width"] == width and menu["card"]["height"] == height)
+          # Wider and taller than its room: beside the drawer, which stays in sight, as wide as the wider side of it (T27d2).
+          side = max(rect["x"], width - rect["x"] - rect["width"])
+          menu = tray_menu(lambda menu: menu["opened"] == 5 and menu["child"] is not None and len(menu["child"]["entries"]) == 30 and abs(menu["card"]["width"] - side) < 0.5 and menu["card"]["height"] == height)
           card, long = menu["card"], menu["child"]["entries"][0]
-          assert (card["x"], card["y"]) == (0, 0), card
-          assert abs(long["x"] - CARD_PAD) < 0.5 and abs(long["x"] + long["width"] - (width - CARD_PAD)) < 0.5, long
+          assert card["y"] == 0 and (card["x"] + card["width"] <= rect["x"] + 0.5 or card["x"] >= rect["x"] + rect["width"] - 0.5), (card, rect)
+          assert abs(long["x"] - (card["x"] + CARD_PAD)) < 0.5 and abs(long["x"] + long["width"] - (card["x"] + card["width"] - CARD_PAD)) < 0.5, long
           sub = menu["child"]["entries"][1]
           assert sub["text"] == "Sub" and sub["children"] is True, sub
           # Sub turns off 100 ms after the signal, inside menuOpenDelay from the pointer's arrival: the waiting entry is read again when it is due.
@@ -975,6 +885,33 @@ if pkgs.stdenv.hostPlatform.isLinux then
           popout = bar_state()["popout"]
           assert (popout["item"], popout["pinned"]) == ("tray", True), popout
           machine.send_key("esc")
+          # 400 logical pixels wide: a tray program's menu stays on the screen, its entries inside the drawer (T27d2). The menu-less program goes, so each test icon left has a menu.
+          machine.succeed("pkill -f 'ely-tray-test.py plain'")
+          wait_bar(lambda state: len(state["tray"]) == 13)
+          lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "3.2" })' % monitor()["name"]
+          machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [round(m["width"] / m["scale"]) for m in monitors] == [400])
+          state = wait_bar(lambda state: state["folding"] is True and state["rects"]["session"]["x"] + state["rects"]["session"]["width"] <= 400 and popout_closed(state))
+          pointer_to(state["rects"]["more"])
+          wait_bar(lambda shown: shown["popout"]["shown"] is True and shown["popout"]["item"] == "more" and shown["popout"]["rect"]["height"] > 0)
+          time.sleep(1)
+          popout = bar_state()["popout"]
+          top, bottom = popout["rect"]["y"] + TOKENS["space"]["lg"], popout["rect"]["y"] + popout["rect"]["height"] - TOKENS["space"]["lg"]
+          icon = next(icon for icon in popout["more"] if icon["id"] == "ely-tray-test" and icon["y"] >= top and icon["y"] + icon["height"] <= bottom)
+          pointer_to(icon)
+          press("right")
+          wait_bar(lambda shown: shown["popout"]["item"] == "tray" and len(shown["popout"]["menu"]["entries"]) == 6 and shown["popout"]["pinned"] is True)
+          time.sleep(1)
+          popout = bar_state()["popout"]
+          rect = popout["rect"]
+          machine.log(f"tray menu at 400 wide: {json.dumps(popout)}")
+          assert rect["x"] >= FRAME + 2 * RADIUS and rect["x"] + rect["width"] <= 400 - FRAME - 2 * RADIUS, rect
+          assert all(rect["x"] <= entry["x"] and entry["x"] + entry["width"] <= rect["x"] + rect["width"] for entry in popout["menu"]["entries"]), (rect, popout["menu"]["entries"])
+          machine.send_key("esc")
+          lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "2" })' % monitor()["name"]
+          machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["scale"] for m in monitors] == [2])
+          state = wait_bar(lambda state: state["rects"]["session"]["x"] + state["rects"]["session"]["width"] > 400 and capsule_settled(state))
           pointer_away()
           pointer_to(state["rects"]["workspaces"])
           press("wheel-down")

@@ -17,7 +17,8 @@ def fill(menu, texts):
 root = QMenu()
 alpha = root.addMenu("Alpha")
 fill(alpha, ["Alpha one", "Alpha two", "Alpha three"])
-fill(alpha.addMenu("Alpha deep"), ["Deep one", "Deep two"])
+deep = alpha.addMenu("Alpha deep")
+fill(deep, ["Deep one", "Deep two"])
 fill(root.addMenu("Beta"), ["Beta one", "Beta two"])
 fill(root, ["Gamma"])
 root.addSeparator()
@@ -42,7 +43,23 @@ def flip():
     print(f"sub enabled {sub.menuAction().isEnabled()}", flush=True)
 
 
+more = []
+
+
+def grow():
+    if more:
+        for menu, action in more:
+            menu.removeAction(action)
+        more.clear()
+    else:
+        more.extend((menu, menu.addAction(f"{name} more {n}")) for menu, name in [(alpha, "Alpha"), (deep, "Deep")] for n in range(1, 5))
+    print(f"alpha entries {len(alpha.actions())}", flush=True)
+
+
 signal.signal(signal.SIGUSR1, toggle)
+signal.signal(signal.SIGHUP, lambda *_: QTimer.singleShot(100, grow))
+# Grown 100 ms after the signal and back 150 ms later: inside one close delay.
+signal.signal(signal.SIGWINCH, lambda *_: (QTimer.singleShot(100, grow), QTimer.singleShot(250, grow)))
 signal.signal(signal.SIGUSR2, lambda *_: QTimer.singleShot(100, flip))
 # Python runs the handler between Qt events; the timer makes sure there are some.
 ticker = QTimer()

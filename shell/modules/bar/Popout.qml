@@ -348,13 +348,13 @@ PanelWindow {
             leave.restart();
     }
 
-    // Content that changes size while shown takes the popout along, once the running motion ends; a closed drawer takes its place at once.
+    // Content that changes size while shown, or a screen that changes the drawer's bounds, takes the popout along, once the running motion ends; a closed drawer takes its place at once.
     function retarget(): void {
         if (!open && reach <= 0 && current !== "") {
             left = targetLeft();
             right = left + targetSpan;
         }
-        if (!open || motion.running || (targetReach === reach && targetSpan === span))
+        if (!open || motion.running || (targetReach === reach && targetSpan === span && targetLeft() === left))
             return;
         console.info(`bar: popout resizing to ${current}`);
         place();
@@ -392,6 +392,7 @@ PanelWindow {
         Qt.callLater(retarget);
     }
     onTargetSpanChanged: Qt.callLater(retarget)
+    onBoundsChanged: Qt.callLater(retarget)
 
     screen: modelData
     WlrLayershell.layer: WlrLayer.Top

@@ -38,6 +38,11 @@ Item {
     // The safe triangle's apex: the pointer's place before its last move, while it may still be on its way to the child menu.
     property point apex
     property bool safe: false
+    // The open child menu's most width and height, beside this menu without covering it (menu.mjs).
+    property var room: ({
+            width: 0,
+            height: 0
+        })
     property var spot: ({
             x: 0,
             y: 0,
@@ -46,6 +51,8 @@ Item {
     // When the waiting entry was reached and when the pointer left the open entry, the child menu and the triangle; and how long the last opening and closing took.
     property double armedAt: 0
     property double leftAt: 0
+    // Whether the pointer was on the open entry, its child menus or the triangle when last settled: only leaving them starts the close delay.
+    property bool within: false
     property double openedAfter: -1
     property double closedAfter: -1
     readonly property var entries: opener.children.values
@@ -59,6 +66,8 @@ Item {
     signal chosen
     // An entry here or in a child menu was clicked.
     signal tapped
+    // A card of this menu's open child menus moved or changed size, which may take it from under or bring it under a still pointer.
+    signal reshaped
 
     // Test reader: the entries and the open child menus, in the popout surface's pixels.
     function snapshot(): var {
@@ -126,10 +135,24 @@ Item {
         return false;
     }
 
-    // The pointer is back on the open entry, its child menus or the triangle: no closing.
-    function stay(): void {
-        closing.stop();
-        leftAt = 0;
+    // The only test of where the pointer is for the close delay: on the open entry, its child menus or the safe triangle.
+    function inside(): bool {
+        return tracker.hovered && (entryAt(pointer) === opened || holds(pointer) || (safe && Menu.inSafeTriangle(pointer, apex, Menu.nearSide(card, spot.right))));
+    }
+
+    // The only place the close delay starts or stops (menu.mjs leftSince); every change that can move the pointer, the open entry or a child menu's card calls it.
+    function settle(): void {
+        if (opened < 0)
+            return;
+        const now = inside();
+        if (now && leftAt > 0)
+            console.info(`bar: tray menu keeping ${openedText} open, the pointer is back on it ${Date.now() - leftAt} ms after it left`);
+        leftAt = Menu.leftSince(leftAt, within, now, Date.now());
+        within = now;
+        if (leftAt === 0)
+            closing.stop();
+        else if (!closing.running)
+            due(closing, leftAt, Theme.motion.duration.menuCloseDelay);
     }
 
     function track(): void {
@@ -137,28 +160,24 @@ Item {
         if (over !== dismissed)
             dismissed = -1;
         if (opened >= 0) {
+            // The triangle belongs to the pointer's moves: only here do apex and safe change.
+            let held = false;
             if (over === opened) {
                 apex = pointer;
                 safe = true;
-                stay();
             } else if (holds(pointer)) {
                 safe = false;
-                stay();
-                waiting.stop();
-                armed = -1;
-                return;
+                held = true;
             } else if (safe && Menu.inSafeTriangle(pointer, apex, Menu.nearSide(card, spot.right))) {
                 apex = pointer;
-                stay();
+                held = true;
+            } else
+                safe = false;
+            settle();
+            if (held) {
                 waiting.stop();
                 armed = -1;
                 return;
-            } else {
-                safe = false;
-                if (!closing.running) {
-                    leftAt = Date.now();
-                    due(closing, leftAt, Theme.motion.duration.menuCloseDelay);
-                }
             }
         }
         if (usable(over))
@@ -182,7 +201,7 @@ Item {
         waiting.stop();
         if (opened === index)
             return;
-        shut();
+        shut(0);
         openedAfter = how === "hover" ? Date.now() - armedAt : 0;
         console.info(`bar: tray menu opening ${entries[index].text} ${how === "hover" ? `${openedAfter} ms after the pointer reached it` : `on a ${how}`}`);
         opened = index;
@@ -190,6 +209,7 @@ Item {
         selected = index;
         apex = pointer;
         safe = true;
+        within = inside();
         // The card is reused: a new child menu starts at its top, not at the last one's scroll.
         scroller.contentY = 0;
         childLoader.setSource("TrayMenu.qml", {
@@ -205,20 +225,22 @@ Item {
         Qt.callLater(place);
     }
 
-    function shut(): void {
+    // after: ms since the pointer left, for a close by menuCloseDelay; 0 for any other close.
+    function shut(after: real): void {
         closing.stop();
         if (opened < 0)
             return;
-        closedAfter = leftAt > 0 ? Date.now() - leftAt : 0;
-        console.info(`bar: tray menu closing ${openedText}${leftAt > 0 ? ` ${closedAfter} ms after the pointer left it` : ""}`);
+        closedAfter = after;
+        console.info(`bar: tray menu closing ${openedText}${after > 0 ? ` ${after} ms after the pointer left it` : ""}`);
         opened = -1;
         leftAt = 0;
+        within = false;
         safe = false;
         childLoader.source = "";
     }
 
     function reset(): void {
-        shut();
+        shut(0);
         armed = -1;
         dismissed = -1;
         waiting.stop();
@@ -255,7 +277,7 @@ Item {
             if (key !== Qt.Key_Left && key !== Qt.Key_Escape)
                 return false;
             const back = opened;
-            shut();
+            shut(0);
             selected = back;
             dismissed = entryAt(pointer) === back ? back : -1;
             return true;
@@ -277,13 +299,18 @@ Item {
         if (opened < 0)
             return;
         const at = outline.mapToItem(null, 0, 0);
-        const row = rows.itemAt(opened);
-        spot = Menu.flyout({
+        const parent = {
             x: at.x,
             y: at.y,
             width: outline.width,
             height: outline.height
-        }, row.mapToItem(null, 0, 0).y - card.pad, {
+        };
+        room = Menu.room(parent, {
+            width: screen.width,
+            height: screen.height
+        });
+        const row = rows.itemAt(opened);
+        spot = Menu.flyout(parent, row.mapToItem(null, 0, 0).y - card.pad, {
             width: card.width,
             height: card.height
         }, {
@@ -292,14 +319,23 @@ Item {
         }, toRight);
     }
 
+    function cardMoved(): void {
+        Qt.callLater(settle);
+        reshaped();
+    }
+
     onToRightChanged: Qt.callLater(place)
+    onScreenChanged: {
+        Qt.callLater(place);
+        Qt.callLater(settle);
+    }
     onPointerChanged: track()
     onHandleChanged: reset()
     // The program changed its entries: indexes may point at others now, so the open child menu goes unless its entry is still there, and the hover starts over.
     onEntriesChanged: {
         console.info(`bar: tray menu entries changed, ${entries.length} now`);
         if (opened >= 0 && entries[opened] !== child?.handle)
-            shut();
+            shut(0);
         armed = -1;
         dismissed = -1;
         waiting.stop();
@@ -356,9 +392,10 @@ Item {
         id: closing
 
         onTriggered: {
-            if (!menu.due(closing, menu.leftAt, Theme.motion.duration.menuCloseDelay))
+            menu.settle();
+            if (!Menu.closes(menu.leftAt, Date.now(), Theme.motion.duration.menuCloseDelay))
                 return;
-            menu.shut();
+            menu.shut(Date.now() - menu.leftAt);
             if (!waiting.running && menu.ready())
                 menu.open(menu.armed, "hover");
         }
@@ -390,6 +427,7 @@ Item {
         // A scroll by the wheel or a drag moves the entries under a still pointer, which is no move toward the child menu; one from reveal() leaves the keys' mark.
         function onContentYChanged(): void {
             Qt.callLater(menu.place);
+            Qt.callLater(menu.settle);
             if (!menu.view.moving || !menu.tracker.hovered)
                 return;
             menu.safe = false;
@@ -406,6 +444,11 @@ Item {
 
         function onTapped(): void {
             menu.tapped();
+        }
+
+        function onReshaped(): void {
+            Qt.callLater(menu.settle);
+            menu.reshaped();
         }
     }
 
@@ -435,10 +478,18 @@ Item {
                 implicitWidth: modelData.isSeparator ? 0 : line.implicitWidth + 2 * Theme.space.sm
                 implicitHeight: modelData.isSeparator ? Theme.border.width.hairline + 2 * Theme.space.xs : line.implicitHeight + 2 * Theme.space.sm
                 opacity: modelData.enabled ? 1 : Theme.opacity.disabled
-                onYChanged: if (row.index === menu.selected)
-                    menu.reveal()
-                onHeightChanged: if (row.index === menu.selected)
-                    menu.reveal()
+                onYChanged: {
+                    if (row.index === menu.selected)
+                        menu.reveal();
+                    if (row.index === menu.opened)
+                        Qt.callLater(menu.settle);
+                }
+                onHeightChanged: {
+                    if (row.index === menu.selected)
+                        menu.reveal();
+                    if (row.index === menu.opened)
+                        Qt.callLater(menu.settle);
+                }
 
                 Rectangle {
                     visible: row.modelData.isSeparator
@@ -504,7 +555,7 @@ Item {
         }
     }
 
-    // The open child menu: a small drawer (color.bg, radius.xxl) with shadow.floating, on the popout's surface; no larger than the screen, it scrolls and elides past that.
+    // The open child menu: a small drawer (color.bg, radius.xxl) with shadow.floating, on the popout's surface; no larger than its room, it scrolls and elides past that.
     Item {
         id: card
 
@@ -513,11 +564,19 @@ Item {
         parent: menu.sheet
         x: menu.spot.x
         y: menu.spot.y
-        width: childLoader.item === null ? 0 : Math.min(childLoader.item.implicitWidth + 2 * pad, menu.screen.width)
-        height: childLoader.item === null ? 0 : Math.min(childLoader.item.implicitHeight + 2 * pad, menu.screen.height)
+        width: childLoader.item === null ? 0 : Math.min(childLoader.item.implicitWidth + 2 * pad, menu.room.width)
+        height: childLoader.item === null ? 0 : Math.min(childLoader.item.implicitHeight + 2 * pad, menu.room.height)
         visible: menu.opened >= 0
-        onWidthChanged: Qt.callLater(menu.place)
-        onHeightChanged: Qt.callLater(menu.place)
+        onXChanged: menu.cardMoved()
+        onYChanged: menu.cardMoved()
+        onWidthChanged: {
+            Qt.callLater(menu.place);
+            menu.cardMoved();
+        }
+        onHeightChanged: {
+            Qt.callLater(menu.place);
+            menu.cardMoved();
+        }
 
         Repeater {
             model: Theme.shadow.floating
@@ -556,8 +615,12 @@ Item {
                 id: childLoader
 
                 width: scroller.width
-                // Bound, not copied: the side is known only once place() has run for this child menu.
-                onLoaded: (item as TrayMenu).toRight = Qt.binding(() => menu.spot.right)
+                // Bound, not copied: the side is known only once place() has run for this child menu, and the screen may change while it is open.
+                onLoaded: {
+                    const child = item as TrayMenu;
+                    child.toRight = Qt.binding(() => menu.spot.right);
+                    child.screen = Qt.binding(() => menu.screen);
+                }
             }
         }
     }
