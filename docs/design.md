@@ -507,11 +507,11 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
   - 形状：一个 QML `Shape`，贴边框的一边向外延伸 `size.frame.thickness` 盖住边框（看不出接缝），两侧与边框相接处画半径 `radius.frame` 的内凹圆角，外角 `radius.frame`；填充 `color.bg`；阴影 `shadow.frame`。
   - 位置：各节“ElyOS 的做法”写明依附的边和对齐方式，沿用上表 caelestia 的位置。
   - 动效：1.8 规则 1：展开时贴边的那条边不动，形状沿展开方向长大；内容按最终尺寸布局、随形状裁切显出。
-- **控制中心的悬停展开**：跟随 caelestia。指针在上边框中段（dashboard 抽屉的宽度范围内）停留 `motion.duration.tooltipDelay` 后，直接展开，不先加厚这段边框（caelestia 也没有单独的加厚一步，见上）；指针离开抽屉区域即收回。点击顶栏时钟、状态区和 `SUPER + N` 仍然可以打开（2.2），用这些方式打开时，指针离开不收回，按 `Esc` 或点抽屉外收回。悬停延迟取 `motion.duration.tooltipDelay` 是偏离：caelestia 从指针到达到第一帧展开 121–233 ms（5 次，见上），ElyOS 取已有的悬停延迟。
+- **控制中心不悬停展开**（D22 (4)，T29）：上沿是顶栏，不再有上边框中段的抽屉和悬停展开。控制中心是从状态胶囊长出的钉住的栏小窗（第 10 节）：点状态胶囊、时钟或 `SUPER + N` 打开，按 `Esc`、点面外或再点状态胶囊、时钟收回；悬停状态胶囊只出它自己的栏小窗。
 - 互斥：control-center 与 ai-panel 的互斥（2.1）保留：组件逻辑不变，抽屉形态只改视觉。
 - **从栏长出的面：互斥与钉住（D22 (8)）**。栏小窗、托盘菜单、AI、天气、控制中心、会话菜单都是从栏项长出的面，同一时刻只开一个；control-center 与 ai-panel 的互斥是它的一部分。
   - 悬停打开：指针停在栏项上时打开该项的面；指针离开栏与面满 `motion.duration.fast` 后收回（现有栏小窗的做法，第 7 节）。托盘菜单开着子菜单时，先按 2.10 的关闭延时关子菜单，再按此收回。
-  - 钉住：点击栏项或用快捷键打开的面是钉住的。钉住期间悬停别的栏项不替换它；按 `Esc`、点面外或再点该栏项收回。钉住期间点别的栏项，换成那一项的面，仍钉住。多块屏时全局只钉住一个：一块屏的面钉住，其他屏开着的面收回，悬停也不打开；在任一块屏上点面外、按 `Esc` 都收回它；它所在的屏被拔掉时不再有钉住的面。实现（T27e2，`Popout.qml`、`Bar.qml` 的 `pinnedPopout`，钉住的是哪个只由它决定）：钉住时小窗取键盘（独占），指针在哪块屏 `Esc` 都到它，先关托盘的子菜单，没有子菜单时收回；钉住期间每块屏的小窗表面都铺满栏以下整屏、整块接收输入（同控制中心的做法），点在钉住的抽屉与托盘菜单卡片之外即由 `Bar.qml` 收回钉住的面，这一下不传给下面的窗口。不用 Hyprland 的焦点抓取：抓取开始时它把键盘交给指针下的抓取表面（栏），小窗收不到 `Esc`（`src/managers/SeatManager.cpp` 的 `refocusGrab`）；层表面转为键盘独占时它又结束已有抓取（`src/desktop/view/LayerSurface.cpp`）。假设（T27e2）：现在点击即钉住的是活动窗口标题、托盘 `more_horiz` 项（左键）与托盘图标（右键，收进 `more_horiz` 的也一样）；AI 入口、状态胶囊、时钟、会话按钮的点击在各自返工任务（T34、T29、T33 等）改为长出面之前仍按第 7 节操作表。
+  - 钉住：点击栏项或用快捷键打开的面是钉住的。钉住期间悬停别的栏项不替换它；按 `Esc`、点面外或再点该栏项收回。钉住期间点别的栏项，换成那一项的面，仍钉住。多块屏时全局只钉住一个：一块屏的面钉住，其他屏开着的面收回，悬停也不打开；在任一块屏上点面外、按 `Esc` 都收回它；它所在的屏被拔掉时不再有钉住的面。实现（T27e2，`Popout.qml`、`Bar.qml` 的 `pinnedPopout`，钉住的是哪个只由它决定）：钉住时小窗取键盘（独占），指针在哪块屏 `Esc` 都到它，先关托盘的子菜单，没有子菜单时收回；钉住期间每块屏的小窗表面都铺满栏以下整屏、整块接收输入（同控制中心的做法），点在钉住的抽屉与托盘菜单卡片之外即由 `Bar.qml` 收回钉住的面，这一下不传给下面的窗口。不用 Hyprland 的焦点抓取：抓取开始时它把键盘交给指针下的抓取表面（栏），小窗收不到 `Esc`（`src/managers/SeatManager.cpp` 的 `refocusGrab`）；层表面转为键盘独占时它又结束已有抓取（`src/desktop/view/LayerSurface.cpp`）。假设（T27e2）：现在点击即钉住的是活动窗口标题、托盘 `more_horiz` 项（左键）与托盘图标（右键，收进 `more_horiz` 的也一样）；AI 入口（T34）、状态胶囊与时钟（T29）的点击打开从栏长出的 AI 弹窗与控制中心，也是钉住的；会话按钮的点击在 T30 改为长出面之前仍按第 7 节操作表。
   - 替换：已开着的面换成另一项时不先收回再展开，同一个面按 1.8 的液态动效移到新栏项、换成新尺寸（换位）。
   - 不在此列：通知弹出、OSD、启动器不从栏长出，与这些面各自独立。
 
@@ -1217,7 +1217,10 @@ T16 必须以测试覆盖的场景：
 
 ### ElyOS 的做法
 
-跟随：上边框中段的抽屉、悬停展开、顶部标签排、卡片网格、切换标签时抽屉变形。控制中心原有的内容（快捷磁贴、滑块、媒体、月历、通知历史）放进这个形态里；原来的组件逻辑和状态不变。偏离：
+跟随：顶部标签排、切换标签时抽屉变形。控制中心原有的内容（快捷磁贴、滑块、媒体、月历、通知历史）放进这个形态里；原来的组件逻辑和状态不变。偏离：
+
+- 按 D22 (4)：不是上边框中段的抽屉，也不悬停上边框展开（上沿现在是顶栏）；它是从顶栏状态胶囊长出的面，与栏小窗、AI 弹窗是同一个面（第 7 节、2.8），用 1.8 的液态动效，钉住。
+- 不做卡片网格：一个面里不再套卡片（2.10 D17 (1)），各组之间只用间距区分；标签排下不画分隔线。
 
 - 不做天气页和天气卡：需要把位置发给外部天气服务，ElyOS 除 AI 外不主动向外发送数据。
 - 多一个“通知”页，放通知历史（第 9 节说明了为什么历史不搬到侧边栏）。
@@ -1225,7 +1228,7 @@ T16 必须以测试覆盖的场景：
 
 #### 布局
 
-依附上边框中段，水平居中，宽高随当前标签页的内容；内边距 `space.lg`。
+栏小窗（2.8）在状态胶囊下：上沿贴栏下沿，水平中心对齐状态胶囊，贴近屏幕右边时内收到边框转角以内；宽高随标签排与当前标签页的内容（概览页宽 `size.controlCenter.width`），小窗内边距 `space.lg`。实现（T29）：control-center 提供视图 `PanelState.controlView`，打开时由键盘焦点所在屏的栏小窗以内容键 `control` 显示（`ViewSlot.qml`，与 AI 弹窗相同）；Esc、点面外、再点状态胶囊或时钟都收回它并经 IPC 关闭控制中心。下图是 T23 的卡片稿，卡片与分隔线按上面的偏离不画。
 
 ```
 ═══════════════════════════ 上边框 ═══════════════════════════
@@ -1244,11 +1247,11 @@ T16 必须以测试覆盖的场景：
    ╰──────────────────────────────────────────────────────╯
 ```
 
-- **标签排**：四个标签 `control.tab.overview`、`control.tab.media`、`control.tab.performance`、`control.tab.notifications`（新增文案 key），图标分别 `dashboard`、`music_note`、`speed`、`notifications`（`size.icon.lg`），图标在上、文字在下（`font.size.md`）；当前标签图标与文字 `color.focus`，下方一条宽同文字、高 `border.width.focus`、`radius.full` 的 `color.focus` 横线；其余 `color.fgMuted`。标签排下方一条 `border.width.hairline` 的 `color.border` 分隔线。
-- **卡片**：`color.surface` 底、`radius.frame`（观察值约 25）、内边距 `space.lg`、卡间距 `space.md`。
+- **标签排**：四个标签 `control.tab.overview`、`control.tab.media`、`control.tab.performance`、`control.tab.notifications`（新增文案 key），图标分别 `dashboard`、`music_note`、`speed`、`notifications`（`size.icon.lg`），图标在上、文字在下（`font.size.md`）；当前标签图标与文字 `color.focus`，下方一条宽同文字、高 `border.width.focus`、`radius.full` 的 `color.focus` 横线；其余 `color.fgMuted`。标签排下不画分隔线（D17）。
+- **分组**：不做卡片底；概览页从上到下是错误条、磁贴一行、滑块两行，组间距 `space.lg`。
 - **概览页**：
-  1. 快捷磁贴卡：无线网络、蓝牙、勿扰三个磁贴横排（内容、副标签、状态规则同原稿）。磁贴改为全圆角胶囊（`radius.full`，跟随 caelestia 侧边栏的快捷开关 `sidebar/panel`）：关为 `color.active` 底、`color.fg` 图标，开为 `color.focus` 底、`color.onAccent` 图标与字。
-  2. 滑块卡：音量、亮度两行（结构、数值与禁用规则同原稿 2.5 的滑块）。
+  1. 快捷磁贴：无线网络、蓝牙、勿扰三个磁贴横排（内容、副标签、状态规则同原稿）。磁贴改为全圆角胶囊（`radius.full`，跟随 caelestia 侧边栏的快捷开关 `sidebar/panel`）：关为 `color.active` 底、`color.fg` 图标，开为 `color.focus` 底、`color.onAccent` 图标与字。
+  2. 滑块：音量、亮度两行（结构、数值与禁用规则同原稿 2.5 的滑块）。
   3. 媒体竖卡（跨两行，跟随 caelestia）：封面（宽同卡内宽、`radius.xxl`；无封面时 `color.sunken` 方块 + `music_note`），封面外一圈环形进度（`color.focus`，宽 `border.width.focus`），下面曲名、艺术家、三个按钮。多个播放器时取最近一个改变播放状态的。
   4. 时钟竖卡：时、`•••`、分三行竖排（`font.size.headline`、`font.weight.medium`、`color.focus`，等宽数字；`•••` 为 `color.fgSubtle`），24 小时制不显示上午 / 下午。
   5. 月历卡：标题 `control.calendar.title`（`{year}`、`{month}`，`color.focus`），左右 `chevron_left` / `chevron_right` 翻月；星期行用 `Qt.locale("zh_CN")` 的窄格式星期名，周一开头（偏离：caelestia 周日开头，zh_CN 习惯周一开头）；行距 `size.controlCenter.calendarCell`（改为 32）；今天用 `color.focus` 圆形底、`color.onAccent` 字（caelestia 是花形，ElyOS 用圆，不复制它的图形）；周末日期 `color.fg` 加粗，其余 `color.fgMuted`；非本月日期 `color.fgDisabled`；悬停某天 `color.hover` 圆形底。翻到别的月时标题右侧出现文字按钮 `control.calendar.today`。
@@ -1275,9 +1278,8 @@ T16 必须以测试覆盖的场景：
 
 #### 动效
 
-- 打开 / 关闭：抽屉从上边框长出 / 收回（1.8 规则 1）。
-- 悬停打开：见 2.8（停留后直接展开，不先加厚）。
-- 切换标签：抽屉宽高同时变到新页的尺寸，`motion.duration.slow` + `motion.curve.decelerate`；旧页内容 `motion.duration.fast` 淡出，新页内容在尺寸变化后半程 `motion.duration.base` 淡入；标签下的横线滑到新标签，`motion.duration.base` + `motion.curve.emphasized`。
+- 打开 / 关闭：栏小窗从状态胶囊下长出 / 收回，1.8 的液态动效（弹簧）；已开着别的栏小窗时就地变形过来。小窗表面显示或换尺寸（钉住时铺满屏）后第一帧很慢（VM 里 50–90 ms），动作的计时从表面按当前尺寸呈现出一帧（窗口的 `frameSwapped`）之后开始，不跳过动作的开头；尺寸没变的换向不等；等 `1 s` 仍没有这一帧时动作放弃并记错误日志（T29）。
+- 切换标签：小窗宽高按 1.8 的弹簧同时变到新页的尺寸（换位）；旧页内容 `motion.duration.fast` 淡出（淡完前保留它的位置和滚动位置，由小窗正在收的边裁切；淡出中不接受指针和按键，键盘焦点离开它），淡完后回到顶部；新页内容 `motion.duration.base` 淡入；页高超过小窗能给的高度时页内竖向滚动，每页各自滚动，键盘焦点移到的控件滚入视野；标签下的横线滑到新标签，`motion.duration.base` + `motion.curve.emphasized`。
 - 与 AI 面板互换：一个收回的同时另一个开始展开。
 - 磁贴开关：底色 `motion.duration.fast`。
 - 滑块：拖动时圆钮跟手无动画；外部改变（如按音量键）时圆钮以 `motion.duration.base` + `motion.curve.standard` 移到新值。
@@ -1300,7 +1302,6 @@ T16 必须以测试覆盖的场景：
 | 点音量图标 | 切换静音 |
 | 点媒体按钮 | 上一首/播放暂停/下一首 |
 | 点标签；标签排聚焦时 `Left` / `Right` | 切换标签页 |
-| 指针碰到上边框中段并停留 | 悬停打开（2.8）；这种方式打开的，指针离开抽屉即关闭 |
 
 ## 11. AI 面板（ai-panel）
 
@@ -1880,7 +1881,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | B11 | 无 | 活动窗口小窗（标题、应用 id、实时缩略图）、托盘菜单小窗、AI 入口小窗；在项之间移动时同一小窗变形 | 悬停活动窗口：`state()` 小窗项 == window、标题 == `hyprctl activewindow` 的标题；从活动窗口移到托盘：小窗不先消失（`state()` 的 `shown` 一直为真）且最终项 == tray；截图核对缩略图区域不是纯色；悬停音量后展开、移到网络（高度变）、移到会话按钮（高度不变）、离开后收回各 10 次，按 1.8“液态动效”用小窗的帧记录判定（展开、换项、收回判下沿，同高换项判左右沿中行程较大的一条）；录屏四次（在空工作区录：foot 的底色与 `color.bg` 太近，盖住小窗边沿）：展开、换项（高度变）、收回各在小窗不碰圆角的一列上自下而上取下沿，同高换项在小窗中部一行上取左右沿中被判的那条；各帧依次对上记录中的外沿（±1 px），从起点到终点、中间至少 2 个严格在两者之间的位置；展开 100 ms 被换项打断，换项从展开记下的最后一帧出发；钉住：点活动窗口标题后小窗钉住，悬停音量、指针离开都不替换不收回，`Esc`、点面外、再点标题各收回一次，钉住时右键托盘图标换成托盘菜单且仍钉住；两块屏：点标题（有窗口的屏）或右键托盘图标（两块屏各试）钉住 × 本屏或另一屏上点面外、按 `Esc`、另一屏钉住，各收回，悬停另一屏不打开，拔掉钉住所在的屏后另一屏悬停照常打开（T27e2） | 无 |
 | B12 | 会话按钮 `color.fg` | `color.danger` | `state()` 或截图：会话图标像素 == `color.danger` | 无 |
 | B13 | 侧栏从上方滑入（`slow` + `decelerate`） | 从上沿长出（`drawerIn`）（D22） | 录制 `bar toggle` 显示、隐藏各不少于 5 次：栏下沿按 1.8 规则 6 的四项与展开组 / 收回组的并集比，中段至少 2 个位置 | 无 |
-| B14 | 无 | 指针碰到上边框中段时展开控制中心（2.8） | 见 C2 | 无 |
+| B14 | 无 | 按 D22 (4) 取消：上沿是顶栏，不再悬停上边框展开控制中心；悬停状态胶囊仍是该图标的栏小窗 | 无 | 无 |
 
 ### launcher（第 8 节）
 
@@ -1907,13 +1908,13 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| C1 | 右侧抽屉，宽 `size.controlCenter.width`（380），半透明、`radius.xl`、`shadow.floating` | 上边框中段的抽屉，宽高随标签页，不透明 | `state()` 的抽屉：上沿 == 0、水平中心 == W / 2（±1）；截图底色 == `color.bg` | `control-center.nix` 的 `reserved` 不变断言保留；截图（`machine.screenshot("control-center")`）重新核对 |
-| C2 | 只能点击或 `SUPER + N` 打开 | 另可悬停上边框中段打开，离开即收回（2.8） | 指针移到 (640, 3) 停 `motion.duration.tooltipDelay` + 1 帧：`state()` 的 `open` 为真；移到 (640, 780)：收回；用 `SUPER + N` 打开后移开指针：不收回 | 无 |
-| C3 | 无标签 | 四个标签（概览、媒体、性能、通知），切换时抽屉变形 | `state()` 的标签 == [overview, media, performance, notifications]；切到性能页后抽屉宽高 == 该页内容尺寸，录制显示宽高同时变化 | 无 |
-| C4 | 磁贴：`radius.lg` 方块，关 `color.overlay`、开 `color.focus` | 全圆角胶囊，关 `color.active`、开 `color.focus` | `state()` 的磁贴字段不变；圆角：`state()` 报告的磁贴圆角 == 磁贴高的一半（`size.controlCenter.tileHeight` 56 → 28，`radius.full` 按高度一半绘制）。不用像素：r = 25 与 r = 28 在任一 k 上都不是一个 0%、一个 100%（本节开头的表），像素判据分不开 25 px 圆角的矩形和胶囊 | `control-center.nix:203`、`:260` 的 `tiles` 字典断言保留 |
+| C1 | 右侧抽屉，宽 `size.controlCenter.width`（380），半透明、`radius.xl`、`shadow.floating` | 状态胶囊下的栏小窗（D22 (4)），钉住，宽高随标签页，不透明 | `bar state()` 的小窗：内容键 `control`、钉住、上沿 == 栏高、左沿 == 状态胶囊中心 − 宽 / 2（夹在两侧边框转角之间）、宽高 == 视图宽高 + 2 × `space.lg` | `control-center.nix` 的 `reserved` 不变断言保留；截图（`machine.screenshot("control-center")`）重新核对 |
+| C2 | 只能点击或 `SUPER + N` 打开 | 按 D22 (4) 取消悬停打开：点状态胶囊、时钟或 `SUPER + N` 打开 | 点状态胶囊打开、再点收回（`control-center.nix` 已有用例） | 无 |
+| C3 | 无标签 | 四个标签（概览、媒体、性能、通知），切换时抽屉变形 | `state()` 的标签 == [overview, media, performance, notifications]；点性能标签后小窗宽高 == 该页尺寸 + 内边距，点击到停稳只有一段跑完的 move，且有一帧的高与宽都不等于起点和终点 | 无 |
+| C4 | 磁贴：`radius.lg` 方块，关 `color.overlay`、开 `color.focus` | 全圆角胶囊，关 `color.active`、开 `color.focus`，一行三个 | `state()` 的磁贴字段不变；圆角：`state()` 报告的磁贴圆角 == 磁贴高的一半（`size.controlCenter.tileHeight` 56 → 28，`radius.full` 按高度一半绘制）。不用像素：r = 25 与 r = 28 在任一 k 上都不是一个 0%、一个 100%（本节开头的表），像素判据分不开 25 px 圆角的矩形和胶囊 | `control-center.nix:203`、`:260` 的 `tiles` 字典断言保留 |
 | C5 | 媒体卡、月历、通知历史在设计里有，实现里没有（只有磁贴与滑块） | 概览页：媒体竖卡、时钟竖卡、月历、资源环；媒体页；性能页；通知页挂通知历史 | 播放一个 MPRIS 测试播放器后 `state()` 的媒体曲名 == 其曲名；月历今天 == `date +%-d`；资源环 CPU ∈ [0, 100]，每 `motion.duration.resourcePoll` 刷新；发 3 条通知后打开通知页：页内各组计数之和 == notifications 模块测试读取的 `historyCount`（`shell/modules/notifications/Notifications.qml:39`，即 `NotificationStore.history.count`；不用 `unreadCount`，打开控制中心时它被置 0） | 无 |
 | C6 | 键盘焦点顺序 wifi → dnd → volume → wifi | 标签排加入焦点顺序 | `Tab` 依次经过标签排与当前页控件 | `control-center.nix:163` 的 `seen == ["wifi", "dnd", "volume", "wifi"]` |
-| C7 | 从右侧滑入（`slow` + `decelerate`） | 从上边框长出（`drawerIn` / `drawerOut`） | 录制打开、收回各不少于 5 次：下沿按 1.8 规则 6 的四项与展开组 / 收回组的并集比（展开过冲比例 0.93–3.06%），中段至少 2 个位置 | `control-center.nix` 的 `settled` 等待保留 |
+| C7 | 从右侧滑入（`slow` + `decelerate`） | 从状态胶囊下长出，液态动效（D22 (5)） | 打开、收回各录 20 次（帧间隔超过 20 ms 的按规则 6 排除，至少留 5 次）：小窗下沿的帧日志按 1.8 规则 6 的液态动效判定（`judgeSpring`，令牌推算） | `control-center.nix` 的 `settled` 等待保留 |
 
 ### osd（第 12 节）
 

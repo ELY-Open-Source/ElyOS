@@ -8,6 +8,12 @@
         assert len(monitors) == 1, monitors
         return monitors[0]
 
+    # Sets the one monitor's scale, its mode staying 1280 by 800.
+    def set_scale(scale):
+        lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "%d" })' % (monitor()["name"], scale)
+        machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}"))
+        wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["scale"] for m in monitors] == [scale])
+
     def layers(namespace):
         data = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))
         return [layer for screen in data.values() for level in screen["levels"].values() for layer in level if layer["namespace"] == namespace]
@@ -45,9 +51,9 @@
     def centre(rect):
         return rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
 
-    # A rect of the control center's state, in screen logical pixels.
+    # A rect of the control center's state, in screen logical pixels: its view is shown in the bar's popout.
     def on_screen(rect):
-        [layer] = layers("ely-control-center")
+        [layer] = layers("ely-bar-popout")
         return {"x": layer["x"] + rect["x"], "y": layer["y"] + rect["y"], "width": rect["width"], "height": rect["height"]}
 
     def click(rect):
@@ -66,17 +72,19 @@
     def close_gone():
         ipc_void("control-center", "close")
         wait_state(lambda found: not found["shown"])
-        wait_for_output(machine, "true", lambda _: layers("ely-control-center") == [])
+        wait_for_output(machine, "true", lambda _: bar()["popout"]["item"] == "")
 
-    # Presses Tab until the control with objectName focused has the keyboard focus.
+    # Presses Tab until the control with objectName focused has the keyboard focus; returns the state that showed it.
     def tab_to(focused):
+        found = state()
         for _ in range(8):
-            if state()["focused"] == focused:
-                return
-            previous = state()["focused"]
+            if found["focused"] == focused:
+                return found
+            previous = found["focused"]
             machine.send_key("tab")
-            wait_state(lambda found: found["focused"] != previous)
-        assert state()["focused"] == focused, state()["focused"]
+            found = wait_state(lambda found: found["focused"] != previous)
+        assert found["focused"] == focused, found["focused"]
+        return found
 
     # The shell's log lines that contain text.
     def log_lines(text):

@@ -67,6 +67,7 @@ PanelWindow {
     readonly property var contents: ({
             ai: aiContent,
             chat: chatContent,
+            control: controlContent,
             window: windowContent,
             tray: trayContent,
             network: networkContent,
@@ -97,9 +98,17 @@ PanelWindow {
     property double wait: 0
     property bool keyed: false
     readonly property list<SystemTrayItem> folded: bar.trayArea.items.slice(bar.trayArea.shown)
-    // The ai-panel's view is shown here, open; the ai-panel closes with it (docs/design.md section 11).
+    // The ai-panel's or the control center's view is shown here, open; that panel closes with it (docs/design.md sections 10 and 11).
     readonly property bool chatting: open && current === "chat"
-    readonly property AiPanel.ChatView chatView: PanelState.aiView as AiPanel.ChatView
+    readonly property bool controlling: open && current === "control"
+    readonly property var views: ({
+            chat: PanelState.aiView,
+            control: PanelState.controlView
+        })
+    // How long a motion waits for the surface to present a frame at its size before it gives up with an error.
+    readonly property int surfaceWait: 1000
+    // At the current content's size, no motion running: a view shown here has settled.
+    readonly property bool resting: !motion.running && reach === targetReach && span === targetSpan
 
     // A click on this screen outside the pinned popout, which is here or on another screen; Bar.qml closes it.
     signal clickedOutside
@@ -203,6 +212,7 @@ PanelWindow {
         motion.paths = paths;
         motion.frames = [];
         motion.startedAt = 0;
+        motion.requestedAt = Date.now();
         motion.restart();
     }
 
@@ -293,17 +303,17 @@ PanelWindow {
             show(key);
     }
 
-    // The ai-panel opened on this screen: the drawer grows from what it shows, the AI entry's preview when hovered, into the ai-panel's view under the AI entry, pinned (docs/design.md section 11).
-    function showChat(): void {
+    // The ai-panel ("chat") or the control center ("control") opened on this screen: the drawer grows from what it shows, the entry's popout when hovered, into that panel's view under the AI entry or the status capsule, pinned (docs/design.md sections 10 and 11).
+    function showView(key: string): void {
         delay.stop();
         leave.stop();
-        console.info(reach <= 0 ? "bar: popout opening on chat" : `bar: popout growing from ${current} into chat`);
+        console.info(reach <= 0 ? `bar: popout opening on ${key}` : `bar: popout growing from ${current} into ${key}`);
         engaged = true;
         pinned = true;
-        anchor = bar.aiEntry;
+        anchor = key === "chat" ? bar.aiEntry : bar.status;
         trayItem = null;
-        current = "chat";
-        chatView.parent = chatSlot;
+        current = key;
+        views[key].parent = contents[key].holder;
         open = true;
         // Once the view has its size here; the size change queues the same retarget, so one motion starts, or a running one is retargeted at once.
         Qt.callLater(motion.running ? place : retarget);
@@ -387,6 +397,12 @@ PanelWindow {
         console.info(`bar: popout left the ai-panel for ${current === "" || !open ? "closed" : current}, closing the ai-panel`);
         aiClose.run();
     }
+    onControllingChanged: {
+        if (controlling || !PanelState.controlCenterOpen)
+            return;
+        console.info(`bar: popout left the control center for ${current === "" || !open ? "closed" : current}, closing the control center`);
+        controlClose.run();
+    }
     onPinnedElsewhereChanged: {
         if (!pinnedElsewhere)
             return;
@@ -428,6 +444,10 @@ PanelWindow {
     WlrLayershell.keyboardFocus: keyed || pinned ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     exclusionMode: ExclusionMode.Ignore
     visible: engaged || catching
+    onVisibleChanged: {
+        if (!visible)
+            motion.presentedHeight = 0;
+    }
     color: "transparent"
     // The drawer, or while a popout is pinned everything below the bar, so a click outside the drawer reaches this surface (docs/design.md 2.8).
     mask: Region {
@@ -449,8 +469,15 @@ PanelWindow {
 
         function onAiPanelOpenChanged(): void {
             if (PanelState.aiPanelOpen && Hyprland.focusedMonitor?.name === popout.modelData.name)
-                popout.showChat();
+                popout.showView("chat");
             else if (!PanelState.aiPanelOpen && popout.chatting)
+                popout.close();
+        }
+
+        function onControlCenterOpenChanged(): void {
+            if (PanelState.controlCenterOpen && Hyprland.focusedMonitor?.name === popout.modelData.name)
+                popout.showView("control");
+            else if (!PanelState.controlCenterOpen && popout.controlling)
                 popout.close();
         }
     }
@@ -460,6 +487,21 @@ PanelWindow {
 
         target: "ai-panel"
         method: "close"
+    }
+
+    IpcCall {
+        id: controlClose
+
+        target: "control-center"
+        method: "close"
+    }
+
+    Connections {
+        target: stage.Window.window
+
+        function onFrameSwapped(): void {
+            motion.presentedHeight = popout.height;
+        }
     }
 
     Connections {
@@ -514,6 +556,9 @@ PanelWindow {
         property var frames: []
         // When the first frame of the motion was drawn: the motion starts there, so a slow first frame skips none of it.
         property double startedAt
+        property double requestedAt
+        // The surface's height in the last frame it presented, 0 while hidden: a surface shown or given a new size (full screen on a pinned open, deeper as it grows) is slow to present its first frame (50–90 ms in the VM, TASKS.md T29), so the clock starts once that frame is out.
+        property real presentedHeight
 
         function log(how: string): void {
             console.info(`bar: popout ${kind} motion ${how} at left ${popout.left}, right ${popout.right}, reach ${popout.reach}; frames ${JSON.stringify(frames)}`);
@@ -521,8 +566,19 @@ PanelWindow {
 
         onTriggered: {
             const now = Date.now();
-            if (startedAt === 0)
+            if (startedAt === 0) {
+                if (popout.height !== popout.implicitHeight || presentedHeight !== popout.height) {
+                    if (now - requestedAt > popout.surfaceWait) {
+                        console.error(`bar: popout ${kind} motion gives up after ${now - requestedAt} ms: the surface is at ${popout.height} of ${popout.implicitHeight} px, its last frame at ${presentedHeight} px`);
+                        stop();
+                        return;
+                    }
+                    console.info(`bar: popout ${kind} motion waits for a frame at ${popout.implicitHeight} px; the surface is at ${popout.height} px, its last frame at ${presentedHeight} px`);
+                    return;
+                }
+                console.info(`bar: popout ${kind} motion starts ${now - requestedAt} ms after it was asked for, once the surface was drawn at ${popout.height} px`);
                 startedAt = now;
+            }
             const at = Motion.drawerAt(paths, now - startedAt, popout.bounds);
             for (const [name, edge] of Object.entries(at.edges))
                 popout[name] = name === "neck" ? edge : Math.round(edge);
@@ -632,40 +688,24 @@ PanelWindow {
                 }
             }
 
-            PopoutContent {
+            ViewSlot {
                 id: chatContent
 
                 shown: popout.current === "chat"
+                view: popout.views.chat
+                maxHeight: popout.roomHeight
+                pointer: hover.hovered ? hover.point.position : Qt.point(-1, -1)
+                settled: popout.chatting && popout.resting
+            }
 
-                Item {
-                    id: chatSlot
+            ViewSlot {
+                id: controlContent
 
-                    readonly property bool holds: popout.chatView !== null && popout.chatView.parent === chatSlot
-
-                    implicitWidth: holds ? popout.chatView.implicitWidth : 0
-                    implicitHeight: holds ? popout.chatView.implicitHeight : 0
-
-                    Binding {
-                        target: popout.chatView
-                        property: "maxHeight"
-                        value: popout.roomHeight
-                        when: chatSlot.holds
-                    }
-
-                    Binding {
-                        target: popout.chatView
-                        property: "pointer"
-                        value: hover.hovered ? hover.point.position : Qt.point(-1, -1)
-                        when: chatSlot.holds
-                    }
-
-                    Binding {
-                        target: popout.chatView
-                        property: "settled"
-                        value: popout.chatting && !motion.running && popout.reach === popout.targetReach && popout.span === popout.targetSpan
-                        when: chatSlot.holds
-                    }
-                }
+                shown: popout.current === "control"
+                view: popout.views.control
+                maxHeight: popout.roomHeight
+                pointer: hover.hovered ? hover.point.position : Qt.point(-1, -1)
+                settled: popout.controlling && popout.resting
             }
 
             PopoutContent {

@@ -1,27 +1,21 @@
 pragma ComponentBehavior: Bound
 
-// The control center (docs/design.md section 10): a drawer at the right under the bar with the Wi-Fi, Bluetooth and DND tiles and the volume and brightness sliders, and the control-center IPC target.
-// It provides PanelState.controlCenterOpen and closes when the AI panel opens (section 2.1). Clicking outside it or Esc closes it; while it leaves it takes no input.
+// The control center (docs/design.md section 10): its view with tabs, tiles and sliders, shown by the bar's popout as PanelState.controlView, and the control-center IPC target.
 import QtQuick
-import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Bluetooth
-import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Services.Pipewire
-import Quickshell.Wayland
 import Ely.Generated
 import qs
 import qs.state
+import qs.modules.notifications
 import "../bar/format.mjs" as Format
 
 Scope {
     id: root
 
-    // The drawer is on screen: open, or playing its exit.
-    property bool shown: false
-    property ShellScreen screen: null
     // The error bar's text; "" hides it.
     property string error: ""
     readonly property PwNode sink: Pipewire.defaultAudioSink
@@ -31,15 +25,6 @@ Scope {
     readonly property ObjectModel adapters: Bluetooth.adapters
     // Bluetooth.defaultAdapter is the first adapter; its type is not exposed to QML tooling, so it is read from the list.
     readonly property var adapter: adapters.values[0] ?? null
-
-    function focusedScreen(): ShellScreen {
-        const name = Hyprland.focusedMonitor?.name;
-        for (const screen of Quickshell.screens) {
-            if (screen.name === name)
-                return screen;
-        }
-        return null;
-    }
 
     function setOpen(open: bool): void {
         if (open === PanelState.controlCenterOpen)
@@ -57,22 +42,17 @@ Scope {
         target: PanelState
 
         function onControlCenterOpenChanged(): void {
-            if (PanelState.controlCenterOpen) {
-                root.screen = root.focusedScreen();
-                root.shown = true;
-                brightness.reload();
-                exit.stop();
-                enter.restart();
-                for (const group of [tiles, sliders])
-                    group.enter();
-            } else {
-                enter.stop();
-                exit.restart();
-            }
+            if (!PanelState.controlCenterOpen)
+                return;
+            brightness.reload();
+            for (const group of [tiles, sliders])
+                group.enter();
+            // After the bar's popout has taken the view.
+            Qt.callLater(view.forceActiveFocus);
         }
 
         function onAiPanelOpenChanged(): void {
-            // The two drawers share the right side: the AI panel opening closes this one (section 2.1).
+            // One surface from the bar at a time: the AI panel opening closes this one (section 2.1).
             if (PanelState.aiPanelOpen)
                 root.setOpen(false);
         }
@@ -116,10 +96,10 @@ Scope {
             root.setOpen(false);
         }
 
-        // Test reader: what the drawer shows, which control has the keyboard focus, and where the controls are in the layer's logical pixels.
+        // Test reader: what the view shows, which control has the keyboard focus, and where the controls are in the popout surface's logical pixels.
         function state(): string {
             const rect = item => {
-                const at = item.mapToItem(window.contentItem, 0, 0);
+                const at = item.mapToItem(null, 0, 0);
                 return {
                     x: at.x,
                     y: at.y,
@@ -134,6 +114,7 @@ Scope {
                         label: item.label,
                         detail: item.detail,
                         opacity: item.opacity,
+                        radius: item.radius,
                         tooltip: item.tooltipShowing ? item.tooltip : ""
                     });
             const row = item => ({
@@ -151,10 +132,19 @@ Scope {
                     });
             return JSON.stringify({
                 open: PanelState.controlCenterOpen,
-                shown: root.shown,
-                settled: root.shown && !enter.running && !exit.running,
-                active: window.visible && drawer.Window.active,
-                focused: drawer.Window.activeFocusItem?.objectName ?? "",
+                shown: view.parent !== null && view.visible,
+                settled: view.settled,
+                active: view.visible && view.Window.active,
+                focused: view.Window.activeFocusItem?.objectName ?? "",
+                tabs: view.tabs,
+                tab: view.tab,
+                overviewOpacity: overview.opacity,
+                overviewEnabled: overview.enabled,
+                scroll: {
+                    y: overview.contentY,
+                    height: overview.height,
+                    content: overview.contentHeight
+                },
                 error: root.error,
                 wifiSwitching: wifi.switching,
                 brightnessWrites: brightness.writes,
@@ -166,7 +156,12 @@ Scope {
                 volume: row(volumeRow),
                 brightness: row(brightnessRow),
                 rects: {
-                    drawer: rect(drawer),
+                    view: rect(view),
+                    page: rect(view.page),
+                    pages: rect(pages),
+                    overviewPage: rect(overview),
+                    overview: rect(tabRow.itemAt(0)),
+                    performance: rect(tabRow.itemAt(2)),
                     wifi: rect(wifiTile),
                     bluetooth: rect(bluetoothTile),
                     dnd: rect(dndTile),
@@ -178,137 +173,169 @@ Scope {
         }
     }
 
-    PanelWindow {
-        id: window
+    FocusScope {
+        id: view
 
-        screen: root.screen
-        visible: root.shown
-        WlrLayershell.layer: WlrLayer.Top
-        WlrLayershell.namespace: "ely-control-center"
-        WlrLayershell.keyboardFocus: PanelState.controlCenterOpen ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
-        // Below the bar, reserving nothing (docs/design.md section 1.7); the whole area takes clicks, so one outside the drawer closes it.
-        exclusionMode: ExclusionMode.Normal
-        color: "transparent"
-        // While the drawer leaves, clicks pass through to what is under it.
-        mask: PanelState.controlCenterOpen ? null : noInput
+        // The most the popout gives it, the pointer in the popout's coordinates (its one HoverHandler, as hover handlers inside the popout see no pointer) and whether the popout rests at its size; the popout sets them.
+        property real maxHeight: 0
+        property point pointer: Qt.point(-1, -1)
+        property bool settled: false
+        readonly property list<string> tabs: ["overview", "media", "performance", "notifications"]
+        property string tab: "overview"
+        // The current tab's page; the media, performance and notifications pages get their contents in T29b.
+        readonly property Page page: tab === "overview" ? overview : emptyPage
+        // A page fading out keeps its room until it has faded, so the drawer's own edge clips it (section 10).
+        readonly property list<Item> shownPages: [overview, emptyPage].filter(item => item.visible)
+        readonly property Item focusedItem: Window.activeFocusItem
 
-        Region {
-            id: noInput
+        function choose(name: string): void {
+            if (!tabs.includes(name))
+                throw new Error(`control-center: no tab named "${name}"`);
+            console.info(`control-center: tab ${name}`);
+            tab = name;
         }
 
-        anchors {
-            top: true
-            bottom: true
-            left: true
-            right: true
+        function step(by: int): void {
+            const index = Math.max(0, Math.min(tabs.length - 1, tabs.indexOf(tab) + by));
+            choose(tabs[index]);
         }
 
-        MouseArea {
-            anchors.fill: parent
-            enabled: PanelState.controlCenterOpen
-            onClicked: root.setOpen(false)
-        }
+        implicitWidth: Math.max(tabRow.width, page.implicitWidth)
+        implicitHeight: Math.min(maxHeight, tabRow.height + Theme.space.lg + page.implicitHeight)
+        width: implicitWidth
+        height: implicitHeight
+        focus: true
+        Component.onCompleted: PanelState.controlView = view
+        onFocusedItemChanged: page.reveal(focusedItem)
 
-        FocusScope {
-            id: drawer
+        Row {
+            id: tabRow
 
-            // Slid out to the right by this much; 0 when open.
-            property real slide: 0
+            readonly property Item current: itemAt(view.tabs.indexOf(view.tab))
 
-            width: Theme.size.controlCenter.width
-            height: Math.min(content.implicitHeight + 2 * Theme.space.lg, window.height - 2 * Theme.space.sm)
-            x: window.width - width - Theme.space.sm + slide
-            y: Theme.space.sm
-            focus: true
-            // No input while it leaves.
-            enabled: PanelState.controlCenterOpen
-            Keys.onEscapePressed: root.setOpen(false)
-
-            ParallelAnimation {
-                id: enter
-
-                NumberAnimation {
-                    target: drawer
-                    property: "slide"
-                    from: drawer.width + Theme.space.sm
-                    to: 0
-                    duration: Theme.motion.duration.slow
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
-                }
-
-                NumberAnimation {
-                    target: drawer
-                    property: "opacity"
-                    from: 0
-                    to: 1
-                    duration: Theme.motion.duration.slow
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
-                }
+            function itemAt(index: int): Item {
+                return tabItems.itemAt(index);
             }
 
-            ParallelAnimation {
-                id: exit
-
-                onFinished: root.shown = false
-
-                NumberAnimation {
-                    target: drawer
-                    property: "slide"
-                    to: drawer.width + Theme.space.sm
-                    duration: Theme.motion.duration.base
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: [...Theme.motion.curve.accelerate, 1, 1]
-                }
-
-                NumberAnimation {
-                    target: drawer
-                    property: "opacity"
-                    to: 0
-                    duration: Theme.motion.duration.base
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: [...Theme.motion.curve.accelerate, 1, 1]
-                }
-            }
+            anchors.horizontalCenter: parent.horizontalCenter
+            objectName: "tabs"
+            activeFocusOnTab: true
+            Keys.onLeftPressed: view.step(-1)
+            Keys.onRightPressed: view.step(1)
 
             Repeater {
-                model: Theme.shadow.floating
+                id: tabItems
 
-                RectangularShadow {
-                    required property var modelData
+                model: view.tabs
 
-                    anchors.fill: parent
-                    radius: Theme.radius.xl
-                    blur: modelData.blur
-                    offset: Qt.vector2d(modelData.x, modelData.y)
-                    color: Qt.rgba(Theme.color.shadow.r, Theme.color.shadow.g, Theme.color.shadow.b, modelData.opacity)
+                Column {
+                    id: tabItem
+
+                    required property string modelData
+                    readonly property bool current: view.tab === modelData
+                    readonly property Item text: tabLabel
+
+                    objectName: `tab-${modelData}`
+                    leftPadding: Theme.space.lg
+                    rightPadding: Theme.space.lg
+                    bottomPadding: Theme.space.sm
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: ({
+                                overview: "dashboard",
+                                media: "music_note",
+                                performance: "speed",
+                                notifications: "notifications"
+                            })[tabItem.modelData]
+                        color: tabItem.current ? Theme.color.focus : Theme.color.fgMuted
+                        font.family: Theme.font.family.icon
+                        font.pixelSize: Theme.size.icon.lg
+                    }
+
+                    Text {
+                        id: tabLabel
+
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: Strings.text(({
+                                overview: "control.tab.overview",
+                                media: "control.tab.media",
+                                performance: "control.tab.performance",
+                                notifications: "control.tab.notifications"
+                            })[tabItem.modelData])
+                        color: tabItem.current ? Theme.color.focus : Theme.color.fgMuted
+                        font.family: Theme.font.family.sans
+                        font.pixelSize: Theme.font.size.md
+                    }
+
+                    TapHandler {
+                        acceptedButtons: Qt.LeftButton
+                        onTapped: view.choose(tabItem.modelData)
+                    }
+                }
+            }
+        }
+
+        FocusRing {
+            anchors.fill: tabRow
+            shown: tabRow.activeFocus
+        }
+
+        // Under the current tab's text, as wide as it; it slides to a newly chosen tab.
+        Rectangle {
+            readonly property Item label: tabRow.current === null ? null : tabRow.current.text
+
+            x: label === null ? 0 : tabRow.x + tabRow.current.x + label.x
+            y: tabRow.height - height
+            width: label === null ? 0 : label.width
+            height: Theme.border.width.focus
+            radius: Theme.radius.full
+            color: Theme.color.focus
+
+            Behavior on x {
+                NumberAnimation {
+                    duration: Theme.motion.duration.base
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [...Theme.motion.curve.emphasized, 1, 1]
                 }
             }
 
-            Rectangle {
-                anchors.fill: parent
-                radius: Theme.radius.xl
-                color: Qt.rgba(Theme.color.surface.r, Theme.color.surface.g, Theme.color.surface.b, Theme.opacity.layer.panel)
-                border.width: Theme.border.width.hairline
-                border.color: Theme.color.border
+            Behavior on width {
+                NumberAnimation {
+                    duration: Theme.motion.duration.base
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [...Theme.motion.curve.emphasized, 1, 1]
+                }
+            }
+        }
+
+        Item {
+            id: pages
+
+            y: tabRow.height + Theme.space.lg
+            width: Math.max(view.width, ...view.shownPages.map(item => item.implicitWidth))
+            height: Math.min(view.maxHeight - y, Math.max(0, ...view.shownPages.map(item => item.implicitHeight)))
+
+            // The media, performance and notifications tabs share it until T29b gives each its contents.
+            Page {
+                id: emptyPage
+
+                current: view.tab !== "overview"
+                width: pages.width
+                height: pages.height
             }
 
-            // Clicks on the drawer's own background stay in it.
-            MouseArea {
-                anchors.fill: parent
-            }
+            Page {
+                id: overview
 
-            Flickable {
-                anchors.fill: parent
-                anchors.margins: Theme.space.lg
-                contentHeight: content.implicitHeight
-                clip: true
-                interactive: contentHeight > height
-                boundsBehavior: Flickable.StopAtBounds
+                current: view.tab === "overview"
+                width: pages.width
+                height: pages.height
+                implicitWidth: Theme.size.controlCenter.width
+                implicitHeight: overviewColumn.implicitHeight
 
                 ColumnLayout {
-                    id: content
+                    id: overviewColumn
 
                     width: parent.width
                     spacing: Theme.space.lg
@@ -377,7 +404,7 @@ Scope {
 
                         GridLayout {
                             Layout.fillWidth: true
-                            columns: 2
+                            columns: 3
                             rowSpacing: Theme.space.sm
                             columnSpacing: Theme.space.sm
                             uniformCellWidths: true
@@ -386,6 +413,7 @@ Scope {
                                 id: wifiTile
 
                                 Layout.fillWidth: true
+                                pointer: view.pointer
                                 objectName: "wifi"
                                 available: wifi.available
                                 on: wifi.available && wifi.on
@@ -401,6 +429,7 @@ Scope {
                                 id: bluetoothTile
 
                                 Layout.fillWidth: true
+                                pointer: view.pointer
                                 objectName: "bluetooth"
                                 available: root.adapter !== null
                                 on: available && root.adapter.enabled
@@ -416,6 +445,7 @@ Scope {
                                 id: dndTile
 
                                 Layout.fillWidth: true
+                                pointer: view.pointer
                                 objectName: "dnd"
                                 available: true
                                 on: NotificationState.dnd
@@ -465,6 +495,41 @@ Scope {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // A tab's page: it scrolls when taller than the room the popout gives (an error of many lines on a small screen), keeps its place while it fades out, is back at its top once it has gone, and takes input only while its tab is chosen (section 10).
+    component Page: Flickable {
+        required property bool current
+
+        // Scrolls item into view when it is a control on this page that takes the keyboard focus.
+        function reveal(item: Item): void {
+            let parent = item;
+            while (parent !== null && parent !== contentItem)
+                parent = parent.parent;
+            if (parent === null)
+                return;
+            const top = item.mapToItem(contentItem, 0, 0).y;
+            contentY = Math.max(0, Math.min(contentHeight - height, top + item.height > contentY + height ? top + item.height - height : top < contentY ? top : contentY));
+        }
+
+        contentWidth: implicitWidth
+        contentHeight: implicitHeight
+        clip: true
+        interactive: contentHeight > height
+        boundsBehavior: Flickable.StopAtBounds
+        opacity: current ? 1 : 0
+        enabled: current
+        visible: opacity > 0
+        onVisibleChanged: {
+            if (!visible)
+                contentY = 0;
+        }
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: current ? Theme.motion.duration.base : Theme.motion.duration.fast
             }
         }
     }

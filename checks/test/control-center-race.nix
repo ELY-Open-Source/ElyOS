@@ -1,4 +1,4 @@
-# Boots ely.desktop with a long motion.duration.base, so the control center's exit lasts while the test clicks a window beside the leaving drawer, and a stand-in backlight, so the brightness row has a device whose writes go through busctl.
+# Boots ely.desktop with a slow spring, a slow fade and tall tiles, so the bar's popout closing from the control center lasts while the test clicks a window beside it and a scrolled page fading out can be read and used, and a stand-in backlight, so the brightness row has a device whose writes go through busctl.
 {
   pkgs,
   lib,
@@ -11,8 +11,12 @@ let
   };
   controlCenter = import ./lib/control-center.nix;
   tokens = lib.importJSON ../../design/tokens.json;
-  # The drawer's exit lasts motion.duration.base; a long one keeps it leaving while the test clicks beside it.
-  base = 20000;
+  # The popout closes on motion.spring; at stiffness 1 s⁻² the close takes about 2.9 s (docs/design.md 1.8), long enough to click beside it.
+  stiffness = 1;
+  # motion.duration.fast, which a page fading out takes, long enough to read the control center while the overview fades.
+  fade = 4000;
+  # size.controlCenter.tileHeight, tall enough that the overview overflows a 640 by 400 screen and scrolls.
+  tileHeight = 160;
   busctlLog = "/run/ely-test-busctl.log";
   busctlGate = "/run/ely-test-busctl-gate";
   # Stands in for busctl: records its arguments, then waits for a line on the gate, so a write stays running until the test lets it end.
@@ -27,7 +31,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
     nodes.machine = {
       imports = [ desktop.node ];
       ely.desktop.tokens = lib.mkForce (
-        lib.recursiveUpdate tokens { motion.duration = { inherit base; }; }
+        lib.recursiveUpdate tokens {
+          motion.spring = { inherit stiffness; };
+          motion.duration.fast = fade;
+          size.controlCenter = { inherit tileHeight; };
+        }
       );
       environment.systemPackages = [ pkgs.wev ];
       # The VM has no backlight: a tmpfs over /sys/class/backlight holds one device directory, at 50 of 100, before the session starts.
@@ -52,7 +60,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
       ${controlCenter.pythonHelpers}
 
-      BASE = ${toString base}
       BUSCTL_LOG = "${busctlLog}"
       BUSCTL_GATE = "${busctlGate}"
       GATED_BUSCTL = "${gatedBusctl}"
@@ -66,11 +73,40 @@ if pkgs.stdenv.hostPlatform.isLinux then
       wait_for_shell(machine)
       park_pointer()
 
-      with subtest("A click beside the drawer while it leaves reaches the window under it"):
+      with subtest("On a 640 by 400 screen the scrolled overview fading out for an empty tab keeps its room and its scroll and takes no keys or clicks; chosen again once it has gone, it is at its top (section 10)"):
+          set_scale(2)
+          found = open_settled()
+          assert found["scroll"]["content"] > found["scroll"]["height"], found["scroll"]
+          # The VM has no sound card, so the brightness row is the slider at the bottom.
+          tab_to("brightness")
+          found = wait_state(lambda found: found["scroll"]["y"] > 0)
+          scrolled, percent, dnd = found["scroll"]["y"], found["brightness"]["percent"], found["tiles"]["dnd"]["on"]
+          click(on_screen(found["rects"]["performance"]))
+          found = wait_state(lambda found: found["tab"] == "performance" and 0 < found["overviewOpacity"] < 1)
+          pages, overview, tile = found["rects"]["pages"], found["rects"]["overviewPage"], found["rects"]["dnd"]
+          assert overview["height"] > 0 and pages["height"] >= overview["height"] and pages["width"] >= overview["width"], (pages, overview)
+          assert not found["overviewEnabled"] and found["focused"] != "brightness" and found["scroll"]["y"] == scrolled, found
+          machine.send_key("right")
+          # The part of the DND tile the scroll leaves inside the page area.
+          top, bottom = max(tile["y"], pages["y"]), min(tile["y"] + tile["height"], pages["y"] + pages["height"])
+          assert bottom > top, (tile, pages)
+          click(on_screen({"x": tile["x"], "y": top, "width": tile["width"], "height": bottom - top}))
+          found = state()
+          assert 0 < found["overviewOpacity"] < 1 and found["scroll"]["y"] == scrolled, found
+          assert found["brightness"]["percent"] == percent and found["tiles"]["dnd"]["on"] == dnd, found
+          found = wait_state(lambda found: found["overviewOpacity"] == 0)
+          click(on_screen(found["rects"]["overview"]))
+          found = wait_state(lambda found: found["tab"] == "overview" and found["overviewOpacity"] == 1 and found["settled"])
+          assert found["scroll"]["y"] == 0, found["scroll"]
+          close_gone()
+          set_scale(1)
+          park_pointer()
+
+      with subtest("A click beside the popout while it closes from the control center reaches the window under it"):
           dispatch(f"hl.dsp.exec_cmd(\"{SH} -c '{STDBUF} -oL {WEV} -f wl_pointer:button > /tmp/wev.log'\")")
           wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: len(json.loads(output)) == 1)
           found = open_settled()
-          drawer = on_screen(found["rects"]["drawer"])
+          drawer = on_screen(found["rects"]["view"])
           ipc_void("control-center", "close")
           wait_state(lambda found: not found["open"] and found["shown"])
           pointer_at(drawer["x"] / 2, drawer["y"] + drawer["height"] / 2)

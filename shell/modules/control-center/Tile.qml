@@ -1,4 +1,4 @@
-// A quick tile of docs/design.md section 10: icon, label and state line; clicking it, Space or Enter toggles it. Unavailable tiles keep their place, dimmed, and take no clicks, keys or focus.
+// A quick tile of docs/design.md section 10, a capsule: icon, label and state line; clicking it, Space or Enter toggles it. Unavailable tiles keep their place, dimmed, and take no clicks, keys or focus.
 import QtQuick
 import QtQuick.Layouts
 import Ely.Generated
@@ -14,7 +14,14 @@ Item {
     required property bool available
     // Shown on hover, also while unavailable; "" for none.
     property string tooltip: ""
-    readonly property bool hovered: hover.hovered
+    // The pointer in the window's coordinates, (-1, -1) when it is not on the window; the bar's popout feeds it, as hover handlers inside it see no pointer.
+    required property point pointer
+    // Not on a page that is fading out, which takes no input (section 10).
+    readonly property bool hovered: {
+        const at = mapFromItem(null, pointer.x, pointer.y);
+        return enabled && pointer.x >= 0 && at.x >= 0 && at.y >= 0 && at.x < width && at.y < height;
+    }
+    readonly property real radius: face.radius
     readonly property bool tooltipShowing: tip.showing
 
     signal toggled
@@ -29,8 +36,8 @@ Item {
         objectName: root.objectName
         // Clicks, keys and Tab focus share one condition; losing the device also takes the focus away.
         enabled: root.available
-        radius: Theme.radius.lg
-        color: root.on ? Theme.color.focus : Theme.color.overlay
+        radius: height / 2
+        color: root.on ? Theme.color.focus : Theme.color.active
         activeFocusOnTab: true
         Accessible.role: Accessible.CheckBox
         Accessible.name: root.label
@@ -93,10 +100,6 @@ Item {
             anchors.fill: parent
             onClicked: root.toggled()
         }
-    }
-
-    HoverHandler {
-        id: hover
     }
 
     Tooltip {
