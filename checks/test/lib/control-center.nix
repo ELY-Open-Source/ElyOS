@@ -10,9 +10,9 @@
 
     # Sets the one monitor's scale, its mode staying 1280 by 800.
     def set_scale(scale):
-        lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "%d" })' % (monitor()["name"], scale)
+        lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "%s" })' % (monitor()["name"], scale)
         machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}"))
-        wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["scale"] for m in monitors] == [scale])
+        wait_json("hyprctl -i 0 -j monitors", lambda monitors: len(monitors) == 1 and abs(monitors[0]["scale"] - scale) < 0.001)
 
     def layers(namespace):
         data = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))

@@ -46,3 +46,22 @@ node tools/preview.mjs
 锁屏进程自身崩溃时会话保持锁定，不自动恢复，需从其他 TTY 处理：Hyprland 进入 lockdead 状态，输入不会到达桌面；从其他 TTY 登录后结束该会话（例如 `loginctl terminate-session <会话>`），再重新登录。
 
 放弃的验证尝试（超时、PAM 再次要求回答或报错）若留下 PAM 模块派生的外部进程（例如 `pam_exec` 运行的程序），锁屏不逐个清理它们：它们留在锁屏单元的 cgroup 里，解锁时锁屏单元结束，由 systemd 一并清理。
+
+## 天气
+
+顶栏的天气项默认不联网，只显示未设置状态。要显示天气，在主机配置里写明位置：
+
+```nix
+ely.desktop.weather.location = {
+  latitude = 31.23;
+  longitude = 121.47;
+  name = "上海";
+};
+```
+
+- 设置后，shell 启动时和之后每 30 分钟向 Open-Meteo（https://open-meteo.com/ ，免费档，无需密钥）请求一次当前天气和 5 天预报。
+- Open-Meteo 看得到经纬度（取 2 位小数）和本机 IP 地址；位置名不发出。
+- 改了位置后重新登录，或重启 shell，才会生效。
+- 免费档只用于非商业用途。
+
+Weather data by Open-Meteo.com（https://open-meteo.com/ ），按 CC BY 4.0 许可（https://creativecommons.org/licenses/by/4.0/ ）。

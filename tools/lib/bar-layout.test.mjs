@@ -1,7 +1,7 @@
 // The top bar's layout (shell/modules/bar/layout.mjs): checked here because verify's node-test runs tools/lib/*.test.mjs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { centred, fold } from "../../shell/modules/bar/layout.mjs";
+import { centred, fold, keeps } from "../../shell/modules/bar/layout.mjs";
 
 // A fixed sequence, so a failure repeats.
 function random(seed) {
@@ -43,6 +43,18 @@ test("the tray folds only when the title would get less than its least, and then
 
 test("without tray icons the title takes all the room", () => {
   for (const free of [-50, 0, 80, 500]) assert.deepEqual(fold(free, 0, STEP, EXTRA, LEAST), { shown: 0, title: Math.max(0, free) });
+});
+
+test("the temperature keeps its place while the tray, folded as far as it goes, still fits", () => {
+  for (const count of [0, 1, 14]) {
+    const least = count === 0 ? 0 : STEP + EXTRA;
+    for (const spare of [-30, least - 1, least, least + 40]) {
+      const kept = keeps(spare, count, STEP, EXTRA);
+      assert.equal(kept, spare >= least, JSON.stringify({ spare, count }));
+      // Kept, the folded tray and the title at 0 fit beside it.
+      if (kept) assert.ok(fold(spare, count, STEP, EXTRA, 120).title >= 0 && spare - (count === 0 ? 0 : width(fold(spare, count, STEP, EXTRA, 120).shown + 1)) >= 0);
+    }
+  }
 });
 
 test("a popout stays between its bounds on 640, 1280 and 1920 wide screens, centred under its item where it fits", () => {

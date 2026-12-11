@@ -9,6 +9,11 @@ export function fold(free, count, step, extra, least) {
     return { shown: shown, title: Math.max(0, free - width(shown + 1)) };
 }
 
+// Whether `spare` still holds the tray beside the temperature: none of its `count` icons, or the more item alone, `step` wide with `extra` after it.
+export function keeps(spare, count, step, extra) {
+    return spare >= (count === 0 ? 0 : step + extra);
+}
+
 // A popout `size` wide centred under `centre`, kept between `low` and `high`; wider than that room, it starts at `low`.
 export function centred(centre, size, low, high) {
     return Math.max(low, Math.min(high - size, centre - size / 2));

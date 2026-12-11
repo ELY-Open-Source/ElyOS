@@ -827,7 +827,7 @@ T16 必须以测试覆盖的场景：
   - 头像：六边形框（尖角朝左右，宽 `size.lock.avatarWidth` 新增 230，高 160，观察值），`color.surface` 底，里面是用户的 `~/.face` 裁成六边形；没有时画用户名首字（`font.size.xxl`、`color.fgMuted`）。
   - 密码胶囊：宽 `size.auth.fieldWidth`、高 `size.auth.fieldHeight`、`radius.full`、`color.sunken` 底；左端 `lock` 图标（`size.icon.sm`、`color.fgSubtle`）；中间是占位 `lock.password.placeholder` 或圆点（每个字符一个直径 `size.control.statusDot` × 2 的实心圆，`color.fg`）；右端圆形提交按钮（`arrow_forward`，空输入时 `color.surface` 底、`color.fgMuted` 图标，有输入时 `color.focus` 底、`color.onAccent` 图标）。
   - 提示行：胶囊下 `space.sm`，`font.size.sm`：错误 `color.danger`；大写锁定 `color.warning` + `keyboard_capslock`。
-- 左栏：媒体卡，只取形态（依据 `lock/locked` 的空媒体态）：`color.surface` 底、`radius.xxl`，`music_note` 图标（`size.icon.xl`、`color.fgSubtle`）+ `control.media.empty`（`font.size.sm`、`color.fgSubtle`），不读当前媒体、不放任何控制。原锁屏（T14c）不提供媒体与资源信息，T23 只改视觉与动效：锁屏上显示实时曲目、艺术家、封面或资源读数，以及媒体控制，都是新的数据读取与交互，须另行确认后由单独的任务加入；在那之前不放资源卡。偏离 2：不放天气卡和系统信息卡。天气需要把位置发给外部天气服务（第 10 节同样不做）；系统信息卡显示用户名、主机与运行时长，锁屏不对未解锁的人展示这些。
+- 左栏：媒体卡，只取形态（依据 `lock/locked` 的空媒体态）：`color.surface` 底、`radius.xxl`，`music_note` 图标（`size.icon.xl`、`color.fgSubtle`）+ `control.media.empty`（`font.size.sm`、`color.fgSubtle`），不读当前媒体、不放任何控制。原锁屏（T14c）不提供媒体与资源信息，T23 只改视觉与动效：锁屏上显示实时曲目、艺术家、封面或资源读数，以及媒体控制，都是新的数据读取与交互，须另行确认后由单独的任务加入；在那之前不放资源卡。偏离 2：不放天气卡和系统信息卡。天气在顶栏（第 7 节），锁屏不重复；系统信息卡显示用户名、主机与运行时长，锁屏不对未解锁的人展示这些。
 - 右栏：通知卡，只显示 `NotificationState.unreadCount`（2.1）：大于 0 时 `notifications` 图标 + 该数量（`font.size.headline`、`color.fg`），为 0 时 `notifications_off` 图标 + `notifications.empty`（`color.fgSubtle`）；不显示通知内容。偏离 3：caelestia 默认在锁屏显示通知（README：`lock.hideNotifs = false`），ElyOS 保持“只显示数量”的隐私规则。
 - 不放会话控制（README 的 `lock.enableSessionControls`，本机也没有看到）：避免不知道密码的人结束别人的会话。
 
@@ -977,8 +977,9 @@ T16 必须以测试覆盖的场景：
 5. **时钟**：一行“时:分”（`common.format.time`，按 2.7 格式化），`font.size.md`、`font.weight.medium`、`color.fg`、等宽数字。24 小时制，不显示上午 / 下午（偏离：zh_CN 用 24 小时制）。
 6. **状态胶囊**：`color.surface` 底、`radius.full`，内含网络、勿扰（仅开启时）、音量、电量（仅有电池时）图标横排，`size.icon.md`、`color.fg`，间距 `space.sm`。图标选择规则同原稿：网络按信号强度 0–4 档依次为 `signal_wifi_0_bar`、`network_wifi_1_bar`、`network_wifi_2_bar`、`network_wifi_3_bar`、`signal_wifi_4_bar` / `lan`（有线）/ `wifi_off`（无连接）；音量 `volume_off`（静音）/ `volume_mute`（0）/ `volume_down`（≤50%）/ `volume_up`；电量 `battery_0_bar`–`battery_full`（按 1/7 分档）/ `battery_charging_full`；勿扰 `notifications_off`。
 7. **会话按钮**：`power_settings_new`（`size.icon.md`），`color.danger`（caelestia 的电源图标是 error 色）。
+8. **天气**（D22 (3)，T27f；caelestia 的天气在仪表盘里，ElyOS 放在栏上）：天气图标（`size.icon.md`，`color.fg`）+ 当前温度（`weather.temperature`，`font.size.md`、`font.weight.medium`、`color.fg`、等宽数字），悬停底色 `color.hover`。还没有天气数据时只有图标，`color.fgSubtle`：未设置位置 `location_off`，加载中 `cloud`，出错 `cloud_off`。图标按 WMO 天气代码取（`shell/modules/weather/weather.mjs`），只用白天的字形。
 
-右组的次序是托盘、天气（T27f 加入）、状态胶囊、时钟、会话按钮。最窄的屏按 640 逻辑像素宽（1280 × 800、缩放 2）验收：右组之外的固定项约占 570 px，更窄的屏放不下（D22 的假设）。
+右组的次序是托盘、天气、状态胶囊、时钟、会话按钮。栏的最小宽度是 664 逻辑像素：最坏的组合是有电池、勿扰开启、托盘收到只剩“更多”项、AI 未设置（模式文字最长）、天气项只留图标、标题宽 0（`BarWindow.qml` 的 `least`，`test-weather` 实测 663.95）。窄于它的屏放不下，间距被压破，栏写一条 `bar: <屏> is <宽> px wide, the bar needs <最小宽度>` 警告，不做别的。按 2.6 第 1 条，缩放 2 从物理高 1440 起用，横屏得到的逻辑宽不低于 1280，竖放的 1440 宽屏是 720；低于 664 只出现在手动设缩放时。托盘收到只剩“更多”项后仍放不下温度时，天气项只留图标，温度在天气弹窗里看（`layout.mjs` `keeps`）。验收（T27f 第 2 轮审查）：640 逻辑像素（1280 × 800、缩放 2）、无电池、托盘为空、勿扰开启时，温度显示，标题只剩约 13 px，按第 4 项缩短到放不下一个字，各项间距不变；再加电池与托盘程序，栏写出上面的警告、最小宽度 664；768 逻辑像素（缩放 5/3）、同一组合下，相邻各项间距都等于 `space.lg`（`check_bar`）。
 
 **弹出小窗**（抽屉，2.8）：悬停栏项 `motion.duration.tooltipDelay` 后，从栏下沿长出，水平中心与该项对齐（贴近屏幕左右边时向内收，不越过边框转角）；内容的宽不超过左右边框转角之间，高不超过栏下沿到下边框转角；内边距 `space.lg`，内容如下。小窗取代原稿的工具提示：原来工具提示里的信息都移进小窗，文案 key 不变。
 
@@ -991,6 +992,7 @@ T16 必须以测试覆盖的场景：
 | 时钟 | 无小窗（跟随 caelestia）；完整日期 `common.format.date_long` 在控制中心里可见（第 10 节） |
 | 状态胶囊里的某个图标 | 该项的说明：网络 `bar.network.*`，音量 `bar.volume.*` + 一条横向滑块（同第 10 节），电量 `bar.battery.*`，勿扰 `bar.dnd.tooltip` + 勿扰开关 |
 | 会话按钮 | `bar.session.tooltip` |
+| 天气 | 有数据时：天气图标（`size.icon.xl`）右边三行：温度（`font.size.xxl`、`font.weight.medium`）、天气状况（`weather.condition.*`，`color.fgMuted`）、位置名（`font.size.sm`、`color.fgSubtle`）；下面 5 行预报，每行日（首行 `weather.today`，其余 `weather.format.day`）、图标（`size.icon.md`，`color.fgMuted`）、低高温（`weather.range`，`color.fgMuted`，右对齐），三列各按最宽的一项对齐。更新失败而有旧数据时，当前天气下多一行：`weather.error`（`color.danger`）+ `weather.updated`（旧数据到达的时刻，`common.format.time`，`color.fgSubtle`），都是 `font.size.sm`。还没有数据时只有一行：`weather.unset` / `weather.loading`（`color.fgMuted`）或 `weather.error`（`color.danger`） |
 | 托盘的 `more_horiz` 项 | 收进来的托盘图标竖排；左键激活该程序，右键在同一小窗里显示它的菜单 |
 
 #### 状态
@@ -1031,8 +1033,16 @@ T16 必须以测试覆盖的场景：
 | 时钟 | 左键：`control-center toggle` | — |
 | 状态胶囊 | 左键：`control-center toggle`；在音量图标上滚轮：音量 ±5%（触发 OSD）；悬停：小窗 | `SUPER + N` |
 | 会话按钮 | 左键：`session toggle` | `SUPER + Escape` |
+| 天气 | 悬停：小窗；左键：钉住的小窗（2.8） | 钉住时 `Esc` 收回 |
 
 亮度滚轮（README：`bar.scrollActions.brightness`）不做：栏上没有亮度图标，滚动的目标不明确。栏本身不接收键盘焦点。
+
+#### 天气（D22 (3)）
+
+- 数据：Open-Meteo 的预报接口（`https://api.open-meteo.com/v1/forecast`，免费档无需密钥），一次请求取当前温度与天气代码（`current=temperature_2m,weather_code`）和 5 天的天气代码、最高最低温（`daily=weather_code,temperature_2m_max,temperature_2m_min`，`timezone=auto`，`forecast_days=5`），摄氏度，取整到度。shell 启动时请求一次，之后每 30 分钟一次（`shell/modules/weather/Weather.qml`，一个进程一份，各屏共用）。每次请求、应答与失败写日志（`weather:` 开头，只写请求编号，不写地址和经纬度）。一个请求 30 秒内仍没有完整应答，按失败处理并中止；间隔短于 30 秒时（内部选项 `interval`，测试用 3 秒），到下一次请求时仍没有完整应答也按失败处理。应答缺字段、非数字、日期不在日历上或有文档外的天气代码都按失败处理并写明原因；失败保留上次的数据，下一次成功清除失败状态。代码 97（强雷暴）归入 `weather.condition.thunderstorm`。
+- 位置：只取 NixOS 选项 `ely.desktop.weather.location`（`latitude`、`longitude`、`name`），经 `/etc/ely/weather.json` 交给 shell；不做 IP 定位。默认空：不发任何请求，天气项和小窗只显示未设置状态。交付主机与预览不设位置（D22 (10)）。shell 读一次配置，改了位置后要重启 shell（或重新登录）。
+- 隐私：设置位置后，Open-Meteo 看得到请求里的经纬度（发出前取 2 位小数，约 1 km）和本机的 IP 地址；位置名不发出。除此之外不发送任何数据。
+- 条款与署名（2026-12-11 查 open-meteo.com/en/terms）：免费档只用于非商业用途，每天少于 10000 次、每小时 5000 次、每分钟 600 次；每 30 分钟一次远低于此。数据按 CC BY 4.0 提供，署名“Weather data by Open-Meteo.com”并链接 https://open-meteo.com/ ，写在这里与 README；界面不放说明文字（D17 (4)）。
 
 ## 8. 启动器（launcher）
 
@@ -1222,7 +1232,7 @@ T16 必须以测试覆盖的场景：
 - 按 D22 (4)：不是上边框中段的抽屉，也不悬停上边框展开（上沿现在是顶栏）；它是从顶栏状态胶囊长出的面，与栏小窗、AI 弹窗是同一个面（第 7 节、2.8），用 1.8 的液态动效，钉住。
 - 不做卡片网格：一个面里不再套卡片（2.10 D17 (1)），各组之间只用间距区分；标签排下不画分隔线。
 
-- 不做天气页和天气卡：需要把位置发给外部天气服务，ElyOS 除 AI 外不主动向外发送数据。
+- 不做天气页和天气卡：天气是顶栏的天气项与它的小窗（第 7 节“天气”），只在设置了位置时向 Open-Meteo 请求。
 - 多一个“通知”页，放通知历史（第 9 节说明了为什么历史不搬到侧边栏）。
 - 不做用户卡（头像、WM 名、运行时长）：这些信息在 ElyOS 里没有用途；它的位置放快捷磁贴。
 
@@ -1707,6 +1717,20 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `bar.battery.tooltip` | 电量（放电中）；变量 `{percent}` |
 | `bar.battery.charging.tooltip` | 电量（充电中）；变量 `{percent}` |
 | `bar.dnd.tooltip` | 勿扰已开启 |
+
+### weather（顶栏天气，T27f）
+
+| key | 用途 |
+| --- | --- |
+| `weather.condition.clear`、`.mainly_clear`、`.partly_cloudy`、`.overcast`、`.fog`、`.drizzle`、`.freezing_drizzle`、`.rain`、`.freezing_rain`、`.snow`、`.snow_grains`、`.rain_showers`、`.snow_showers`、`.thunderstorm`、`.thunderstorm_hail` | 天气状况名，按 WMO 代码（`weather.mjs`） |
+| `weather.unset` | 未设置位置时小窗的唯一一行 |
+| `weather.loading` | 第一次数据到达前小窗的唯一一行 |
+| `weather.error` | 请求失败 |
+| `weather.updated` | 失败时旧数据到达的时刻；变量 `{time}` |
+| `weather.today` | 预报首行的日 |
+| `weather.format.day` | 其余预报行的日（日期格式串，2.7） |
+| `weather.temperature` | 当前温度；变量 `{value}` |
+| `weather.range` | 预报行的低高温；变量 `{low}`、`{high}` |
 
 ### launcher（启动器）
 

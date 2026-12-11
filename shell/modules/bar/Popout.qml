@@ -75,6 +75,7 @@ PanelWindow {
             battery: batteryContent,
             dnd: dndContent,
             session: sessionContent,
+            weather: weatherContent,
             more: moreContent
         })
     readonly property Item content: contents[current] ?? null
@@ -917,6 +918,13 @@ PanelWindow {
                         }
                     }
                 }
+            }
+
+            WeatherPopout {
+                id: weatherContent
+
+                shown: popout.current === "weather"
+                room: popout.textRoom
             }
 
             PopoutContent {

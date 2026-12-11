@@ -9,13 +9,7 @@ let
     inherit self;
     user = "alice";
   };
-  # A StatusNotifierItem program whose menu has child menus two levels deep and one wider and taller than the screen (docs/design.md 2.10); it prints each entry it runs, SIGUSR1 takes Alpha out of its menu or puts it back, and SIGUSR2 turns Sub off or on 100 ms later. With the argument plain it has no menu and a tooltip longer than a popout.
-  trayTest = pkgs.writeShellScript "ely-tray-test" ''
-    export QT_QPA_PLATFORM=wayland QT_PLUGIN_PATH=${pkgs.qt6.qtwayland}/lib/qt-6/plugins
-    exec ${
-      pkgs.python3.withPackages (python: [ python.pyqt6 ])
-    }/bin/python3 ${./lib/ely-tray-test.py} "$@" >/tmp/ely-tray-test.out 2>&1
-  '';
+  trayTest = import ./lib/tray-test.nix { inherit pkgs; };
 in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
@@ -108,6 +102,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       MODES = {STRINGS[f"common.ai.mode.{mode}"]: "cloud" if mode == "cloud" else "memory" for mode in ["local", "cloud", "none"]}
 
       ${builtins.readFile ./lib/bar-state.py}
+
+      ${builtins.readFile ./lib/bar-layout.py}
 
       ${builtins.readFile ./lib/bar-motion.py}
 
@@ -839,10 +835,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           counts = {len(slot["apps"]) for slot in state["workspaces"]["slots"]}
           machine.log(f"app icons per slot: {counts}, capsule {state['rects']['workspaces']}, title {state['rects']['title']}, more {state['rects']['more']}")
           assert counts.pop() < 3, state["workspaces"]
-          # The last icons fold, enough of them to pass the popout's room; the title keeps its least width while an icon stays beside the more item.
+          # The last icons fold, enough of them to pass the popout's room; the title keeps its least width while an icon stays beside the more item, then shrinks, to no line at all.
           folded = [item for item in state["tray"] if item["folded"]]
           assert len(folded) >= 10 and folded == state["tray"][len(state["tray"]) - len(folded):], state["tray"]
-          assert state["titleLines"] == 1 and (state["rects"]["title"]["width"] >= BAR["titleMinWidth"] - 0.5 or len(folded) == len(state["tray"])), (state["rects"]["title"], state["tray"])
+          assert state["titleLines"] <= 1 and (state["rects"]["title"]["width"] >= BAR["titleMinWidth"] - 0.5 or len(folded) == len(state["tray"])), (state["rects"]["title"], state["tray"])
           check_bar(state)
           slot, capsule = state["workspaces"]["slots"][0], state["workspaces"]["capsule"]
           assert (capsule["x"], capsule["width"]) == (slot["x"], slot["width"]), state["workspaces"]

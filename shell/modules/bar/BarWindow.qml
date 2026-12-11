@@ -7,6 +7,7 @@ import Quickshell.Wayland
 import Ely.Generated
 import qs
 import qs.state
+import qs.modules.weather
 import "motion.mjs" as Motion
 import "layout.mjs" as Layout
 
@@ -21,10 +22,21 @@ PanelWindow {
     // The bar's bottom edge: barHeight when shown, the frame's thickness when hidden.
     property real edge: thickness
     readonly property real gap: Theme.space.lg
-    // The width left for the window title and the tray, between the workspaces and the status capsule, with a gap after each item.
-    readonly property real free: width - 2 * thickness - ai.width - workspaces.width - statusItem.width - clockButton.width - session.width - 5 * gap
+    readonly property real trayStep: Theme.size.icon.md + Theme.space.sm
+    readonly property real weatherIconWidth: weatherIcon.implicitWidth + 2 * Theme.space.sm
+    // The weather item's width with its temperature once there is a forecast.
+    readonly property real weatherWidth: weatherIconWidth + (Weather.forecast !== null ? weatherText.implicitWidth + weatherItem.spacing : 0)
+    // The bar's least width: no title, the tray folded to the more item, the weather item's icon alone.
+    readonly property real least: 2 * thickness + ai.width + workspaces.width + weatherIconWidth + statusItem.width + clockButton.width + session.width + 6 * gap + (tray.items.length === 0 ? 0 : trayStep + gap - Theme.space.sm)
+    readonly property bool fits: width === 0 || width >= least
+    // The width left for the window title and the tray with that weather item, a gap after each item.
+    readonly property real spare: width - 2 * thickness - ai.width - workspaces.width - weatherWidth - statusItem.width - clockButton.width - session.width - 6 * gap
+    // The temperature shows while the tray, folded as far as it goes, still fits beside it (layout.mjs).
+    readonly property bool temperatureShown: Weather.forecast !== null && Layout.keeps(spare, tray.items.length, trayStep, gap - Theme.space.sm)
+    // The width left for the window title and the tray, between the workspaces and the weather item, with a gap after each item.
+    readonly property real free: width - 2 * thickness - ai.width - workspaces.width - weatherItem.width - statusItem.width - clockButton.width - session.width - 6 * gap
     // How many tray icons the bar shows and the title's width (layout.mjs).
-    readonly property var fit: Layout.fold(free, tray.items.length, Theme.size.icon.md + Theme.space.sm, gap - Theme.space.sm, Theme.size.bar.titleMinWidth)
+    readonly property var fit: Layout.fold(free, tray.items.length, trayStep, gap - Theme.space.sm, Theme.size.bar.titleMinWidth)
     readonly property bool hovered: hover.hovered
     readonly property WindowTitle title: titleItem
     readonly property StatusArea status: statusItem
@@ -66,6 +78,7 @@ PanelWindow {
         return {
             screen: modelData.name,
             edge: edge,
+            least: least,
             input: rect(input),
             workspaces: workspaces.snapshot(),
             title: titleItem.shown,
@@ -75,6 +88,10 @@ PanelWindow {
             statusActive: statusItem.active,
             clock: clock.text,
             folding: tray.folding,
+            weather: {
+                glyph: weatherIcon.glyph,
+                text: weatherText.visible ? weatherText.text : ""
+            },
             status: statusItem.snapshot(),
             ai: {
                 glyph: aiIcon.glyph,
@@ -89,6 +106,7 @@ PanelWindow {
                 tray: rect(tray),
                 more: rect(tray.moreItem),
                 clock: rect(clockButton),
+                weather: rect(weatherItem),
                 status: rect(statusItem),
                 network: rect(statusItem.networkItem),
                 dnd: rect(statusItem.dndItem),
@@ -123,6 +141,10 @@ PanelWindow {
     }
 
     onShownChanged: move()
+    onFitsChanged: {
+        if (!fits)
+            console.warn(`bar: ${modelData.name} is ${width} px wide, the bar needs ${least}`);
+    }
     Component.onCompleted: move()
 
     screen: modelData
@@ -258,7 +280,7 @@ PanelWindow {
                 anchors.verticalCenter: parent.verticalCenter
                 monitor: window.monitor
                 // What is left once the title has its least and the right group, without the tray, its place.
-                room: window.width - 2 * window.thickness - ai.width - statusItem.width - clockButton.width - session.width - 5 * window.gap - Theme.size.bar.titleMinWidth
+                room: window.width - 2 * window.thickness - ai.width - window.weatherWidth - statusItem.width - clockButton.width - session.width - 6 * window.gap - Theme.size.bar.titleMinWidth
 
                 HoverHandler {
                     onHoveredChanged: window.point("none", workspaces, hovered, null)
@@ -296,6 +318,40 @@ PanelWindow {
                 onPointed: (icon, item, on) => window.point("tray", icon, on, item)
                 onPointedMore: (icon, on) => window.point("more", icon, on, null)
                 onAsked: window.asked()
+            }
+
+            BarButton {
+                id: weatherItem
+
+                anchors.verticalCenter: parent.verticalCenter
+                onClicked: window.asked()
+
+                Icon {
+                    id: weatherIcon
+
+                    anchors.verticalCenter: parent.verticalCenter
+                    glyph: Weather.forecast !== null ? Weather.forecast.condition.icon : Weather.status === "unset" ? "location_off" : Weather.status === "error" ? "cloud_off" : "cloud"
+                    color: Weather.forecast !== null ? Theme.color.fg : Theme.color.fgSubtle
+                }
+
+                Text {
+                    id: weatherText
+
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: window.temperatureShown
+                    text: Weather.forecast !== null ? Strings.text("weather.temperature").replace("{value}", () => Weather.forecast.temperature) : ""
+                    color: Theme.color.fg
+                    font.family: Theme.font.family.sans
+                    font.pixelSize: Theme.font.size.md
+                    font.weight: Theme.font.weight.medium
+                    font.features: {
+                        "tnum": 1
+                    }
+                }
+
+                HoverHandler {
+                    onHoveredChanged: window.point("weather", weatherItem, hovered, null)
+                }
             }
 
             StatusArea {

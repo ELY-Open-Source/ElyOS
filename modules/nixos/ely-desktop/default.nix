@@ -17,6 +17,7 @@ in
 {
   imports = [
     ./ai.nix
+    ./weather.nix
     ./lock.nix
     ./greeter.nix
     ./boot.nix

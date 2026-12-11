@@ -823,11 +823,17 @@
   - 第 3 轮复审未过，未解决：
     1. `Popout.qml` 动作等表面呈现帧超时（`surfaceWait`）只停动作，不清 `open`、`pinned`、`engaged`；冷启动钉住打开若一直等不到首帧，reach 停在 0，看不见的钉住表面仍截获桌面点击、独占键盘。
     2. 起步判据只比高度：只改宽度的尺寸变化（输出从 1280×800 换到 1024×800）时，上一帧与新尺寸高度相同，动作立即起步，而呈现的仍是旧宽度的帧；测试只覆盖高度变化。
-- [ ] T27f 天气：顶栏天气项与天气弹窗（D22 (3)）
+- [!] T27f 天气：顶栏天气项与天气弹窗（D22 (3)）
   - 内容：NixOS 选项 `ely.desktop.weather.location`（latitude、longitude、name，默认空）；设置后 shell 每 30 分钟向 Open-Meteo 请求当前天气与 5 天预报（请求与失败写日志）；顶栏天气项显示天气图标 + 温度；悬停长出天气弹窗：当前温度、天气、位置名、5 天预报（日、图标、高低温）。未设置位置：天气项显示未设置态，点开弹窗只显示未设置状态，不发请求。请求失败：弹窗显示错误状态并保留上次数据的时间。文案由 writer 写（天气状况名、未设置、出错、星期）。设计稿第 7 节加天气项、第 10 节删“不做天气”、新增天气小节与隐私说明。
   - 完成标准：D17 (1)–(5) 核对；VM 里用本地桩代替 Open-Meteo（地址选项 `internal = true`、不进文档，断言其默认值是 Open-Meteo 的地址）：设置位置后天气项与弹窗显示桩数据；未设置时无任何对外请求（桩日志为空）；桩返回错误时显示错误状态；`test-bar` 或新检查 `test-weather` 通过；更新截图；verify 退出 0。
   - 依赖：T27e2, W（天气文案）
   - 文件：shell/modules/bar/*（天气项）, shell/modules/weather/*（新）, modules/nixos/ely-desktop/*（weather 选项）, docs/design.md, shell/strings/zh_CN.json, checks/test/weather.nix（新）, docs/screenshots/weather.png
+  - 改动：`modules/nixos/ely-desktop/weather.nix` 加 `ely.desktop.weather.location`（经纬度带范围、名称），内部选项 `endpoint`（默认 Open-Meteo 地址）与 `interval`（秒，默认 1800，测试缩短），写 `/etc/ely/weather.json`；`shell/modules/weather/Weather.qml` 单例（各屏共用一份）读它，启动时与每个间隔用 XMLHttpRequest 请求一次，过时的应答丢弃，请求、应答、HTTP 失败与读不懂的应答都写 `weather:` 日志；`weather.mjs` 拼请求（经纬度 2 位小数）、读应答（缺字段、非数字、文档外代码都抛错）、WMO 代码到文案 key 与图标；顶栏右组在托盘与状态胶囊之间加天气项，悬停长出、点击钉住 `WeatherPopout`；`tools/lib/weather.test.mjs` 5 项单元测试；`checks/test/weather.nix` 用本地桩，断言交付主机的 `endpoint` 默认值是 Open-Meteo 地址、`location` 为空；`checks/test/lib/bar-state.py` 的栏项顺序加天气项；设计稿第 7 节加天气项、小窗、操作与“天气”小节（数据、位置、隐私、条款与署名），第 10 节与第 5 节改写“不做天气”，第 16 节加 key；README 加设置方法与 CC BY 4.0 署名。
+  - 决定（第 2 轮审查与顾问，时刻 b）：根因是“最窄屏放得下”只是 640 px、无电池的一个算例，不是规则；布局里能收缩的只有标题、托盘、温度，固定项之和超过屏宽时间距被无声压破。改为：栏的最小宽度取最坏组合（电池、勿扰、托盘只剩“更多”、AI 未设置、天气只留图标、标题 0）实测 664 px，写进设计稿第 7 节；窄于它时写 `bar:` 警告，不加别的行为；按 2.6 的缩放规则，低于 664 只出现在手动设缩放时。不取“天气项整体收起”（用户要天气在对应位置，且只省约 34 px）与“改状态胶囊”（超出本条）。验收：640 px 无电池、托盘空时温度显示、间距不变；加电池与托盘后有警告、最小宽度 664；768 px（缩放 5/3）同一组合下相邻项间距都等于 `space.lg`。相邻项间距断言（`check_bar`）移到 `checks/test/lib/bar-layout.py`，栏与天气两个测试共用；托盘测试程序移到 `checks/test/lib/tray-test.nix`；电池用内核模块 `test_power`。30 秒期限与“显示上次应答的时刻”另用刷新间隔 90 秒的配置验证：失败落在应答之后的另一分钟，挂起的请求在 30 秒期限失败，日志里没有“到下一次请求”那一句；删掉期限计时器的启动，该用例失败（变异核对）。
+  - 假设（recommended option）：只用白天的图标；代码 97 归入雷暴；失败时栏上仍显示旧温度；改了位置要重启 shell 才生效（与 AI 配置一致，不监视文件）；天气项加在右组后，640 px 宽、托盘全收、勿扰开启时标题只剩约 13 px、不显示文字，按设计稿第 7 节第 4 项“最少 0”接受，`test-bar` 窄屏断言改为标题至多一行；托盘收到只剩“更多”项后仍放不下温度时，天气项只留图标（第 1 轮审查）；请求 30 秒内或到下一次请求时仍无完整应答，按失败处理；Open-Meteo 的署名文字页面为空，取“Weather data by Open-Meteo.com”加链接。
+  - 第 3 轮复审未过，未解决：
+    1. 设计稿第 7 节“低于 664 只出现在手动设缩放时”不成立：2.6 的 1440 阈值只用于登录界面（`greeter.nix`），用户会话的 Hyprland 按 PPI 自动缩放，超过 200 PPI 取 2，例如 7 英寸 1280×800 约 216 PPI，默认就得到 640 逻辑像素；此时电池、勿扰、托盘折叠同时出现，间距仍被压破，只有警告。
+    2. VM 未断言空间不足时温度隐藏：640 px 最坏组合只查 `least` 与警告，768 px 同组合温度仍显示；把 `temperatureShown` 改成有预报就显示，VM 与 `keeps` 单测都仍通过。
 - [ ] T28 返工：通知（N1–N7）
   - 内容：弹出改为右上角抽屉卡（贴顶栏下沿与右边框，液态动效）、去掉关闭按钮改展开、紧急样式、拖动阈值、圆形图标底；历史按应用分组并保留逐条删除。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； N1–N7 各条判据；`test-notifications` 与 `test-notifications-race` 通过；更新截图；verify 退出 0。
