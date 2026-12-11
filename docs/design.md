@@ -238,9 +238,9 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 
 | 令牌 | 值 | 用在 |
 | --- | --- | --- |
-| `motion.duration.drawerIn` | 483（新增，按 1.8 的量选） | 所有抽屉展开：dashboard（控制中心）、侧边栏（AI 面板）、启动器、通知弹出、OSD、会话菜单。顶栏小窗用 `motion.spring`（液态动效）；锁屏与登录界面的大卡不是抽屉，用 `motion.duration.cardExpand` |
+| `motion.duration.drawerIn` | 483（新增，按 1.8 的量选） | 所有抽屉展开：dashboard（控制中心）、侧边栏（AI 面板）、启动器、OSD、会话菜单。顶栏小窗与通知卡的尺寸用 `motion.spring`（液态动效）；锁屏与登录界面的大卡不是抽屉，用 `motion.duration.cardExpand` |
 | `motion.curve.drawerIn` | `[0.23, 1.31, 0.36, 0.97]`（新增，按 1.8 的量选） | 同上 |
-| `motion.duration.drawerOut` | 221（新增，按 1.8 的量选） | 所有抽屉收回；锁屏大卡缩回方块（不加回弹，第 5 节） |
+| `motion.duration.drawerOut` | 221（新增，按 1.8 的量选） | 上述抽屉收回；锁屏大卡缩回方块（不加回弹，第 5 节）；通知卡收起前的淡出（第 9 节） |
 | `motion.curve.drawerOut` | `[0.45, 0.32, 0.56, 0.92]`（新增，拟合值） | 同上；抽屉收回到底后再做一次 `motion.distance.nudge` 的回弹（越过边框再回来），`motion.duration.fast` + `motion.curve.decelerate` |
 | `motion.duration.fast` | 120 〔Ely〕 | 悬停、按下、开关拨动、行选中移动 |
 | `motion.duration.base` | 200 〔Ely〕 | 小部件状态变化 |
@@ -1188,9 +1188,10 @@ T16 必须以测试覆盖的场景：
 
 #### 动效
 
-- 弹出：抽屉从右上角长出（向下长高），`motion.duration.drawerIn` + `motion.curve.drawerIn`。已有弹出时新卡插在最上，抽屉长高，旧卡下移，同样的时长和曲线。
-- 收起（超时、点击、关闭）：该卡所占的高度按 `motion.duration.drawerOut` + `motion.curve.drawerOut` 收掉，下面的卡上移补位；最后一条收起时整个抽屉缩回拐角。
-- 展开正文：卡高度 `motion.duration.slow` + `motion.curve.decelerate`。
+- 尺寸走弹簧，透明度与横移走曲线：每张卡的高度只由 `motion.spring` 改，目标是“打开时卡高 + `space.sm`，否则 0”，目标一变就从当前高度、按上一帧的速度重定（1.8 的重定规则）；抽屉高度是各卡高度之和，拐角的凹圆角按同一弹簧从窄颈张开。
+- 弹出：抽屉从右上角长出（向下长高）。已有弹出时新卡插在最上，抽屉长高，旧卡下移。
+- 收起（超时、点击、关闭）：卡先按 `motion.duration.drawerOut` + `motion.curve.drawerOut` 淡出，再由弹簧把它的高度收到 0，下面的卡上移补位；最后一条收起时整个抽屉缩回拐角。
+- 展开正文：卡高度随目标重定，同一弹簧。
 - 拖动清除：拖动时卡跟手横移，不透明度随距离线性降低；松手时超过卡宽 × `motion.distance.dismissRatio`（新增，0.3；README：`notifs.clearThreshold = 0.3`）就继续滑出关闭，否则 `motion.duration.base` 弹回。`motion.distance.dismiss` 不再使用。
 - 历史条目或组删除：该行（或组）高度收起 + 淡出，`motion.duration.base`；组内删掉一行后，组里下一条（若有）补进预览。清除全部：组以 `motion.duration.stagger` 间隔依次淡出（最多前 7 组有间隔，其余同时）。
 
@@ -1755,8 +1756,9 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `notifications.close` | 历史条目关闭按钮的工具提示和屏幕阅读器名称（T23 起气泡上没有关闭按钮） |
 | `notifications.more` | 气泡超出可见数量时的胶囊；变量 `{count}` |
 | `notifications.app.unknown` | 通知没有应用名时的替代 |
-| `notifications.history.title` | 历史区标题 |
-| `notifications.history.count` | 历史区标题，带条数；变量 `{count}`（T23 新增，取代 `notifications.history.title` 的显示位置） |
+| `notifications.history.count` | 历史区标题，带条数；变量 `{count}`（T23 新增，取代 `notifications.history.title`；T28 删除后者） |
+| `notifications.expand` | 气泡展开按钮、历史组徽章在收起时的工具提示和屏幕阅读器名称（T28 新增） |
+| `notifications.collapse` | 同上，展开时（T28 新增） |
 | `notifications.clear_all` | 清除全部按钮 |
 | `notifications.empty` | 历史为空 |
 | `notifications.time.just_now` | 1 分钟内 |

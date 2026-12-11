@@ -1,4 +1,4 @@
-# Boots ely.desktop with long motion.duration.base and stagger, so the test can act while a bubble leaves or a clear-all fades: replacing a notification whose bubble is leaving, clicking such a bubble, and a notification arriving or the history unloading during a clear-all.
+# Boots ely.desktop with long motion.duration.base and stagger, so the test can act while a bubble leaves, a clear-all fades or history entries wait for removal: replacing a notification whose bubble is leaving, clicking such a bubble, a notification arriving or the history unloading during a clear-all, and one arriving while its group slides out or a row of it collapses.
 {
   pkgs,
   lib,
@@ -13,7 +13,7 @@ let
   tokens = lib.importJSON ../../design/tokens.json;
   # Clear-all fades entries one stagger apart; a long stagger keeps the clearing open while the test acts in it.
   stagger = 20000;
-  # A bubble's exit lasts motion.duration.base; a long one keeps a bubble leaving while the test replaces its notification and clicks it.
+  # A card fades over motion.duration.drawerOut before the spring closes its height; a history fade, a group's slide-out and an entry's removal take motion.duration.base. Long ones keep a card leaving and entries queued while the test acts.
   base = 20000;
 in
 if pkgs.stdenv.hostPlatform.isLinux then
@@ -24,7 +24,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
       environment.etc."ely/shell".source = lib.mkForce notifications.testShell;
       ely.desktop.tokens = lib.mkForce (
         lib.recursiveUpdate tokens {
-          motion.duration = { inherit stagger base; };
+          motion.duration = {
+            inherit stagger base;
+            drawerOut = base;
+          };
         }
       );
     };
@@ -75,7 +78,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert prop("unreadCount") == "0", prop("unreadCount")
           notify("--app-name", "Ely Test", "清除时到达", "")
           wait_prop("3", "historyCount")
-          # The second entry fades out one motion.duration.stagger after the first, so the clearing is still on.
+          # Both entries are one group, which fades out over motion.duration.base, so the clearing is still on.
           assert history_prop("clearing") == "true"
           wait_history_prop("false", "clearing", timeout=STAGGER // 1000 + 60)
           assert prop("historyCount") == "1", prop("historyCount")
@@ -108,6 +111,69 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_prop("false", "dnd")
 
       check("A clear-all finishes when the history is unloaded during its fade-out", clear_unmounted)
+
+      def history_of(app, *summaries):
+          for summary in summaries:
+              notify("--app-name", app, summary, "")
+          wait_ipc(lambda output: [group["summaries"] for group in json.loads(output)] == [list(reversed(summaries))], "test-history", "groups")
+
+      # The only group is in place and opaque, with these entries, newest first, and a badge counting them.
+      def in_place(app, summaries):
+          return lambda output: [(group["app"], group["badge"], group["offset"], group["opacity"], group["summaries"]) for group in json.loads(output)] == [(app, str(len(summaries)), 0, 1, summaries)]
+
+      def back_in_place_logged(app):
+          lines = [line for line in qs_log().splitlines() if f"notifications: group {json.dumps(app, ensure_ascii=False)} back in place" in line]
+          machine.log(f"windows hit: {lines}")
+          assert len(lines) == 1 and "1 staying, 2 queued for removal" in lines[0], lines
+
+      def group_dragged_away_then_arrival():
+          ipc_void("notifications", "toggleDnd")
+          wait_prop("true", "dnd")
+          ipc_void("notifications", "clearAll")
+          wait_prop("0", "historyCount")
+          history_of("Ely 拖走", "拖走前一", "拖走前二")
+          found = layer("ely-test-history")
+          box = json.loads(ipc("test-history", "geometry", "group", "0"))
+          y = found["y"] + box["y"] + SPACE["md"] + SPACE["sm"]
+          x = found["x"] + box["x"] + box["w"] * 0.2
+          pointer_to(x, y)
+          press(True)
+          for step in range(1, 9):
+              pointer_to(x + box["w"] * 0.05 * step, y)
+          press(False)
+          park_pointer()
+          # Released past the threshold: both entries are queued and the card slides out over motion.duration.base.
+          wait_ipc(lambda output: json.loads(output)[0]["offset"] > box["w"] * 0.4 and json.loads(output)[0]["rows"] == 2, "test-history", "groups")
+          notify("--app-name", "Ely 拖走", "拖走后到达", "")
+          wait_prop("3", "historyCount")
+          # The card slides back over motion.duration.base while the dragged entries wait out theirs.
+          wait_prop("1", "historyCount", timeout=BASE // 1000 + 60)
+          wait_for_output(machine, ipc_command("test-history", "groups"), lambda output: in_place("Ely 拖走", ["拖走后到达"])(one_line(output)), BASE // 1000 + 60)
+          back_in_place_logged("Ely 拖走")
+          ipc_void("notifications", "toggleDnd")
+          wait_prop("false", "dnd")
+
+      check("A notification arriving while its app's group slides out after a drag stays, and the card comes back in place and opaque; the dragged entries are removed", group_dragged_away_then_arrival)
+
+      def row_removed_then_arrival():
+          ipc_void("notifications", "toggleDnd")
+          wait_prop("true", "dnd")
+          ipc_void("notifications", "clearAll")
+          wait_prop("0", "historyCount")
+          history_of("Ely 逐条", "逐条一", "逐条二")
+          ipc_void("test-history", "focus", "close")
+          machine.send_key("spc")
+          # The row of 逐条二 collapses over motion.duration.base; the entry stays in the store until then.
+          wait_ipc(lambda output: json.loads(output)[0]["badge"] == "1", "test-history", "groups")
+          assert prop("historyCount") == "2", prop("historyCount")
+          notify("--app-name", "Ely 逐条", "逐条后到达", "")
+          wait_prop("3", "historyCount")
+          wait_prop("2", "historyCount", timeout=BASE // 1000 + 60)
+          wait_for_output(machine, ipc_command("test-history", "groups"), lambda output: in_place("Ely 逐条", ["逐条后到达", "逐条一"])(one_line(output)), BASE // 1000 + 60)
+          ipc_void("notifications", "toggleDnd")
+          wait_prop("false", "dnd")
+
+      check("A notification arriving while a removed row of its app collapses does not cancel the removal; the group stays in place with the new and the remaining entry", row_removed_then_arrival)
 
       def stale_action():
           errors = [line for line in qs_log().splitlines() if "ERROR" in line or "Error" in line]

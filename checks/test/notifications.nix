@@ -1,4 +1,4 @@
-# Boots ely.desktop with the delivered tokens and drives the notification daemon: bubbles, timeout, closing by mouse, drag and tooltip, DND, the "more" capsule, icons, actions and replacement, unknown apps, unreadCount, the history component (mounted by a test-only shell root) with keyboard and clear-all, and another daemon holding the bus name. The races that need long animations are in notifications-race.nix.
+# Boots ely.desktop with the delivered tokens and drives the notification daemon: the drawer and its cards, timeout, expanding and closing by mouse, drag, DND, the "more" capsule, icons, actions and replacement, unknown apps, unreadCount, the grouped history component (mounted by a test-only shell root) with keyboard and clear-all, and another daemon holding the bus name. The races that need long animations are in notifications-race.nix.
 {
   pkgs,
   lib,
@@ -18,11 +18,33 @@ if pkgs.stdenv.hostPlatform.isLinux then
       imports = [ desktop.node ];
       environment.etc."ely/shell".source = lib.mkForce notifications.testShell;
     };
+    extraPythonPackages = python: [ python.pillow ];
     testScript = ''
 
       ${desktop.pythonHelpers}
 
       ${notifications.pythonHelpers}
+
+      from PIL import Image
+
+      BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
+
+      def hex_rgb(value):
+          return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
+
+      # The screenshot pixel at logical (x, y) on the only monitor.
+      def pixel(picture, x, y):
+          [monitor] = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
+          return picture.getpixel((int(x * monitor["scale"]), int(y * monitor["scale"])))
+
+      def near(found, expected):
+          return all(abs(a - b) <= 2 for a, b in zip(found, expected))
+
+      def texts(sent):
+          return {key: sent[key] for key in ["summary", "body"]}
+
+      def groups():
+          return json.loads(ipc("test-history", "groups"))
 
       start_all()
       wait_for_shell(machine)
@@ -41,10 +63,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
           first = notify("--expire-time", "600000", "--app-name", sent["app"], sent["summary"], sent["body"])
           wait_layers(lambda found: len(found) == 1)
           assert latest() == sent, latest()
-          shown = wait_bubbles(lambda found: len(found) == 1)
-          assert bubble_texts(shown[0]) == sent and shown[0]["critical"] is False, shown
+          shown = wait_bubbles(lambda found: len(found) == 1 and found[0]["settled"])
+          assert bubble_texts(shown[0]) == texts(sent) and shown[0]["critical"] is False, shown
+          height = shown[0]["card"]["h"] + SPACE["sm"]
+          assert_sprung([motion for motion in bubble_motions() if motion[0] == sent["summary"]][0], 0, height)
           close_notification(first)
           wait_layers(lambda found: found == [])
+          [opened, closed] = [motion for motion in bubble_motions() if motion[0] == sent["summary"]]
+          assert opened[1] == "open" and closed[1] == "close", (opened, closed)
+          assert_sprung(closed, height, 0)
           assert prop("lastExpiredLifetime") == "-1"
 
       with subtest("Without a timeout from the sender the bubble expires after motion.duration.notificationTimeout and stays in the history"):
@@ -71,34 +98,43 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ipc_void("notifications", "toggleDnd")
           wait_prop("false", "dnd")
 
-      def close_by_mouse():
-          urgent = {"app": "Ely Test", "summary": "紧急标题", "body": "紧急正文"}
+      def expand_and_close():
+          urgent = {"app": "Ely Test", "summary": "紧急标题", "body": "紧急正文。" * 40}
           notify("--urgency", "critical", "--app-name", urgent["app"], urgent["summary"], urgent["body"])
-          shown = wait_bubbles(lambda found: len(found) == 1 and found[0]["settled"])
-          assert bubble_texts(shown[0]) == urgent and shown[0]["critical"] is True, shown
-          [found] = wait_layers(lambda found: len(found) == 1)
-          machine.log(f"notifications layer: {found}")
-          # The layer is the bubble column plus space.sm to its right and above it; the close button is size.icon.md square inside the card's space.md padding, top right.
-          card_right = found["x"] + found["w"] - SPACE["sm"]
-          card_top = found["y"] + SPACE["sm"]
-          button = TOKENS["size"]["icon"]["md"]
-          pointer_to(card_right - SPACE["md"] - button / 2, card_top + SPACE["md"] + button / 2)
-          wait_bubbles(lambda found: len(found) == 1 and found[0]["hovered"])
+          [bubble] = wait_bubbles(lambda found: len(found) == 1 and found[0]["settled"])
+          folded = bubble["card"]["h"] + SPACE["sm"]
+          assert bubble_texts(bubble) == texts(urgent) and bubble["critical"] is True, bubble
+          assert bubble["iconBase"]["color"] == TOKENS["color"]["danger"], bubble
+          # The card has no close button; its expand button stays hidden until the pointer is on the card.
+          assert bubble["lines"] == 1 and bubble["expand"]["shown"] is False, bubble
+          found = layer("ely-notifications")
+          button = bubble["expand"]
+          pointer_to(found["x"] + button["x"] + button["w"] / 2, found["y"] + button["y"] + button["h"] / 2)
+          wait_bubbles(lambda found: len(found) == 1 and found[0]["hovered"] and found[0]["expand"]["shown"])
           # The tooltip appears after motion.duration.tooltipDelay of hovering.
-          wait_bubbles(lambda found: len(found) == 1 and found[0]["tooltip"] == STRINGS["notifications.close"])
+          wait_bubbles(lambda found: len(found) == 1 and found[0]["expand"]["tooltip"] == STRINGS["notifications.expand"])
+          click()
+          [bubble] = wait_bubbles(lambda found: len(found) == 1 and found[0]["expanded"] and found[0]["lines"] > 1 and found[0]["expand"]["tooltip"] == STRINGS["notifications.collapse"])
+          machine.log(f"expanded body: {bubble['lines']} lines")
+          # Expanding retargets the height on the spring from the folded card's height, with no jump.
+          [bubble] = wait_bubbles(lambda found: len(found) == 1 and found[0]["settled"])
+          [resized] = [motion for motion in bubble_motions() if motion[0] == urgent["summary"] and motion[1] == "resize"]
+          assert_sprung(resized, folded, bubble["card"]["h"] + SPACE["sm"])
+          card = bubble["card"]
+          pointer_to(found["x"] + card["x"] + SPACE["xxl"], found["y"] + card["y"] + card["h"] - SPACE["md"] / 2)
           click()
           wait_layers(lambda found: found == [])
           assert prop("historyCount") == "4"
           assert latest() == urgent, latest()
           park_pointer()
 
-      check("A real mouse click on the close button of a critical bubble (which never times out) closes it after its tooltip shows; it stays in the history", close_by_mouse)
+      check("A critical card has the danger icon base and no close button; its expand button shows on hover with its tooltip and expands the body; a click on the card closes it, and it stays in the history", expand_and_close)
 
       def drag(summary, steps, step):
           notification_id = bus_notify(summary, "拖动", timeout=0)
           [bubble] = wait_bubbles(lambda found: len(found) == 1 and found[0]["settled"] and found[0]["summary"] == summary)
           found = layer("ely-notifications")
-          # Inside the card's bottom padding, clear of the close button and the text.
+          # Inside the card's bottom padding, clear of the expand button and the text.
           x = found["x"] + bubble["card"]["x"] + SPACE["xxl"]
           y = found["y"] + bubble["card"]["y"] + bubble["card"]["h"] - SPACE["md"] / 2
           pointer_to(x, y)
@@ -113,21 +149,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def drag_to_dismiss():
           count = int(prop("historyCount"))
-          # Six steps of 20 px: 120 px, past motion.distance.dismiss.
-          drag("拖动关闭", 6, 20)
+          # Seven steps of 20 px: 140 px, past the card width times motion.distance.dismissRatio (129 px).
+          drag("拖动关闭", 7, 20)
           wait_prop("0", "popupCount")
           wait_layers(lambda found: found == [])
           assert prop("historyCount") == str(count + 1)
           assert latest()["summary"] == "拖动关闭", latest()
-          # Three steps of 10 px: 30 px, short of the threshold, so it springs back.
-          notification_id = drag("拖回原位", 3, 10)
+          # Six steps of 20 px: 120 px, short of the threshold, so it springs back.
+          notification_id = drag("拖回原位", 6, 20)
           wait_bubbles(lambda found: len(found) == 1 and found[0]["offset"] == 0 and found[0]["settled"])
           close_notification(notification_id)
           wait_layers(lambda found: found == [])
 
-      check("Dragging a bubble in several steps follows the pointer; past motion.distance.dismiss it closes, short of it it springs back", drag_to_dismiss)
+      check("Dragging a card in several steps follows the pointer; past its width times motion.distance.dismissRatio it closes, short of it it springs back", drag_to_dismiss)
 
-      with subtest("More bubbles than size.notification.maxVisible show a capsule with the hidden count; closing them on the bus removes the layer"):
+      with subtest("More cards than size.notification.maxVisible show a capsule with the hidden count in the drawer under the bar at the right edge; cards are opaque color.surface with radius.xxl and a round icon base; closing them on the bus removes the layer"):
           ids = [
               notify("--expire-time", "0", "--app-name", "Ely 文件", "下载完成", "报告.pdf 已保存到“下载”。"),
               notify("--expire-time", "0", "--app-name", "Ely 日历", "10 分钟后开会", "设计评审，三楼会议室。"),
@@ -141,22 +177,43 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(f"more capsule: {more}")
           shown = wait_bubbles(lambda found: len(found) == MAX_VISIBLE and all(bubble["settled"] for bubble in found))
           assert [bubble["summary"] for bubble in shown] == ["电量低", "构建成功", "周报已发送"], shown
+          found = layer("ely-notifications")
+          drawer = json.loads(ipc("notifications", "drawer"))
+          width, _ = screen_size()
+          machine.log(f"drawer {drawer} in layer {found}")
+          assert found["x"] + drawer["x"] + drawer["w"] == width and found["y"] + drawer["y"] == BAR_HEIGHT, (drawer, found)
+          for bubble in shown:
+              assert bubble["card"]["w"] == TOKENS["size"]["notification"]["width"] and bubble["card"]["radius"] == TOKENS["radius"]["xxl"], bubble
+              assert bubble["card"]["color"] == TOKENS["color"]["surface"], bubble
+              base = bubble["iconBase"]
+              assert base["w"] == base["h"] == TOKENS["size"]["notification"]["image"] and base["radius"] >= base["w"] / 2, bubble
+              # Only the mail notification carries an image, which fills its round base.
+              assert base["image"] is (bubble["summary"] == "周报已发送"), bubble
           ipc_void("background", "toggle")
           machine.screenshot("notifications")
+          picture = Image.open(os.path.join(machine.out_dir, "notifications.png")).convert("RGB")
           ipc_void("background", "toggle")
+          surface = hex_rgb(TOKENS["color"]["surface"])
+          for bubble in shown:
+              card = bubble["card"]
+              bottom = pixel(picture, found["x"] + card["x"] + card["w"] / 2, found["y"] + card["y"] + card["h"] - 2)
+              base = bubble["iconBase"]
+              corner = pixel(picture, found["x"] + base["x"] + 1, found["y"] + base["y"] + 1)
+              assert near(bottom, surface) and near(corner, surface), (bubble["summary"], bottom, corner)
           for notification_id in ids:
               close_notification(notification_id)
           wait_layers(lambda found: found == [])
           assert prop("popupCount") == "0"
           assert ipc("notifications", "more") == ""
 
-      with subtest("A notification without an app name shows notifications.app.unknown"):
+      with subtest("A notification without an app name shows notifications.app.unknown in its history group"):
           unknown = STRINGS["notifications.app.unknown"]
           # Critical (urgency hint 2), so it stays until closed here.
           notification_id = bus_notify("无名标题", "无名正文", app="", hints=[("urgency", "y", "2")])
           shown = wait_bubbles(lambda found: len(found) == 1)
-          assert bubble_texts(shown[0]) == {"app": unknown, "summary": "无名标题", "body": "无名正文"}, shown
+          assert bubble_texts(shown[0]) == {"summary": "无名标题", "body": "无名正文"}, shown
           assert latest() == {"app": unknown, "summary": "无名标题", "body": "无名正文"}, latest()
+          assert groups()[0]["app"] == unknown, groups()
           close_notification(notification_id)
           wait_layers(lambda found: found == [])
 
@@ -231,15 +288,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
       check("unreadCount counts every notification since the control center last opened, past the history's capacity", unread)
 
       def keyboard():
+          ipc_void("notifications", "clearAll")
+          wait_prop("0", "historyCount")
+          for i in range(4):
+              notify("--app-name", "Ely 分组", f"分组 {i}", "")
+          wait_prop("4", "historyCount")
+          wait_ipc(lambda output: [(group["app"], group["badge"], group["rows"]) for group in json.loads(output)] == [("Ely 分组", "4", 3)], "test-history", "groups")
           unread_before = prop("unreadCount")
-          count = int(prop("historyCount"))
           machine.send_key("tab")
           wait_ipc(lambda name: name == "clearAll", "test-history", "focused")
           machine.send_key("tab")
           wait_ipc(lambda name: name == "close", "test-history", "focused")
           machine.send_key("spc")
-          wait_prop(str(count - 1), "historyCount")
+          wait_prop("3", "historyCount")
           assert prop("unreadCount") == unread_before, prop("unreadCount")
+          wait_ipc(lambda output: [(group["badge"], group["rows"]) for group in json.loads(output)] == [("3", 3)], "test-history", "groups")
           ipc_void("notifications", "clearAll")
           wait_prop("0", "historyCount")
           notify("--app-name", "Ely Test", "键盘清除", "")
@@ -250,7 +313,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ipc_void("notifications", "toggleDnd")
           wait_prop("false", "dnd")
 
-      check("Tab reaches clear-all and the entries' close buttons; Space on a close button removes the entry without changing unreadCount; Enter on clear-all clears", keyboard)
+      check("Four notifications of one app make one group with badge 4 and 3 rows; Tab reaches clear-all and then the first row's close button; Space removes that entry without changing unreadCount and the badge shows 3; Enter on clear-all clears", keyboard)
 
 
 

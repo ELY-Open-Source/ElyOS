@@ -1,174 +1,272 @@
 pragma ComponentBehavior: Bound
 
-// The notification history for the control center to embed (docs/design.md sections 9 and 10): error bar when another daemon holds the bus name, title with "clear all", newest-first entries or the empty state.
-// The list scrolls inside the component once it is taller than maxListHeight.
+// The notification history for the control center to embed (docs/design.md sections 9 and 10): error bar, count title, entries grouped by app newest first or the empty state, "clear all"; scrolls past maxListHeight.
 import QtQuick
 import QtQuick.Layouts
 import Ely.Generated
 import qs
 
-ColumnLayout {
+Item {
     id: root
 
-    // The tallest the entry list grows before it scrolls; the embedder sets it.
+    // The tallest the group list grows before it scrolls; the embedder sets it.
     property real maxListHeight: Infinity
+    // Each app's entries, newest first, by app name; rebuilt with groups.
+    property var entries: ({})
+    // The pointer or the keyboard focus is in the history, or its list scrolls, so "clear all" shows (2.10).
+    readonly property bool intent: hover.hovered || list.moving || holdsFocus(Window.activeFocusItem)
 
-    // The entries shown now fade out one after another, spaced by motion.duration.stagger; NotificationStore removes only them when the fade is over, so one arriving meanwhile stays.
+    function holdsFocus(item: Item): bool {
+        for (let at = item; at; at = at.parent) {
+            if (at === root)
+                return true;
+        }
+        return false;
+    }
+
+    // The groups shown now fade out one after another, spaced by motion.duration.stagger; NotificationStore removes only their entries when the fade is over, so one arriving meanwhile stays.
     function clearAll(): void {
-        if (!NotificationStore.beginClear())
+        if (!NotificationStore.beginClear(list.count))
             return;
         for (let i = 0; i < list.count; i++) {
-            const entry = list.itemAtIndex(i) as HistoryEntry;
-            if (entry)
-                entry.fadeDelay = Math.min(i, NotificationStore.clearStaggered) * Theme.motion.duration.stagger;
+            const group = list.itemAtIndex(i) as HistoryGroup;
+            if (group)
+                group.fadeDelay = Math.min(i, NotificationStore.clearStaggered) * Theme.motion.duration.stagger;
         }
     }
 
-    spacing: Theme.space.sm
+    // One element per app in the order of its newest entry; existing ones are moved rather than recreated, so their delegates stay.
+    function sync(): void {
+        // No prototype, so an app named like an Object member still gets its group.
+        const byApp = Object.create(null);
+        const apps = [];
+        for (let i = 0; i < NotificationStore.history.count; i++) {
+            const entry = NotificationStore.history.get(i);
+            if (!(entry.appName in byApp)) {
+                byApp[entry.appName] = [];
+                apps.push(entry.appName);
+            }
+            byApp[entry.appName].push({
+                key: entry.key,
+                appIcon: entry.appIcon,
+                summary: entry.summary,
+                body: entry.body,
+                critical: entry.critical,
+                time: entry.time
+            });
+        }
+        for (let i = groups.count - 1; i >= 0; i--) {
+            if (!(groups.get(i).app in byApp))
+                groups.remove(i);
+        }
+        apps.forEach((app, i) => {
+            let at = -1;
+            for (let j = i; j < groups.count && at < 0; j++) {
+                if (groups.get(j).app === app)
+                    at = j;
+            }
+            if (at < 0)
+                groups.insert(i, {
+                    app: app
+                });
+            else if (at !== i)
+                groups.move(at, i, 1);
+        });
+        root.entries = byApp;
+    }
 
+    implicitHeight: column.implicitHeight
+    Component.onCompleted: sync()
+
+    ListModel {
+        id: groups
+    }
+
+    Connections {
+        target: NotificationStore.history
+
+        function onCountChanged(): void {
+            root.sync();
+        }
+
+        function onDataChanged(): void {
+            root.sync();
+        }
+
+        function onRowsMoved(): void {
+            root.sync();
+        }
+    }
+
+    HoverHandler {
+        id: hover
+    }
+
+    // First in the item tree, so Tab reaches it before the groups (docs/design.md section 9).
     Rectangle {
-        Layout.fillWidth: true
-        visible: NotificationStore.serviceTaken
-        implicitHeight: errorLabel.implicitHeight + 2 * Theme.space.sm
-        radius: Theme.radius.md
-        color: Theme.color.dangerSubtle
+        id: clearButton
 
-        Text {
-            id: errorLabel
+        objectName: "clearAll"
+        x: root.width - width
+        y: list.y + list.height + Theme.space.sm
+        z: 1
+        visible: NotificationStore.history.count > 0
+        implicitWidth: Theme.size.control.height
+        implicitHeight: Theme.size.control.height
+        radius: Theme.radius.xxl
+        color: Theme.color.focus
+        opacity: root.intent ? 1 : 0
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: tooltip.text
+        Keys.onSpacePressed: root.clearAll()
+        Keys.onReturnPressed: root.clearAll()
+        Keys.onEnterPressed: root.clearAll()
 
-            objectName: "errorText"
-            x: Theme.space.md
-            y: Theme.space.sm
-            width: parent.width - 2 * Theme.space.md
-            text: Strings.text("notifications.error.service_taken")
-            wrapMode: Text.Wrap
-            color: Theme.color.danger
-            font.family: Theme.font.family.sans
-            font.pixelSize: Theme.font.size.sm
-            lineHeight: Theme.font.lineHeight.normal
-        }
-    }
-
-    RowLayout {
-        Layout.fillWidth: true
-
-        Text {
-            Layout.fillWidth: true
-            text: Strings.text("notifications.history.title")
-            color: Theme.color.fg
-            font.family: Theme.font.family.sans
-            font.pixelSize: Theme.font.size.md
-            font.weight: Theme.font.weight.semibold
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Theme.motion.duration.fast
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+            }
         }
 
-        Item {
-            id: clearButton
+        FocusRing {
+            shown: clearButton.activeFocus
+            radius: Theme.radius.xxl + Theme.space.xxs
+        }
 
-            objectName: "clearAll"
-            visible: NotificationStore.history.count > 0
-            implicitWidth: clearLabel.implicitWidth + 2 * Theme.space.sm
-            implicitHeight: clearLabel.implicitHeight + 2 * Theme.space.xs
-            activeFocusOnTab: true
-            Accessible.role: Accessible.Button
-            Accessible.name: clearLabel.text
-            Keys.onSpacePressed: root.clearAll()
-            Keys.onReturnPressed: root.clearAll()
-            Keys.onEnterPressed: root.clearAll()
+        Text {
+            anchors.centerIn: parent
+            text: "clear_all"
+            color: Theme.color.onAccent
+            font.family: Theme.font.family.icon
+            font.pixelSize: Theme.size.icon.md
+        }
 
-            FocusRing {
-                shown: clearButton.activeFocus
-            }
+        MouseArea {
+            id: clearArea
 
-            Rectangle {
-                anchors.fill: parent
-                radius: Theme.radius.md
-                color: Theme.color.hover
-                opacity: clearArea.containsMouse ? 1 : 0
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: root.clearAll()
+        }
 
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: Theme.motion.duration.fast
-                    }
-                }
-            }
+        Tooltip {
+            id: tooltip
 
-            Text {
-                id: clearLabel
-
-                anchors.centerIn: parent
-                text: Strings.text("notifications.clear_all")
-                color: Theme.color.fgMuted
-                font.family: Theme.font.family.sans
-                font.pixelSize: Theme.font.size.sm
-                font.weight: Theme.font.weight.medium
-            }
-
-            MouseArea {
-                id: clearArea
-
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: root.clearAll()
-            }
+            x: -width - Theme.space.xs
+            anchors.verticalCenter: parent.verticalCenter
+            text: Strings.text("notifications.clear_all")
+            hovered: clearArea.containsMouse
         }
     }
 
     ColumnLayout {
-        Layout.fillWidth: true
-        Layout.topMargin: Theme.space.lg
-        Layout.bottomMargin: Theme.space.lg
-        visible: NotificationStore.history.count === 0
+        id: column
+
+        width: root.width
         spacing: Theme.space.sm
 
-        Text {
-            Layout.alignment: Qt.AlignHCenter
-            text: "notifications_off"
-            color: Theme.color.fgSubtle
-            font.family: Theme.font.family.icon
-            font.pixelSize: Theme.size.icon.lg
+        Rectangle {
+            Layout.fillWidth: true
+            visible: NotificationStore.serviceTaken
+            implicitHeight: errorLabel.implicitHeight + 2 * Theme.space.sm
+            radius: Theme.radius.md
+            color: Theme.color.dangerSubtle
+
+            Text {
+                id: errorLabel
+
+                objectName: "errorText"
+                x: Theme.space.md
+                y: Theme.space.sm
+                width: parent.width - 2 * Theme.space.md
+                text: Strings.text("notifications.error.service_taken")
+                wrapMode: Text.Wrap
+                color: Theme.color.danger
+                font.family: Theme.font.family.sans
+                font.pixelSize: Theme.font.size.sm
+                lineHeight: Theme.font.lineHeight.normal
+            }
         }
 
         Text {
-            Layout.alignment: Qt.AlignHCenter
-            text: Strings.text("notifications.empty")
-            color: Theme.color.fgSubtle
+            objectName: "title"
+            Layout.fillWidth: true
+            text: Strings.text("notifications.history.count").replace("{count}", NotificationStore.history.count)
+            color: Theme.color.fgMuted
             font.family: Theme.font.family.sans
-            font.pixelSize: Theme.font.size.md
-        }
-    }
-
-    ListView {
-        id: list
-
-        Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(contentHeight, root.maxListHeight)
-        visible: count > 0
-        clip: true
-        spacing: Theme.space.sm
-        boundsBehavior: Flickable.StopAtBounds
-        model: NotificationStore.history
-
-        delegate: HistoryEntry {
-            width: ListView.view.width
-        }
-
-        remove: Transition {
-            NumberAnimation {
-                property: "opacity"
-                to: 0
-                duration: Theme.motion.duration.base
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [...Theme.motion.curve.accelerate, 1, 1]
+            font.pixelSize: Theme.font.size.lg
+            font.features: {
+                "tnum": 1
             }
         }
 
-        displaced: Transition {
-            NumberAnimation {
-                property: "y"
-                duration: Theme.motion.duration.base
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: Theme.space.lg
+            Layout.bottomMargin: Theme.space.lg
+            visible: NotificationStore.history.count === 0
+            spacing: Theme.space.sm
+
+            Text {
+                Layout.alignment: Qt.AlignHCenter
+                text: "notifications_off"
+                color: Theme.color.fgSubtle
+                font.family: Theme.font.family.icon
+                font.pixelSize: Theme.size.icon.xl
             }
+
+            Text {
+                Layout.alignment: Qt.AlignHCenter
+                text: Strings.text("notifications.empty")
+                color: Theme.color.fgSubtle
+                font.family: Theme.font.family.sans
+                font.pixelSize: Theme.font.size.md
+            }
+        }
+
+        ListView {
+            id: list
+
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(contentHeight, root.maxListHeight)
+            visible: count > 0
+            clip: true
+            spacing: Theme.space.sm
+            boundsBehavior: Flickable.StopAtBounds
+            model: groups
+
+            delegate: HistoryGroup {
+                width: ListView.view.width
+                entries: root.entries[app] ?? []
+                scrolling: ListView.view.moving
+            }
+
+            remove: Transition {
+                NumberAnimation {
+                    property: "opacity"
+                    to: 0
+                    duration: Theme.motion.duration.base
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [...Theme.motion.curve.accelerate, 1, 1]
+                }
+            }
+
+            displaced: Transition {
+                NumberAnimation {
+                    property: "y"
+                    duration: Theme.motion.duration.base
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+                }
+            }
+        }
+
+        Item {
+            visible: clearButton.visible
+            implicitHeight: clearButton.height
         }
     }
 }

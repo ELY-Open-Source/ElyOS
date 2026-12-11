@@ -70,12 +70,26 @@ let
             }
 
             function focused(): string {
-                const names = ["clearAll", "close"];
+                const names = ["clearAll", "close", "expand"];
                 for (const name of names) {
                     if (window.named(window.history, name, []).some(item => item.activeFocus))
                         return name;
                 }
                 return "";
+            }
+
+            // The groups shown, top first, as JSON: app as shown, the badge text, the number of rows, the card's offset and opacity, and the entries' titles.
+            function groups(): string {
+                const found = window.named(window.history, "group", []);
+                found.sort((a, b) => a.mapToItem(window.contentItem, 0, 0).y - b.mapToItem(window.contentItem, 0, 0).y);
+                return JSON.stringify(found.map(group => ({
+                    app: group.appText,
+                    badge: group.badgeText,
+                    rows: group.visibleRows,
+                    offset: group.offset,
+                    opacity: group.cardOpacity,
+                    summaries: group.entries.map(entry => entry.summary)
+                })));
             }
 
             function focus(name: string): void {
@@ -107,6 +121,7 @@ in
   inherit testShell;
   pythonHelpers = ''
     import json
+    import re
     from typing import Any, cast
 
     TOKENS = json.load(open("${../../../design/tokens.json}"))
@@ -205,7 +220,7 @@ in
         qmp_events({"events": [{"type": "btn", "data": {"down": down, "button": "left"}}]})
 
     def bubble_texts(bubble):
-        return {key: bubble[key] for key in ["app", "summary", "body"]}
+        return {key: bubble[key] for key in ["summary", "body"]}
 
     def layer(namespace):
         data = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))
@@ -276,5 +291,21 @@ in
 
     def qs_log():
         return machine.succeed(user_shell(f"{QS} log --no-color 2>&1"))
+
+    # The bubble height motions that ended, in order, as (title, kind, from, frames); frames are [ms, height] pairs.
+    def bubble_motions():
+        found = []
+        for line in qs_log().splitlines():
+            match = re.search(r'notifications: bubble (".*") (open|close|resize) motion from (-?[0-9.]+) ended at -?[0-9]+; frames (\[.*\])$', line)
+            if match:
+                found.append((json.loads(match.group(1)), match.group(2), float(match.group(3)), json.loads(match.group(4))))
+        return found
+
+    # A height motion on the spring from `start` to `end`: it leaves from start, draws at least two heights strictly between them and rests at end.
+    def assert_sprung(motion, start, end):
+        _, _, origin, frames = motion
+        heights = [height for _, height in frames]
+        between = [height for height in heights if min(start, end) < height < max(start, end)]
+        assert origin == start and heights[-1] == end and len(between) >= 2, (start, end, motion)
   '';
 }

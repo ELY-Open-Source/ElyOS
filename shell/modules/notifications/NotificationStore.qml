@@ -20,7 +20,7 @@ Singleton {
     property int nextPopup: 1
     // A clear-all is fading out the entries it removes; the store removes them when the fade is over.
     property bool clearing: false
-    // Clear-all fades the first 7 entries one motion.duration.stagger apart, the rest with the seventh.
+    // Clear-all fades the first 7 groups one motion.duration.stagger apart, the rest with the seventh.
     readonly property int clearStaggered: 7
     // Another process owns org.freedesktop.Notifications, so nothing reaches this shell.
     property bool serviceTaken: false
@@ -36,6 +36,8 @@ Singleton {
     property var live: ({})
     // The current NotificationAction objects of each live notification, whose textChanged is connected, by key.
     property var watchedActions: ({})
+    // Entries a close removes once their row has collapsed, as {key, due} in due order; removed whether or not the history is still shown.
+    property var removing: []
 
     function appLabel(appName: string): string {
         return appName === "" ? Strings.text("notifications.app.unknown") : appName;
@@ -273,12 +275,28 @@ Singleton {
         action.invoke();
     }
 
+    // Removes the entry after motion.duration.base, while its row collapses; unreadCount stays.
     function removeHistory(key: int): void {
-        root.forget(key);
+        if (root.pending(key))
+            return;
+        root.removing = root.removing.concat([
+            {
+                key: key,
+                due: Date.now() + Theme.motion.duration.base
+            }
+        ]);
+        if (!removalTimer.running) {
+            removalTimer.interval = Theme.motion.duration.base;
+            removalTimer.start();
+        }
     }
 
-    // Starts a clear-all of the entries in the history now; they are removed once the history has faded them out, whether or not it is still shown. Returns false while one is running.
-    function beginClear(): bool {
+    function pending(key: int): bool {
+        return root.removing.some(item => item.key === key);
+    }
+
+    // Starts a clear-all of the entries in the history now; they are removed once the history has faded out its steps (groups), whether or not it is still shown. Returns false while one is running.
+    function beginClear(steps: int): bool {
         if (root.clearing)
             return false;
         NotificationState.unreadCount = 0;
@@ -288,7 +306,7 @@ Singleton {
         console.info(`notifications: clearing ${keys.length} history entries`);
         root.clearing = true;
         clearTimer.keys = keys;
-        clearTimer.interval = Math.max(0, Math.min(keys.length - 1, root.clearStaggered)) * Theme.motion.duration.stagger + Theme.motion.duration.base;
+        clearTimer.interval = Math.max(0, Math.min(steps - 1, root.clearStaggered)) * Theme.motion.duration.stagger + Theme.motion.duration.base;
         clearTimer.start();
         return true;
     }
@@ -346,6 +364,23 @@ Singleton {
         }
     }
 
+    Timer {
+        id: removalTimer
+
+        onTriggered: {
+            const now = Date.now();
+            for (const item of root.removing) {
+                if (item.due <= now && root.indexOf(root.history, item.key) >= 0)
+                    root.forget(item.key);
+            }
+            root.removing = root.removing.filter(item => item.due > now);
+            if (root.removing.length === 0)
+                return;
+            interval = root.removing[0].due - now;
+            start();
+        }
+    }
+
     SystemClock {
         id: clock
 
@@ -392,8 +427,7 @@ Singleton {
     // Every change of the name's owner (another daemon starting or quitting) checks the owner again.
     Process {
         running: true
-        // dbus-monitor flushes after every message (busctl monitor buffers into a pipe); dbus-broker's monitors match no bus signal on sender='org.freedesktop.DBus'.
-        // setpriv ties the monitor to this process: it gets SIGTERM when the shell dies, however it dies.
+        // dbus-monitor flushes per message (busctl buffers; dbus-broker matches no sender='org.freedesktop.DBus'); setpriv sends it SIGTERM when the shell dies.
         command: ["setpriv", "--pdeathsig", "TERM", "dbus-monitor", "--session", "type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.Notifications'"]
         stdout: SplitParser {
             onRead: () => root.checkOwner()
