@@ -32,7 +32,7 @@ export function edgeAt(path, t) {
     return { edge: to + Math.sign(to - from) * rebound.nudge * out, done: false };
 }
 
-// Where the popout's edges are t ms after they start, each path as edgeAt's: its sides between bounds.left and bounds.right (whole pixels) and at least half the smaller of the start and target widths apart, its bottom edge no deeper than bounds.reach; an edge whose overshoot would pass a bound stops there, its velocity 0 while held (docs/design.md section 7). A `neck` path carries neckAt's neck.
+// Where the popout's edges are t ms after they start, each path as edgeAt's: its sides between bounds.left and bounds.right (whole pixels) and at least half the smaller of the start and target widths apart, its bottom edge between the bar's (0) and bounds.reach; an edge whose overshoot would pass a bound stops there, its velocity 0 while held (docs/design.md section 7). A `neck` path carries neckAt's neck. Done once every path rests, or on a close once its closing paths do.
 export function drawerAt(paths, t, bounds) {
     for (const name of ["left", "right", "reach"])
         if (!Number.isInteger(bounds[name]))
@@ -40,7 +40,7 @@ export function drawerAt(paths, t, bounds) {
     const free = {};
     for (const name of Object.keys(paths))
         free[name] = edgeAt(paths[name], t);
-    const edges = { reach: Math.min(bounds.reach, free.reach.edge) };
+    const edges = { reach: Math.max(0, Math.min(bounds.reach, free.reach.edge)) };
     if (paths.left) {
         const least = Math.min(paths.right.from - paths.left.from, paths.right.to - paths.left.to) / 2;
         edges.left = Math.max(bounds.left, Math.min(bounds.right - least, free.left.edge));
@@ -51,7 +51,23 @@ export function drawerAt(paths, t, bounds) {
     const velocities = {};
     for (const name of Object.keys(edges))
         velocities[name] = edges[name] === free[name].edge ? free[name].velocity : 0;
-    return { edges: edges, velocities: velocities, done: Object.values(free).every((at) => at.done) };
+    const closing = Object.keys(paths).filter((name) => paths[name].closing);
+    const ending = closing.length > 0 ? closing : Object.keys(paths);
+    return { edges: edges, velocities: velocities, done: ending.every((name) => free[name].done) };
+}
+
+// The paths of a motion from the drawer's drawn edges `drawn` {reach, left, right, neck} toward `to`, which names some of them: every edge leaves its drawn place at its velocity in `running` ({paths, velocities}: the running motion and drawerAt's velocities in its last drawn frame; null at rest) toward its `to`, or else its running target or its place. A close closes the reach and neck only (docs/design.md 1.8, retargeting).
+export function retarget(drawn, running, to, spring, closing) {
+    const paths = {};
+    for (const name of ["reach", "left", "right", "neck"])
+        paths[name] = {
+            from: drawn[name],
+            velocity: running === null ? 0 : running.velocities[name],
+            to: name in to ? to[name] : running === null ? drawn[name] : running.paths[name].to,
+            spring: spring,
+            closing: closing && (name === "reach" || name === "neck")
+        };
+    return paths;
 }
 
 // Where an edge on the spring {stiffness (s⁻²), dampingRatio under 1} is t ms after it left `from` at `velocity` px/s: the damped oscillator's closed form about `to`, a whole pixel (docs/design.md 1.8, liquid motion). Done once its envelope is within 0.01 of `to`, or for a closing path the first time it reaches `to`; then it rests at `to`.
@@ -79,8 +95,15 @@ export function springAt({ from, to, velocity = 0, spring, closing }, t) {
     return { edge: to + e * (c1 * cos + c2 * sin), velocity: e * ((wd * c2 - decay * c1) * cos - (decay * c2 + wd * c1) * sin), done: false };
 }
 
-// The corner radii of a surface `span` wide reaching `reach`: the concave ones where it meets the bar are `neck` (0 closed, 1 open, on the surface's spring) of `radius`, a narrow neck at first; neither pair is taller than half the reach, the outer ones no wider than half the span (docs/design.md 1.8).
+// The largest edge a path on the spring reaches: sampled each ms until it rests, so it may fall short of the peak by ω² × envelope × (0.5 ms)² / 2, under 0.1 px for an envelope under 1500 px.
+export function springPeak(path) {
+    let peak = Math.max(path.from, path.to);
+    for (let t = 0, at = springAt(path, 0); !at.done; at = springAt(path, ++t))
+        peak = Math.max(peak, at.edge);
+    return peak;
+}
+
+// The corner radii of a surface `span` wide reaching `reach` (0 or more): the concave ones where it meets the bar are `neck` (0 closed, 1 open, on the surface's spring) of `radius`, a narrow neck at first; neither pair is taller than half the reach, the outer ones no wider than half the span (docs/design.md 1.8).
 export function neckAt({ reach, span, neck }, radius) {
-    const drawn = Math.max(0, reach);
-    return { inner: Math.min(radius * Math.max(0, Math.min(1, neck)), drawn / 2), outer: Math.min(radius, drawn / 2, span / 2) };
+    return { inner: Math.min(radius * Math.max(0, Math.min(1, neck)), reach / 2), outer: Math.min(radius, reach / 2, span / 2) };
 }

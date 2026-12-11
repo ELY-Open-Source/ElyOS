@@ -1,9 +1,7 @@
 pragma ComponentBehavior: Bound
 
-// The top bar's popout of docs/design.md section 7: a drawer (2.8) from the bar's bottom edge, centred under the hovered item; it moves and resizes to the next item and closes once the pointer leaves the bar and the popout.
-// Its edges follow the wall clock on each frame with motion.mjs, as the bar's does.
+// The top bar's popout (docs/design.md section 7): a drawer (2.8) from the bar under the hovered or clicked item, moving on the spring of 1.8's liquid motion.
 import QtQuick
-import QtQuick.Shapes
 import Quickshell
 import Quickshell.Services.SystemTray
 import Quickshell.Wayland
@@ -30,34 +28,41 @@ PanelWindow {
     property bool open: false
     // Mapped from the first hover on an item until it has closed, so the surface exists before it opens.
     property bool engaged: false
-    // The drawn drawer in this surface: its bottom edge from the bar's, its left and right edges.
+    // Opened by a click: hover elsewhere does not replace it and leaving does not close it.
+    property bool pinned: false
+    // Another screen's popout is pinned: this one stays closed, one surface at a time, and catches clicks to dismiss that one (docs/design.md 2.8).
+    required property bool pinnedElsewhere
+    readonly property bool catching: pinned || pinnedElsewhere
+    // The drawn drawer in this surface: its bottom edge from the bar's, its left and right edges, whole pixels; and its neck, 0 closed and 1 open.
     property real reach: 0
     property real left: 0
     property real right: 0
+    property real neck: 0
     readonly property real span: right - left
-    readonly property real drawn: Math.max(0, reach)
     readonly property real radius: Theme.radius.frame
-    readonly property real inner: Math.min(radius, drawn / 2)
-    readonly property real outer: Math.min(radius, drawn / 2, span / 2)
+    readonly property var corners: Motion.neckAt({
+        reach: reach,
+        span: span,
+        neck: neck
+    }, radius)
     readonly property real pad: Theme.space.lg
-    // Where the drawer may be: its sides between the frame's corners, its bottom edge down to the bottom frame's corners.
+    readonly property var spring: ({
+            stiffness: Theme.motion.spring.stiffness,
+            dampingRatio: Theme.motion.spring.dampingRatio
+        })
+    // Where the drawer may be, in whole pixels (the springs' domain): its sides between the frame's corners, its bottom edge down to the bottom frame's corners.
     readonly property var bounds: ({
-            left: Theme.size.frame.thickness + 2 * radius,
-            right: modelData.width - Theme.size.frame.thickness - 2 * radius,
-            reach: modelData.height - Theme.size.bar.height - Theme.size.frame.thickness - 2 * radius
+            left: Math.round(Theme.size.frame.thickness + 2 * radius),
+            right: Math.round(modelData.width - Theme.size.frame.thickness - 2 * radius),
+            reach: Math.round(modelData.height - Theme.size.bar.height - Theme.size.frame.thickness - 2 * radius)
         })
     // The most a content may take: the drawer's bounds less its padding.
     readonly property real roomWidth: bounds.right - bounds.left - 2 * pad
     // A line of text: as wide as a preview, and no wider than the room; past that it elides.
     readonly property real textRoom: Math.min(Theme.size.bar.popoutPreview, roomWidth)
     readonly property real roomHeight: bounds.reach - 2 * pad
-    // How far the drawer may pass its target: a bezier curve stays inside its control points' hull.
-    readonly property real overshoot: Math.max(1, Theme.motion.curve.popout[1], Theme.motion.curve.popout[3], Theme.motion.curve.emphasized[1], Theme.motion.curve.emphasized[3])
-    // How far down the surface reaches for the drawer: the largest target since the popout engaged, with the overshoot and the shadow. It only grows while engaged, so a motion never resizes the surface; a smaller surface than the screen keeps each frame cheap to draw.
+    // How far down the surface reaches for the drawer: the furthest its bottom edge went or may go since the popout engaged, with the shadow. It only grows while engaged, so a motion never resizes the surface; a smaller surface than the screen keeps each frame cheap to draw.
     property real depth: 0
-    readonly property real shade: Theme.shadow.frame[0].blur
-    readonly property color dark: Qt.rgba(0, 0, 0, Theme.shadow.frame[0].opacity)
-    readonly property color mid: Qt.rgba(0, 0, 0, Theme.shadow.frame[0].opacity * 0.35)
     readonly property var contents: ({
             ai: aiContent,
             window: windowContent,
@@ -91,6 +96,9 @@ PanelWindow {
     property bool keyed: false
     readonly property list<SystemTrayItem> folded: bar.trayArea.items.slice(bar.trayArea.shown)
 
+    // A click on this screen outside the pinned popout, which is here or on another screen; Bar.qml closes it.
+    signal clickedOutside
+
     // Test reader: the shown lines of text under `node`, with where they are on the screen and whether they elide.
     function linesIn(node: Item): var {
         const found = [];
@@ -120,6 +128,7 @@ PanelWindow {
         return {
             engaged: engaged,
             shown: open,
+            pinned: pinned,
             focus: trayMenu.activeFocus,
             keyed: keyed,
             menu: trayMenu.snapshot(),
@@ -160,18 +169,34 @@ PanelWindow {
         };
     }
 
-    // Centred under the anchor, kept clear of the frame's corners by its own concave corners (docs/design.md section 7).
+    // Centred under the anchor, kept clear of the frame's corners by its own concave corners (docs/design.md section 7); a whole pixel.
     function targetLeft(): real {
-        return Layout.centred(anchor.mapToItem(null, anchor.width / 2, 0).x, targetSpan, bounds.left, bounds.right);
+        return Math.round(Layout.centred(anchor.mapToItem(null, anchor.width / 2, 0).x, targetSpan, bounds.left, bounds.right));
     }
 
-    function run(paths: var): void {
-        motion.paths = paths;
-        motion.reached = {
+    // Moves the edges named in `to` there on the spring, every edge from its drawn place at the running motion's velocity in its last drawn frame (docs/design.md 1.8, retargeting); `kind` names the motion in the frame log.
+    function run(kind: string, to: var): void {
+        const drawn = {
+            reach: reach,
             left: left,
             right: right,
-            reach: reach
+            neck: neck
         };
+        let running = null;
+        if (motion.running) {
+            const drawnAt = motion.frames.length > 0 ? motion.frames[motion.frames.length - 1][0] : 0;
+            running = {
+                paths: motion.paths,
+                velocities: Motion.drawerAt(motion.paths, drawnAt, bounds).velocities
+            };
+            motion.log("interrupted");
+        }
+        const paths = Motion.retarget(drawn, running, to, spring, kind === "close");
+        console.info(`bar: popout ${kind} motion starts from ${JSON.stringify(drawn)}, velocities ${JSON.stringify(running === null ? {} : running.velocities)}`);
+        grow(paths.reach);
+        motion.kind = kind;
+        motion.paths = paths;
+        motion.frames = [];
         motion.startedAt = 0;
         motion.restart();
     }
@@ -187,6 +212,19 @@ PanelWindow {
         place();
     }
 
+    // Whether a point of this surface is on the drawer or on a card of the tray menu, each of which adds its input region.
+    function onDrawer(x: real, y: real): bool {
+        const items = [body];
+        for (let i = 0; i < input.regions.length; i++)
+            items.push(input.regions[i].item);
+        return items.some(item => {
+            if (item === null || !item.visible)
+                return false;
+            const at = item.mapToItem(null, 0, 0);
+            return x >= at.x && x < at.x + item.width && y >= at.y && y < at.y + item.height;
+        });
+    }
+
     // Lays out key's contents in the closed drawer, so the first frame of the opening only moves the edge.
     function prepare(key: string): void {
         current = key;
@@ -195,50 +233,65 @@ PanelWindow {
         Qt.callLater(retarget);
     }
 
-    // Moves the drawer to the current content's size beside the anchor; it only extends when it opens.
+    // Moves the drawer to the current content's size beside the anchor; from closed it only extends, its neck widening with it.
     function place(): void {
-        const opening = reach <= 0;
         const at = targetLeft();
-        const to = {
-            reach: targetReach,
-            left: at,
-            right: at + targetSpan
-        };
-        if (opening) {
-            left = to.left;
-            right = to.right;
-            run({
-                reach: {
-                    from: reach,
-                    to: to.reach,
-                    curve: Theme.motion.curve.popout,
-                    ms: Theme.motion.duration.popout
-                }
+        if (reach <= 0) {
+            left = at;
+            right = at + targetSpan;
+            run("open", {
+                reach: targetReach,
+                neck: 1
             });
-            return;
-        }
-        const paths = {};
-        for (const name of ["reach", "left", "right"])
-            paths[name] = {
-                from: popout[name],
-                to: to[name],
-                curve: Theme.motion.curve.emphasized,
-                ms: Theme.motion.duration.base
-            };
-        run(paths);
+        } else
+            run("move", {
+                reach: targetReach,
+                left: at,
+                right: at + targetSpan,
+                neck: 1
+            });
     }
 
-    function grow(): void {
-        const want = Math.ceil(Theme.size.bar.height + targetReach * overshoot + shade);
+    // Deepens the surface to the furthest the bottom edge on `path` goes, up to its bound, and the shadow.
+    function grow(path: var): void {
+        const want = Math.ceil(Theme.size.bar.height + Math.min(bounds.reach, Motion.springPeak(path) + 1) + drawing.shade);
         if (!engaged || want <= depth)
             return;
         console.info(`bar: popout surface deepens to ${want} px for ${current}`);
         depth = want;
     }
 
-    // A folded tray icon's menu in place of the more item's list.
+    // From rest to the current content's size, so the surface is deep enough before the popout opens.
+    function growFor(): void {
+        grow({
+            from: 0,
+            to: targetReach,
+            spring: spring
+        });
+    }
+
+    // A click on an item opens its popout at once and pins it; a click on the pinned item closes it (docs/design.md 2.8).
+    function pin(): void {
+        const key = bar.pointed;
+        if (key === "" || key === "none")
+            return;
+        delay.stop();
+        leave.stop();
+        if (pinned && open && anchor === bar.pointedItem) {
+            close();
+            return;
+        }
+        console.info(`bar: popout pinned on ${key}`);
+        engaged = true;
+        pinned = true;
+        if (!open || anchor !== bar.pointedItem || current !== key)
+            show(key);
+    }
+
+    // A folded tray icon's menu in place of the more item's list, pinned like a right click on a tray icon (docs/design.md 2.8).
     function showMenu(item: SystemTrayItem): void {
-        console.info(`bar: popout showing the menu of folded tray item ${item.id}`);
+        console.info(`bar: popout showing the menu of folded tray item ${item.id}, pinned`);
+        pinned = true;
         trayItem = item;
         current = "tray";
         Qt.callLater(retarget);
@@ -247,26 +300,20 @@ PanelWindow {
     function close(): void {
         console.info(`bar: popout closing from ${current}`);
         open = false;
+        pinned = false;
         keyed = false;
         trayMenu.reset();
-        run({
-            reach: {
-                from: reach,
-                to: 0,
-                curve: Theme.motion.curve.drawerOut,
-                ms: Theme.motion.duration.drawerOut,
-                rebound: {
-                    nudge: Theme.motion.distance.nudge,
-                    ms: Theme.motion.duration.fast,
-                    curve: Theme.motion.curve.decelerate
-                }
-            }
+        run("close", {
+            reach: 0,
+            neck: 0
         });
     }
 
-    // Follows the item under the pointer: the popout waits motion.duration.tooltipDelay before it first opens, moves at once while shown, and closes over an item without one.
+    // Follows the item under the pointer: the popout waits motion.duration.tooltipDelay before it first opens, moves at once while shown, and closes over an item without one; a pinned popout stays.
     function follow(): void {
         const key = bar.pointed;
+        if (pinned || pinnedElsewhere)
+            return;
         if (key === "none") {
             delay.stop();
             if (open)
@@ -293,7 +340,7 @@ PanelWindow {
 
     function leaveCheck(): void {
         console.info(`bar: popout pointer ${bar.hovered ? "on the bar" : hover.hovered ? "on the popout" : "outside"}, engaged ${engaged}`);
-        if (bar.hovered || hover.hovered)
+        if (bar.hovered || hover.hovered || pinned)
             leave.stop();
         else
         // An open child menu of the tray menu closes after menuCloseDelay first; its closing calls this again.
@@ -313,6 +360,16 @@ PanelWindow {
         place();
     }
 
+    onPinnedElsewhereChanged: {
+        if (!pinnedElsewhere)
+            return;
+        console.info("bar: a popout on another screen is pinned, closing this one");
+        delay.stop();
+        if (open)
+            close();
+        else if (!motion.running)
+            engaged = false;
+    }
     onAnchorShownChanged: {
         if (open && !anchorShown) {
             console.info(`bar: the item under the ${current} popout left the bar, closing`);
@@ -324,14 +381,14 @@ PanelWindow {
             current = "";
             depth = 0;
         } else
-            grow();
+            growFor();
     }
     // The keys belong to the tray menu that was clicked, not to other contents or another program's menu.
     onCurrentChanged: keyed = false
     onTrayItemChanged: keyed = false
     onKeyedChanged: console.info(`bar: the popout ${keyed ? "takes" : "gives back"} the keys`)
     onTargetReachChanged: {
-        grow();
+        growFor();
         Qt.callLater(retarget);
     }
     onTargetSpanChanged: Qt.callLater(retarget)
@@ -340,17 +397,18 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "ely-bar-popout"
     // A click on the tray menu takes the keys until the popout closes (docs/design.md 2.10); OnDemand while hovering made the pointer flap between the bar and this surface (TASKS.md T27b).
-    WlrLayershell.keyboardFocus: keyed ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: keyed || pinned ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     exclusionMode: ExclusionMode.Ignore
-    visible: engaged
+    visible: engaged || catching
     color: "transparent"
+    // The drawer, or while a popout is pinned everything below the bar, so a click outside the drawer reaches this surface (docs/design.md 2.8).
     mask: Region {
         id: input
 
-        item: body
+        item: popout.catching ? stage : body
     }
-    // Down to the drawer's depth, or further where the tray menu's child menus and their shadow.floating reach, up to the screen.
-    implicitHeight: Math.min(modelData.height, Math.max(depth, trayMenu.lowest + Theme.shadow.floating[1].y + Theme.shadow.floating[1].blur))
+    // Down to the drawer's depth, or further where the tray menu's child menus and their shadow.floating reach, up to the screen; the whole screen while a popout is pinned.
+    implicitHeight: catching ? modelData.height : Math.min(modelData.height, Math.max(depth, trayMenu.lowest + Theme.shadow.floating[1].y + Theme.shadow.floating[1].blur))
 
     anchors {
         top: true
@@ -374,13 +432,8 @@ PanelWindow {
                 popout.close();
         }
 
-        // A right click on a tray icon opens its menu without tooltipDelay.
         function onAsked(): void {
-            if (popout.open || popout.bar.pointed !== "tray")
-                return;
-            delay.stop();
-            popout.engaged = true;
-            popout.show("tray");
+            popout.pin();
         }
     }
 
@@ -409,26 +462,28 @@ PanelWindow {
     FrameAnimation {
         id: motion
 
+        property string kind
         property var paths: ({})
-        // The furthest the edges went in this motion: the left one left, the others out.
-        property var reached: ({})
+        // Each drawn frame as [ms since the first, reach, left, right]: rule 6's timing for the liquid motion (docs/design.md 1.8).
+        property var frames: []
         // When the first frame of the motion was drawn: the motion starts there, so a slow first frame skips none of it.
         property double startedAt
 
+        function log(how: string): void {
+            console.info(`bar: popout ${kind} motion ${how} at left ${popout.left}, right ${popout.right}, reach ${popout.reach}; frames ${JSON.stringify(frames)}`);
+        }
+
         onTriggered: {
+            const now = Date.now();
             if (startedAt === 0)
-                startedAt = Date.now();
-            const at = Motion.drawerAt(paths, Date.now() - startedAt, popout.bounds);
+                startedAt = now;
+            const at = Motion.drawerAt(paths, now - startedAt, popout.bounds);
             for (const [name, edge] of Object.entries(at.edges))
-                popout[name] = Math.round(edge);
-            reached = {
-                left: Math.min(reached.left, popout.left),
-                right: Math.max(reached.right, popout.right),
-                reach: Math.max(reached.reach, popout.reach)
-            };
+                popout[name] = name === "neck" ? edge : Math.round(edge);
+            frames.push([now - startedAt, popout.reach, popout.left, popout.right]);
             if (!at.done)
                 return;
-            console.info(`bar: popout motion ended at left ${popout.left}, right ${popout.right}, reach ${popout.reach}; the edges reached left ${reached.left}, right ${reached.right}, reach ${reached.reach}`);
+            log("ended");
             stop();
             if (popout.open)
                 popout.retarget();
@@ -442,11 +497,31 @@ PanelWindow {
         }
     }
 
-    // Everything is drawn from the bar's bottom edge.
-    Item {
+    // Everything is drawn from the bar's bottom edge. Esc reaches it once the tray menu has no child menu left to close.
+    FocusScope {
+        id: stage
+
         y: Theme.size.bar.height
         width: parent.width
         height: parent.height - y
+        focus: true
+        Keys.onEscapePressed: {
+            console.info(`bar: Esc closes the ${popout.current} popout`);
+            popout.close();
+        }
+
+        // Below the drawer: a click on no part of the popout dismisses the pinned one.
+        MouseArea {
+            anchors.fill: parent
+            enabled: popout.catching
+            onClicked: mouse => {
+                const at = mapToItem(null, mouse.x, mouse.y);
+                if (popout.onDrawer(at.x, at.y))
+                    return;
+                console.info(`bar: a click on ${popout.modelData.name} outside the pinned popout, closing it`);
+                popout.clickedOutside();
+            }
+        }
 
         // Where the surface takes input: the drawer while it is shown.
         Item {
@@ -454,248 +529,25 @@ PanelWindow {
 
             x: popout.left
             width: popout.span
-            height: popout.open ? popout.drawn : 0
+            height: popout.open ? popout.reach : 0
         }
 
-        // The drawer and its shadow, laid out as from a left edge (x the depth, y along the bar) and mirrored across the diagonal, which swaps x and y.
-        Item {
-            width: parent.height
-            height: parent.width
-            transform: Matrix4x4 {
-                matrix: Qt.matrix4x4(0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
-            }
+        Drawer {
+            id: drawing
 
-            // shadow.frame around the drawer as gradients, as the frame draws it (Frame.qml), clipped away rather than hidden while closed so it is built before the first frame.
-            Item {
-                visible: popout.engaged
-                width: popout.drawn > 0 ? parent.width : 0
-                height: parent.height
-                clip: true
-
-                Rectangle {
-                    x: popout.drawn
-                    y: popout.left + popout.outer
-                    width: popout.shade
-                    height: popout.span - 2 * popout.outer
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-
-                        GradientStop {
-                            position: 0
-                            color: popout.dark
-                        }
-
-                        GradientStop {
-                            position: 0.4
-                            color: popout.mid
-                        }
-
-                        GradientStop {
-                            position: 1
-                            color: "transparent"
-                        }
-                    }
-                }
-
-                Repeater {
-                    model: [-1, 1]
-
-                    Rectangle {
-                        id: side
-
-                        required property int modelData
-
-                        x: popout.inner
-                        y: modelData < 0 ? popout.left - popout.shade : popout.left + popout.span
-                        width: popout.drawn - popout.inner - popout.outer
-                        height: popout.shade
-                        gradient: Gradient {
-                            GradientStop {
-                                position: 0
-                                color: side.modelData < 0 ? "transparent" : popout.dark
-                            }
-
-                            GradientStop {
-                                position: side.modelData < 0 ? 0.6 : 0.4
-                                color: popout.mid
-                            }
-
-                            GradientStop {
-                                position: 1
-                                color: side.modelData < 0 ? popout.dark : "transparent"
-                            }
-                        }
-                    }
-                }
-
-                Repeater {
-                    model: [-1, 1]
-
-                    Shape {
-                        id: corner
-
-                        required property int modelData
-                        readonly property real cx: popout.drawn - popout.outer
-                        readonly property real cy: modelData < 0 ? popout.left + popout.outer : popout.left + popout.span - popout.outer
-
-                        x: cx
-                        y: modelData < 0 ? cy - popout.outer - popout.shade : cy
-                        width: popout.outer + popout.shade
-                        height: popout.outer + popout.shade
-                        preferredRendererType: Shape.CurveRenderer
-
-                        ShapePath {
-                            strokeWidth: -1
-                            fillGradient: RadialGradient {
-                                centerX: 0
-                                centerY: corner.cy - corner.y
-                                centerRadius: popout.outer + popout.shade
-                                focalX: 0
-                                focalY: centerY
-                                focalRadius: popout.outer
-
-                                GradientStop {
-                                    position: 0
-                                    color: popout.dark
-                                }
-
-                                GradientStop {
-                                    position: 0.4
-                                    color: popout.mid
-                                }
-
-                                GradientStop {
-                                    position: 1
-                                    color: "transparent"
-                                }
-                            }
-
-                            PathRectangle {
-                                width: corner.width
-                                height: corner.height
-                            }
-                        }
-                    }
-                }
-
-                Repeater {
-                    model: [-1, 1]
-
-                    Shape {
-                        id: fillet
-
-                        required property int modelData
-                        readonly property real cy: modelData < 0 ? popout.left - popout.inner : popout.left + popout.span + popout.inner
-
-                        y: modelData < 0 ? cy : popout.left + popout.span
-                        width: popout.inner
-                        height: popout.inner
-                        preferredRendererType: Shape.CurveRenderer
-
-                        ShapePath {
-                            strokeWidth: -1
-                            fillGradient: RadialGradient {
-                                centerX: popout.inner
-                                centerY: fillet.cy - fillet.y
-                                centerRadius: popout.inner
-                                focalX: centerX
-                                focalY: centerY
-                                focalRadius: Math.max(0, popout.inner - popout.shade)
-
-                                GradientStop {
-                                    position: 0
-                                    color: "transparent"
-                                }
-
-                                GradientStop {
-                                    position: 0.6
-                                    color: popout.mid
-                                }
-
-                                GradientStop {
-                                    position: 1
-                                    color: popout.dark
-                                }
-                            }
-
-                            PathRectangle {
-                                width: popout.inner
-                                height: popout.inner
-                            }
-                        }
-                    }
-                }
-            }
-
-            // The drawer: from the bar's edge, concave corners where it meets it and rounded outer corners.
-            Shape {
-                visible: popout.engaged
-                preferredRendererType: Shape.CurveRenderer
-
-                ShapePath {
-                    fillColor: Theme.color.bg
-                    strokeWidth: -1
-                    startX: 0
-                    startY: popout.left - popout.inner
-
-                    PathArc {
-                        x: popout.inner
-                        y: popout.left
-                        radiusX: popout.inner
-                        radiusY: popout.inner
-                        direction: PathArc.Counterclockwise
-                    }
-
-                    PathLine {
-                        x: popout.drawn - popout.outer
-                        y: popout.left
-                    }
-
-                    PathArc {
-                        x: popout.drawn
-                        y: popout.left + popout.outer
-                        radiusX: popout.outer
-                        radiusY: popout.outer
-                    }
-
-                    PathLine {
-                        x: popout.drawn
-                        y: popout.left + popout.span - popout.outer
-                    }
-
-                    PathArc {
-                        x: popout.drawn - popout.outer
-                        y: popout.left + popout.span
-                        radiusX: popout.outer
-                        radiusY: popout.outer
-                    }
-
-                    PathLine {
-                        x: popout.inner
-                        y: popout.left + popout.span
-                    }
-
-                    PathArc {
-                        x: 0
-                        y: popout.left + popout.span + popout.inner
-                        radiusX: popout.inner
-                        radiusY: popout.inner
-                        direction: PathArc.Counterclockwise
-                    }
-
-                    PathLine {
-                        x: 0
-                        y: popout.left - popout.inner
-                    }
-                }
-            }
+            offset: popout.left
+            span: popout.span
+            drawn: popout.reach
+            inner: popout.corners.inner
+            outer: popout.corners.outer
+            engaged: popout.engaged
         }
 
         // The contents at their final size, shown as the drawer reveals them; they cross-fade when the popout moves to another item.
         Item {
             x: popout.left
             width: popout.span
-            height: popout.drawn
+            height: popout.reach
             clip: true
 
             PopoutContent {

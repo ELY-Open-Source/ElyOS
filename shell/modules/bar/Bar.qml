@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 // The frame and top bar on every screen (docs/design.md sections 2.8 and 7), and the bar IPC target.
+import QtQml
 import Quickshell
 import Quickshell.Io
 import Ely.Generated
@@ -10,6 +11,8 @@ Scope {
     id: root
 
     property bool shown: true
+    // The one pinned popout across the screens (docs/design.md 2.8).
+    property Popout pinnedPopout: null
 
     IpcHandler {
         target: "bar"
@@ -62,6 +65,20 @@ Scope {
 
                 modelData: screenBar.modelData
                 bar: window
+                pinnedElsewhere: root.pinnedPopout !== null && root.pinnedPopout !== popout
+                onPinnedChanged: {
+                    if (pinned)
+                        root.pinnedPopout = popout;
+                    else if (root.pinnedPopout === popout)
+                        root.pinnedPopout = null;
+                }
+                onClickedOutside: root.pinnedPopout.close()
+                Component.onDestruction: {
+                    if (root.pinnedPopout !== popout)
+                        return;
+                    console.info("bar: the pinned popout's screen is gone, nothing is pinned");
+                    root.pinnedPopout = null;
+                }
             }
 
             FrameWindow {

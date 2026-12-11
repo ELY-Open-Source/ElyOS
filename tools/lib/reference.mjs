@@ -225,13 +225,24 @@ const q = (ms) => Math.round(ms * 1000) / 1000;
 
 const timingStart = (frames, thresholdPx) => frames.findIndex((f) => Math.abs(f.edge - frames[0].edge) > thresholdPx);
 
-/** Whether rule 6 sets a recording aside, decided before anything is measured on it: a frame interval over maxGapMs from the frame before the timing start until the timing start + the token's settle + maxGapMs, or a recording that ends before then; with no timing start the window is the whole recording. */
-export function frameGapExcluded(frames, { thresholdPx, settleMs, maxGapMs = MAX_FRAME_GAP_MS }) {
-  const s = timingStart(frames, thresholdPx);
-  const from = Math.max(1, s), end = s < 1 ? Infinity : q(frames[s].ms + settleMs + maxGapMs);
-  for (let i = from; i < frames.length && q(frames[i - 1].ms) < end; i++) if (q(frames[i].ms - frames[i - 1].ms) > maxGapMs) return true;
-  return end !== Infinity && q(frames.at(-1).ms) < end;
+/** Whether rule 6 sets a recording aside, decided before anything is measured on it: a frame interval over maxGapMs from the frame before the timing start until the timing start + the token's settle + maxGapMs, or a recording that ends before then; with no timing start the window is the whole recording. A frame log that `rests` ends where its motion stopped, which is no early end. */
+export function frameGapExcluded(frames, { thresholdPx, settleMs, maxGapMs = MAX_FRAME_GAP_MS, rests = false }) {
+  const options = { thresholdPx, settleMs, maxGapMs }, end = windowEnd(frames, options);
+  return longestGap(frames, options) > maxGapMs || (!rests && end !== Infinity && q(frames.at(-1).ms) < end);
 }
+
+const windowEnd = (frames, { thresholdPx, settleMs, maxGapMs }) => {
+  const s = timingStart(frames, thresholdPx);
+  return s < 1 ? Infinity : q(frames[s].ms + settleMs + maxGapMs);
+};
+
+// The longest frame interval inside rule 6's window.
+const longestGap = (frames, options) => {
+  const end = windowEnd(frames, options);
+  let gap = 0;
+  for (let i = Math.max(1, timingStart(frames, options.thresholdPx)); i < frames.length && q(frames[i - 1].ms) < end; i++) gap = Math.max(gap, q(frames[i].ms - frames[i - 1].ms));
+  return gap;
+};
 
 /** design.md 1.8 measures of one recording ({ms, edge} frames; frame 0 holds the start position, the last the end). Each moment is the interval [event frame's previous frame − start frame, event frame − start frame's previous frame]; start and startBefore are the timing start frame's time and its previous frame's. */
 export function motionMeasures(frames, { thresholdPx }) {
@@ -304,4 +315,31 @@ export function judgeMotion(recordings, { t50, cross, settle, overPx, overRatio,
   else if (!meets(median(kept.map((m) => (m.overPx - 0.5) / m.travel)), median(kept.map((m) => (m.overPx + 0.5) / m.travel)), overRatio)) failures.push("over");
   if (kept.some((m) => m.between < 2)) failures.push("between");
   return { failures, excluded: recordings.length - kept.length };
+}
+
+/** design.md 1.8 rule 6 for the liquid motion over a surface's frame logs of one action ({ms, edge} frames, the last where the motion rests), all of one travel: recordings frameGapExcluded sets aside are never measured, fewer than minRecordings left throws. Against springMotion's prediction for that travel and roomPx (the range less the end, Infinity when the edge moves away from its range): the medians of the t50 and crossing interval ends contain the prediction, every recording's settle interval one of its allowedSettles (②); every recording's overshoot is within ③'s interval for its longest frame interval g in the window, [min(R, P₀ − ω²·P₀·g²/8) − 0.5, min(P₀, R) + 0.5] px, at most 1 px when closing or when P₀ is under 1 px; every recording passes the edge through at least 2 positions on the way (④). */
+export function judgeSpring(recordings, { spring, closing = false, roomPx = Infinity, thresholdPx = 5, maxGapMs = MAX_FRAME_GAP_MS, minRecordings = 5 }) {
+  const travels = [...new Set(recordings.map((frames) => Math.abs(frames.at(-1).edge - frames[0].edge)))];
+  if (travels.length !== 1) throw new Error(`the recordings travel ${travels.join(", ")} px; rule 6 judges one travel`);
+  const motion = springMotion(spring, { closing, roomPx });
+  const predicted = predictMotion(motion, travels[0], { thresholdPx, maxGapMs });
+  const options = { thresholdPx, settleMs: predicted.settle, maxGapMs };
+  const usable = recordings.filter((frames) => !frameGapExcluded(frames, { ...options, rests: true }));
+  if (usable.length < minRecordings) throw new Error(`only ${usable.length} of ${recordings.length} recordings are usable, rule 6 needs ${minRecordings}`);
+  const kept = usable.map((frames) => motionMeasures(frames, { thresholdPx }));
+  const failures = [];
+  for (const name of ["t50", "cross"]) {
+    const low = median(kept.map((m) => m[name][0])), high = median(kept.map((m) => m[name][1]));
+    if (q(predicted[name]) < q(low) || q(predicted[name]) > q(high)) failures.push(`token ${name}`);
+  }
+  if (!kept.every((m, i) => allowedSettles(usable[i], m, predicted).some((v) => q(v) >= q(m.settle[0]) && q(v) <= q(m.settle[1])))) failures.push("token settle");
+  const w2 = spring.stiffness, free = motion.peakOver * travels[0];
+  const overs = usable.map((frames) => {
+    if (closing || free < 1) return [0, 1];
+    const g = longestGap(frames, options) / 1000;
+    return [Math.min(roomPx, free - (w2 * free * g * g) / 8) - 0.5, Math.min(free, roomPx) + 0.5];
+  });
+  if (kept.some((m, i) => m.overPx < overs[i][0] || m.overPx > overs[i][1])) failures.push("over");
+  if (kept.some((m) => m.between < 2)) failures.push("between");
+  return { failures, excluded: recordings.length - kept.length, predicted, measured: kept.map((m, i) => ({ t50: m.t50, cross: m.cross, settle: m.settle, overPx: m.overPx, over: overs[i], between: m.between })) };
 }

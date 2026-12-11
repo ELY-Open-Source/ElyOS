@@ -18,7 +18,7 @@ Row {
     signal pointed(Item icon, SystemTrayItem item, bool on)
     // The pointer entered (on) or left the more item.
     signal pointedMore(Item icon, bool on)
-    // An icon was right-clicked, for its menu.
+    // An icon was right-clicked, for its menu, or the more item clicked, for its list.
     signal asked
 
     // Test reader: the programs' ids, whether each is folded into the more item, and their icons' places (the more item's for the folded) in screen-local logical pixels.
@@ -63,6 +63,11 @@ Row {
 
         HoverHandler {
             onHoveredChanged: tray.pointedMore(more, hovered)
+        }
+
+        TapHandler {
+            acceptedButtons: Qt.LeftButton
+            onTapped: tray.asked()
         }
     }
 }

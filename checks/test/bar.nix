@@ -205,111 +205,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def darker(a, b):
           return all(x <= y for x, y in zip(a, b)) and sum(a) < sum(b)
 
-      # One recording (the VM's scale is 1) of the screen area `geometry` ("x,y wxh") from 300 ms before `action` until `seconds` after it: framemd5 text and each frame's first column (`column`) or first row as RGB pixels.
-      def record(geometry, action, seconds, column=False):
-          machine.succeed(user_shell(f"rm -f {RECORDING}; setsid -f wf-recorder -D -y -c rawvideo -g '{geometry}' -f {RECORDING} >{RECORDING}.log 2>&1 </dev/null"))
-          stolen = int(machine.succeed("head -1 /proc/stat").split()[8])
-          time.sleep(0.3)
-          action()
-          time.sleep(seconds)
-          # A recording's timing depends on the host: its load and the VM's CPU time taken by it (steal, in ticks of 10 ms) while it ran.
-          machine.log(f"recording: host load {os.getloadavg()}, VM steal {int(machine.succeed('head -1 /proc/stat').split()[8]) - stolen} ticks")
-          md5 = machine.succeed(user_shell(f"pkill -INT -x wf-recorder; while pgrep -x wf-recorder >/dev/null; do sleep 0.05; done; cat {RECORDING}.log >&2; ffmpeg -v error -i {RECORDING} -fps_mode passthrough -f framemd5 -"))
-          frames = sum(1 for line in md5.splitlines() if line.startswith("0,"))
-          width, height = (int(n) for n in geometry.split()[1].split("x"))
-          crop = f"1:{height}:0:0" if column else f"{width}:1:0:0"
-          written = int(machine.succeed(user_shell(f"ffmpeg -v error -y -i {RECORDING} -fps_mode passthrough -vf crop={crop} -f rawvideo -pix_fmt rgb24 {RECORDING}.rgb; wc -c <{RECORDING}.rgb")))
-          # The bytes come through the shared directory: a text dump on the command output arrived short (TASKS.md T27).
-          machine.copy_from_machine(f"{RECORDING}.rgb", "recording")
-          copied = os.path.join(machine.out_dir, "recording", os.path.basename(f"{RECORDING}.rgb"))
-          with open(copied, "rb") as file:
-              values = file.read()
-          os.remove(copied)
-          os.rmdir(os.path.dirname(copied))
-          size = height if column else width
-          # The packet sizes and the decoded byte count tell a short recording from a short transfer.
-          assert len(values) == frames * size * 3, (len(values), written, frames, sorted({line.split(",")[4].strip() for line in md5.splitlines() if line.startswith("0,")}))
-          machine.succeed(f"rm -f {RECORDING} {RECORDING}.log {RECORDING}.rgb")
-          return {"md5": md5, "pixels": [[tuple(values[(f * size + i) * 3:(f * size + i) * 3 + 3]) for i in range(size)] for f in range(frames)]}
+      ${builtins.readFile ./lib/bar-motion.py}
 
-      # Each frame's edge: the last color.bg pixel of the run from the start, or with `upward` the first one from the end, past what lies under the drawer.
-      def edges(recording, upward=False):
-          result = []
-          for row in recording["pixels"]:
-              x = 0
-              while x < len(row) and near(row[x], BG):
-                  x += 1
-              if upward:
-                  x = len(row)
-                  while x > 0 and not near(row[x - 1], BG):
-                      x -= 1
-              result.append(x - 1)
-          return {"md5": recording["md5"], "edges": result}
-
-      # One recording of `bar toggle`: the screen column EDGE_COLUMN from 300 ms before the toggle until 1500 ms after it.
-      def record_toggle():
-          def toggle():
-              # At the lowest priority, the IPC client and su take less of the VM's CPU from the shell and the compositor while the motion starts.
-              output = machine.succeed(f"nice -n 19 {ipc_command('bar', 'toggle')}")
-              assert output == "", repr(output)
-          return edges(record(f"{EDGE_COLUMN},0 2x{EDGE_SPAN}", toggle, 1.5, column=True))
-
-      # Judges recordings of one action by design.md 1.8 rule 6 with tools/lib/reference.mjs, on the driver's side; `ranges` names its export.
-      def judge(recordings, token, rebound, ranges, travel):
-          motion = {"curve": MOTION["curve"][token], "ms": MOTION["duration"][token]}
-          if rebound:
-              motion["rebound"] = {"nudgePx": MOTION["distance"]["nudge"], "ms": MOTION["duration"]["fast"], "curve": MOTION["curve"]["decelerate"]}
-          script = (
-              f"const r = await import({json.dumps(REFERENCE)});"
-              "const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));"
-              "const recordings = input.recordings.map(({ md5, edges }) => r.framesFromMd5(md5).map((frame, i) => ({ ms: frame.ms, edge: edges[i] })));"
-              "const motion = r.tokenMotion(input.motion);"
-              "console.log(JSON.stringify(recordings));"
-              "console.log(JSON.stringify(r.judgeMotion(recordings, { ...r[input.ranges], peakOver: motion.peakOver, predicted: r.predictMotion(motion, input.travel) })));"
-          )
-          result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exitCode = 1; }})"], input=json.dumps({"recordings": recordings, "motion": motion, "ranges": ranges, "travel": travel}), capture_output=True, text=True)
-          lines = result.stdout.splitlines()
-          # The frames print before the judging, so a judge error still logs them; an unreadable frame line reports the judge's exit code and stderr.
-          try:
-              logged = json.loads(lines[0]) if lines else []
-          except json.JSONDecodeError as error:
-              raise AssertionError(f"{token}: the judge's frame line is unreadable ({error}); exit {result.returncode}: {result.stderr.strip()}") from error
-          for frames in logged:
-              machine.log(f"{token}: longest frame interval {max(b['ms'] - a['ms'] for a, b in zip(frames, frames[1:]))} ms: {[(frame['ms'], frame['edge']) for frame in frames]}")
-          # Fewer than five usable recordings is an error of the judge, reported like a failed check.
-          return json.loads(lines[1]) if result.returncode == 0 else {"failures": [result.stderr.strip()], "excluded": None}
-
-      # D20, D23: a recording's token settle and token crossing are logged only; tools/lib/bar-motion.test.mjs asserts them on the edges' own motion.
-      def judged(result):
-          return [failure for failure in result["failures"] if failure not in ["token settle", "token cross"]] == []
-
-      # A real pointer: the VM's USB tablet, driven through QMP with absolute coordinates (0–0x7fff across the screen).
-      # QMPSession.send declares its arguments as dict[str, str], but input-send-event takes a list of events.
-      def send_events(events):
-          qmp = machine.qmp_client
-          assert qmp is not None
-          arguments: Any = {"events": events}
-          qmp.send("input-send-event", arguments)
-
-      def pointer_to(rect, screen=None):
-          screen = screen or monitor()
-          x = (rect["x"] + rect["width"] / 2) * screen["scale"]
-          y = (rect["y"] + rect["height"] / 2) * screen["scale"]
-          events = [{"type": "abs", "data": {"axis": axis, "value": round(position / size * 0x7FFF)}} for axis, position, size in [("x", x, screen["width"]), ("y", y, screen["height"])]]
-          send_events(events)
-
-      # The desktop's middle, away from the bar; waits until no popout is left.
-      def pointer_away():
-          pointer_to({"x": 640, "y": 400, "width": 0, "height": 0})
-          return wait_bar(popout_closed)
-
-      def press(button):
-          for down in [True, False]:
-              send_events([{"type": "btn", "data": {"down": down, "button": button}}])
-
-      def click(rect):
-          pointer_to(rect)
-          press("left")
+      ${builtins.readFile ./lib/bar-pointer.py}
 
       def volume_set(*args):
           machine.succeed(user_shell(" ".join([WPCTL, *args])))
@@ -542,31 +440,51 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_bar(lambda state: state["popout"]["shown"] is False)
           assert_shell_kept(machine)
 
-      with subtest("The popout opens from the bar's edge with popout (B11)"):
+      with subtest("The popout opens, moves and closes on the spring by its frame log, and the screen shows the logged edges (B11, design.md 1.8 liquid motion)"):
           # On an empty workspace: foot's background (#242424) is within near() of color.bg and would hide the edge.
           machine.send_key("meta_l-2")
           wait_bar(lambda state: active_workspace(state) == 2 and capsule_settled(state))
           ipc_void("background", "toggle")
-          ai = bar_state()["rects"]["ai"]
-          pointer_to(ai)
-          state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "ai")
-          # The drawer's middle column, read from below past the desktop: clear of its bottom corners, whose arcs move the edge seen beside them, and of its contents.
-          popout_column = state["popout"]["rect"]["x"] + state["popout"]["rect"]["width"] // 2
+          rects, bounds = bar_state()["rects"], popout_bounds()
+          away = {"x": 640, "y": 400, "width": 0, "height": 0}
           pointer_away()
-          recordings = []
-          # As for bar toggle: more than rule 6's 5, so frame gaps from a busy host leave enough.
-          for _ in range(14):
-              recordings.append(edges(record(f"{popout_column},{BAR_HEIGHT - 1} 2x{POPOUT_SPAN}", lambda: pointer_to(ai), MOTION["duration"]["tooltipDelay"] / 1000 + 1.2, column=True), upward=True))
-              pointer_away()
+          bare = screenshot("popout-desktop")
+          # More than rule 6's 5, so frame gaps from a busy host leave enough. Volume to network changes the height; network to session keeps it, so a side is judged.
+          logs: dict[str, list] = {"open": [], "move": [], "side": [], "close": []}
+          for _ in range(10):
+              logs["open"].append(popout_motion(lambda: pointer_to(rects["volume"]), "open"))
+              logs["move"].append(popout_motion(lambda: pointer_to(rects["network"]), "move"))
+              logs["side"].append(popout_motion(lambda: pointer_to(rects["session"]), "move"))
+              logs["close"].append(popout_motion(lambda: pointer_to(away), "close"))
+              wait_bar(popout_closed)
+          assert judge_spring("popout open", logs["open"], False, bounds) == 1
+          assert judge_spring("popout move", logs["move"], False, bounds) == 1
+          side = judge_spring("popout move between items of one height", logs["side"], False, bounds)
+          assert side in [2, 3]
+          assert judge_spring("popout close", logs["close"], True, bounds) == 1
+          # An opening the pointer interrupts 100 ms in: the move starts from the edges the opening last drew (design.md 1.8, retargeting).
+          start, network = len(shell_log()), pointer_events(rects["network"])
+          pointer_to(rects["volume"])
+          time.sleep(MOTION["duration"]["tooltipDelay"] / 1000 + 0.1)
+          send_events(network)
+          log = wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: "popout move motion ended" in log[start:])
+          motions, starts = popout_motions(log[start:]), popout_starts(log[start:])
+          assert [motion[:2] for motion in motions] == [("open", "interrupted"), ("move", "ended")] and [kind for kind, _ in starts] == ["open", "move"], (motions, starts)
+          drawn = motions[0][2][-1]
+          assert {name: starts[1][1][name] for name in ["reach", "left", "right"]} == {"reach": drawn[1], "left": drawn[2], "right": drawn[3]}, (drawn, starts[1])
+          pointer_to(away)
+          wait_bar(popout_closed)
+          # Columns of the volume popout and of where it overlaps the network popout, and a row through the middle of the network popout.
+          shown, moved = logs["open"][0][-1], logs["move"][0][-1]
+          drawn_as_logged(1, (shown[2] + shown[3]) // 2, lambda: pointer_to(rects["volume"]), MOTION["duration"]["tooltipDelay"] / 1000 + 1.2, "open", bounds, bare)
+          drawn_as_logged(1, (max(shown[2], moved[2]) + min(shown[3], moved[3])) // 2, lambda: pointer_to(rects["network"]), 1.2, "move", bounds, bare)
+          drawn_as_logged(side, BAR_HEIGHT + moved[1] // 2, lambda: pointer_to(rects["session"]), 1.2, "move", bounds, bare)
+          popout_motion(lambda: pointer_to(rects["volume"]), "move")
+          drawn_as_logged(1, (shown[2] + shown[3]) // 2, lambda: pointer_to(away), 1.2, "close", bounds, bare)
+          wait_bar(popout_closed)
           ipc_void("background", "toggle")
           machine.send_key("meta_l-1")
           wait_bar(lambda state: active_workspace(state) == 1 and capsule_settled(state))
-          final = recordings[0]["edges"][-1]
-          for recording in recordings:
-              assert (recording["edges"][0], recording["edges"][-1]) == (0, final), recording["edges"]
-          result = judge(recordings, "popout", False, "POPOUT", final)
-          machine.log(f"popout: excluded {result['excluded']}, failures {result['failures']}")
-          assert judged(result), result
 
       with subtest("Moving from the AI entry to the session item, the popout's right edge stops at the frame's corner where its overshoot would pass it (D22)"):
           bound = monitor()["width"] - FRAME - 2 * RADIUS
@@ -575,19 +493,104 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "ai")
           time.sleep(1)
           start = bar_state()["popout"]["rect"]
-          logged = len(shell_log())
-          pointer_to(state["rects"]["session"])
-          wait_bar(lambda state: state["popout"]["item"] == "session" and state["popout"]["rect"]["x"] + state["popout"]["rect"]["width"] == bound)
-          time.sleep(1)
-          log = shell_log()[logged:]
-          motions = re.findall(r"popout motion ended at left (-?\d+), right (-?\d+), reach (-?\d+); the edges reached left (-?\d+), right (-?\d+), reach (-?\d+)", log)
-          machine.log(f"popout from {start} to the session item, bound {bound}: {motions}")
-          assert motions and int(motions[-1][1]) == bound, log
-          # Unbounded, emphasized's peak progress of 1.043 would carry the right edge over a pixel past the bound.
+          frames = popout_motion(lambda: pointer_to(state["rects"]["session"]), "move")
+          machine.log(f"popout from {start} to the session item, bound {bound}: {frames}")
+          assert frames[-1][3] == bound, frames
+          # Unbounded, the spring's first overshoot of 8.35 % of the travel would carry the right edge 2 px or more past the bound.
           assert bound - (start["x"] + start["width"]) > 24, (start, bound)
-          assert all(int(motion[4]) <= bound and int(motion[3]) >= FRAME + 2 * RADIUS for motion in motions), motions
+          assert all(right <= bound and left >= FRAME + 2 * RADIUS for _, _, left, right in frames), frames
           pointer_away()
+
+      with subtest("A click pins the popout: hovering another item or leaving keeps it; Esc, a click outside or on its item closes it; a click on another item moves it there, still pinned (D22 (8), design.md 2.8)"):
+          state = bar_state()
+          rects, away = state["rects"], {"x": 640, "y": 400, "width": 0, "height": 0}
+
+          def pinned(item):
+              return wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == item and state["popout"]["pinned"] is True)
+
+          click(rects["title"])
+          pinned("window")
+          for rect in [rects["volume"], away]:
+              pointer_to(rect)
+              time.sleep((MOTION["duration"]["tooltipDelay"] + MOTION["duration"]["fast"]) / 1000 + 1)
+              popout = bar_state()["popout"]
+              assert (popout["shown"], popout["item"], popout["pinned"]) == (True, "window", True), popout
+          machine.send_key("esc")
           wait_bar(popout_closed)
+          click(rects["title"])
+          pinned("window")
+          click(rects["title"])
+          # The pointer stays on the title, which keeps the popout engaged but does not open it again.
+          wait_bar(lambda state: state["popout"]["shown"] is False and state["popout"]["rect"]["height"] == 0)
+          click(rects["title"])
+          pinned("window")
+          click(away)
+          wait_bar(popout_closed)
+          click(rects["title"])
+          pinned("window")
+          pointer_to(state["tray"][0])
+          time.sleep(0.05)
+          press("right")
+          pinned("tray")
+          machine.send_key("esc")
+          pointer_away()
+          assert "outside the pinned popout, closing it" in shell_log()
+
+      with subtest("With two screens one popout is pinned at a time: pinned by a click on the title (on the screen with a window) or a right click on a tray icon on either screen, it closes on a click outside or Esc with the pointer on either screen, or when the other screen pins; hovering the other screen opens nothing; its screen's removal unpins it (D22 (8), design.md 2.8)"):
+          machine.succeed(user_shell("hyprctl -i 0 output create headless ELY-2"))
+          lua = 'hl.monitor({ output = "ELY-2", mode = "1280x800@60", position = "1280x0", scale = "1" })'
+          machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
+          monitors = wait_json("hyprctl -i 0 -j monitors", lambda monitors: [(m["x"], m["width"], m["scale"]) for m in monitors if m["name"] == "ELY-2"] == [(1280, 1280, 1)])
+          first = next(m["name"] for m in monitors if m["name"] != "ELY-2")
+          places, other = {m["name"]: m for m in monitors}, {first: "ELY-2", "ELY-2": first}
+
+          def screens(predicate=lambda states: True):
+              def read(output):
+                  return {state["screen"]: state for state in json.loads(output)}
+              return read(wait_ipc(lambda output: set(read(output)) == {first, "ELY-2"} and predicate(read(output)), "bar", "state"))
+
+          def pinned_on(name, item):
+              return lambda states: (states[name]["popout"]["shown"], states[name]["popout"]["item"], states[name]["popout"]["pinned"]) == (True, item, True) and not states[other[name]]["popout"]["shown"]
+
+          def none_pinned(states):
+              return all(not state["popout"]["shown"] and not state["popout"]["pinned"] for state in states.values())
+
+          def pointer_on(name, rect=None):
+              pointer_to(rect or {"x": 640, "y": 400, "width": 0, "height": 0}, places[name], monitors)
+
+          states = screens(lambda states: len(states["ELY-2"]["tray"]) > 0)
+          entries = {"title": ("window", "left"), "tray": ("tray", "right")}
+
+          def pin(name, entry):
+              pointer_on(name, states[name]["rects"]["title"] if entry == "title" else states[name]["tray"][0])
+              time.sleep(0.05)
+              press(entries[entry][1])
+              screens(pinned_on(name, entries[entry][0]))
+
+          for entry, name, exit in [(entry, name, exit) for entry, name in [("title", first), ("tray", first), ("tray", "ELY-2")] for exit in ["click", "click there", "esc", "esc there", "pin there"]]:
+              machine.log(f"pinned by the {entry} on {name}, then {exit}")
+              pin(name, entry)
+              if exit == "pin there":
+                  pin(other[name], "tray")
+                  machine.send_key("esc")
+              else:
+                  pointer_on(other[name] if exit.endswith("there") else name)
+                  press("left") if exit.startswith("click") else machine.send_key("esc")
+              screens(none_pinned)
+          log = shell_log()
+          assert all(f"a click on {name} outside the pinned popout, closing it" in log for name in [first, "ELY-2"]) and "a popout on another screen is pinned, closing this one" in log
+          pin(first, "tray")
+          pointer_on("ELY-2", states["ELY-2"]["rects"]["volume"])
+          time.sleep((MOTION["duration"]["tooltipDelay"] + MOTION["duration"]["fast"]) / 1000 + 1)
+          assert pinned_on(first, "tray")(screens()), screens()
+          machine.send_key("esc")
+          pin("ELY-2", "tray")
+          machine.succeed(user_shell("hyprctl -i 0 output remove ELY-2"))
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["name"] for m in monitors] == [first])
+          wait_ipc(lambda output: len(json.loads(output)) == 1, "bar", "state")
+          pointer_to(bar_state()["rects"]["volume"])
+          wait_bar(lambda state: (state["popout"]["shown"], state["popout"]["item"], state["popout"]["pinned"]) == (True, "volume", False))
+          pointer_away()
 
       with subtest("A tray program's exit removes its icon and its place (B8)"):
           machine.succeed("pkill -f nm-applet")
@@ -734,8 +737,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           time.sleep(0.05)
           press("right")
           state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "tray")
-          assert state["popout"]["wait"] < MOTION["duration"]["tooltipDelay"], state["popout"]
+          assert state["popout"]["wait"] < MOTION["duration"]["tooltipDelay"] and state["popout"]["pinned"] is True, state["popout"]
           assert "asks for its menu" in shell_log()
+          machine.send_key("esc")
+          pointer_away()
 
       with subtest("A menu past its room is capped: the first level at a preview's width, a child menu at the screen; it scrolls, a scroll during menuOpenDelay re-reads the entry under the pointer, and a key-opened menu shows its first entry (T27b)"):
           pointer_away()
@@ -963,7 +968,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert last["y"] + last["height"] <= bottom and last["y"] >= top, (last, popout["rect"])
           pointer_to(last)
           press("right")
-          wait_bar(lambda shown: shown["popout"]["item"] == "tray" and len(shown["popout"]["menu"]["entries"]) > 0)
+          wait_bar(lambda shown: shown["popout"]["item"] == "tray" and len(shown["popout"]["menu"]["entries"]) > 0 and shown["popout"]["pinned"] is True)
+          # Pinned: hovering another item keeps the menu (D22 (8)).
+          pointer_to(state["rects"]["volume"])
+          time.sleep((MOTION["duration"]["tooltipDelay"] + MOTION["duration"]["fast"]) / 1000 + 1)
+          popout = bar_state()["popout"]
+          assert (popout["item"], popout["pinned"]) == ("tray", True), popout
+          machine.send_key("esc")
           pointer_away()
           pointer_to(state["rects"]["workspaces"])
           press("wheel-down")

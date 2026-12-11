@@ -34,7 +34,7 @@ PanelWindow {
     property Item pointedItem: null
     property SystemTrayItem pointedTray: null
 
-    // A tray icon was right-clicked: its menu opens at once.
+    // An item was clicked for its popout (the window title, the more item, a tray icon's right click): it opens at once, pinned.
     signal asked
 
     function point(key: string, item: Item, on: bool, tray: SystemTrayItem): void {
@@ -271,6 +271,11 @@ PanelWindow {
 
                 HoverHandler {
                     onHoveredChanged: window.point(titleItem.focused === null ? "none" : "window", titleItem, hovered, null)
+                }
+
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton
+                    onTapped: window.asked()
                 }
             }
         }
