@@ -270,12 +270,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
         }
       ) ports;
     };
+    extraPythonPackages = python: [ python.pillow ];
     testScript = ''
       import json
+      import re
+      import subprocess
+      from typing import Any
+      from PIL import Image
 
       ${desktop.pythonHelpers}
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
+      TOKENS = json.load(open("${../../design/tokens.json}"))
+      FRAME = TOKENS["size"]["frame"]["thickness"]
+      RADIUS = TOKENS["radius"]["frame"]
+      BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
+      NODE = "${lib.getExe pkgs.nodejs}"
+      REFERENCE = "${../../tools/lib}/reference.mjs"
       QS = "${lib.getExe' pkgs.quickshell "qs"}"
       CURL = "${lib.getExe pkgs.curl}"
       KEY = "${key}"
@@ -349,28 +360,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def hypr(command):
           return machine.succeed(user_shell(f"hyprctl -i 0 {command}"))
 
-      def panel_origin():
-          layers = json.loads(hypr("-j layers"))
-          found = [(layer["x"], layer["y"]) for monitor in layers.values() for level in monitor["levels"].values() for layer in level if layer["namespace"] == "ely-ai-panel"]
-          assert len(found) == 1, layers
-          return found[0]
-
-      def centre(name):
-          wait_state(lambda found: found["settled"])
-          x, y, width, height = (float(value) for value in one_line(machine.succeed(ipc_command("rect", name))).split())
-          left, top = panel_origin()
-          return round(left + x + width / 2), round(top + y + height / 2)
-
-      def pointer_to(x, y):
-          target = f"hl.dsp.cursor.move({{ x = {x}, y = {y} }})"
-          reply = hypr(f"dispatch {shlex.quote(target)}").strip()
-          assert reply == "ok", f"{target}: {reply}"
-
-      # A real click: Hyprland warps the pointer onto the control's centre, then QEMU presses and releases the left button.
-      def click(name):
-          pointer_to(*centre(name))
-          machine.send_monitor_command("mouse_button 1")
-          machine.send_monitor_command("mouse_button 0")
+      ${builtins.readFile ./lib/ai-panel-popout.py}
 
       def type_line(text):
           click("input")
@@ -399,15 +389,53 @@ if pkgs.stdenv.hostPlatform.isLinux then
       BASE = machine.succeed("readlink -f /run/current-system").strip()
       machine.succeed(f"install -o alice -m 600 {CURLRC} /home/alice/.curlrc")
 
-      with subtest("Opening through IPC maps the ely-ai-panel layer, sets PanelState.aiPanelOpen and reserves no screen space"):
-          assert "namespace: ely-ai-panel" not in hypr("layers")
+      with subtest("Opening through IPC sets PanelState.aiPanelOpen and shows the ai-panel in the bar's popout under the AI entry, pinned, reserving no screen space (T34)"):
           before = reserved()
           found = state()
           assert found["aiPanelOpen"] is False and found["selected"] == "ollama" and found["mode"] == "local", found
+          assert bar()["popout"]["item"] == "", bar()["popout"]
           ipc_void("open")
-          machine.wait_until_succeeds(user_shell("hyprctl -i 0 layers") + " | grep -q 'namespace: ely-ai-panel'", timeout=60)
           wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
+          found = bar()
+          check_placed(found["popout"], found["rects"]["ai"])
           assert reserved() == before, (before, reserved())
+
+      with subtest("Clicking the AI entry grows its preview into the ai-panel in one motion, never drawing back; clicking it again closes both (T34)"):
+          ipc_void("close")
+          wait_state(lambda found: not found["aiPanelOpen"])
+          wait_bar(lambda found: found["popout"]["item"] == "")
+          entry = bar()["rects"]["ai"]
+          start = len(shell_log())
+          pointer_to(round(entry["x"] + entry["width"] / 2), round(entry["y"] + entry["height"] / 2))
+          wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: any(kind == "open" and how == "ended" for kind, how, _ in popout_motions(log[start:])))
+          preview = wait_bar(lambda found: found["popout"]["item"] == "ai" and found["popout"]["shown"])["popout"]["rect"]
+          start = len(shell_log())
+          machine.send_monitor_command("mouse_button 1")
+          machine.send_monitor_command("mouse_button 0")
+          wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
+          found = bar()
+          check_placed(found["popout"], found["rects"]["ai"])
+          log = shell_log()[start:]
+          motions = popout_motions(log)
+          machine.log(f"popout motions after the click: {motions}")
+          # One motion from the click until settled: no interruption, no close or second open.
+          assert [motion[:2] for motion in motions] == [("move", "ended")], motions
+          starts = re.findall(r"bar: popout move motion starts from (\{[^}]*\})", log)
+          assert len(starts) == 1, starts
+          drawn = json.loads(starts[0])
+          assert (drawn["reach"], drawn["left"], drawn["right"]) == (preview["height"], preview["x"], preview["x"] + preview["width"]), (drawn, preview)
+          frames = motions[0][2]
+          rect = found["popout"]["rect"]
+          assert frames[-1][1:] == [rect["height"], rect["x"], rect["x"] + rect["width"]], (frames[-1], rect)
+          check_growth([frame[1] for frame in frames], preview["height"], rect["height"])
+          check_growth([frame[2] for frame in frames], preview["x"], rect["x"])
+          check_growth([frame[3] for frame in frames], preview["x"] + preview["width"], rect["x"] + rect["width"])
+          machine.send_monitor_command("mouse_button 1")
+          machine.send_monitor_command("mouse_button 0")
+          wait_state(lambda found: not found["aiPanelOpen"])
+          wait_bar(lambda found: not found["popout"]["pinned"] and not found["popout"]["shown"])
+          ipc_void("open")
+          wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
 
       with subtest("A local reply streams: the first chunk shows with the local label while the stub holds, then the whole text; the user's curlrc is not read"):
           answer_next("local", "hold")
@@ -629,11 +657,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("ask with the panel closed opens it and sends the text"):
           ipc_void("close")
           wait_state(lambda found: not found["aiPanelOpen"] and not found["settled"])
-          machine.wait_until_fails(user_shell("hyprctl -i 0 layers") + " | grep -q 'namespace: ely-ai-panel'", timeout=60)
+          wait_bar(lambda found: found["popout"]["item"] == "")
           requests = stub_state("local")["requests"]
           ipc_void("ask", "from the launcher")
           found = wait_state(lambda found: found["aiPanelOpen"] and last(found)["phase"] == "done")
-          assert found["messages"][-2] == {"author": "user", "body": "from the launcher", "phase": "done", "mode": "", "via": "", "stopped": "", "error": ""}, found
+          assert found["messages"][-2] == {"author": "user", "body": "from the launcher", "phase": "done", "mode": "", "via": "", "stopped": "", "error": "", "actions": None}, found
           seen = stub_state("local")
           assert seen["requests"] == requests + 1 and seen["messages"][-1][-1] == {"role": "user", "content": "from the launcher"}, seen
 
@@ -643,14 +671,92 @@ if pkgs.stdenv.hostPlatform.isLinux then
           click("input")
           wait_state(lambda found: found["inputFocused"])
           machine.send_key("ctrl-l")
-          wait_state(lambda found: found["messages"] == [])
+          wait_state(lambda found: found["messages"] == [] and found["settled"])
+          empty = bar()["popout"]["rect"]["height"]
           ipc_void("ask", "hello")
           wait_state(lambda found: len(found["messages"]) == 2 and last(found)["phase"] == "done" and found["settled"])
+          # As tall as its contents: the reply makes it taller (T34).
+          grown = bar()["popout"]["rect"]["height"]
+          assert empty < grown <= popout_bounds()["reach"], (empty, grown)
           output = machine.succeed(user_shell(f"{QS} ipc call background toggle 2>&1"))
           assert output == "", repr(output)
           left, top = panel_origin()
           pointer_to(left // 2, top + 300)
           machine.screenshot("ai-panel")
+
+      with subtest("New chat shows only while the pointer or the keys are in the title row, a reply's copy and retry only while they are in that reply or the list scrolls (T34, docs/design.md 2.10)"):
+          wait_state(lambda found: found["inputFocused"])
+          wait_opacity("headerActions", 0)
+          wait_opacity("actions", 0)
+          pointer_to(*centre("provider"))
+          wait_opacity("headerActions", 1)
+          wait_opacity("actions", 0)
+          pointer_to(*centre("via"))
+          wait_opacity("actions", 1)
+          wait_opacity("headerActions", 0)
+          pointer_to(0, 300)
+          wait_opacity("actions", 0)
+          machine.send_key("shift-tab")
+          wait_state(lambda found: not found["inputFocused"])
+          wait_opacity("actions", 1)
+          machine.send_key("tab")
+          wait_state(lambda found: found["inputFocused"])
+          wait_opacity("actions", 0)
+          # While the list scrolls every reply shows its actions: wheel notches up with the pointer beside a question taller than the list, away from the last reply; each state read while the list moves holds every reply built, until two replies are seen.
+          answer_next("local", "full")
+          ipc_void("ask", "问" * 1500)
+          wait_state(lambda found: last(found)["phase"] == "done" and found["atEnd"] and found["settled"])
+          x, y, _, _ = (float(value) for value in one_line(machine.succeed(ipc_command("rect", "messages"))).split())
+          left, top = panel_origin()
+          pointer_to(round(left + x + 10), round(top + y + 20))
+          wait_opacity("actions", 0)
+          replies = lambda found: {i: message["actions"] for i, message in enumerate(found["messages"]) if message["actions"] is not None}
+          seen: set[int] = set()
+          reads = []
+          for _ in range(30):
+              machine.send_monitor_command("mouse_move 0 0 1")
+              found = state()
+              reads.append((found["moving"], replies(found)))
+              if found["moving"]:
+                  assert all(replies(found).values()), (reads, found)
+                  seen |= replies(found).keys()
+              if len(seen) >= 2:
+                  break
+          machine.log(f"replies' actions while scrolling, as (moving, {{reply: shown}}): {reads}")
+          assert len(seen) >= 2, (reads, state())
+          wait_state(lambda found: not found["moving"] and not any(replies(found).values()))
+          wait_opacity("actions", 0)
+          click("toBottom")
+          wait_state(lambda found: found["atEnd"] and found["follow"])
+
+      with subtest("The send button is color.focus; the provider menu is a small drawer of color.bg with radius.xxl from the selector's bottom edge, opening on the spring (T34, A3)"):
+          send = control("send")
+          picture = screenshot("send")
+          assert near(pixel(picture, send["x"] + send["width"] / 2, send["y"] + 4), rgb("focus")), pixel(picture, send["x"] + send["width"] / 2, send["y"] + 4)
+          logs: list[list[list[int]]] = []
+          for _ in range(5):
+              start = len(shell_log())
+              click("provider")
+              wait_state(lambda found: found["menuOpen"])
+              log = wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu open motion ended" in log[start:])
+              found_frames = re.search(r"provider menu open motion ended at \d+; frames (\[.*\])", log[start:])
+              assert found_frames is not None, log[start:][-2000:]
+              logs.append(json.loads(found_frames.group(1)))
+              if len(logs) == 1:
+                  menu, selector = control("providerMenu"), control("provider")
+                  assert menu["y"] == selector["y"] + selector["height"], (menu, selector)
+                  picture = screenshot("provider-menu")
+                  bg = rgb("bg")
+                  inside = pixel(picture, menu["x"] + menu["width"] - 17, menu["y"] + 17)
+                  assert near(inside, bg), inside
+                  # radius.xxl 16 at the bottom left corner: the diagonal pixel k = 3 is outside the curve, k = 5 inside (docs/design.md 17, A3).
+                  corner = [pixel(picture, menu["x"] + k + 0.5, menu["y"] + menu["height"] - k - 0.5) for k in (3, 5)]
+                  assert not near(corner[0], bg) and near(corner[1], bg), corner
+              start = len(shell_log())
+              machine.send_key("esc")
+              wait_state(lambda found: not found["menuOpen"])
+              wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu close motion ended" in log[start:])
+          judge_menu(logs)
 
       def choose_remote():
           click("provider")

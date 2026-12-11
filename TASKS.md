@@ -791,11 +791,25 @@
   - 第 3 轮复审不通过，未解决：
     1. 按键打开的子菜单：open() 把菜单外的指针设为三角顶点并令 safe=true，inside() 把这个在外的指针判为在内；指针随后远离菜单时开始关闭计时，违反“指针从未进入的子菜单不计时”（TrayMenu.qml open()）。
     2. 两级检查：测试程序同一次缩小 Alpha 与 Alpha deep，根菜单因自己的 Alpha 卡片变化也会 settle，测不出只有最深一级变化时上级是否复核（去掉 reshaped 转发仍通过）；bar-tray-close.py 的 all() 在没有 Alpha deep 计时关闭日志时也通过。
-- [ ] T34 返工：AI 弹窗（A1–A3 按 D22 (2) 改）
+- [!] T34 返工：AI 弹窗（A1–A3 按 D22 (2) 改）
   - 内容：AI 面板改为从顶栏 AI 入口长出的弹窗（与栏小窗同一形状与液态动效），宽 `size.aiPanel.width`，高随消息增长，上限为屏高减去栏与下边框再减 `space.xl`；标题栏、消息区、输入区排在一个面里，不做卡套卡；下拉小抽屉、发送按钮颜色照 A1–A3；对话逻辑（T13c）保留。悬停 AI 入口仍是预览小窗；点击时预览小窗就地长成 AI 弹窗（同一形状变形，不先收回再展开）。设计稿第 11 节改写。
   - 完成标准：D17 (1)–(5) 核对；弹窗上沿贴栏下沿、水平对齐 AI 入口（贴近屏幕边时内收）；预览小窗到 AI 弹窗的变形连续（录制中形状外沿单调长大，无收回帧）；`test-ai-panel` 通过；更新截图；verify 退出 0。
   - 依赖：T27e2, T27d2
   - 文件：shell/modules/ai-panel/*, shell/modules/bar/*（入口与变形）, docs/design.md（第 11 节）, checks/test/ai-panel.nix, docs/screenshots/ai-panel.png
+  - 文案（writer）：`ai.provider.picker` 改为“模型”；按 2.10 删除 `ai.welcome.title`、`ai.welcome.body`、`ai.local_only.hint`。
+  - 假设（recommended option）：高度上限取小窗的界限（屏高减栏、下边框与下边框转角 2 × `radius.frame` = 50），不取“减 `space.xl`”（24）：小窗下沿必须留出转角，否则内凹圆角与下边框转角相交。
+  - 假设（recommended option）：“变形连续、无收回帧”按 1.8 的换位动作判定：点击后只有 move 动作，没有 close/open；四条边每一帧都不退回预览之内，且在第一次到达终点之前不回头（之后的弹簧过冲回落不算收回）。
+  - 实现：对话与 IPC 仍在 ai-panel（AiPanel.qml），视图拆为 ChatView.qml，经 PanelState.aiView 交给键盘焦点所在屏幕的栏小窗显示（内容键 chat，钉住，Esc、点外、点别的栏项、再点 AI 入口都关闭并经 IPC 关闭 ai-panel）；从预览到弹窗是小窗的 move 动作。标题行、消息、输入区在一个面里，去掉卡片与分割线；新对话、复制与重试按 2.10 只在指针或键盘焦点在其区域时淡入（Reveal.qml），指针位置取小窗唯一的 HoverHandler（与托盘菜单相同；小窗里的局部 HoverHandler 收不到悬停，见排错记录）；发送按钮 `color.focus`；下拉菜单为 `color.bg`、`radius.xxl`、`shadow.floating` 的小抽屉，按 1.8 的弹簧从选择器下沿伸出；输入框里 Tab / Shift+Tab 移动焦点而不是输入制表符（第 11 节操作表）。
+  - 排错记录：test-ai-panel 在“新对话按钮淡入”处连续超时。第 1、2 轮：标题行根部的 HoverHandler、盖在最上层的 HoverHandler、取小窗 HoverHandler 的位置，三种写法都不淡入。advisor (c) 判断测试用的 `hl.dsp.cursor.move` 在同一 surface 内不给客户端发 motion，只在进出 surface 和按键时更新。测试改用 QMP 平板的绝对坐标（与 test-bar 相同）后：弹窗里的局部 HoverHandler 仍收不到悬停（调试日志：标题行和回复的 hovered 从未变化，选择器 containsMouse 只随按下和离开变化），加在 chatSlot 上的 HoverHandler 也无效；取小窗唯一 HoverHandler 的位置（与托盘菜单相同）通过。局部悬停在这个小窗里失效的原因未查明（信息不足）；没有采纳 advisor“先用局部 HoverHandler”的建议，理由是实测无效。测试里的指针改为平板，原因写在 pointer_to 的注释里。
+  - 排错记录（test-bar）：(1) 托盘菜单键盘一项失败：AI 弹窗打开过后，ChatView 的输入框拿走了小窗 stage 的焦点，托盘菜单靠静态 `focus: true` 拿不回来；改为点击菜单时 `forceActiveFocus()`。(2) “打开被指针打断”一项连续 3 次失败：小窗在指针到达后 540–750 ms 才开始打开，测试固定等 600 ms，常常早于打开；改为过 tooltipDelay 后再等 400 ms（打开动作持续 630–820 ms）。轮询日志太慢，已试过，打开会先跑完。
+  - 复审第 1 轮打回（6 项）后：回复的复制、重试在消息区滚动时淡入（Message 的 `scrolling` 取 ListView 的 moving），测试在问题旁空白处连续滚轮上滚，每格后读一次透明度（按住拖动列表在测试里不移动，原因未查明，信息不足；设计不要求鼠标拖动滚动）；滚轮一项 4 次运行中 1 次失败（30 格读数都为 0，当时没记状态），之后 3 次第一格即为 1；失败时现在会记下面板状态，原因未查明（信息不足）。修复后完整 verify 退出 0（全部检查 ok）；下拉菜单高取小窗剩余高度，超出时竖向滚动，键盘选中项滚入视野；变形测试只取点击后的第一段动作，须为跑完的 move，高与左右沿在两端之间至少经过 2 个位置；设计稿 A1、A2 按弹窗重写；删掉未用的 opacity()。更严的测试查出：点击后先有一段没有帧就被打断的 move，根因是 showChat 排了 place，内容尺寸变化又排了 retarget → place，同一轮里起了两次动作；showChat 改排 retarget（Qt.callLater 合并同一函数），已有动作在跑时仍直接 place。
+  - 复审第 2 轮打回（4 项），advisor (b) 根因：下拉菜单自带一套不受界限约束的弹簧；测试只查了第一段动作和最后一条回复。修复：菜单动作改走 `Motion.drawerAt`，界限取视图在选择器下方的高度，过冲到界限即停，日志即所画；`reveal()` 在打开、选中项、菜单高、行高变化时都执行，且不滚过两端；变形测试要求点击到停稳只有一段跑完的 move，起点等于预览矩形，末帧等于弹窗矩形；滚动测试改读面板状态里每条回复的 `actions`（`ListView.itemAtIndex`，未建出的行为 null），列表移动时已建出的回复全部显示，至少见到 2 条回复，停下后全部隐藏，不再抓淡入的透明度。
+  - 待设计（不在本条修）：一格滚轮让 moving 为真的时间若短于淡入时长，回复操作会一闪而过；2.10 是否要为滚动显示加停留时间未定。
+  - 假设（recommended option）：下拉菜单超高滚动不加 VM 用例：测试机只有两个提供方，在任何支持的屏幕上都不超高；造出超高需改提供方配置，影响其他用例。
+  - 第 3 轮复审不通过，未解决：
+    - (1) 下拉菜单的界限取 `view.height`（布局高度立即更新），小窗的裁剪取正在动画中的 reach：小窗还在长高时打开高菜单，菜单日志里的高度大于画出的高度（例：小窗 200→300 动作中，菜单记 628，最多画出 245）。
+    - (2) 变形测试只核对起步日志与末帧，不比较记下的第一帧：第一帧从预览直接跳到接近终点仍能通过。
+    - (3) 本轮修改后的完整 verify：只有 rule-file-size 失败（checks/test/ai-panel.nix 1006 行），其余全部 ok；把指针与点击辅助移到 checks/test/lib/ai-panel-popout.py 后 rule-file-size、lint-format、test-ai-panel 都是 ok，完整 verify 没有再跑一遍。
 - [ ] T29 返工：控制中心改为顶栏状态胶囊的弹窗（一）：弹窗、标签页、磁贴与动效（C1–C4、C7、B14 按 D22 (4) 改）
   - 内容：控制中心从顶栏状态胶囊长出（液态动效），不再是上边框中段的抽屉，不再悬停上边框展开；点状态胶囊、时钟或 `SUPER + N` 打开；四个标签页与切换时的变形、胶囊磁贴照旧。设计稿第 10 节与 2.8 改写。
   - 完成标准：D17 (1)–(5) 核对；弹窗上沿贴栏下沿、水平对齐状态胶囊（贴近屏幕右边时内收）；C1–C4、C7、B14 中仍适用的判据；`test-control-center` 通过；更新截图；verify 退出 0。

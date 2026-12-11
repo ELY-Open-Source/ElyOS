@@ -19,22 +19,13 @@ Item {
         }
     }
 
-    implicitHeight: field.height + 2 * Theme.space.md
-
-    Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        height: Theme.border.width.hairline
-        color: Theme.color.border
-    }
+    implicitHeight: field.height + Theme.space.sm
 
     Rectangle {
         id: field
 
-        x: Theme.space.md
-        y: Theme.space.md
-        width: composer.width - 3 * Theme.space.md - action.width
+        y: Theme.space.sm
+        width: composer.width - Theme.space.sm - action.width
         height: Math.max(Theme.size.aiPanel.inputMinHeight, Math.min(Theme.size.aiPanel.inputMaxHeight, edit.contentHeight + 2 * Theme.space.md))
         radius: Theme.radius.md
         color: Theme.color.sunken
@@ -73,6 +64,10 @@ Item {
                     if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
                         event.accepted = true;
                         composer.submit();
+                    } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                        // Tab moves the focus between the panel's controls (docs/design.md section 11) instead of typing a tab.
+                        event.accepted = true;
+                        nextItemInFocusChain(event.key === Qt.Key_Tab).forceActiveFocus();
                     } else if (event.key === Qt.Key_Up && text === "") {
                         event.accepted = true;
                         text = composer.chat.lastUserText();
@@ -95,7 +90,6 @@ Item {
 
         objectName: "send"
         anchors.right: parent.right
-        anchors.rightMargin: Theme.space.md
         anchors.bottom: field.bottom
         width: Theme.size.aiPanel.inputMinHeight
         height: width
@@ -105,8 +99,8 @@ Item {
         tip: Strings.text(composer.chat.busy ? "ai.stop" : "ai.send")
         tipAbove: true
         tipAlignRight: true
-        restColor: Theme.color.accent
-        hoverColor: Theme.color.accentHover
+        restColor: Theme.color.focus
+        hoverColor: Theme.color.focus
         iconColor: Theme.color.onAccent
         onClicked: composer.chat.busy ? composer.chat.stop() : composer.submit()
     }

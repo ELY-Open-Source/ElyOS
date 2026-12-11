@@ -32,6 +32,8 @@ PanelWindow {
     // The item under the pointer for the popout: a key of Popout's contents, "none" over an item without a popout, "" elsewhere.
     property string pointed: ""
     property Item pointedItem: null
+    // The AI entry, under which the ai-panel opens (docs/design.md section 11).
+    readonly property Item aiEntry: ai
     property SystemTrayItem pointedTray: null
 
     // An item was clicked for its popout (the window title, the more item, a tray icon's right click): it opens at once, pinned.

@@ -19,8 +19,14 @@ Item {
     required property string errorArgs
     required property Chat chat
     required property real contentWidth
+    // The pointer in the list's content coordinates, (-1, -1) off the list (ChatView.listPointer).
+    required property point pointer
+    // Whether the list is scrolling: every reply then shows its actions (docs/design.md 2.10).
+    required property bool scrolling
+    readonly property bool pointed: pointer.x >= 0 && pointer.x < width && pointer.y >= y && pointer.y < y + height
     readonly property bool last: index === chat.messages.count - 1
     readonly property bool assistant: author === "assistant"
+    readonly property bool actionsShown: actions.shown
     readonly property color modeColor: mode === "cloud" ? Theme.color.ai.cloud : Theme.color.ai.local
 
     width: contentWidth
@@ -231,38 +237,46 @@ Item {
                 Layout.fillWidth: true
             }
 
-            IconButton {
-                id: copy
+            Reveal {
+                id: actions
 
-                property bool copied: false
+                objectName: message.last ? "actions" : ""
+                area: message
+                active: message.pointed || message.scrolling
 
-                visible: message.phase === "done" || message.phase === "stopped"
-                icon: copied ? "check" : "content_copy"
-                tip: Strings.text("ai.copy")
-                tipAlignRight: true
-                tipAbove: true
-                onClicked: {
-                    Quickshell.clipboardText = message.body;
-                    copied = true;
-                    copiedHold.restart();
+                IconButton {
+                    id: copy
+
+                    property bool copied: false
+
+                    visible: message.phase === "done" || message.phase === "stopped"
+                    icon: copied ? "check" : "content_copy"
+                    tip: Strings.text("ai.copy")
+                    tipAlignRight: true
+                    tipAbove: true
+                    onClicked: {
+                        Quickshell.clipboardText = message.body;
+                        copied = true;
+                        copiedHold.restart();
+                    }
+
+                    Timer {
+                        id: copiedHold
+
+                        interval: Theme.motion.duration.osdHold
+                        onTriggered: copy.copied = false
+                    }
                 }
 
-                Timer {
-                    id: copiedHold
-
-                    interval: Theme.motion.duration.osdHold
-                    onTriggered: copy.copied = false
+                IconButton {
+                    objectName: message.last ? "retry" : ""
+                    visible: message.last && (message.phase === "done" || message.phase === "stopped")
+                    icon: "refresh"
+                    tip: Strings.text("ai.retry")
+                    tipAlignRight: true
+                    tipAbove: true
+                    onClicked: message.chat.retry()
                 }
-            }
-
-            IconButton {
-                objectName: message.last ? "retry" : ""
-                visible: message.last && (message.phase === "done" || message.phase === "stopped")
-                icon: "refresh"
-                tip: Strings.text("ai.retry")
-                tipAlignRight: true
-                tipAbove: true
-                onClicked: message.chat.retry()
             }
         }
     }

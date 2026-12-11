@@ -1,4 +1,4 @@
-// The ai-panel title bar of docs/design.md section 11: mark and title, the provider selector, "local only", new chat and close.
+// The ai-panel title row of docs/design.md section 11: mark and title, the provider selector, "local only", new chat and close.
 import QtQuick
 import QtQuick.Layouts
 import Ely.Generated
@@ -9,6 +9,12 @@ Item {
 
     required property Chat chat
     property bool menuOpen: false
+    // The pointer in the window's coordinates, (-1, -1) off the popout (ChatView.pointer).
+    required property point pointer
+    readonly property bool pointed: {
+        const at = mapFromItem(null, pointer.x, pointer.y);
+        return pointer.x >= 0 && at.x >= 0 && at.y >= 0 && at.x < width && at.y < height;
+    }
     readonly property alias selector: selector
     readonly property color modeColor: chat.mode === "local" ? Theme.color.ai.local : chat.mode === "cloud" ? Theme.color.ai.cloud : Theme.color.fgSubtle
 
@@ -19,8 +25,6 @@ Item {
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: Theme.space.lg
-        anchors.rightMargin: Theme.space.lg
         spacing: Theme.space.sm
 
         Mark {
@@ -115,10 +119,6 @@ Item {
             text: Strings.text("ai.local_only.label")
             color: Theme.color.fgMuted
             font.pixelSize: Theme.font.size.sm
-
-            HoverHandler {
-                id: localOnlyLabelHover
-            }
         }
 
         Toggle {
@@ -129,26 +129,23 @@ Item {
             onToggled: header.chat.setLocalOnly(!header.chat.localOnly)
 
             MouseArea {
-                id: localOnlyArea
-
                 anchors.fill: parent
-                hoverEnabled: true
                 onClicked: localOnly.toggled()
-            }
-
-            Tip {
-                text: Strings.text("ai.local_only.hint")
-                hovered: localOnlyArea.containsMouse || localOnlyLabelHover.hovered
-                alignRight: true
             }
         }
 
-        IconButton {
-            objectName: "newChat"
-            icon: "add_comment"
-            tip: Strings.text("ai.new_chat")
-            tipAlignRight: true
-            onClicked: header.chat.newChat()
+        Reveal {
+            objectName: "headerActions"
+            area: header
+            active: header.pointed
+
+            IconButton {
+                objectName: "newChat"
+                icon: "add_comment"
+                tip: Strings.text("ai.new_chat")
+                tipAlignRight: true
+                onClicked: header.chat.newChat()
+            }
         }
 
         IconButton {
@@ -158,13 +155,5 @@ Item {
             tipAlignRight: true
             onClicked: header.closeRequested()
         }
-    }
-
-    Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: Theme.border.width.hairline
-        color: Theme.color.border
     }
 }

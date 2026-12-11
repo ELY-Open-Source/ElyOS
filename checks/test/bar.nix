@@ -368,10 +368,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           side = judge_spring("popout move between items of one height", logs["side"], False, bounds)
           assert side in [2, 3]
           assert judge_spring("popout close", logs["close"], True, bounds) == 1
-          # An opening the pointer interrupts 100 ms in: the move starts from the edges the opening last drew (design.md 1.8, retargeting).
+          # An opening the pointer interrupts while it runs: the move starts from the edges the opening last drew (design.md 1.8, retargeting). It starts 540–750 ms after the pointer and runs 630–820 ms on this host, so 400 ms past the delay falls inside it; polling the log is too slow.
           start, network = len(shell_log()), pointer_events(rects["network"])
           pointer_to(rects["volume"])
-          time.sleep(MOTION["duration"]["tooltipDelay"] / 1000 + 0.1)
+          time.sleep(MOTION["duration"]["tooltipDelay"] / 1000 + 0.4)
           send_events(network)
           log = wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: "popout move motion ended" in log[start:])
           motions, starts = popout_motions(log[start:]), popout_starts(log[start:])

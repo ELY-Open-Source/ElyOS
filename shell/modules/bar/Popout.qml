@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 // The top bar's popout (docs/design.md section 7): a drawer (2.8) from the bar under the hovered or clicked item, moving on the spring of 1.8's liquid motion.
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Services.SystemTray
 import Quickshell.Wayland
 import Quickshell.Widgets
@@ -65,6 +66,7 @@ PanelWindow {
     property real depth: 0
     readonly property var contents: ({
             ai: aiContent,
+            chat: chatContent,
             window: windowContent,
             tray: trayContent,
             network: networkContent,
@@ -95,6 +97,9 @@ PanelWindow {
     property double wait: 0
     property bool keyed: false
     readonly property list<SystemTrayItem> folded: bar.trayArea.items.slice(bar.trayArea.shown)
+    // The ai-panel's view is shown here, open; the ai-panel closes with it (docs/design.md section 11).
+    readonly property bool chatting: open && current === "chat"
+    readonly property AiPanel.ChatView chatView: PanelState.aiView as AiPanel.ChatView
 
     // A click on this screen outside the pinned popout, which is here or on another screen; Bar.qml closes it.
     signal clickedOutside
@@ -288,6 +293,22 @@ PanelWindow {
             show(key);
     }
 
+    // The ai-panel opened on this screen: the drawer grows from what it shows, the AI entry's preview when hovered, into the ai-panel's view under the AI entry, pinned (docs/design.md section 11).
+    function showChat(): void {
+        delay.stop();
+        leave.stop();
+        console.info(reach <= 0 ? "bar: popout opening on chat" : `bar: popout growing from ${current} into chat`);
+        engaged = true;
+        pinned = true;
+        anchor = bar.aiEntry;
+        trayItem = null;
+        current = "chat";
+        chatView.parent = chatSlot;
+        open = true;
+        // Once the view has its size here; the size change queues the same retarget, so one motion starts, or a running one is retargeted at once.
+        Qt.callLater(motion.running ? place : retarget);
+    }
+
     // A folded tray icon's menu in place of the more item's list, pinned like a right click on a tray icon (docs/design.md 2.8).
     function showMenu(item: SystemTrayItem): void {
         console.info(`bar: popout showing the menu of folded tray item ${item.id}, pinned`);
@@ -360,6 +381,12 @@ PanelWindow {
         place();
     }
 
+    onChattingChanged: {
+        if (chatting || !PanelState.aiPanelOpen)
+            return;
+        console.info(`bar: popout left the ai-panel for ${current === "" || !open ? "closed" : current}, closing the ai-panel`);
+        aiClose.run();
+    }
     onPinnedElsewhereChanged: {
         if (!pinnedElsewhere)
             return;
@@ -415,6 +442,24 @@ PanelWindow {
         top: true
         left: true
         right: true
+    }
+
+    Connections {
+        target: PanelState
+
+        function onAiPanelOpenChanged(): void {
+            if (PanelState.aiPanelOpen && Hyprland.focusedMonitor?.name === popout.modelData.name)
+                popout.showChat();
+            else if (!PanelState.aiPanelOpen && popout.chatting)
+                popout.close();
+        }
+    }
+
+    IpcCall {
+        id: aiClose
+
+        target: "ai-panel"
+        method: "close"
     }
 
     Connections {
@@ -588,6 +633,42 @@ PanelWindow {
             }
 
             PopoutContent {
+                id: chatContent
+
+                shown: popout.current === "chat"
+
+                Item {
+                    id: chatSlot
+
+                    readonly property bool holds: popout.chatView !== null && popout.chatView.parent === chatSlot
+
+                    implicitWidth: holds ? popout.chatView.implicitWidth : 0
+                    implicitHeight: holds ? popout.chatView.implicitHeight : 0
+
+                    Binding {
+                        target: popout.chatView
+                        property: "maxHeight"
+                        value: popout.roomHeight
+                        when: chatSlot.holds
+                    }
+
+                    Binding {
+                        target: popout.chatView
+                        property: "pointer"
+                        value: hover.hovered ? hover.point.position : Qt.point(-1, -1)
+                        when: chatSlot.holds
+                    }
+
+                    Binding {
+                        target: popout.chatView
+                        property: "settled"
+                        value: popout.chatting && !motion.running && popout.reach === popout.targetReach && popout.span === popout.targetSpan
+                        when: chatSlot.holds
+                    }
+                }
+            }
+
+            PopoutContent {
                 id: windowContent
 
                 shown: popout.current === "window"
@@ -715,7 +796,11 @@ PanelWindow {
                         screen: Qt.size(popout.modelData.width, popout.modelData.height)
                         view: trayView
                         onChosen: popout.close()
-                        onTapped: popout.keyed = true
+                        // The ai-panel's view, shown here before, may hold the stage's focus (TASKS.md T34).
+                        onTapped: {
+                            popout.keyed = true;
+                            trayMenu.forceActiveFocus();
+                        }
                         onOpenedChanged: popout.leaveCheck()
                         Keys.onPressed: event => event.accepted = trayMenu.press(event.key)
                     }

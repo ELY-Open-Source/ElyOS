@@ -135,7 +135,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 | background | Background | `ely-background` | 无 | 无 | 无 | 不透明 |
 | bar（含边框，2.8） | Top | `ely-bar` | 无 | 上 `size.bar.height`，左、右、下各 `size.frame.thickness` | `shadow.frame`，投向桌面内侧 | `color.bg`，不透明 |
 | control-center | Top | `ely-control-center` | 按需 | 无 | `shadow.frame`（沿抽屉外轮廓） | `color.bg`，不透明 |
-| ai-panel | Top | `ely-ai-panel` | 按需 | 无 | 同上 | `color.bg`，不透明 |
+| ai-panel | 无自己的层：显示在 bar 的小窗 `ely-bar-popout`（Top）里，钉住时独占键盘（第 11 节） | — | — | — | 同上 | `color.bg`，不透明 |
 | notifications | Overlay | `ely-notifications` | 无 | 无 | 同上 | `color.bg`，不透明 |
 | launcher | Overlay | `ely-launcher` | 独占 | 无 | 同上 | `color.bg`，不透明；无遮罩 |
 | osd | Overlay | `ely-osd` | 无 | 无 | 同上 | `color.bg`，不透明 |
@@ -1310,54 +1310,50 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 ### ElyOS 的做法
 
-沿用侧边栏的形态与动效：右边框的全高抽屉，标题栏、消息区、输入区三块各是一张卡。内容、状态、隐私规则与操作不变。
+按 D22 (2)：AI 面板是从顶栏 AI 入口长出、黏着顶栏的弹窗，与栏小窗是同一个面（第 7 节、2.8），用 1.8 的液态动效。悬停 AI 入口仍是预览小窗；点击时预览小窗就地长成 AI 弹窗，不先收回再展开。内容、状态、隐私规则与操作不变。
 
 #### 布局
 
-右边框的全高抽屉（2.8）：宽 `size.aiPanel.width`（改为 432，观察值），内边距 `space.md`；抽屉 `color.bg`、不透明、无描边。标题栏、消息区、输入区各是一张卡：`color.surface` 底、`radius.xxl`，卡间距 `space.md`（跟随 caelestia 侧边栏的竖排卡片）。
+栏小窗（2.8）的抽屉：上沿贴栏下沿，水平居中对齐 AI 入口，离屏幕边太近时内收到边框转角之内（与其他小窗同一规则）；宽 `size.aiPanel.width`（432），内边距 `space.lg`；高随内容（标题行 + 消息 + 输入区），上限为小窗的界限：屏高减去栏、下边框与下边框转角（2 × `radius.frame`）。设计稿原定的“减 `space.xl`”（24）小于转角所需的 50，按转角取（假设，TASKS.md T34）。标题行、消息区、输入区排在同一个面里，不分卡、不加分割线，层级靠间距：标题行下、输入区上各 `space.lg`。
 
 ```
 ┌──────────────────────────────────────────────┐
-│ ◜◝● AI     [本地 ▾ qwen2.5]    只用本地 [◯━] [+] [×]│ 标题栏，高 size.control.height + 2×space.sm
-├──────────────────────────────────────────────┤
+│ ◜◝● AI   [本地 ▾ qwen2.5]   只用本地 [◯━] [+] [×]│ 标题行，高 size.control.height + 2×space.sm；[+] 平时隐藏
 │                                              │
 │                        ┌──────────────────┐  │
 │                        │ 帮我总结这段话…   │  │ 用户消息：右对齐气泡
 │                        └──────────────────┘  │
-│                                              │
 │ 这段话的要点有三个：                          │ 助手回复：左对齐，无气泡
-│ 1. …                                         │
-│ 2. …▍                                        │ 流式：末尾光标
-│ [本地 · qwen2.5]                 [⧉] [⟳]      │ 回复底部：模式标识 + 复制、重试
+│ 1. …▍                                        │ 流式：末尾光标
+│ [本地 · qwen2.5]                 [⧉] [⟳]      │ 去向标签；复制、重试平时隐藏
 │                                              │
-├──────────────────────────────────────────────┤
-│ ┌──────────────────────────────────────┐     │
-│ │ 输入消息…                            │ [➤] │ 输入区：多行，高 size.aiPanel.inputMinHeight
-│ └──────────────────────────────────────┘     │   到 size.aiPanel.inputMaxHeight
+│ ┌──────────────────────────────────┐  (➤)    │ 输入框与发送按钮
+│ │ 输入消息…                        │         │
+│ └──────────────────────────────────┘         │
 └──────────────────────────────────────────────┘
 ```
 
-**标题栏卡**（内边距 `space.md`）：
+**标题行**：
 
 - 左：标志（`size.mark.bar`，点为当前模式色）+ 标题 `ai.title`（`font.size.md`、`font.weight.semibold`）。
-- 中：提供方选择器：一个 `ModeBadge` + 提供方名 + 模型名（`font.size.sm`、`color.fgMuted`）+ `expand_more`；点开是下拉菜单（从选择器下沿长出的小抽屉：`color.bg`、`radius.xxl`、`shadow.frame`），分两组 `ai.provider.group.local`、`ai.provider.group.cloud`，每项前有该组的模式图标。“只用本地”开启时云端组整组 `opacity.disabled` 不可选，组标题旁显示 `ai.provider.disabled_local_only`。
-- 右：“只用本地”开关（标签 `ai.local_only.label`，悬停工具提示 `ai.local_only.hint`）；新对话按钮 `add_comment`（工具提示 `ai.new_chat`）；关闭按钮 `close`（工具提示 `common.close`）。
+- 中：提供方选择器：一个 `ModeBadge` + 提供方名 + 模型名（`font.size.sm`、`color.fgMuted`）+ `expand_more`，工具提示 `ai.provider.picker`；点开是下拉菜单：从选择器下沿长出的小抽屉（`color.bg`、`radius.xxl`、`shadow.floating`，内边距 `space.sm`，菜单项底色 `color.hover`、`radius.lg`），分两组 `ai.provider.group.local`、`ai.provider.group.cloud`，每项前有该组的模式图标。“只用本地”开启时云端组整组 `opacity.disabled` 不可选，组标题旁显示 `ai.provider.disabled_local_only`。小窗比菜单矮时随菜单增高；到小窗界限后菜单高取界限、内容竖向滚动，键盘选中项滚入视野。
+- 右：“只用本地”开关（标签 `ai.local_only.label`，无工具提示）；新对话按钮 `add_comment`（工具提示 `ai.new_chat`，平时隐藏，指针或键盘焦点在标题行时淡入，2.10）；关闭按钮 `close`（工具提示 `common.close`）。
 - 宽度不够时（提供方名加模型名过长），模型名先省略，再省略提供方名；`ModeBadge` 永不省略。
 
-**消息区卡**（内边距 `space.lg`，消息间距 `space.lg`，自动滚到底；用户向上滚动后停止自动滚动，底部出现一个 `expand_more` 圆形按钮，点击回到底部并恢复自动滚动）：
+**消息区**（上下各 `space.lg`，消息间距 `space.lg`，自动滚到底；用户向上滚动后停止自动滚动，底部出现一个 `expand_more` 圆形按钮，点击回到底部并恢复自动滚动）：
 
 - 用户消息：右对齐，最大宽 80%，`color.overlay` 底、`radius.lg`，内边距 `space.sm` × `space.md`，`font.size.md`、`font.lineHeight.normal`。
 - 助手回复：左对齐、全宽、无底色，`font.size.md`、`font.lineHeight.normal`、`color.fg`。支持 Markdown 的段落、列表、粗体、行内代码、代码块和链接：代码用 `font.family.mono`、`font.size.base`，代码块 `color.sunken` 底、`radius.md`、内边距 `space.sm`；链接 `color.link`，点击用默认浏览器打开。
 - 去向标签：每条助手回复（含等待首段、流式输出、完成、停止、错误块）从发出请求的那一刻起就在回复底部左侧显示小号 `ModeBadge` 风格的标签 `ai.message.via`（`{mode}` 填 `common.ai.mode.local` 或 `common.ai.mode.cloud` 的文案，`{model}` 为模型名），颜色按这次请求实际发往的提供方的 `kind`。它在请求发出时确定，之后不随标题栏的选择变化。
-- 回复结束后，同一行右侧出现复制（`content_copy`，工具提示 `ai.copy`）、重试（`refresh`，工具提示 `ai.retry`，只在最后一条回复上）。
+- 回复结束后，同一行右侧有复制（`content_copy`，工具提示 `ai.copy`）、重试（`refresh`，工具提示 `ai.retry`，只在最后一条回复上）；平时隐藏，指针或键盘焦点在该条回复上、或消息区滚动时淡入（2.10）。
 
-**输入区卡**（内边距 `space.md`）：多行输入框（共用输入框样式），占位 `ai.input.placeholder`；右侧圆形发送按钮（`send`，`color.focus` 底、`color.onAccent` 图标，工具提示 `ai.send`）；回复进行中按钮变为停止（`stop`，工具提示 `ai.stop`）。
+**输入区**：多行输入框（共用输入框样式），占位 `ai.input.placeholder`；右侧 `space.sm` 处圆形发送按钮（`send`，`color.focus` 底、`color.onAccent` 图标，工具提示 `ai.send`）；回复进行中按钮变为停止（`stop`，工具提示 `ai.stop`）。
 
 #### 状态
 
 | 状态 | 呈现 |
 | --- | --- |
-| 空对话（欢迎） | 消息区垂直居中：标志（`size.mark.greeter`）、`ai.welcome.title`（`font.size.xl`、`font.weight.medium`）、`ai.welcome.body`（`color.fgMuted`）；下面三个建议胶囊按钮 `ai.suggestion.1`–`ai.suggestion.3`（`color.overlay` 底、`radius.full`），点击即发送其文案 |
+| 空对话 | 消息区只有三个建议胶囊按钮 `ai.suggestion.1`–`ai.suggestion.3`（`color.overlay` 底、`radius.full`），点击即发送其文案；不放欢迎标题与说明（2.10） |
 | 等待首段 | 回复位置显示标志的点（这次请求的模式色）做脉动 + `ai.thinking`（`color.fgSubtle`），下方已有去向标签；按钮为停止；提供方选择器不可点 |
 | 流式输出 | 文字随到随显；末尾光标（宽 2、高一行、`color.fg`）按 `motion.duration.caretBlink` 闪烁；用户未上滚时自动滚到底 |
 | 完成 | 光标消失，去向标签右侧出现复制、重试按钮；提供方选择器恢复可点 |
@@ -1371,6 +1367,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 | 超时（60 秒内无首段） | 错误块 `ai.error.timeout` |
 | 流中途断开 | 保留已收到的文字，下面接错误块 `ai.error.interrupted` |
 | 面板关闭时仍在回复 | 继续接收；顶栏 AI 入口的点脉动（第 7 节） |
+| 消息增多 | 小窗随内容增高，到上限后消息区滚动；增高按液态动效（1.8），一次动作结束后才跟随下一次变化 |
 
 **错误块**：`color.dangerSubtle` 底、`radius.lg`、内边距 `space.sm` × `space.md`，`error` 图标（`color.danger`）+ 错误文案（`color.fg`）+ 右侧文字按钮 `ai.retry`。错误块也带模式标识（这次请求本来要发往本地还是云端）。错误块不会被当作对话内容发给模型。
 
@@ -1382,20 +1379,20 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 #### 动效
 
-- 打开：抽屉从右边框长出，`motion.duration.drawerIn` + `motion.curve.drawerIn`；输入框立即获得焦点。
-- 关闭：`motion.duration.drawerOut` + `motion.curve.drawerOut`，末尾回弹。
+- 打开：小窗按 1.8 的液态动效（弹簧，颈部随展开变宽）从栏下沿长出；小窗已在显示 AI 入口的预览时，同一个面从预览的大小与位置按同一弹簧变到 AI 弹窗（换位动作，四条边都不退回预览之内）；输入框获得焦点。
+- 关闭：小窗按液态动效收回到栏下沿。
 - 新消息：用户消息从下方 `motion.distance.nudge` 处淡入上移，`motion.duration.base` + `motion.curve.decelerate`；助手回复的占位同样。
 - 流式文字：不逐字动画，直接追加；光标闪烁按 `motion.duration.caretBlink`（亮、灭各一个周期，硬切换）。
 - 等待脉动：点缩放 1 → 1.3 → 1，周期 `motion.duration.bootLoop`，`motion.curve.standard`。
 - 模式切换：所有当前模式色（标题栏标志的点、`ModeBadge`）在 `motion.duration.base` 内交叉过渡；标志的点按 `motion.curve.emphasized` 弹一下。
-- 下拉菜单：按小抽屉从选择器下沿长出，`motion.duration.drawerIn` + `motion.curve.drawerIn`；收起 `motion.duration.drawerOut` + `motion.curve.drawerOut`。
+- 下拉菜单：小抽屉的下沿从选择器下沿按 1.8 的弹簧伸出；收起按同一弹簧收回（收回路径到达即止，不回弹）。
 - 输入框增高：随行数变化，不做动画。
 
 #### 操作
 
 | 输入 | 行为 |
 | --- | --- |
-| `SUPER + A`、点顶栏 AI 入口 | 打开/关闭 |
+| `SUPER + A`、点顶栏 AI 入口 | 打开/关闭；在键盘焦点所在的屏幕上打开，钉住（2.8）：悬停别的栏项不替换它，点小窗外、`Esc`、再点 AI 入口或点别的栏项都会关闭它 |
 | 启动器 `?` 前缀 / “问 AI”行 / `CTRL + Enter` | 经 `ai-panel ask` 打开并发送 |
 | `Enter` | 发送（输入为空时无效果；回复进行中时无效果） |
 | `SHIFT + Enter` | 换行 |
@@ -1956,8 +1953,8 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| A1 | 右侧浮动面板，宽 `size.aiPanel.width`（440），离屏幕边与顶栏 `space.sm`，半透明、`radius.xl`、`shadow.floating` | 右边框的全高抽屉，宽 432，不透明；标题栏、消息区、输入区各一张卡 | `state()` 的抽屉：右沿 == W、上沿 == 0、下沿 == H、左沿 == W − `size.frame.thickness` − `size.aiPanel.width`；截图卡片底 == `color.surface`；标题栏卡圆角：`state()` 报告的圆角 == `radius.xxl`（16）；原面板 `radius.xl` 12 与 16 之间没有覆盖率确定的取样点，不用像素 | `ai-panel.nix:410` 的 `reserved` 不变断言保留；截图（`machine.screenshot("ai-panel")`）重新核对 |
-| A2 | 从右侧滑入（`slow`） | 按抽屉展开 / 收回 | 录制 `ai-panel open` 与关闭各不少于 5 次：左沿按 1.8 规则 6 的四项与展开组 / 收回组的并集比，中段至少 2 个位置 | `ai-panel.nix` 的 `settled` 等待保留 |
+| A1 | 右侧浮动面板，宽 `size.aiPanel.width`（440），离屏幕边与顶栏 `space.sm`，半透明、`radius.xl`、`shadow.floating` | 顶栏 AI 入口下的栏小窗（2.8，D22 (2)），宽 `size.aiPanel.width`（432），钉住；标题行、消息区、输入区同在一个面里，不分卡、不加分割线（第 11 节） | `bar state` 的小窗：`item` == `chat`、`pinned`；上沿 == 栏下沿；宽 == `size.aiPanel.width`；左沿 == AI 入口中心减半宽，夹在边框转角之间（`popout_bounds()`）；0 < 高 ≤ 小窗界限；高随内容：一问一答后比空对话高 | `ai-panel.nix` 的 `reserved` 不变断言保留；截图（`machine.screenshot("ai-panel")`）重新核对 |
+| A2 | 从右侧滑入（`slow`） | 与栏小窗同一面、同一弹簧（1.8）：从栏下沿长出、收回；预览小窗显示时点 AI 入口，同一个面就地长成 AI 弹窗 | 点击后第一段动作是一次跑完的换位（`move`，未被打断）；高、左沿、右沿各在预览值与终值之间至少经过 2 个位置，不退回预览之内，首次到达终值前不回头；再点 AI 入口收起并解除钉住；弹簧的时长与过冲按 1.8 规则 6 由 `bar.nix` 的小窗录制判定 | `ai-panel.nix` 的 `settled` 等待保留 |
 | A3 | 下拉菜单 `color.overlay`、`radius.lg`、`shadow.floating`；发送按钮 `color.accent` | 下拉是小抽屉（`color.bg`、`radius.xxl`）；发送按钮 `color.focus` | 截图：发送按钮像素 == `color.focus`；点开提供方选择器后：`state()` 的下拉菜单上沿 == 选择器下沿，菜单内部（离四边各 `radius.xxl` 以内的中部）像素 == `color.bg`；圆角：菜单外接矩形四角 k = 3 的像素 ≠ `color.bg`、k = 5 的像素 == `color.bg`（`radius.xxl` 16：k = 3 处 (16 − 4)·√2 = 16.97 ≥ 16，覆盖 0%；k = 5 处 (16 − 5)·√2 = 15.56 ≤ 16，覆盖 100%。原 `radius.lg` 8：k = 3 处 (8 − 3)·√2 = 7.07 ≤ 8，覆盖 100%，== `color.bg`，不通过）；录制打开不少于 5 次：下沿按 1.8 规则 6 的四项与展开组的并集比（行程小、推算过冲不足 1 px 时只要求越过终点不超过 1 px） | `ai-panel.nix` 读取 `menuOpen`、`selected` 的断言（`:514` 起）保留，只改外观 |
 
 ### greeter（第 4 节）
