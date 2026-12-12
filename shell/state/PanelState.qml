@@ -1,6 +1,6 @@
 pragma Singleton
 
-// controlCenterOpen and controlView are written only by control-center, aiPanelOpen and aiView only by ai-panel (docs/design.md section 2.1); the bar's popout shows the two views.
+// controlCenterOpen and controlView are written only by control-center, aiPanelOpen and aiView only by ai-panel, sessionOpen and sessionView only by session (docs/design.md section 2.1); the bar's popout shows the three views.
 import QtQuick
 import Quickshell
 
@@ -9,4 +9,6 @@ Singleton {
     property bool aiPanelOpen: false
     property Item aiView: null
     property Item controlView: null
+    property bool sessionOpen: false
+    property Item sessionView: null
 }

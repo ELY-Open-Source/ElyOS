@@ -1,14 +1,12 @@
 pragma ComponentBehavior: Bound
 
-// The session menu on the focused screen (docs/design.md section 13): lock, log out, reboot and power off, by click, arrows and Enter, or L/O/R/P.
-// Lock goes through the shell's own lock lock and succeeds once Hyprland reports the session locked within lockConfirmSeconds; logging out ends this logind session, reboot and power off ask systemd, which asks logind.
+// The session menu (docs/design.md section 13): lock (confirmed by Hyprland within lockConfirmSeconds), log out, power off and reboot, a view the bar's popout shows under the session button, and the session IPC target.
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Io
-import Quickshell.Wayland
 import Ely.Generated
 import qs
+import qs.state
 import "../bar/format.mjs" as Format
 import "menu.mjs" as Menu
 
@@ -32,18 +30,18 @@ Scope {
             command: ["loginctl", "terminate-session", "--", Quickshell.env("XDG_SESSION_ID") ?? ""]
         },
         {
-            name: "reboot",
-            glyph: "restart_alt",
-            key: "session.reboot",
-            shortcut: Qt.Key_R,
-            command: ["systemctl", "reboot"]
-        },
-        {
             name: "poweroff",
             glyph: "power_settings_new",
             key: "session.poweroff",
             shortcut: Qt.Key_P,
             command: ["systemctl", "poweroff"]
+        },
+        {
+            name: "reboot",
+            glyph: "restart_alt",
+            key: "session.reboot",
+            shortcut: Qt.Key_R,
+            command: ["systemctl", "reboot"]
         }
     ]
     // Open or not, the action in flight and the last failure (menu.mjs).
@@ -51,9 +49,10 @@ Scope {
     readonly property bool shown: menu.open
     // The button with keyboard focus.
     property int current: 0
+    onCurrentChanged: view.reveal()
     // The action in flight, -1 for none: every button waits for it.
     readonly property int busy: menu.busy
-    // session.error.action_failed as filled for the last failure, "" while the hint shows.
+    // session.error.action_failed as filled for the last failure, "" for none.
     readonly property string error: menu.error === null ? "" : Format.fill(Strings.text("session.error.action_failed"), {
         action: Strings.text(actions[menu.error.action].key),
         detail: menu.error.detail
@@ -66,8 +65,8 @@ Scope {
     readonly property real lockConfirmIntervalSeconds: 0.2
     readonly property var keyCodes: ({
             escape: Qt.Key_Escape,
-            left: Qt.Key_Left,
-            right: Qt.Key_Right,
+            up: Qt.Key_Up,
+            down: Qt.Key_Down,
             tab: Qt.Key_Tab,
             backtab: Qt.Key_Backtab,
             enter: Qt.Key_Enter,
@@ -82,24 +81,23 @@ Scope {
             keypad: Qt.KeypadModifier
         })
 
-    signal opened
-
     function open(): void {
         if (shown)
             return;
+        console.info("session: opening");
         menu = Menu.open(menu);
         current = 0;
-        leave.stop();
-        stage.opacity = 1;
-        opened();
-        keys.forceActiveFocus();
+        view.reveal();
+        PanelState.sessionOpen = true;
+        Qt.callLater(view.forceActiveFocus);
     }
 
     function close(): void {
         if (!shown)
             return;
+        console.info("session: closing");
         menu = Menu.close(menu);
-        leave.start();
+        PanelState.sessionOpen = false;
     }
 
     function run(index: int): void {
@@ -134,15 +132,6 @@ Scope {
         }
     }
 
-    function focusedScreen(): ShellScreen {
-        const name = Hyprland.focusedMonitor?.name;
-        for (const screen of Quickshell.screens) {
-            if (screen.name === name)
-                return screen;
-        }
-        return null;
-    }
-
     IpcHandler {
         target: "session"
 
@@ -161,10 +150,10 @@ Scope {
             root.close();
         }
 
-        // Test reader: what the menu shows, with rectangles in screen-local logical pixels.
+        // Test reader: what the menu shows, with rectangles in the popout surface's logical pixels.
         function state(): string {
             const rect = item => {
-                const at = item.mapToItem(window.contentItem, 0, 0);
+                const at = item.mapToItem(null, 0, 0);
                 return {
                     x: at.x,
                     y: at.y,
@@ -180,26 +169,24 @@ Scope {
                     label: button.label,
                     glyph: button.waiting ? "" : button.glyph,
                     waiting: button.waiting,
-                    iconColor: String(button.iconColor),
                     hovered: button.hovered,
                     rect: rect(button)
                 });
             }
             return JSON.stringify({
                 shown: root.shown,
-                visible: window.visible,
-                settled: root.shown && stage.opacity === 1 && scrim.opacity === Theme.opacity.layer.scrim && buttons.length === 4 && [0, 1, 2, 3].every(i => (buttonRepeater.itemAt(i) as SessionButton).entered),
-                windowActive: keys.activeFocus && keys.Window.active,
+                visible: view.visible && view.Window.window !== null && view.Window.window.visible,
+                settled: root.shown && view.settled,
+                windowActive: view.activeFocus && view.Window.active,
+                // Enabled with its parents: the popout's slot disables it while another face shows.
+                takesKeys: view.enabled,
                 focused: root.actions[root.current].name,
-                // Whether the layer takes pointer input: only while open, not while it fades out.
-                pointerInput: window.mask === null,
                 busy: root.busy === -1 ? "" : root.actions[root.busy].name,
-                greeting: greeting.text,
-                hint: hint.text,
-                error: root.error !== "",
+                error: root.error,
+                errorText: errorCard.visible ? errorLabel.text : "",
+                errorRect: errorCard.visible ? rect(errorCard) : null,
                 buttons: buttons,
-                ring: rect(ring),
-                exclusiveZone: window.exclusiveZone
+                focus: rect(focusBack)
             });
         }
     }
@@ -282,159 +269,125 @@ Scope {
         property var error: null
 
         interval: Theme.motion.duration.errorHold
-        onTriggered: root.menu = Menu.expire(root.menu, error)
+        onTriggered: {
+            console.info("session: error hold over");
+            root.menu = Menu.expire(root.menu, error);
+        }
     }
 
-    PanelWindow {
-        id: window
+    FocusScope {
+        id: view
 
-        screen: root.focusedScreen()
-        visible: root.shown || leave.running
-        WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.namespace: "ely-session"
-        WlrLayershell.keyboardFocus: root.shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-        // Over the whole screen, the bar included; reserves nothing.
-        exclusionMode: ExclusionMode.Ignore
-        // Clicks reach what is below from the moment it closes.
-        mask: root.shown ? null : noInput
-        color: "transparent"
+        // The most the popout gives it, the pointer in the popout's coordinates (its one HoverHandler, as hover handlers inside the popout see no pointer) and whether the popout rests at its size; the popout sets them.
+        property real maxWidth: 0
+        property real maxHeight: 0
+        property point pointer: Qt.point(-1, -1)
+        property bool settled: false
+        // The error card moves the buttons under a still pointer; each change counts in shifts, which reruns the hit tests (Pointer.under).
+        readonly property list<real> layout: [settled ? 1 : 0, errorCard.visible ? errorCard.width : 0, flick.contentY]
+        property int shifts: 0
 
-        Region {
-            id: noInput
+        implicitWidth: row.width
+        implicitHeight: Math.min(maxHeight, Math.max(errorCard.visible ? errorCard.height : 0, buttons.height))
+        width: implicitWidth
+        height: implicitHeight
+        focus: true
+        // A closed menu takes no keys while the popout shows another face.
+        enabled: root.shown
+        Component.onCompleted: PanelState.sessionView = view
+        onLayoutChanged: shifts += 1
+        onHeightChanged: reveal()
+        onEnabledChanged: console.info(`session: view ${enabled ? "takes" : "stops taking"} keys`)
+
+        // Scrolls the focused button into view on a screen too short for the column; the error card stays put.
+        function reveal(): void {
+            const top = root.current * (Theme.size.session.button + buttonColumn.spacing);
+            flick.contentY = Math.max(Math.min(flick.contentY, top), top + Theme.size.session.button - flick.height);
+        }
+        Keys.onPressed: event => {
+            const command = Menu.keyCommand(event.key, event.modifiers, root.keyCodes, root.modifierFlags, root.actions.map(action => action.shortcut));
+            event.accepted = command !== null;
+            if (command === null)
+                return;
+            if (command.type === "close")
+                root.close();
+            else if (root.busy !== -1)
+                return;
+            else if (command.type === "move")
+                root.current = (root.current + command.by + root.actions.length) % root.actions.length;
+            else if (command.type === "activate")
+                root.run(root.current);
+            else
+                root.run(command.action);
         }
 
-        anchors {
-            top: true
-            bottom: true
-            left: true
-            right: true
-        }
+        Row {
+            id: row
 
-        Item {
-            id: stage
+            spacing: Theme.space.lg
 
-            anchors.fill: parent
-
+            // A failed action, beside the buttons at the view's top until motion.duration.errorHold has passed: as wide as a preview and no wider than the room, its lines stop at the view's height.
             Rectangle {
-                id: scrim
+                id: errorCard
 
-                anchors.fill: parent
-                color: Theme.color.scrim
-                opacity: 0
-
-                Connections {
-                    target: root
-
-                    function onOpened(): void {
-                        scrimIn.restart();
-                    }
-                }
-
-                NumberAnimation {
-                    id: scrimIn
-
-                    target: scrim
-                    property: "opacity"
-                    from: 0
-                    to: Theme.opacity.layer.scrim
-                    duration: Theme.motion.duration.slow
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
-                }
-            }
-
-            // A click outside the buttons closes the menu.
-            MouseArea {
-                anchors.fill: parent
-                onClicked: root.close()
-            }
-
-            Item {
-                id: keys
-
-                anchors.fill: parent
-                focus: true
-                Keys.onPressed: event => {
-                    const command = Menu.keyCommand(event.key, event.modifiers, root.keyCodes, root.modifierFlags, root.actions.map(action => action.shortcut));
-                    event.accepted = command !== null;
-                    if (command === null)
-                        return;
-                    if (command.type === "close")
-                        root.close();
-                    else if (root.busy !== -1)
-                        return;
-                    else if (command.type === "move")
-                        root.current = (root.current + command.by + root.actions.length) % root.actions.length;
-                    else if (command.type === "activate")
-                        root.run(root.current);
-                    else
-                        root.run(command.action);
-                }
-            }
-
-            Column {
-                anchors.centerIn: parent
-                spacing: 0
+                visible: root.error !== ""
+                width: Math.min(Theme.size.bar.popoutPreview, view.maxWidth - row.spacing - Theme.size.session.button)
+                height: errorLabel.implicitHeight + 2 * Theme.space.md
+                radius: Theme.radius.xxl
+                color: Theme.color.dangerSubtle
 
                 Text {
-                    id: greeting
+                    id: errorLabel
 
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: Format.fill(Strings.text("session.greeting"), {
-                        user: Quickshell.env("USER") ?? ""
-                    })
+                    x: Theme.space.md
+                    y: Theme.space.md
+                    width: parent.width - 2 * Theme.space.md
+                    // Carries the command's error output.
+                    text: root.error
                     textFormat: Text.PlainText
-                    color: Theme.color.fg
+                    wrapMode: Text.Wrap
+                    maximumLineCount: Math.max(1, Math.floor((view.maxHeight - 2 * Theme.space.md) / Math.ceil(errorMetrics.height * lineHeight)))
+                    elide: Text.ElideRight
+                    color: Theme.color.danger
                     font.family: Theme.font.family.sans
-                    font.pixelSize: Theme.font.size.xl
-                    font.weight: Theme.font.weight.medium
-                    opacity: 0
+                    font.pixelSize: Theme.font.size.sm
+                    lineHeight: Theme.font.lineHeight.normal
 
-                    Connections {
-                        target: root
+                    FontMetrics {
+                        id: errorMetrics
 
-                        function onOpened(): void {
-                            greetingIn.restart();
-                        }
-                    }
-
-                    NumberAnimation {
-                        id: greetingIn
-
-                        target: greeting
-                        property: "opacity"
-                        from: 0
-                        to: 1
-                        duration: Theme.motion.duration.slow
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
+                        font: errorLabel.font
                     }
                 }
+            }
+
+            Flickable {
+                id: flick
+
+                width: buttons.width
+                height: view.height
+                contentWidth: buttons.width
+                contentHeight: buttons.height
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
 
                 Item {
-                    width: 1
-                    height: Theme.space.xxl
-                }
+                    id: buttons
 
-                Item {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: buttonRow.width
-                    height: buttonRow.height
+                    width: Theme.size.session.button
+                    height: buttonColumn.height
 
-                    // The keyboard focus ring, sliding from button to button.
+                    // The focused button's background, sliding from button to button.
                     Rectangle {
-                        id: ring
+                        id: focusBack
 
-                        x: root.current * (Theme.size.session.button + buttonRow.spacing) - Theme.space.xxs
-                        y: -Theme.space.xxs
-                        width: Theme.size.session.button + 2 * Theme.space.xxs
-                        height: Theme.size.session.button + 2 * Theme.space.xxs
-                        radius: Theme.radius.xxl + Theme.space.xxs
-                        color: "transparent"
-                        border.width: Theme.border.width.focus
-                        border.color: Theme.color.focus
+                        y: root.current * (Theme.size.session.button + buttonColumn.spacing)
+                        width: Theme.size.session.button
+                        height: Theme.size.session.button
+                        radius: Theme.radius.frame
+                        color: Theme.color.focusSubtle
 
-                        Behavior on x {
+                        Behavior on y {
                             NumberAnimation {
                                 duration: Theme.motion.duration.fast
                                 easing.type: Easing.BezierSpline
@@ -443,8 +396,8 @@ Scope {
                         }
                     }
 
-                    Row {
-                        id: buttonRow
+                    Column {
+                        id: buttonColumn
 
                         spacing: Theme.space.lg
 
@@ -457,47 +410,18 @@ Scope {
                                 required property var modelData
                                 required property int index
 
-                                menu: root
                                 glyph: modelData.glyph
                                 label: Strings.text(modelData.key)
-                                danger: modelData.name === "poweroff"
                                 focused: root.current === index
                                 waiting: root.busy === index
-                                order: index
+                                pointer: view.pointer
+                                shifts: view.shifts
                                 onClicked: root.run(index)
                             }
                         }
                     }
                 }
-
-                Item {
-                    width: 1
-                    height: Theme.space.xl
-                }
-
-                Text {
-                    id: hint
-
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: root.error !== "" ? root.error : Strings.text("session.hint")
-                    textFormat: Text.PlainText
-                    color: root.error !== "" ? Theme.color.danger : Theme.color.fgSubtle
-                    font.family: Theme.font.family.sans
-                    font.pixelSize: Theme.font.size.sm
-                    opacity: greeting.opacity
-                }
             }
-        }
-
-        NumberAnimation {
-            id: leave
-
-            target: stage
-            property: "opacity"
-            to: 0
-            duration: Theme.motion.duration.base
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [...Theme.motion.curve.accelerate, 1, 1]
         }
     }
 }

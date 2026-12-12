@@ -59,6 +59,7 @@ PanelWindow {
     readonly property var contents: ({
             chat: chatContent,
             control: controlContent,
+            session: sessionContent,
             window: windowContent,
             tray: trayContent,
             weather: weatherContent,
@@ -75,12 +76,14 @@ PanelWindow {
     // The item the popout belongs to is still on the bar, and the window title still has a window: a hidden or removed item, or a title left without one, takes its popout away. The open popout holds the keys, so Hyprland focuses no other window when the focused one closes.
     readonly property bool anchorShown: anchor !== null && anchor.visible && (current !== "window" || bar.title.focused !== null)
     readonly property list<SystemTrayItem> folded: bar.trayArea.items.slice(bar.trayArea.shown)
-    // The ai-panel's or the control center's view is shown here, open; that panel closes with it (docs/design.md sections 10 and 11).
+    // The ai-panel's, the control center's or the session menu's view is shown here, open; that module closes with it (docs/design.md sections 10, 11 and 13).
     readonly property bool chatting: open && current === "chat"
     readonly property bool controlling: open && current === "control"
+    readonly property bool sessioning: open && current === "session"
     readonly property var views: ({
             chat: PanelState.aiView,
-            control: PanelState.controlView
+            control: PanelState.controlView,
+            session: PanelState.sessionView
         })
     // How long a motion waits for the surface to present a frame at its size before it gives up with an error.
     readonly property int surfaceWait: 1000
@@ -115,12 +118,20 @@ PanelWindow {
     // Test reader: what the popout shows and where, in screen-local logical pixels.
     function snapshot(): var {
         const origin = preview.mapToItem(null, 0, 0);
+        const taking = input.item.mapToItem(null, 0, 0);
         return {
             engaged: engaged,
             shown: open,
             focus: trayMenu.activeFocus,
             menu: trayMenu.snapshot(),
             item: current,
+            // Where the surface takes the pointer.
+            input: {
+                x: taking.x,
+                y: taking.y,
+                width: input.item.width,
+                height: input.item.height
+            },
             text: texts[current] ?? "",
             lines: content === null ? [] : linesIn(content),
             more: folded.map((item, index) => {
@@ -237,11 +248,15 @@ PanelWindow {
         show(key, item, tray);
     }
 
-    // The ai-panel ("chat") or the control center ("control") opened on this screen: the drawer grows from what it shows into that panel's view under the AI entry or the status capsule, pinned (docs/design.md sections 10 and 11).
+    // The ai-panel ("chat"), the control center ("control") or the session menu ("session") opened on this screen: the drawer grows from what it shows into that view under the AI entry, the status capsule or the session button, pinned (docs/design.md sections 10, 11 and 13).
     function showView(key: string): void {
         console.info(reach <= 0 ? `bar: popout opening on ${key}` : `bar: popout growing from ${current} into ${key}`);
         engaged = true;
-        anchor = key === "chat" ? bar.aiEntry : bar.status;
+        anchor = ({
+                chat: bar.aiEntry,
+                control: bar.status,
+                session: bar.sessionButton
+            })[key];
         trayItem = null;
         current = key;
         views[key].parent = contents[key].holder;
@@ -291,6 +306,12 @@ PanelWindow {
             return;
         console.info(`bar: popout left the control center for ${current === "" || !open ? "closed" : current}, closing the control center`);
         controlClose.run();
+    }
+    onSessioningChanged: {
+        if (sessioning || !PanelState.sessionOpen)
+            return;
+        console.info(`bar: popout left the session menu for ${current === "" || !open ? "closed" : current}, closing the session menu`);
+        sessionClose.run();
     }
     onPinnedElsewhereChanged: {
         if (!pinnedElsewhere)
@@ -358,6 +379,13 @@ PanelWindow {
             else if (!PanelState.controlCenterOpen && popout.controlling)
                 popout.close();
         }
+
+        function onSessionOpenChanged(): void {
+            if (PanelState.sessionOpen && Hyprland.focusedMonitor?.name === popout.modelData.name)
+                popout.showView("session");
+            else if (!PanelState.sessionOpen && popout.sessioning)
+                popout.close();
+        }
     }
 
     IpcCall {
@@ -371,6 +399,13 @@ PanelWindow {
         id: controlClose
 
         target: "control-center"
+        method: "close"
+    }
+
+    IpcCall {
+        id: sessionClose
+
+        target: "session"
         method: "close"
     }
 
@@ -520,6 +555,24 @@ PanelWindow {
                     value: popout.roomWidth
                     when: controlContent.holds
                 }
+            }
+
+            ViewSlot {
+                id: sessionContent
+
+                shown: popout.current === "session"
+                view: popout.views.session
+                maxHeight: popout.roomHeight
+                pointer: hover.hovered ? hover.point.position : Qt.point(-1, -1)
+                settled: popout.sessioning && popout.resting
+            }
+
+            // Only the session menu's view is wide enough, with its error card, to need the room's width.
+            Binding {
+                target: PanelState.sessionView
+                property: "maxWidth"
+                value: popout.roomWidth
+                when: sessionContent.holds
             }
 
             PopoutContent {

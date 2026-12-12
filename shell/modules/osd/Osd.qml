@@ -1,8 +1,7 @@
 pragma ComponentBehavior: Bound
 
-// The volume and brightness capsule at the bottom of the focused screen (docs/design.md section 12): volume changes of the default sink show it, as does osd showBrightness while a backlight exists.
+// The volume and brightness drawer at the middle of the focused screen's right frame (docs/design.md section 12): volume changes of the default sink open it, as does osd showBrightness once a backlight is read; it grows on the liquid spring and takes no input.
 import QtQuick
-import QtQuick.Effects
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -11,7 +10,9 @@ import Quickshell.Wayland
 import Ely.Generated
 import qs
 import qs.state
+import qs.modules.bar
 import "../bar/format.mjs" as Format
+import "../bar/motion.mjs" as Motion
 import "backlight.mjs" as Backlight
 
 Scope {
@@ -23,43 +24,60 @@ Scope {
     readonly property int volumePercent: audioReady ? Math.round(sink.audio.volume * 100) : 0
     // The sink and reading last seen: a change of the same sink is a volume change, a new sink is not.
     property var lastAudio: null
-    property int brightnessPercent: 0
-    // "volume" or "brightness": what the capsule shows.
-    property string kind: "volume"
+    // The last backlight read's percentage, null when it found no backlight or failed.
+    property var brightnessPercent: null
+    readonly property bool brightnessAvailable: brightnessPercent !== null
     property bool shown: false
-    // How often the capsule has entered (test reader: a change while shown adds none).
+    // When the drawer closes: motion.duration.osdHold after the last change.
+    property double holdUntil: 0
+    // How often the drawer has opened (test reader: a change while shown adds none).
     property int entrances: 0
     // Completed backlight reads, and whether one has found no backlight yet (logged once).
     property int brightnessChecks: 0
     property bool missingLogged: false
-    // The read running and whether another is asked for after it (backlight.mjs).
+    // The read running and the one asked for after it, each with whether it answers osd showBrightness (backlight.mjs).
     property var backlightReads: Backlight.initial()
-    // Room around the capsule for the deepest layer of shadow.floating.
-    readonly property real shadowRoom: {
-        let room = 0;
-        for (const layer of Theme.shadow.floating)
-            room = Math.max(room, layer.blur + Math.abs(layer.y), layer.blur + Math.abs(layer.x));
-        return room;
-    }
-    readonly property string glyph: kind === "brightness" ? "brightness_medium" : !audioReady || muted ? "volume_off" : volumePercent === 0 ? "volume_mute" : volumePercent <= 50 ? "volume_down" : "volume_up"
-    readonly property int percent: kind === "brightness" ? brightnessPercent : volumePercent
-    readonly property bool dimmed: kind === "volume" && muted
-    readonly property string valueText: dimmed ? Strings.text("osd.volume.muted") : String(percent)
-    readonly property string label: Format.fill(Strings.text(kind === "brightness" ? "osd.brightness.label" : "osd.volume.label"), {
-        percent: percent
+    readonly property string volumeGlyph: !audioReady || muted ? "volume_off" : volumePercent === 0 ? "volume_mute" : volumePercent <= 50 ? "volume_down" : "volume_up"
+    readonly property string volumeLabel: muted ? Strings.text("osd.volume.muted") : Format.fill(Strings.text("osd.volume.label"), {
+        percent: volumePercent
     })
+    readonly property string brightnessLabel: brightnessAvailable ? Format.fill(Strings.text("osd.brightness.label"), {
+        percent: brightnessPercent
+    }) : Strings.text("osd.brightness.unavailable")
+    // The drawer at full size: its depth from the frame and its length along it.
+    readonly property int fullReach: Theme.size.osd.width + 2 * Theme.space.md
+    readonly property int span: 2 * Theme.size.osd.height + 3 * Theme.space.md
+    readonly property real radius: Theme.radius.frame
+    readonly property real shade: Theme.shadow.frame[0].blur
+    // The spring overshoots by less than the distance it moves.
+    readonly property var bounds: ({
+            left: 0,
+            right: 0,
+            reach: 2 * fullReach
+        })
+    // The drawn drawer: its depth from the frame and its neck, 0 closed and 1 open.
+    property real reach: 0
+    property real neck: 0
+    readonly property var corners: Motion.neckAt({
+        reach: reach,
+        span: span,
+        neck: neck
+    }, radius)
 
     function show(what: string): void {
         if (PanelState.controlCenterOpen)
             return;
-        kind = what;
-        hold.restart();
+        holdUntil = Date.now() + Theme.motion.duration.osdHold;
+        hold.start();
+        console.info(`osd: ${what} changed, ${shown ? "holding" : "opening"}`);
         if (shown)
             return;
         shown = true;
         entrances++;
-        leave.stop();
-        enter.start();
+        run();
+        // The control center or a key may have changed the brightness since the last read.
+        if (what === "volume")
+            readBacklight(Backlight.request(backlightReads, false));
     }
 
     function hide(): void {
@@ -67,8 +85,32 @@ Scope {
             return;
         shown = false;
         hold.stop();
-        enter.stop();
-        leave.start();
+        run();
+    }
+
+    // Moves the reach and neck toward shown or hidden on the spring, each from where it is drawn at the running motion's velocity (docs/design.md 1.8).
+    function run(): void {
+        const velocities = motion.running ? Motion.drawerAt(motion.paths, motion.drawnAt, bounds).velocities : {
+            reach: 0,
+            neck: 0
+        };
+        const path = (from, to, velocity) => ({
+                    from: from,
+                    to: to,
+                    velocity: velocity,
+                    spring: {
+                        stiffness: Theme.motion.spring.stiffness,
+                        dampingRatio: Theme.motion.spring.dampingRatio
+                    },
+                    closing: !shown
+                });
+        motion.paths = {
+            reach: path(reach, shown ? fullReach : 0, velocities.reach),
+            neck: path(neck, shown ? 1 : 0, velocities.neck)
+        };
+        motion.startedAt = 0;
+        motion.drawnAt = 0;
+        motion.restart();
     }
 
     function readBacklight(result: var): void {
@@ -103,6 +145,7 @@ Scope {
     }
 
     onAudioReadyChanged: audioChanged()
+    Component.onCompleted: readBacklight(Backlight.request(backlightReads, false))
 
     Connections {
         target: root.audioReady ? root.sink.audio : null
@@ -130,30 +173,43 @@ Scope {
 
         // A request during a read is read once that read ends.
         function showBrightness(): void {
-            root.readBacklight(Backlight.request(root.backlightReads));
+            root.readBacklight(Backlight.request(root.backlightReads, true));
         }
 
-        // Test reader: what the capsule shows, and where it sits in the layer.
+        // Test reader: what the drawer shows, and where the drawer and its sliders are in the layer's logical pixels.
         function state(): string {
+            const rect = item => {
+                const at = item.mapToItem(window.contentItem, 0, 0);
+                return {
+                    x: at.x,
+                    y: at.y,
+                    width: item.width,
+                    height: item.height
+                };
+            };
+            const slider = item => Object.assign({
+                    glyph: item.glyph,
+                    fill: item.fill,
+                    fillColor: String(item.fillColor),
+                    available: item.available,
+                    label: item.label
+                }, rect(item));
             return JSON.stringify({
                 shown: root.shown,
                 visible: window.visible,
-                settled: root.shown && !enter.running && capsule.opacity === 1,
-                kind: root.kind,
-                glyph: root.glyph,
-                value: root.valueText,
-                label: root.label,
-                fill: Math.min(1, root.percent / 100),
-                fillColor: String(fill.color),
+                settled: root.shown && !motion.running && root.reach === root.fullReach,
                 entrances: root.entrances,
                 brightnessChecks: root.brightnessChecks,
                 brightnessReading: backlight.running,
-                capsule: {
-                    x: capsule.x,
-                    y: capsule.y,
-                    width: capsule.width,
-                    height: capsule.height
+                // The drawer with the frame it grows from.
+                drawer: {
+                    x: window.implicitWidth - Theme.size.frame.thickness - root.reach,
+                    y: drawer.offset,
+                    width: root.reach + Theme.size.frame.thickness,
+                    height: root.span
                 },
+                volume: slider(volume),
+                brightness: slider(brightness),
                 exclusiveZone: window.exclusiveZone
             });
         }
@@ -182,242 +238,147 @@ Scope {
             if (!running && !began) {
                 console.error("osd: cannot start sh to read the backlight");
                 root.brightnessChecks++;
+                root.brightnessPercent = null;
                 root.readBacklight(Backlight.finished(root.backlightReads));
             }
         }
         onExited: (code, status) => {
             root.brightnessChecks++;
             const values = reading.text.trim().split(" ").map(Number);
+            const ended = Backlight.finished(root.backlightReads);
             if (code === 3) {
                 if (!root.missingLogged)
                     console.info("osd: no backlight device, the brightness OSD stays hidden");
                 root.missingLogged = true;
-            } else if (code !== 0 || values.length !== 2 || !(values[1] > 0)) {
-                console.error(`osd: cannot read the backlight: exit ${code} (${status}) ${readError.text.trim()}`);
+                root.brightnessPercent = null;
+            } else if (code !== 0 || values.length !== 2 || !(values[0] >= 0) || !(values[1] > 0)) {
+                console.error(`osd: cannot read the backlight: exit ${code} (${status}) ${reading.text.trim()} ${readError.text.trim()}`);
+                root.brightnessPercent = null;
             } else {
                 root.brightnessPercent = Math.round(values[0] / values[1] * 100);
-                root.show("brightness");
+                if (ended.show)
+                    root.show("brightness");
             }
-            root.readBacklight(Backlight.finished(root.backlightReads));
+            root.readBacklight(ended);
         }
     }
 
     Timer {
         id: hold
 
-        interval: Theme.motion.duration.osdHold
-        onTriggered: root.hide()
+        // Qt runs a timer of at most 20 ms precisely and a longer one up to 5% off; the hold must end within a frame.
+        interval: 4
+        repeat: true
+        onTriggered: {
+            if (Date.now() < root.holdUntil)
+                return;
+            console.info("osd: hold over, closing");
+            root.hide();
+        }
+    }
+
+    FrameAnimation {
+        id: motion
+
+        property var paths: ({})
+        property double startedAt: 0
+        property double drawnAt: 0
+
+        // The clock starts at the first drawn frame, so a late first frame skips none of the motion.
+        onTriggered: {
+            if (startedAt === 0)
+                startedAt = Date.now();
+            drawnAt = Date.now() - startedAt;
+            const at = Motion.drawerAt(paths, drawnAt, root.bounds);
+            root.reach = Math.round(at.edges.reach);
+            root.neck = at.edges.neck;
+            if (!at.done)
+                return;
+            stop();
+            console.info(`osd: drawer ${root.shown ? "opened" : "closed"} after ${Date.now() - startedAt} ms`);
+        }
     }
 
     PanelWindow {
         id: window
 
         screen: root.focusedScreen()
-        visible: root.shown || leave.running
+        visible: root.shown || motion.running
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "ely-osd"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-        exclusionMode: ExclusionMode.Normal
-        exclusiveZone: 0
+        // Centred on the whole screen; reserves nothing.
+        exclusionMode: ExclusionMode.Ignore
         color: "transparent"
-        implicitWidth: Theme.size.osd.width + 2 * root.shadowRoom
-        // Reaches the bottom of the screen: the capsule's offset from it holds the shadow and the slide in and out.
-        implicitHeight: root.shadowRoom + Theme.size.osd.height + Theme.size.osd.bottomOffset
+        implicitWidth: Theme.size.frame.thickness + root.bounds.reach + root.shade
+        implicitHeight: root.span + 2 * (root.radius + root.shade)
         // Takes no pointer input: clicks reach what is below.
         mask: Region {}
 
         anchors {
-            bottom: true
+            right: true
         }
 
+        // Everything from the right frame's inner edge leftwards.
         Item {
-            id: capsule
+            id: area
 
-            x: root.shadowRoom
-            y: root.shadowRoom + Theme.motion.distance.slide
-            width: Theme.size.osd.width
-            height: Theme.size.osd.height
-            opacity: 0
-            Accessible.role: Accessible.Indicator
-            Accessible.name: root.label
+            width: parent.width - Theme.size.frame.thickness
+            height: parent.height
 
-            Repeater {
-                model: Theme.shadow.floating
+            // The drawer as the bar's popout draws it, along the edge as x and the depth as y, turned onto the right frame.
+            Item {
+                width: area.height
+                height: area.width
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(0, -1, 0, area.width, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+                }
 
-                RectangularShadow {
-                    required property var modelData
+                Drawer {
+                    id: drawer
 
-                    anchors.fill: parent
-                    radius: height / 2
-                    blur: modelData.blur
-                    offset: Qt.vector2d(modelData.x, modelData.y)
-                    color: Qt.rgba(Theme.color.shadow.r, Theme.color.shadow.g, Theme.color.shadow.b, modelData.opacity)
+                    offset: root.radius + root.shade
+                    span: root.span
+                    drawn: root.reach
+                    inner: root.corners.inner
+                    outer: root.corners.outer
+                    engaged: window.visible
                 }
             }
 
-            Rectangle {
-                anchors.fill: parent
-                radius: Math.min(Theme.radius.full, height / 2)
-                color: Qt.rgba(Theme.color.surface.r, Theme.color.surface.g, Theme.color.surface.b, Theme.opacity.layer.panel)
-                border.width: Theme.border.width.hairline
-                border.color: Theme.color.border
-            }
+            // The sliders at their final place, shown as the drawer reveals them.
+            Item {
+                x: area.width - root.reach
+                y: drawer.offset
+                width: root.reach
+                height: root.span
+                clip: true
 
-            Row {
-                id: row
+                Column {
+                    x: root.reach - root.fullReach + Theme.space.md
+                    y: Theme.space.md
+                    spacing: Theme.space.md
 
-                x: Theme.space.lg
-                width: parent.width - 2 * Theme.space.lg
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.space.md
+                    OsdSlider {
+                        id: volume
 
-                Item {
-                    id: icon
-
-                    property string last: ""
-
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Theme.size.icon.lg
-                    height: Theme.size.icon.lg
-
-                    Connections {
-                        target: root
-
-                        function onGlyphChanged(): void {
-                            oldGlyph.text = icon.last;
-                            icon.last = root.glyph;
-                            crossfade.restart();
-                        }
-                    }
-                    Component.onCompleted: last = root.glyph
-
-                    Text {
-                        id: oldGlyph
-
-                        anchors.centerIn: parent
-                        opacity: 0
-                        color: Theme.color.fg
-                        font.family: Theme.font.family.icon
-                        font.pixelSize: Theme.size.icon.lg
+                        glyph: root.volumeGlyph
+                        fill: Math.min(1, root.volumePercent / 100)
+                        fillColor: root.muted ? Theme.color.fgDisabled : Theme.color.focus
+                        available: true
+                        label: root.volumeLabel
                     }
 
-                    Text {
-                        id: newGlyph
+                    OsdSlider {
+                        id: brightness
 
-                        anchors.centerIn: parent
-                        text: root.glyph
-                        color: Theme.color.fg
-                        font.family: Theme.font.family.icon
-                        font.pixelSize: Theme.size.icon.lg
-                    }
-
-                    ParallelAnimation {
-                        id: crossfade
-
-                        NumberAnimation {
-                            target: oldGlyph
-                            property: "opacity"
-                            from: 1
-                            to: 0
-                            duration: Theme.motion.duration.fast
-                        }
-
-                        NumberAnimation {
-                            target: newGlyph
-                            property: "opacity"
-                            from: 0
-                            to: 1
-                            duration: Theme.motion.duration.fast
-                        }
+                        glyph: "brightness_medium"
+                        fill: root.brightnessAvailable ? Math.min(1, root.brightnessPercent / 100) : 0
+                        fillColor: Theme.color.focus
+                        available: root.brightnessAvailable
+                        label: root.brightnessLabel
                     }
                 }
-
-                Rectangle {
-                    id: track
-
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: row.width - icon.width - valueLabel.width - 2 * row.spacing
-                    height: Theme.size.control.sliderTrack * 2
-                    radius: height / 2
-                    color: Theme.color.sunken
-
-                    // Past 100% the fill stays full.
-                    Rectangle {
-                        id: fill
-
-                        width: track.width * Math.min(1, root.percent / 100)
-                        height: parent.height
-                        radius: parent.radius
-                        color: root.dimmed ? Theme.color.fgDisabled : Theme.color.fg
-
-                        Behavior on width {
-                            NumberAnimation {
-                                duration: Theme.motion.duration.fast
-                                easing.type: Easing.BezierSpline
-                                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
-                            }
-                        }
-                    }
-                }
-
-                Text {
-                    id: valueLabel
-
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.valueText
-                    textFormat: Text.PlainText
-                    color: Theme.color.fg
-                    font.family: Theme.font.family.sans
-                    font.pixelSize: Theme.font.size.md
-                    font.weight: Theme.font.weight.medium
-                    font.features: {
-                        "tnum": 1
-                    }
-                }
-            }
-        }
-
-        ParallelAnimation {
-            id: enter
-
-            NumberAnimation {
-                target: capsule
-                property: "y"
-                to: root.shadowRoom
-                duration: Theme.motion.duration.base
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
-            }
-
-            NumberAnimation {
-                target: capsule
-                property: "opacity"
-                to: 1
-                duration: Theme.motion.duration.base
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
-            }
-        }
-
-        ParallelAnimation {
-            id: leave
-
-            NumberAnimation {
-                target: capsule
-                property: "y"
-                to: root.shadowRoom + Theme.motion.distance.slide
-                duration: Theme.motion.duration.base
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [...Theme.motion.curve.accelerate, 1, 1]
-            }
-
-            NumberAnimation {
-                target: capsule
-                property: "opacity"
-                to: 0
-                duration: Theme.motion.duration.base
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [...Theme.motion.curve.accelerate, 1, 1]
             }
         }
     }

@@ -50,8 +50,8 @@ export function keyCommand(key, modifiers, keys, flags, letters) {
   const extra = modifiers & ~flags.keypad;
   if (key === keys.escape) return { type: "close" };
   if ((extra & ~flags.shift) === 0) {
-    if (key === keys.left || key === keys.backtab) return { type: "move", by: -1 };
-    if (key === keys.right || key === keys.tab) return { type: "move", by: 1 };
+    if (key === keys.up || key === keys.backtab) return { type: "move", by: -1 };
+    if (key === keys.down || key === keys.tab) return { type: "move", by: 1 };
   }
   if (extra !== 0) return null;
   if (key === keys.enter || key === keys.returnKey || key === keys.space) return { type: "activate" };

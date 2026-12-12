@@ -4,7 +4,7 @@ import { test } from "node:test";
 import * as Menu from "../../shell/modules/session/menu.mjs";
 
 // Stand-ins for Qt's key codes and modifier flags, which the menu gets from QML.
-const KEYS = { escape: 1, left: 2, right: 3, tab: 4, backtab: 5, enter: 6, returnKey: 7, space: 8 };
+const KEYS = { escape: 1, up: 2, down: 3, tab: 4, backtab: 5, enter: 6, returnKey: 7, space: 8 };
 const MODIFIERS = { shift: 0x02000000, control: 0x04000000, alt: 0x08000000, meta: 0x10000000, keypad: 0x20000000 };
 const LETTERS = [76, 79, 82, 80];
 // Which actions are confirmed after their command succeeds (lock: the compositor must report the session locked).
@@ -170,8 +170,8 @@ test("L, O, R and P run their action only without Control, Alt or Meta, and neve
 
 test("arrows, Tab and Shift+Tab move the focus, Esc closes, other keys do nothing", () => {
   const command = (key, modifiers = 0) => Menu.keyCommand(key, modifiers, KEYS, MODIFIERS, LETTERS);
-  assert.deepEqual(command(KEYS.left), { type: "move", by: -1 });
-  assert.deepEqual(command(KEYS.right), { type: "move", by: 1 });
+  assert.deepEqual(command(KEYS.up), { type: "move", by: -1 });
+  assert.deepEqual(command(KEYS.down), { type: "move", by: 1 });
   assert.deepEqual(command(KEYS.tab), { type: "move", by: 1 });
   assert.deepEqual(command(KEYS.backtab, MODIFIERS.shift), { type: "move", by: -1 });
   assert.deepEqual(command(KEYS.escape), { type: "close" });

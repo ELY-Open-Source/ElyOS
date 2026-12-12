@@ -1,4 +1,4 @@
-// Another module's view shown in the popout (the ai-panel's chat, the control center): it holds the view while the view is its child, and hands the view the popout's room, the pointer and whether the popout rests at the view's size.
+// Another module's view shown in the popout (the ai-panel's chat, the control center, the session menu): it holds the view while the view is its child, hands the view the popout's room, the pointer and whether the popout rests at the view's size, and takes its keys away while another face shows.
 import QtQuick
 
 PopoutContent {
@@ -14,6 +14,7 @@ PopoutContent {
     Item {
         id: slot
 
+        enabled: root.shown
         implicitWidth: root.holds ? root.view.implicitWidth : 0
         implicitHeight: root.holds ? root.view.implicitHeight : 0
 

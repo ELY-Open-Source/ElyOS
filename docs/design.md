@@ -139,7 +139,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 | notifications | Overlay | `ely-notifications` | 无 | 无 | 同上 | `color.bg`，不透明 |
 | launcher | Overlay | `ely-launcher` | 独占 | 无 | 同上 | `color.bg`，不透明；无遮罩 |
 | osd | Overlay | `ely-osd` | 无 | 无 | 同上 | `color.bg`，不透明 |
-| session | Overlay | `ely-session` | 独占 | 无 | 同上 | `color.bg`，不透明；无遮罩 |
+| session | 无自己的层：显示在 bar 的小窗 `ely-bar-popout`（Top）里，钉住时独占键盘（第 13 节） | — | — | — | 同上 | `color.bg`，不透明；无遮罩 |
 | lock | ext-session-lock 表面 | （无 layer，Hyprland 里显示为锁屏表面） | 独占 | — | 大卡 `shadow.modal` | 自绘壁纸经 `blur.lock` 模糊 + `color.scrim` × `opacity.layer.lockScrim`；大卡 `color.bg` 不透明 |
 | greeter | Overlay（登录用的独立 Hyprland 里） | `ely-greeter` | 独占 | 无 | 大卡 `shadow.modal` | 同锁屏 |
 
@@ -388,10 +388,11 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `NotificationState.unreadCount` | int | `0` | notifications | lock | 自上次打开控制中心以来进入历史的通知数；notifications 在 `PanelState.controlCenterOpen` 变为 `true` 时置 0 |
 | `PanelState.controlCenterOpen` | bool | `false` | control-center | ai-panel、bar、osd、notifications | 控制中心是否打开（含进场动画期间） |
 | `PanelState.aiPanelOpen` | bool | `false` | ai-panel | control-center、bar | AI 面板是否打开（含进场动画期间） |
+| `PanelState.sessionOpen` | bool | `false` | session | bar | 会话菜单是否打开；栏小窗按它显示会话菜单的面（T30） |
 
 唯一的跨模块写入口是 `NotificationState.setDnd(on: bool)`：由 notifications 实现，控制中心的勿扰磁贴调用它（同进程，不经 IPC）。
 
-**互斥**：control-center（上边框抽屉）和 ai-panel（右边框全高抽屉）在屏幕右上部分重叠，各自监听对方的 `PanelState.*Open`：对方变为 `true` 时自己以收回动画关闭（同时对方开始展开）。launcher 和 session 打开时，其余面板保持原状但不接收键盘。
+**互斥**：control-center（上边框抽屉）和 ai-panel（右边框全高抽屉）在屏幕右上部分重叠，各自监听对方的 `PanelState.*Open`：对方变为 `true` 时自己以收回动画关闭（同时对方开始展开）。会话菜单也是栏小窗的一个面（第 13 节），与 AI、控制中心互斥由栏小窗完成（2.8）；launcher 打开时，其余面板保持原状但不接收键盘。
 
 **多显示器**：background、bar 每块屏一个实例；其余面板只出现在当前聚焦的屏上；lock 每块屏一个锁屏表面，输入卡只在聚焦屏上。
 
@@ -511,7 +512,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 - 互斥：control-center 与 ai-panel 的互斥（2.1）保留：组件逻辑不变，抽屉形态只改视觉。
 - **从栏长出的面：互斥与钉住（D22 (8)）**。栏小窗、托盘菜单、AI、天气、控制中心、会话菜单都是从栏项长出的面，同一时刻只开一个；control-center 与 ai-panel 的互斥是它的一部分。
   - 不悬停打开（D26，用户要求：悬停预览与点击弹出重合）：指针停在栏项上不打开任何面，栏项只有悬停底色；面只由点击或快捷键打开。指针离开栏与面不收回面；托盘菜单开着子菜单时，指针离开按 2.10 的关闭延时关子菜单。
-  - 钉住：打开的面都是钉住的。悬停别的栏项不替换它；按 `Esc`、点面外或再点该栏项收回。钉住期间点别的栏项，换成那一项的面，仍钉住。多块屏时全局只钉住一个：一块屏的面钉住，其他屏开着的面收回；在任一块屏上点面外、按 `Esc` 都收回它；它所在的屏被拔掉时不再有钉住的面。实现（T27e2，`Popout.qml`、`Bar.qml` 的 `pinnedPopout`，钉住的是哪个只由它决定）：钉住时小窗取键盘（独占），指针在哪块屏 `Esc` 都到它，先关托盘的子菜单，没有子菜单时收回；钉住期间每块屏的小窗表面都铺满栏以下整屏、整块接收输入（同控制中心的做法），点在钉住的抽屉与托盘菜单卡片之外即由 `Bar.qml` 收回钉住的面，这一下不传给下面的窗口。不用 Hyprland 的焦点抓取：抓取开始时它把键盘交给指针下的抓取表面（栏），小窗收不到 `Esc`（`src/managers/SeatManager.cpp` 的 `refocusGrab`）；层表面转为键盘独占时它又结束已有抓取（`src/desktop/view/LayerSurface.cpp`）。点击打开的栏项（T27e2、D26）：活动窗口标题、天气、托盘 `more_horiz` 项（左键）与托盘图标（右键，收进 `more_horiz` 的也一样）；AI 入口（T34）、状态胶囊与时钟（T29）的点击打开从栏长出的 AI 弹窗与控制中心，也是钉住的；会话按钮的点击在 T30 改为长出面之前仍按第 7 节操作表。
+  - 钉住：打开的面都是钉住的。悬停别的栏项不替换它；按 `Esc`、点面外或再点该栏项收回。钉住期间点别的栏项，换成那一项的面，仍钉住。多块屏时全局只钉住一个：一块屏的面钉住，其他屏开着的面收回；在任一块屏上点面外、按 `Esc` 都收回它；它所在的屏被拔掉时不再有钉住的面。实现（T27e2，`Popout.qml`、`Bar.qml` 的 `pinnedPopout`，钉住的是哪个只由它决定）：钉住时小窗取键盘（独占），指针在哪块屏 `Esc` 都到它，先关托盘的子菜单，没有子菜单时收回；钉住期间每块屏的小窗表面都铺满栏以下整屏、整块接收输入（同控制中心的做法），点在钉住的抽屉与托盘菜单卡片之外即由 `Bar.qml` 收回钉住的面，这一下不传给下面的窗口。不用 Hyprland 的焦点抓取：抓取开始时它把键盘交给指针下的抓取表面（栏），小窗收不到 `Esc`（`src/managers/SeatManager.cpp` 的 `refocusGrab`）；层表面转为键盘独占时它又结束已有抓取（`src/desktop/view/LayerSurface.cpp`）。点击打开的栏项（T27e2、D26）：活动窗口标题、天气、托盘 `more_horiz` 项（左键）与托盘图标（右键，收进 `more_horiz` 的也一样）；AI 入口（T34）、状态胶囊与时钟（T29）的点击打开从栏长出的 AI 弹窗与控制中心，也是钉住的；会话按钮的点击长出会话菜单（T30，第 13 节），也是钉住的。
   - 替换：已开着的面换成另一项时不先收回再展开，同一个面按 1.8 的液态动效移到新栏项、换成新尺寸（换位）。
   - 不在此列：通知弹出、OSD、启动器不从栏长出，与这些面各自独立。
 
@@ -991,7 +992,7 @@ T16 必须以测试覆盖的场景：
 | 活动窗口 | 应用图标（`size.icon.xl`）、完整标题（`font.size.lg`，最多 2 行）、应用 id（`font.size.sm`、`color.fgSubtle`）；下面是窗口的实时缩略图（宽 `size.bar.popoutPreview`，新增 400，观察值；`radius.xxl`），用 Quickshell 的屏幕拷贝组件实现。无聚焦窗口时无小窗；小窗开着时聚焦的窗口关闭，小窗收回：开着的小窗独占键盘，Hyprland 不把焦点交给别的窗口（T29e） |
 | 托盘图标（右键） | 该程序的菜单（DBusMenu），菜单项 `font.size.md`，分隔线 `color.border`；有子菜单的项右侧 `chevron_right`。没有菜单的程序显示它的提示标题（没有时为标题或 id） |
 | 时钟、状态胶囊 | 控制中心（第 10 节）；完整日期 `common.format.date_long` 在控制中心里可见 |
-| 会话按钮 | 无小窗：打开会话菜单（T30 改为从按钮长出的面） |
+| 会话按钮 | 会话菜单（第 13 节），从按钮长出的面（T30） |
 | 天气 | 有数据时：天气图标（`size.icon.xl`）右边三行：温度（`font.size.xxl`、`font.weight.medium`）、天气状况（`weather.condition.*`，`color.fgMuted`）、位置名（`font.size.sm`、`color.fgSubtle`）；下面 5 行预报，每行日（首行 `weather.today`，其余 `weather.format.day`）、图标（`size.icon.md`，`color.fgMuted`）、低高温（`weather.range`，`color.fgMuted`，右对齐），三列各按最宽的一项对齐。更新失败而有旧数据时，当前天气下多一行：`weather.error`（`color.danger`）+ `weather.updated`（旧数据到达的时刻，`common.format.time`，`color.fgSubtle`），都是 `font.size.sm`。还没有数据时只有一行：`weather.unset` / `weather.loading`（`color.fgMuted`）或 `weather.error`（`color.danger`） |
 | 托盘的 `more_horiz` 项 | 收进来的托盘图标竖排；左键激活该程序，右键在同一小窗里显示它的菜单 |
 
@@ -1452,9 +1453,9 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
                                       右边框 ║
 ```
 
-- 抽屉（2.8）依附右边框，垂直居中，内边距 `space.md`。
+- 抽屉（2.8）依附右边框，在整屏上垂直居中，内边距 `space.md`；与右边框相接处是内凹圆角，形状与顶栏小窗相同（第 7 节），只是从右边框向左长出。
 - 两根滑条：宽 `size.osd.width`（改为 30），高 `size.osd.height`（改为 150），间距 `space.md`，`radius.full`；轨道 `color.sunken`，填充段（自下而上）`color.focus`；填充段顶端圆钮直径 `size.osd.width`、`color.fg`，里面是图标（`size.icon.sm`、`color.onAccent`）：音量同侧栏规则，亮度 `brightness_medium`。
-- 不显示数字；屏幕阅读器名称用 `osd.volume.label` / `osd.brightness.label`（带 `{percent}`），静音时用 `osd.volume.muted`。`size.osd.bottomOffset` 不再使用。
+- 不显示数字；屏幕阅读器名称用 `osd.volume.label` / `osd.brightness.label`（带 `{percent}`），静音时用 `osd.volume.muted`，无背光或读取失败时用 `osd.brightness.unavailable`（不沿用上次的百分比）。`size.osd.bottomOffset` 不再使用。
 
 #### 状态
 
@@ -1468,9 +1469,8 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 #### 动效
 
-- 展开：`motion.duration.drawerIn` + `motion.curve.drawerIn`（从右边框向左长出）。
+- 展开、收回：液态动效（1.8，T30）：深度与颈部按 `motion.spring.*` 的弹簧从右边框向左长出、缩回；收回到首次回到边框为止。展开或收回途中反向时从当前画出的位置与速度改道。
 - 停留：最后一次变化后 `motion.duration.osdHold`（改为 2000）。
-- 收回：`motion.duration.drawerOut` + `motion.curve.drawerOut`。
 - 填充段长度变化：`motion.duration.fast` + `motion.curve.standard`。
 
 #### 操作
@@ -1490,11 +1490,12 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 ### ElyOS 的做法
 
-跟随：右边框中段的抽屉、竖排方形图标按钮、焦点项高亮底色、无遮罩、无可见文字标签。偏离：四项是锁定、注销、关机、重启（保留原稿的“锁定”并放在第一项，默认焦点在最无害的一项；不做休眠：虚拟机里不可靠、本次不验证；不放动图：素材，15 节）。
+跟随：竖排方形图标按钮、焦点项高亮底色、无遮罩、无可见文字标签。偏离：菜单是从顶栏会话按钮长出的面（D22 (8)，T30），不是右边框中段的抽屉；四项是锁定、注销、关机、重启（保留原稿的“锁定”并放在第一项，默认焦点在最无害的一项；不做休眠：虚拟机里不可靠、本次不验证；不放动图：素材，15 节）。
 
 #### 布局
 
 ```
+                                       顶栏 …  时钟  ⏻
                                           ╭──────╮
                                           │┌────┐│
                                           ││ 🔒 ││ 锁定（默认焦点，color.focusSubtle 底）
@@ -1509,12 +1510,11 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
                                           ││ ⟲  ││ 重启
                                           │└────┘│
                                           ╰──────╯
-                                     右边框 ║
 ```
 
-- 抽屉（2.8）依附右边框，垂直居中，内边距 `space.md`，按钮间距 `space.lg`。
-- 按钮：`size.session.button`（改为 80）见方、`radius.frame`（观察值约 26，取 25）；底色 `color.surface`，焦点项 `color.focusSubtle`；图标 `size.icon.xl`（`lock`、`logout`、`power_settings_new`、`restart_alt`），`color.fg`。
-- 文字标签不显示：`session.lock`、`session.logout`、`session.poweroff`、`session.reboot` 改作工具提示（悬停 `motion.duration.tooltipDelay` 后，从按钮左侧出现）和屏幕阅读器名称。`session.greeting`、`session.hint` 不再使用（16 节）。
+- 顶栏小窗的一个面（第 7 节、2.8）：在会话按钮下方居中（靠屏幕右边时按小窗的边界收住），内边距 `space.lg`，按钮间距 `space.lg`。与 AI、控制中心、其他小窗互斥。小窗高不够时（逻辑高约 400 的屏）按钮列竖向滚动，键盘焦点项滚入视野，打开时滚到默认焦点项“锁定”；错误卡不随按钮列滚动，贴视野顶部，宽同预览（`size.bar.popoutPreview`）且不超过小窗内可用宽度，文字行数以小窗高为限，超出的行省略。换到别的面时，栏小窗立即停止向这个面送按键（AI、控制中心同样），菜单随后关闭。
+- 按钮：`size.session.button`（改为 80）见方、`radius.frame`（观察值约 26，取 25）；底色 `color.surface`，悬停 `color.hover`，焦点项 `color.focusSubtle`；图标 `size.icon.xl`（`lock`、`logout`、`power_settings_new`、`restart_alt`），`color.fg`。
+- 文字标签不显示：`session.lock`、`session.logout`、`session.poweroff`、`session.reboot` 只作屏幕阅读器名称。不做工具提示：面按自身轮廓裁剪，按钮旁边没有放提示的位置（T30）。`session.greeting`、`session.hint` 已删除（16 节）。
 - 原稿“关机按钮悬停变红”去掉（caelestia 没有）。
 
 #### 状态
@@ -1523,29 +1523,28 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | --- | --- |
 | 正常 | 如布局，焦点在“锁定” |
 | 执行中 | 被点按钮的图标换成加载指示，四个按钮都不可点 |
-| 执行失败 | 按钮恢复；抽屉左侧出现一张错误卡（`color.dangerSubtle` 底、`radius.xxl`、内边距 `space.md`），内容 `session.error.action_failed`（`{action}` 为按钮标签文案，`{detail}` 为命令的错误输出），`motion.duration.errorHold` 后消失 |
+| 执行失败 | 按钮恢复；按钮列左侧、与第一个按钮顶端对齐出现一张错误卡（宽 `size.bar.popoutPreview`，`color.dangerSubtle` 底、`radius.xxl`、内边距 `space.md`，文字 `font.size.sm`、`color.danger`，可换行），内容 `session.error.action_failed`（`{action}` 为按钮标签文案，`{detail}` 为命令的错误输出），`motion.duration.errorHold` 后消失；面随之变宽、变窄 |
 
 执行的命令与结果判定沿用 T15 已核对的契约（TASKS.md 的 T15、T15b 条目），T23 不改：锁定 = 主 shell 的 `lock lock`，IPC 成功后等合成器确认会话已锁定（限时的确认脚本），确认成功才收回菜单；确认失败或到时限时菜单保留，按“执行失败”显示 `session.error.action_failed`（`{action}` 为锁定）。注销 = `loginctl terminate-session -- $XDG_SESSION_ID`（结束这个 logind 会话）；重启 = `systemctl reboot`；关机 = `systemctl poweroff`。不再弹确认框：菜单本身就是一次确认，且默认焦点在锁定。
 
 #### 动效
 
-- 打开：抽屉从右边框长出，`motion.duration.drawerIn` + `motion.curve.drawerIn`。
-- 关闭：`motion.duration.drawerOut` + `motion.curve.drawerOut`，末尾回弹。
+- 打开、关闭：顶栏小窗的液态动效（第 7 节）；从别的面换过来时按换位动作。
 - 焦点移动：焦点底色在 `motion.duration.fast` 内从旧按钮滑到新按钮，`motion.curve.standard`。
-- 错误卡：从抽屉左沿向左长出，`motion.duration.base` + `motion.curve.decelerate`。
+- 错误卡：出现与消失时面按弹簧改变宽度。
 - 选中锁定：锁屏入场照第 5 节进行；菜单在合成器确认会话已锁定之后才按“关闭”收回（在锁屏表面之下，看不到），确认失败时不收回。
 
 #### 操作
 
 | 输入 | 行为 |
 | --- | --- |
-| `SUPER + Escape`、点顶栏会话按钮 | 打开 / 关闭 |
+| `SUPER + Escape`、点顶栏会话按钮 | 打开 / 关闭（再点按钮收回） |
 | `CTRL + ALT + Delete` | 打开 |
 | `Up` / `Down`、`Tab` / `SHIFT + Tab` | 移动焦点（按钮竖排，所以用上下键） |
 | `Enter` / `Space` | 执行聚焦的项 |
 | `L` / `O` / `R` / `P` | 直接执行锁定 / 注销 / 重启 / 关机 |
 | 单击按钮 | 执行 |
-| `Esc`、点抽屉外 | 关闭 |
+| `Esc`、点面外、点别的栏项 | 关闭（点别的栏项时换成那一项的面） |
 
 ## 14. 令牌到各层的映射（给 T5、T17、T18）
 
@@ -1570,7 +1569,8 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `shadow.frame` | `[{x: 0, y: 0, blur: 12, opacity: 0.3}]` | 新增 | 1.7，观察值 |
 | `blur.lock` | 64 | 新增 | 1.7，观察值 |
 | `blur.size` / `blur.passes` / `blur.ignoreAlpha` | — | 不再使用 | 1.7 |
-| `opacity.layer.bar` / `opacity.layer.panel` / `opacity.layer.dim` / `opacity.layer.scrim` | — | 不再使用（抽屉不透明、无遮罩） | 1.7 |
+| `opacity.layer.bar` / `opacity.layer.panel` / `opacity.layer.dim` | — | 不再使用（抽屉不透明、无遮罩） | 1.7 |
+| `opacity.layer.scrim` | — | 删除（会话菜单无遮罩，T30） | 1.7 |
 | `motion.duration.drawerIn` / `motion.curve.drawerIn` | 483 / `[0.23, 1.31, 0.36, 0.97]` | 新增 | 1.8，按 1.8 的量选 |
 | `motion.duration.drawerOut` / `motion.curve.drawerOut` | 221 / `[0.45, 0.32, 0.56, 0.92]` | 新增 | 1.8，曲线为拟合值，时长按 1.8 的量选 |
 | `motion.duration.popout` / `motion.curve.popout` | — | 不再使用（T27e2：小窗改用 `motion.spring`） | 1.8 |
@@ -1652,8 +1652,8 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 - 新增：`common.format.hour`、`common.format.minute`、`notifications.history.count`、`control.tab.overview`、`control.tab.media`、`control.tab.performance`、`control.tab.notifications`、`control.resource.cpu`、`control.resource.memory`、`control.resource.storage`、`control.resource.battery`、`control.media.position`。下面各组表里标“T23 新增”。
 - 需要改写：`launcher.search.placeholder`，D17 之后改短为控件名称，见 2.10。
-- 用途改变：`bar.*.tooltip` 改为顶栏弹出小窗里的文字（第 7 节；D26 取消悬停小窗后这些 key 已删除，T29e）；`session.lock`、`session.logout`、`session.reboot`、`session.poweroff` 改为工具提示和屏幕阅读器名称（第 13 节）；`osd.volume.muted` 只作屏幕阅读器名称（第 12 节）；`lock.notifications.count` 仍是屏幕阅读器名称，数量在锁屏右栏显示（第 5 节）。
-- 不再使用（实现删掉引用后，由 lead 决定是否从 `zh_CN.json` 删除）：`launcher.hint.open`、`launcher.hint.ask_ai`、`launcher.hint.prefix`、`launcher.hint.ask_ai_prefix_mode`、`launcher.hint.close`、`session.greeting`、`session.hint`、`bar.workspace.tooltip`、`bar.control_center.tooltip`、`common.format.weekday_short`（侧栏时钟只有时、分）、`notifications.history.title`（被 `notifications.history.count` 取代）。
+- 用途改变：`bar.*.tooltip` 改为顶栏弹出小窗里的文字（第 7 节；D26 取消悬停小窗后这些 key 已删除，T29e）；`session.lock`、`session.logout`、`session.reboot`、`session.poweroff` 改为屏幕阅读器名称（第 13 节，不做工具提示）；`osd.volume.muted` 只作屏幕阅读器名称（第 12 节）；`lock.notifications.count` 仍是屏幕阅读器名称，数量在锁屏右栏显示（第 5 节）。
+- 不再使用（实现删掉引用后，由 lead 决定是否从 `zh_CN.json` 删除）：`launcher.hint.open`、`launcher.hint.ask_ai`、`launcher.hint.prefix`、`launcher.hint.ask_ai_prefix_mode`、`launcher.hint.close`、`bar.workspace.tooltip`、`bar.control_center.tooltip`、`common.format.weekday_short`（侧栏时钟只有时、分）、`notifications.history.title`（被 `notifications.history.count` 取代）。`session.greeting`、`session.hint` 已在 T30 删除。
 
 ### common（多处复用）
 
@@ -1842,19 +1842,18 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | key | 用途 |
 | --- | --- |
 | `osd.volume.label` | 音量浮层的屏幕阅读器名称；变量 `{percent}` |
-| `osd.volume.muted` | 静音时数值位置的文字 |
+| `osd.volume.muted` | 静音时音量浮层的屏幕阅读器名称 |
 | `osd.brightness.label` | 亮度浮层的屏幕阅读器名称；变量 `{percent}` |
+| `osd.brightness.unavailable` | 无背光或读取失败时亮度浮层的屏幕阅读器名称（T30） |
 
 ### session（会话菜单）
 
 | key | 用途 |
 | --- | --- |
-| `session.greeting` | 菜单上方问候语；变量 `{user}` |
-| `session.lock` | 锁定按钮标签 |
-| `session.logout` | 注销按钮标签 |
-| `session.reboot` | 重启按钮标签 |
-| `session.poweroff` | 关机按钮标签 |
-| `session.hint` | 底部提示（Esc 取消，可提及单字母快捷键） |
+| `session.lock` | 锁定按钮的屏幕阅读器名称 |
+| `session.logout` | 注销按钮的屏幕阅读器名称 |
+| `session.reboot` | 重启按钮的屏幕阅读器名称 |
+| `session.poweroff` | 关机按钮的屏幕阅读器名称 |
 | `session.error.action_failed` | 操作失败；变量 `{action}`、`{detail}` |
 
 ## 17. 差距清单（现有实现 → 本稿）
@@ -1947,8 +1946,8 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| S1 | 主分支只有 `shown` 开关，没有界面（`shell/modules/session/Session.qml`）；菜单逻辑在 `failed/T15`（61901ee），由 T15b 接替，未合入 | 右边框中段的抽屉，竖排 4 个 80 见方的按钮（锁定、注销、关机、重启），无遮罩、无文字 | 打开后 `hyprctl -j layers` 有 `ely-session`；`state()` 的按钮 == [lock, logout, poweroff, reboot]，焦点 == lock；`Down` 后焦点 == logout；截图 (100, 400) 与打开前相同；点锁定后，在 `hyprctl locked` 报告已锁定之前 `state()` 的 `open` 一直为真 | 以 T15b 合入后的 `osd-session.nix` 为准，其断言全部保留（本条只改外观与动效）；`session.nix` 测的是登录会话，不受影响 |
-| S2 | 无 | 执行失败时抽屉左侧出错误卡 | 让 `systemctl reboot` 失败（测试里替换命令）：`state()` 的错误卡文字 == `session.error.action_failed` 填好的值，`motion.duration.errorHold` 后消失；锁屏单元被屏蔽时点锁定：菜单仍打开、错误卡 `{action}` == `session.lock` | T15 / T15b 的 `osd-session.nix` 断言全部保留（锁定确认、注销走 logind、失败时菜单保留），本条只改错误卡的外观 |
+| S1 | 主分支只有 `shown` 开关，没有界面（`shell/modules/session/Session.qml`）；菜单逻辑在 `failed/T15`（61901ee），由 T15b 接替，未合入 | 从顶栏会话按钮长出的面（D22 (8)），竖排 4 个 80 见方的按钮（锁定、注销、关机、重启），无遮罩、无文字 | 打开后 `hyprctl -j layers` 有 `ely-bar-popout`、小窗的 `item` 为 `session`，在会话按钮下方居中（靠右时收在边框转角以内，第 7 节）；`state()` 的按钮 == [lock, logout, poweroff, reboot]，焦点 == lock；`Down` 后焦点 == logout；截图 (100, 400) 与打开前相同；点锁定后，在 `hyprctl locked` 报告已锁定之前 `state()` 的 `open` 一直为真 | 以 T15b 合入后的 `osd-session.nix` 为准，其断言全部保留（本条只改外观与动效）；`session.nix` 测的是登录会话，不受影响 |
+| S2 | 无 | 执行失败时按钮列左侧出错误卡 | 让 `systemctl reboot` 失败（测试里替换命令）：`state()` 的错误卡文字 == `session.error.action_failed` 填好的值，`motion.duration.errorHold` 后消失；锁屏单元被屏蔽时点锁定：菜单仍打开、错误卡 `{action}` == `session.lock` | T15 / T15b 的 `osd-session.nix` 断言全部保留（锁定确认、注销走 logind、失败时菜单保留），本条只改错误卡的外观 |
 
 ### lock（第 5 节）
 

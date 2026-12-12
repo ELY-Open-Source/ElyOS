@@ -150,11 +150,10 @@
   "osd.volume.label": "音量{percent}%",
   "osd.volume.muted": "已静音",
   "osd.brightness.label": "亮度{percent}%",
-  "session.greeting": "要做什么，{user}？",
+  "osd.brightness.unavailable": "亮度不可用",
   "session.lock": "锁定",
   "session.logout": "注销",
   "session.reboot": "重启",
   "session.poweroff": "关机",
-  "session.hint": "Esc取消，L锁定，O注销，R重启，P关机",
   "session.error.action_failed": "{action}没有完成，请再试一次。{detail}"
 }
