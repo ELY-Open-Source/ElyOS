@@ -38,7 +38,7 @@ def edges(recording):
     return {"md5": recording["md5"], "edges": result}
 
 
-# Judges recordings of one action by design.md 1.8 rule 6 with tools/lib/reference.mjs, on the driver's side; `ranges` names its export.
+# Judges recordings of one action by design.md 1.8 rule 6 with tools/lib/reference.mjs, on the driver's side; `ranges` names its export; the verdict, None when too few are usable, and the excluded count.
 def judge(recordings, token, rebound, ranges, travel):
     motion = {"curve": MOTION["curve"][token], "ms": MOTION["duration"][token]}
     if rebound:
@@ -60,8 +60,15 @@ def judge(recordings, token, rebound, ranges, travel):
         raise AssertionError(f"{token}: the judge's frame line is unreadable ({error}); exit {result.returncode}: {result.stderr.strip()}") from error
     for frames in logged:
         machine.log(f"{token}: longest frame interval {max(b['ms'] - a['ms'] for a, b in zip(frames, frames[1:]))} ms: {[(frame['ms'], frame['edge']) for frame in frames]}")
-    # Fewer than five usable recordings is an error of the judge, reported like a failed check.
-    return json.loads(lines[1]) if result.returncode == 0 else {"failures": [result.stderr.strip()], "excluded": None}
+    if result.returncode == 0:
+        verdict = json.loads(lines[1])
+        return verdict, verdict["excluded"]
+    # Fewer than five usable recordings (D25): no verdict, so the caller records more.
+    short = re.search(r"only (\d+) of (\d+) recordings are usable, rule 6 needs", result.stderr)
+    if result.returncode != 0 and short:
+        machine.log(f"{token}: {short.group(0)}")
+        return None, int(short.group(2)) - int(short.group(1))
+    return {"failures": [result.stderr.strip()], "excluded": None}, None
 
 # D20: a recording's token settle is logged only; tools/lib/bar-motion.test.mjs asserts it on the edge's own motion.
 def judged(result):
@@ -105,7 +112,7 @@ def judged_edge(frames, bounds):
     return edge, rooms.get((edge, travel[edge] > 0))
 
 
-# Judges the popout's frame logs of one action by design.md 1.8 rule 6 for the liquid motion (tools/lib/reference.mjs judgeSpring) on the edge judged_edge picks, on the driver's side.
+# Judges the popout's frame logs of one action by design.md 1.8 rule 6 for the liquid motion (tools/lib/reference.mjs judgeSpring) on the edge judged_edge picks, on the driver's side; the verdict with its edge, None when too few are usable, and the excluded count.
 def judge_spring(name, logs, closing, bounds):
     edge, room = judged_edge(logs[0], bounds)
     for frames in logs:
@@ -117,11 +124,15 @@ def judge_spring(name, logs, closing, bounds):
         "console.log(JSON.stringify(r.judgeSpring(recordings, { spring: input.spring, closing: input.closing, roomPx: input.room ?? Infinity })));"
     )
     result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exitCode = 1; }})"], input=json.dumps({"logs": logs, "edge": edge, "spring": MOTION["spring"], "closing": closing, "room": room}), capture_output=True, text=True)
+    # Fewer than five usable recordings (D25): no edge, so the caller records more.
+    short = re.search(r"only (\d+) of (\d+) recordings are usable, rule 6 needs", result.stderr)
+    if result.returncode != 0 and short:
+        machine.log(f"{name}: {short.group(0)}")
+        return None, int(short.group(2)) - int(short.group(1))
     assert result.returncode == 0, f"{name}: {result.stderr.strip()}"
     verdict = json.loads(result.stdout)
     machine.log(f"{name}: edge {edge}, room {room}: {json.dumps(verdict)}")
-    assert verdict["failures"] == [], (name, verdict)
-    return edge
+    return verdict | {"edge": edge}, verdict["excluded"]
 
 
 # Whether `pixel` is `under` darkened by shadow.frame, black at some opacity over it.

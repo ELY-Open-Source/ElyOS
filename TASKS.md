@@ -56,6 +56,8 @@
   - (7) 用户未提交的 `hosts/vm/default.nix` 改为 `-device virtio-gpu-pci,xres=1920,yres=1080`；它不入 lead 的提交，但 test-greeter 与 test-boot 会读到它。T27c 让 VM 测试不受该行影响。
 - D23 lead 决定（2026-12-10，T27h）：motion.mjs 抽屉的规则 6 ②“首次越过终点的中位数区间包含推算值”与 D20 的逐次停稳一样，在 VM 里只记日志，由 `tools/lib/bar-motion.test.mjs` 在函数上断言。原因：小窗曲线起步近乎跳变，录到的帧时刻滞后于画面，计时起点的前一帧界不住真实起点，实测比推算早约 10 ms，B11 的判定在推算值两侧起伏（见 T27h）。advisor 倾向改用 shell 自己的帧时刻判定，这项改动面大，留给 T27e 重写规则 6 时处理，本条只按 D20 的先例处理。
 - D24 lead 决定（2026-12-11，T29b 第 2 轮审查，advisor 时刻 b 的判断）：控制中心的媒体封面只加载 `file://` 地址；其他协议（http、https 等）不请求，显示占位图标，记一条只含协议名的日志。原因：Qt Image 加载失败时自己把完整地址写进日志，可能带签名查询串，这条警告不能按内容关闭；另外 shell 不应向播放器给出的任意地址发请求，与 D22 (10)“默认不向外发请求”同一口径。代价：封面为 https 的播放器（流媒体客户端、浏览器）不显示封面。下载到本地缓存再显示是新功能，不在 T29b 内。接受：本地封面加载失败时，Qt 的警告仍带本地路径（可能含曲名）。
+- D25 lead 决定（2026-12-11，T29c 第 2 轮审查，advisor 时刻 b 的判断）：规则 6 的 VM 录制不再固定次数。每次录一批，交给判定；判定因可用录制不足 5 次（帧间隔超过 20 ms 的被排除）而拒绝时再录一批，到上限为止。排除规则与判定不变；每批日志记下已排除的次数，`record()` 已记主机负载与 VM steal。原因：固定 14 次在主机繁忙时只剩 3 次可用（T29c 第 1 次完整 verify），T27g、T27h、T27d2、T29c 四次都靠重跑；固定加大批次在持续负载下不收敛（T29：10 → 20 次仍 0 次可用）。限度：每次打开都卡顿的 shell 仍会到上限失败；部分卡顿会在排除后通过，所以排除次数留在日志里。
+- D26 用户方向（2026-12-11）：“顶栏鼠标悬停不要有预览，会和点击的弹出重合。” 顶栏各项悬停只显示悬停底色，不打开任何小窗；小窗只由点击（或快捷键）打开并钉住，`Esc`、点面外或再点该项收回。取代 D22 (2) 的“悬停 AI 入口是预览小窗，点击就地长成 AI 弹窗”与 D22 (8) 的“悬停打开的面随指针离开收回”。天气项改为点击打开天气小窗；只靠悬停出现的提示（AI 入口、会话按钮、状态胶囊各图标）删去，屏幕阅读器名称保留。托盘菜单里的子菜单开合延时与安全三角区不变。
 
 ## 需要你本人提供
 
@@ -873,6 +875,20 @@
   - 第 1 轮 FAIL：未跑完整 verify。
   - 第 2 轮 FAIL：完整 verify 第 1 次在 test-bar 的 B13 停下（14 次录制只有 3 次可用，规则 6 要 5 次，帧间隔超过 20 ms 的被排除；.cache/logs/verify-T29c.log），同一暂存树单独跑 test-bar 通过。advisor (b)：规则 6 的有效性保护触发，不是产品断言；主机负载最可能，未证实；可声明地重跑一次并报告全部结果，第二次再红就先改录制方式。
   - 第 3 轮 PASS：完整 verify 第 2 次退出 0，六段全跑（Nix 复用了同一树上已通过的测试输出，只新建了第 1 次未到的 rule 段）。
+- [x] T29d 规则 6 的录制按可用次数进行（D25）
+  - 内容：用规则 6 判定的 VM 录制（bar.nix 的 B13 栏开合、栏小窗弹簧，control-center.nix 的开合，ai-panel 的弹窗）改为一批一批录，判定因可用次数不足拒绝时再录，到上限为止；每批记排除次数。
+  - 完成标准：判定函数与排除规则不变（tools/lib/reference.mjs 无改动）；各处录制的上限写在测试里；日志有每批的排除次数；test-bar、test-control-center、test-ai-panel 通过；verify 退出 0。
+  - 依赖：T29c
+  - 文件：checks/test/bar.nix, checks/test/lib/bar-motion.py, checks/test/control-center.nix, checks/test/lib/ai-panel-popout.py, checks/test/ai-panel.nix
+  - 上限：B13 每批 7、上限 70；栏小窗弹簧每批 5、上限 30；控制中心每批 10、上限 100；提供方菜单每批 5、上限 25。B13 与控制中心的上限依据一次主机繁忙的运行（B13 收起 35 次仅 4 次可用，控制中心打开 40 次仅 8 次可用，.cache/logs/tests-T29d-r2a.log）。
+  - 第 1 轮 FAIL：失败判定会被后续批次冲掉；日志只有累计排除数；T29e 漏了 control-center 的悬停子测试；会话菜单在 T29e 与 T30 重复。修：每个方向首个判定即为最终并立即断言；每批记排除数；T29e 补 control-center.nix；会话面留在 T30。
+  - 第 2 轮 FAIL：三个弹簧 helper 在返回排除总数前断言，失败批次的排除数不进日志。advisor (b)：根因成立，改为调用处先记日志再断言。修：四个 helper 只判定并返回（判定或 None、排除总数），四个调用处一律先记本批排除数再断言。人为失败路径见 .cache/logs/forced-T29d.log（第 1 批排除 3/5、第 2 批排除 2/5，之后 AssertionError）。
+  - 第 3 轮 PASS：test-bar、test-control-center、test-ai-panel 通过；verify 退出 0（.cache/logs/verify-T29d-r3.log）。
+- [ ] T29e 顶栏不悬停预览，只点击打开（D26）
+  - 内容：去掉栏小窗的悬停打开（Popout.qml 的 follow、delay、leave 与只服务悬停的内容：AI 入口、会话按钮、状态胶囊各图标的提示）；天气项加点击打开；AI 入口点击直接长出 AI 弹窗；托盘图标右键菜单、窗口标题点击、更多项点击保持；会话按钮点击保持现有的会话菜单开合（移到栏的面归 T30）；control-center.nix 里等悬停小窗的子测试（音量悬停中钉住、AI 悬停）改为点击触发；设计稿 2.8、第 7、11 节与差距清单按 D26 改写；不再使用的文案键从 zh_CN.json 删去。
+  - 完成标准：悬停任一栏项 tooltipDelay 之后再等 500 ms，`bar state()` 的小窗仍关闭；点击天气、窗口标题、状态胶囊、AI 入口各打开对应的面并钉住；托盘子菜单的开合延时与安全三角区断言保留；test-bar、test-ai-panel、test-weather、test-control-center 通过；更新截图；verify 退出 0。
+  - 依赖：T29d
+  - 文件：shell/modules/bar/*, shell/modules/ai-panel/*（仅入口）, shell/strings/zh_CN.json（删键）, docs/design.md, checks/test/bar.nix, checks/test/ai-panel.nix, checks/test/weather.nix, checks/test/control-center.nix, checks/test/lib/*.py
 - [ ] T30 返工：OSD 与会话菜单外观（O1–O3、S1–S2）
   - 内容：OSD 为右边框中段的窄抽屉（两根竖向滑条；没有栏入口，留在右边框）；会话菜单改为从顶栏会话按钮长出的面（D22，用 T27e2 的面；竖排按钮、错误卡）；T15b 的逻辑与断言全部保留。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； O1–O3、S1–S2 各条判据；`test-osd-session` 通过；更新截图；verify 退出 0。

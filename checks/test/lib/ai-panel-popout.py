@@ -66,7 +66,7 @@ def check_growth(values, start, end):
     first = next((i for i, value in enumerate(values) if sign * (value - end) >= 0), len(values) - 1)
     assert all(sign * (b - a) >= 0 for a, b in zip(values[:first + 1], values[1:first + 1])), (values, start, end)
 
-# Judges the provider menu's opening motions, [ms, drawn height] frames, by design.md 1.8 rule 6 for the liquid motion (tools/lib/reference.mjs judgeSpring).
+# Judges the provider menu's opening motions, [ms, drawn height] frames, by design.md 1.8 rule 6 for the liquid motion (tools/lib/reference.mjs judgeSpring); the verdict, None when fewer than 5 are usable (D25), and the excluded count.
 def judge_menu(logs):
     script = (
         f"const r = await import({json.dumps(REFERENCE)});"
@@ -75,10 +75,14 @@ def judge_menu(logs):
         "console.log(JSON.stringify(r.judgeSpring(recordings, { spring: input.spring })));"
     )
     result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exitCode = 1; }})"], input=json.dumps({"logs": logs, "spring": TOKENS["motion"]["spring"]}), capture_output=True, text=True)
+    short = re.search(r"only (\d+) of (\d+) recordings are usable, rule 6 needs", result.stderr)
+    if result.returncode != 0 and short:
+        machine.log(f"provider menu: {short.group(0)}")
+        return None, int(short.group(2)) - int(short.group(1))
     assert result.returncode == 0, result.stderr.strip()
     verdict = json.loads(result.stdout)
     machine.log(f"provider menu: {json.dumps(verdict)}")
-    assert verdict["failures"] == [], verdict
+    return verdict, verdict["excluded"]
 
 # The bar's popout surface that shows the ai-panel.
 def panel_origin():

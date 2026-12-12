@@ -734,29 +734,38 @@ if pkgs.stdenv.hostPlatform.isLinux then
           picture = screenshot("send")
           assert near(pixel(picture, send["x"] + send["width"] / 2, send["y"] + 4), rgb("focus")), pixel(picture, send["x"] + send["width"] / 2, send["y"] + 4)
           logs: list[list[list[int]]] = []
-          for _ in range(5):
-              start = len(shell_log())
-              click("provider")
-              wait_state(lambda found: found["menuOpen"])
-              log = wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu open motion ended" in log[start:])
-              found_frames = re.search(r"provider menu open motion ended at \d+; frames (\[.*\])", log[start:])
-              assert found_frames is not None, log[start:][-2000:]
-              logs.append(json.loads(found_frames.group(1)))
-              if len(logs) == 1:
-                  menu, selector = control("providerMenu"), control("provider")
-                  assert menu["y"] == selector["y"] + selector["height"], (menu, selector)
-                  picture = screenshot("provider-menu")
-                  bg = rgb("bg")
-                  inside = pixel(picture, menu["x"] + menu["width"] - 17, menu["y"] + 17)
-                  assert near(inside, bg), inside
-                  # radius.xxl 16 at the bottom left corner: the diagonal pixel k = 3 is outside the curve, k = 5 inside (docs/design.md 17, A3).
-                  corner = [pixel(picture, menu["x"] + k + 0.5, menu["y"] + menu["height"] - k - 0.5) for k in (3, 5)]
-                  assert not near(corner[0], bg) and near(corner[1], bg), corner
-              start = len(shell_log())
-              machine.send_key("esc")
-              wait_state(lambda found: not found["menuOpen"])
-              wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu close motion ended" in log[start:])
-          judge_menu(logs)
+          # D25: batches of 5 until rule 6 has 5 usable openings, at most 25.
+          excluded = 0
+          while True:
+              for _ in range(5):
+                  start = len(shell_log())
+                  click("provider")
+                  wait_state(lambda found: found["menuOpen"])
+                  log = wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu open motion ended" in log[start:])
+                  found_frames = re.search(r"provider menu open motion ended at \d+; frames (\[.*\])", log[start:])
+                  assert found_frames is not None, log[start:][-2000:]
+                  logs.append(json.loads(found_frames.group(1)))
+                  if len(logs) == 1:
+                      menu, selector = control("providerMenu"), control("provider")
+                      assert menu["y"] == selector["y"] + selector["height"], (menu, selector)
+                      picture = screenshot("provider-menu")
+                      bg = rgb("bg")
+                      inside = pixel(picture, menu["x"] + menu["width"] - 17, menu["y"] + 17)
+                      assert near(inside, bg), inside
+                      # radius.xxl 16 at the bottom left corner: the diagonal pixel k = 3 is outside the curve, k = 5 inside (docs/design.md 17, A3).
+                      corner = [pixel(picture, menu["x"] + k + 0.5, menu["y"] + menu["height"] - k - 0.5) for k in (3, 5)]
+                      assert not near(corner[0], bg) and near(corner[1], bg), corner
+                  start = len(shell_log())
+                  machine.send_key("esc")
+                  wait_state(lambda found: not found["menuOpen"])
+                  wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu close motion ended" in log[start:])
+              verdict, total = judge_menu(logs)
+              machine.log(f"provider menu: batch {len(logs) // 5} excluded {total - excluded} of 5")
+              excluded = total
+              if verdict is not None or len(logs) >= 25:
+                  break
+          assert verdict is not None, f"fewer than 5 usable openings in {len(logs)}"
+          assert verdict["failures"] == [], verdict
 
       def choose_remote():
           click("provider")

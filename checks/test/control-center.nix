@@ -111,16 +111,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
           log = "\n".join(log_lines("bar: popout ")[start:])
           return [(kind, how, json.loads(frames)) for kind, how, frames in re.findall(r"bar: popout (\w+) motion (\w+) at left -?\d+, right -?\d+, reach -?\d+; frames (\[.*\])", log)]
 
-      # Judges recordings of the popout's bottom edge, [ms, reach] frames of one travel, by design.md 1.8 rule 6 for the liquid motion (tools/lib/reference.mjs judgeSpring).
+      # Judges recordings of the popout's bottom edge, [ms, reach] frames of one travel, by design.md 1.8 rule 6 for the liquid motion (tools/lib/reference.mjs judgeSpring); the verdict, None when fewer than 5 are usable (D25), and the excluded count.
       def judge(recordings, **options):
           script = f"const r = await import({json.dumps(REFERENCE)}); const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); console.log(JSON.stringify(r.judgeSpring(input.recordings.map((frames) => frames.map((frame) => ({{ ms: frame[0], edge: frame[1] }}))), {{ ...input.options, spring: input.spring }})));"
           result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exitCode = 1; }})"], input=json.dumps({"recordings": recordings, "options": options, "spring": TOKENS["motion"]["spring"]}), capture_output=True, text=True)
           for frames in recordings:
               machine.log(f"control center motion: longest frame interval {max(b[0] - a[0] for a, b in zip(frames, frames[1:]))} ms: {frames}")
+          short = re.search(r"only (\d+) of (\d+) recordings are usable, rule 6 needs", result.stderr)
+          if result.returncode != 0 and short:
+              machine.log(f"control center motion: {short.group(0)}")
+              return None, int(short.group(2)) - int(short.group(1))
           assert result.returncode == 0, result.stderr.strip()
           verdict = json.loads(result.stdout)
           machine.log(f"control center motion: {json.dumps(verdict)}")
-          assert verdict["failures"] == [], verdict
+          return verdict, verdict["excluded"]
 
       # The popout holds the view under the status capsule, pinned, from the bar's bottom edge, its size the view's with the padding (C1).
       def check_placed(found):
@@ -291,19 +295,31 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Opening and closing the control center: the popout's bottom edge moves on the spring by rule 6 (C7)"):
           opens: list[list[list[int]]] = []
           closes: list[list[list[int]]] = []
-          # Rule 6 sets aside recordings with a frame interval over 20 ms; about half of the openings here have one at their first moving frame (TASKS.md T29), so 20 leave enough.
-          for _ in range(20):
-              start = len(log_lines("bar: popout "))
-              found = open_settled()
-              close_gone()
-              motions = popout_motions(start)
-              assert [motion[:2] for motion in motions] == [("open", "ended"), ("close", "ended")], motions
-              opens.append([frame[:2] for frame in motions[0][2]])
-              closes.append([frame[:2] for frame in motions[1][2]])
           screen = monitor()
           bound = round(screen["height"] / screen["scale"] - BAR_HEIGHT - CORNER)
-          judge(opens, roomPx=bound - opens[0][-1][1])
-          judge(closes, closing=True)
+          # D25: rule 6 sets aside recordings with a frame interval over 20 ms; about half of the openings here have one at their first moving frame (TASKS.md T29), so batches of 10 until 5 of each are usable, at most 100 (one run kept 8 openings of 40); a direction's first verdict is final.
+          judged, excluded = set(), {"open": 0, "close": 0}
+          while True:
+              for _ in range(10):
+                  start = len(log_lines("bar: popout "))
+                  found = open_settled()
+                  close_gone()
+                  motions = popout_motions(start)
+                  assert [motion[:2] for motion in motions] == [("open", "ended"), ("close", "ended")], motions
+                  opens.append([frame[:2] for frame in motions[0][2]])
+                  closes.append([frame[:2] for frame in motions[1][2]])
+              for name, recordings, options in [("open", opens, {"roomPx": bound - opens[0][-1][1]}), ("close", closes, {"closing": True})]:
+                  if name in judged:
+                      continue
+                  verdict, total = judge(recordings, **options)
+                  machine.log(f"control center {name}: batch {len(recordings) // 10} excluded {total - excluded[name]} of 10")
+                  excluded[name] = total
+                  if verdict is not None:
+                      assert verdict["failures"] == [], (name, verdict)
+                      judged.add(name)
+              if len(judged) == 2 or len(opens) >= 100:
+                  break
+          assert len(judged) == 2, f"fewer than 5 usable recordings in {len(opens)}: {judged}"
 
       with subtest("Dragging the volume slider with the mouse sets the sink's volume as it moves, in whole percent"):
           machine.succeed(user_shell(f"{WPCTL} set-mute @DEFAULT_AUDIO_SINK@ 0 && {WPCTL} set-volume @DEFAULT_AUDIO_SINK@ 0.5"))

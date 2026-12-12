@@ -160,20 +160,31 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_json("hyprctl -i 0 -j monitors", lambda monitors: [round(m["refreshRate"]) for m in monitors] == [60])
           ipc_void("background", "toggle")
           opening, closing = [], []
-          for _ in range(14):
-              closing.append(record_toggle())
-              wait_bar(lambda state: state["edge"] == FRAME)
-              opening.append(record_toggle())
-              wait_bar(lambda state: state["edge"] == BAR_HEIGHT)
+          # D25: batches of 7 until rule 6 has 5 usable recordings of each, at most 70 (one run kept 4 closings of 35); a direction's first verdict is final.
+          results, excluded = {}, {"open": 0, "close": 0}
+          while True:
+              for _ in range(7):
+                  closing.append(record_toggle())
+                  wait_bar(lambda state: state["edge"] == FRAME)
+                  opening.append(record_toggle())
+                  wait_bar(lambda state: state["edge"] == BAR_HEIGHT)
+              for name, recordings, token, rebound, ranges, ends in [("open", opening, "drawerIn", False, "OPEN", (FRAME - 1, BAR_HEIGHT - 1)), ("close", closing, "drawerOut", True, "CLOSE", (BAR_HEIGHT - 1, FRAME - 1))]:
+                  for recording in recordings:
+                      assert (recording["edges"][0], recording["edges"][-1]) == ends, (name, recording["edges"])
+                  if name in results:
+                      continue
+                  verdict, total = judge(recordings, token, rebound, ranges, BAR_HEIGHT - FRAME)
+                  if total is not None:
+                      machine.log(f"bar toggle {name}: batch {len(recordings) // 7} excluded {total - excluded[name]} of 7")
+                      excluded[name] = total
+                  if verdict is not None:
+                      machine.log(f"bar toggle {name}: {verdict}")
+                      assert judged(verdict), (name, verdict)
+                      results[name] = verdict
+              if len(results) == 2 or len(opening) >= 70:
+                  break
           ipc_void("background", "toggle")
-          results = {}
-          for name, recordings, token, rebound, ranges, ends in [("open", opening, "drawerIn", False, "OPEN", (FRAME - 1, BAR_HEIGHT - 1)), ("close", closing, "drawerOut", True, "CLOSE", (BAR_HEIGHT - 1, FRAME - 1))]:
-              for recording in recordings:
-                  assert (recording["edges"][0], recording["edges"][-1]) == ends, (name, recording["edges"])
-              result = judge(recordings, token, rebound, ranges, BAR_HEIGHT - FRAME)
-              machine.log(f"{name}: excluded {result['excluded']}, failures {result['failures']}")
-              results[name] = result
-          assert all(judged(result) for result in results.values()), results
+          assert len(results) == 2, f"fewer than 5 usable recordings in {len(opening)}: {results}"
 
       with subtest("The AI entry shows the mark, the mode's icon and the mode's name in a row (B4)"):
           state = wait_bar(lambda state: state["edge"] == BAR_HEIGHT)
@@ -351,19 +362,31 @@ if pkgs.stdenv.hostPlatform.isLinux then
           away = {"x": 640, "y": 400, "width": 0, "height": 0}
           pointer_away()
           bare = screenshot("popout-desktop")
-          # More than rule 6's 5, so frame gaps from a busy host leave enough. Volume to network changes the height; network to session keeps it, so a side is judged.
+          # D25: batches of 5 until rule 6 has 5 usable logs of each, at most 30; an action's first verdict is final. Volume to network changes the height; network to session keeps it, so a side is judged.
           logs: dict[str, list] = {"open": [], "move": [], "side": [], "close": []}
-          for _ in range(10):
-              logs["open"].append(popout_motion(lambda: pointer_to(rects["volume"]), "open"))
-              logs["move"].append(popout_motion(lambda: pointer_to(rects["network"]), "move"))
-              logs["side"].append(popout_motion(lambda: pointer_to(rects["session"]), "move"))
-              logs["close"].append(popout_motion(lambda: pointer_to(away), "close"))
-              wait_bar(popout_closed)
-          assert judge_spring("popout open", logs["open"], False, bounds) == 1
-          assert judge_spring("popout move", logs["move"], False, bounds) == 1
-          side = judge_spring("popout move between items of one height", logs["side"], False, bounds)
-          assert side in [2, 3]
-          assert judge_spring("popout close", logs["close"], True, bounds) == 1
+          judges = {"open": ("popout open", False), "move": ("popout move", False), "side": ("popout move between items of one height", False), "close": ("popout close", True)}
+          picked, excluded = {}, dict.fromkeys(logs, 0)
+          while True:
+              for _ in range(5):
+                  logs["open"].append(popout_motion(lambda: pointer_to(rects["volume"]), "open"))
+                  logs["move"].append(popout_motion(lambda: pointer_to(rects["network"]), "move"))
+                  logs["side"].append(popout_motion(lambda: pointer_to(rects["session"]), "move"))
+                  logs["close"].append(popout_motion(lambda: pointer_to(away), "close"))
+                  wait_bar(popout_closed)
+              for key, (name, closing) in judges.items():
+                  if key in picked:
+                      continue
+                  verdict, total = judge_spring(name, logs[key], closing, bounds)
+                  machine.log(f"{name}: batch {len(logs[key]) // 5} excluded {total - excluded[key]} of 5")
+                  excluded[key] = total
+                  if verdict is not None:
+                      assert verdict["failures"] == [], (name, verdict)
+                      picked[key] = verdict["edge"]
+              if len(picked) == 4 or len(logs["open"]) >= 30:
+                  break
+          assert len(picked) == 4, f"fewer than 5 usable logs in {len(logs['open'])}: {picked}"
+          side = picked["side"]
+          assert (picked["open"], picked["move"], picked["close"]) == (1, 1, 1) and side in [2, 3], picked
           # An opening the pointer interrupts while it runs: the move starts from the edges the opening last drew (design.md 1.8, retargeting). It starts 540–750 ms after the pointer and runs 630–820 ms on this host, so 400 ms past the delay falls inside it; polling the log is too slow.
           start, network = len(shell_log()), pointer_events(rects["network"])
           pointer_to(rects["volume"])
