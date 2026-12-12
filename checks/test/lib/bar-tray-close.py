@@ -17,7 +17,7 @@ def check_tray_closing(screen):
         pointer_to(bar_state()["tray"][0], screen)
         time.sleep(0.05)
         press("right")
-        state = wait_bar(lambda state: state["popout"]["pinned"] is True and state["popout"]["item"] == "tray" and len(state["popout"]["menu"]["entries"]) == 6 and state["popout"]["rect"]["width"] == state["popout"]["menu"]["entries"][0]["width"] + 2 * TOKENS["space"]["lg"])
+        state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "tray" and len(state["popout"]["menu"]["entries"]) == 6 and state["popout"]["rect"]["width"] == state["popout"]["menu"]["entries"][0]["width"] + 2 * TOKENS["space"]["lg"])
         drawer, entries = state["popout"]["rect"], state["popout"]["menu"]["entries"]
 
         def beside(menu):

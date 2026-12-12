@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { drawerAt, edgeAt, neckAt, retarget, springAt, springPeak } from "../../shell/modules/bar/motion.mjs";
+import { drawerAt, edgeAt, neckAt, retarget, springAt } from "../../shell/modules/bar/motion.mjs";
 import { judgeSpring, predictMotion, springMotion, tokenMotion } from "./reference.mjs";
 
 const tokens = JSON.parse(readFileSync(new URL("../../design/tokens.json", import.meta.url), "utf8"));
@@ -66,7 +66,8 @@ test("the popout's edges stay in their bounds and half the smaller width apart t
   }
   const bounds = { left: 60, right: 1860, reach: 700 };
   const right = { from: 1500, to: 1860, spring };
-  const peak = springPeak(right);
+  let peak = right.from;
+  for (let t = 0, at = springAt(right, 0); !at.done; at = springAt(right, ++t)) peak = Math.max(peak, at.edge);
   assert.ok(peak > bounds.right + 10, `unbounded peak ${peak}`);
   for (let t = 0; t <= 1000; t++) assert.ok(drawerAt({ reach: { from: 200, to: 200, spring }, left: { from: 1300, to: 1460, spring }, right }, t, bounds).edges.right <= bounds.right);
 });
@@ -377,15 +378,3 @@ test("judgeSpring sets aside a log with a frame interval over 20 ms in the windo
   assert.throws(() => judgeSpring([...logs.slice(1), frameLog({ reach: { from: 0, to: 431, spring } }, bounds, "reach", random)], { spring }), /travel 432, 431 px/);
 });
 
-// Popout.qml sizes its surface by springPeak: it is the furthest the edge goes, short by at most 0.1 px.
-test("springPeak is the furthest a spring path goes, short by at most 0.1 px", () => {
-  const random = seeded(17);
-  for (let i = 0; i < 300; i++) {
-    const path = { from: random() * 1000, to: Math.floor(random() * 1000), velocity: (random() - 0.5) * 20000, spring, closing: random() < 0.3 };
-    let peak = path.from;
-    for (let t = 0, at = springAt(path, 0); !at.done; t += 0.01, at = springAt(path, t)) peak = Math.max(peak, at.edge);
-    peak = Math.max(peak, path.to);
-    const sampled = springPeak(path);
-    assert.ok(sampled <= peak + 1e-9 && sampled >= peak - 0.1, `${JSON.stringify(path)}: ${sampled} vs ${peak}`);
-  }
-});

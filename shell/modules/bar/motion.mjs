@@ -95,14 +95,6 @@ export function springAt({ from, to, velocity = 0, spring, closing }, t) {
     return { edge: to + e * (c1 * cos + c2 * sin), velocity: e * ((wd * c2 - decay * c1) * cos - (decay * c2 + wd * c1) * sin), done: false };
 }
 
-// The largest edge a path on the spring reaches: sampled each ms until it rests, so it may fall short of the peak by ω² × envelope × (0.5 ms)² / 2, under 0.1 px for an envelope under 1500 px.
-export function springPeak(path) {
-    let peak = Math.max(path.from, path.to);
-    for (let t = 0, at = springAt(path, 0); !at.done; at = springAt(path, ++t))
-        peak = Math.max(peak, at.edge);
-    return peak;
-}
-
 // The corner radii of a surface `span` wide reaching `reach` (0 or more): the concave ones where it meets the bar are `neck` (0 closed, 1 open, on the surface's spring) of `radius`, a narrow neck at first; neither pair is taller than half the reach, the outer ones no wider than half the span (docs/design.md 1.8).
 export function neckAt({ reach, span, neck }, radius) {
     return { inner: Math.min(radius * Math.max(0, Math.min(1, neck)), reach / 2), outer: Math.min(radius, reach / 2, span / 2) };

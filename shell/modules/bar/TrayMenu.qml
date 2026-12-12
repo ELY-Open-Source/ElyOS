@@ -58,8 +58,6 @@ Item {
     readonly property var entries: opener.children.values
     readonly property point pointer: tracker.hovered ? tracker.point.position : Qt.point(-1, -1)
     readonly property TrayMenu child: opened < 0 ? null : childLoader.item as TrayMenu
-    // The lowest screen row an open child menu at any depth reaches, for the popout's surface.
-    readonly property real lowest: opened < 0 ? 0 : Math.max(card.y + card.height, child?.lowest ?? 0)
     // The right end of the open child menus, for the surface's width.
 
     // An entry without children was run.

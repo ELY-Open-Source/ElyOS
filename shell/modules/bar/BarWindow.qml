@@ -37,31 +37,14 @@ PanelWindow {
     readonly property real free: width - 2 * thickness - ai.width - workspaces.width - weatherItem.width - statusItem.width - clockButton.width - session.width - 6 * gap
     // How many tray icons the bar shows and the title's width (layout.mjs).
     readonly property var fit: Layout.fold(free, tray.items.length, trayStep, gap - Theme.space.sm, Theme.size.bar.titleMinWidth)
-    readonly property bool hovered: hover.hovered
     readonly property WindowTitle title: titleItem
     readonly property StatusArea status: statusItem
     readonly property Tray trayArea: tray
-    // The item under the pointer for the popout: a key of Popout's contents, "none" over an item without a popout, "" elsewhere.
-    property string pointed: ""
-    property Item pointedItem: null
     // The AI entry, under which the ai-panel opens (docs/design.md section 11).
     readonly property Item aiEntry: ai
-    property SystemTrayItem pointedTray: null
 
-    // An item was clicked for its popout (the window title, the more item, a tray icon's right click): it opens at once, pinned.
-    signal asked
-
-    function point(key: string, item: Item, on: bool, tray: SystemTrayItem): void {
-        if (on) {
-            pointedItem = item;
-            pointedTray = tray;
-            pointed = key;
-        } else if (pointedItem === item) {
-            pointedItem = null;
-            pointedTray = null;
-            pointed = "";
-        }
-    }
+    // An item was clicked for its popout, key a key of Popout's contents (the window title, the weather item, the more item, a tray icon's right click): it opens at once, pinned.
+    signal asked(string key, Item item, SystemTrayItem tray)
 
     function rect(item: Item): var {
         const origin = item.mapToItem(null, 0, 0);
@@ -109,7 +92,6 @@ PanelWindow {
                 weather: rect(weatherItem),
                 status: rect(statusItem),
                 network: rect(statusItem.networkItem),
-                dnd: rect(statusItem.dndItem),
                 volume: rect(statusItem.volumeItem),
                 session: rect(session)
             }
@@ -203,11 +185,6 @@ PanelWindow {
         height: window.edge
         clip: true
 
-        // Hover reaches an item's ancestors, not its siblings: on the entries' parent it covers the whole bar.
-        HoverHandler {
-            id: hover
-        }
-
         Row {
             x: window.thickness
             height: window.barHeight
@@ -268,10 +245,6 @@ PanelWindow {
                         }
                     }
                 }
-
-                HoverHandler {
-                    onHoveredChanged: window.point("ai", ai, hovered, null)
-                }
             }
 
             Workspaces {
@@ -281,10 +254,6 @@ PanelWindow {
                 monitor: window.monitor
                 // What is left once the title has its least and the right group, without the tray, its place.
                 room: window.width - 2 * window.thickness - ai.width - window.weatherWidth - statusItem.width - clockButton.width - session.width - 6 * window.gap - Theme.size.bar.titleMinWidth
-
-                HoverHandler {
-                    onHoveredChanged: window.point("none", workspaces, hovered, null)
-                }
             }
 
             WindowTitle {
@@ -293,13 +262,10 @@ PanelWindow {
                 anchors.verticalCenter: parent.verticalCenter
                 available: window.fit.title
 
-                HoverHandler {
-                    onHoveredChanged: window.point(titleItem.focused === null ? "none" : "window", titleItem, hovered, null)
-                }
-
                 TapHandler {
                     acceptedButtons: Qt.LeftButton
-                    onTapped: window.asked()
+                    enabled: titleItem.focused !== null
+                    onTapped: window.asked("window", titleItem, null)
                 }
             }
         }
@@ -315,16 +281,15 @@ PanelWindow {
 
                 anchors.verticalCenter: parent.verticalCenter
                 shown: window.fit.shown
-                onPointed: (icon, item, on) => window.point("tray", icon, on, item)
-                onPointedMore: (icon, on) => window.point("more", icon, on, null)
-                onAsked: window.asked()
+                onAsked: (icon, item) => window.asked("tray", icon, item)
+                onAskedMore: icon => window.asked("more", icon, null)
             }
 
             BarButton {
                 id: weatherItem
 
                 anchors.verticalCenter: parent.verticalCenter
-                onClicked: window.asked()
+                onClicked: window.asked("weather", weatherItem, null)
 
                 Icon {
                     id: weatherIcon
@@ -348,10 +313,6 @@ PanelWindow {
                         "tnum": 1
                     }
                 }
-
-                HoverHandler {
-                    onHoveredChanged: window.point("weather", weatherItem, hovered, null)
-                }
             }
 
             StatusArea {
@@ -359,7 +320,6 @@ PanelWindow {
 
                 anchors.verticalCenter: parent.verticalCenter
                 onClicked: controlCenterCall.run()
-                onPointed: (key, icon, on) => window.point(key, icon, on, null)
             }
 
             BarButton {
@@ -381,10 +341,6 @@ PanelWindow {
                         "tnum": 1
                     }
                 }
-
-                HoverHandler {
-                    onHoveredChanged: window.point("none", clockButton, hovered, null)
-                }
             }
 
             BarButton {
@@ -396,10 +352,6 @@ PanelWindow {
                 Icon {
                     glyph: "power_settings_new"
                     color: Theme.color.danger
-                }
-
-                HoverHandler {
-                    onHoveredChanged: window.point("session", session, hovered, null)
                 }
             }
         }

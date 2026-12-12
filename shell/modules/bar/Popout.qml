@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// The top bar's popout (docs/design.md section 7): a drawer (2.8) from the bar under the hovered or clicked item, moving on the spring of 1.8's liquid motion.
+// The top bar's popout (docs/design.md section 7): a drawer (2.8) from the bar under the clicked item, moving on the spring of 1.8's liquid motion.
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -8,11 +8,7 @@ import Quickshell.Services.SystemTray
 import Quickshell.Wayland
 import Quickshell.Widgets
 import Ely.Generated
-import qs
 import qs.state
-import "../launcher" as Launcher
-import "../control-center" as ControlCenter
-import "../ai-panel" as AiPanel
 import "motion.mjs" as Motion
 import "layout.mjs" as Layout
 
@@ -25,15 +21,13 @@ PanelWindow {
     property string current: ""
     property Item anchor: null
     property SystemTrayItem trayItem: null
-    // Shown or on its way there; false while it closes.
+    // Shown or on its way there, pinned until Esc or a click outside it or on its item; false while it closes.
     property bool open: false
-    // Mapped from the first hover on an item until it has closed, so the surface exists before it opens.
+    // Mapped from a click on an item until it has closed.
     property bool engaged: false
-    // Opened by a click: hover elsewhere does not replace it and leaving does not close it.
-    property bool pinned: false
     // Another screen's popout is pinned: this one stays closed, one surface at a time, and catches clicks to dismiss that one (docs/design.md 2.8).
     required property bool pinnedElsewhere
-    readonly property bool catching: pinned || pinnedElsewhere
+    readonly property bool catching: open || pinnedElsewhere
     // The drawn drawer in this surface: its bottom edge from the bar's, its left and right edges, whole pixels; and its neck, 0 closed and 1 open.
     property real reach: 0
     property real left: 0
@@ -62,42 +56,24 @@ PanelWindow {
     // A line of text: as wide as a preview, and no wider than the room; past that it elides.
     readonly property real textRoom: Math.min(Theme.size.bar.popoutPreview, roomWidth)
     readonly property real roomHeight: bounds.reach - 2 * pad
-    // How far down the surface reaches for the drawer: the furthest its bottom edge went or may go since the popout engaged, with the shadow. It only grows while engaged, so a motion never resizes the surface; a smaller surface than the screen keeps each frame cheap to draw.
-    property real depth: 0
     readonly property var contents: ({
-            ai: aiContent,
             chat: chatContent,
             control: controlContent,
             window: windowContent,
             tray: trayContent,
-            network: networkContent,
-            volume: volumeContent,
-            battery: batteryContent,
-            dnd: dndContent,
-            session: sessionContent,
             weather: weatherContent,
             more: moreContent
         })
     readonly property Item content: contents[current] ?? null
     readonly property var texts: ({
-            ai: Strings.text("bar.ai.tooltip"),
             window: bar.title.full,
-            tray: trayText.text,
-            network: bar.status.networkTooltip,
-            volume: bar.status.volumeTooltip,
-            battery: bar.status.batteryTooltip,
-            dnd: Strings.text("bar.dnd.tooltip"),
-            session: Strings.text("bar.session.tooltip")
+            tray: trayText.text
         })
     // Whole pixels, as the motion writes the edges.
     readonly property real targetReach: content === null ? 0 : Math.round(content.implicitHeight + 2 * pad)
     readonly property real targetSpan: content === null ? 0 : Math.round(content.implicitWidth + 2 * pad)
-    // The item the popout belongs to is still on the bar: a hidden or removed item takes its popout away.
-    readonly property bool anchorShown: anchor !== null && anchor.visible
-    // When the pointer reached an item with the popout closed, and how long after that it opened.
-    property double pointedAt: 0
-    property double wait: 0
-    property bool keyed: false
+    // The item the popout belongs to is still on the bar, and the window title still has a window: a hidden or removed item, or a title left without one, takes its popout away. The open popout holds the keys, so Hyprland focuses no other window when the focused one closes.
+    readonly property bool anchorShown: anchor !== null && anchor.visible && (current !== "window" || bar.title.focused !== null)
     readonly property list<SystemTrayItem> folded: bar.trayArea.items.slice(bar.trayArea.shown)
     // The ai-panel's or the control center's view is shown here, open; that panel closes with it (docs/design.md sections 10 and 11).
     readonly property bool chatting: open && current === "chat"
@@ -139,15 +115,11 @@ PanelWindow {
     // Test reader: what the popout shows and where, in screen-local logical pixels.
     function snapshot(): var {
         const origin = preview.mapToItem(null, 0, 0);
-        const toggle = dndToggle.mapToItem(null, 0, 0);
         return {
             engaged: engaged,
             shown: open,
-            pinned: pinned,
             focus: trayMenu.activeFocus,
-            keyed: keyed,
             menu: trayMenu.snapshot(),
-            wait: wait,
             item: current,
             text: texts[current] ?? "",
             lines: content === null ? [] : linesIn(content),
@@ -174,12 +146,6 @@ PanelWindow {
                 width: preview.width,
                 height: preview.height,
                 live: capture.hasContent
-            },
-            toggle: {
-                x: toggle.x,
-                y: toggle.y,
-                width: dndToggle.width,
-                height: dndToggle.height
             }
         };
     }
@@ -208,7 +174,6 @@ PanelWindow {
         }
         const paths = Motion.retarget(drawn, running, to, spring, kind === "close");
         console.info(`bar: popout ${kind} motion starts from ${JSON.stringify(drawn)}, velocities ${JSON.stringify(running === null ? {} : running.velocities)}`);
-        grow(paths.reach);
         motion.kind = kind;
         motion.paths = paths;
         motion.frames = [];
@@ -217,13 +182,14 @@ PanelWindow {
         motion.restart();
     }
 
-    function show(key: string): void {
-        if (reach <= 0) {
-            wait = Date.now() - pointedAt;
-            console.info(`bar: popout opening on ${key} ${wait} ms after the pointer reached it`);
-        } else
-            console.info(`bar: popout moving to ${key}`);
-        prepare(key);
+    // Lays out key's contents beside item, then opens or moves there.
+    function show(key: string, item: Item, tray: SystemTrayItem): void {
+        console.info(reach <= 0 ? `bar: popout opening on ${key}` : `bar: popout moving to ${key}`);
+        current = key;
+        anchor = item;
+        trayItem = tray;
+        // A Column lays out at the next frame; the drawer takes its size now.
+        contents[key].forceLayout();
         open = true;
         place();
     }
@@ -239,14 +205,6 @@ PanelWindow {
             const at = item.mapToItem(null, 0, 0);
             return x >= at.x && x < at.x + item.width && y >= at.y && y < at.y + item.height;
         });
-    }
-
-    // Lays out key's contents in the closed drawer, so the first frame of the opening only moves the edge.
-    function prepare(key: string): void {
-        current = key;
-        anchor = bar.pointedItem;
-        trayItem = bar.pointedTray;
-        Qt.callLater(retarget);
     }
 
     // Moves the drawer to the current content's size beside the anchor; from closed it only extends, its neck widening with it.
@@ -268,49 +226,21 @@ PanelWindow {
             });
     }
 
-    // Deepens the surface to the furthest the bottom edge on `path` goes, up to its bound, and the shadow.
-    function grow(path: var): void {
-        const want = Math.ceil(Theme.size.bar.height + Math.min(bounds.reach, Motion.springPeak(path) + 1) + drawing.shade);
-        if (!engaged || want <= depth)
-            return;
-        console.info(`bar: popout surface deepens to ${want} px for ${current}`);
-        depth = want;
-    }
-
-    // From rest to the current content's size, so the surface is deep enough before the popout opens.
-    function growFor(): void {
-        grow({
-            from: 0,
-            to: targetReach,
-            spring: spring
-        });
-    }
-
-    // A click on an item opens its popout at once and pins it; a click on the pinned item closes it (docs/design.md 2.8).
-    function pin(): void {
-        const key = bar.pointed;
-        if (key === "" || key === "none")
-            return;
-        delay.stop();
-        leave.stop();
-        if (pinned && open && anchor === bar.pointedItem) {
+    // A click on an item opens its popout at once, pinned; a click on the open popout's item closes it (docs/design.md 2.8).
+    function pin(key: string, item: Item, tray: SystemTrayItem): void {
+        if (open && anchor === item) {
             close();
             return;
         }
         console.info(`bar: popout pinned on ${key}`);
         engaged = true;
-        pinned = true;
-        if (!open || anchor !== bar.pointedItem || current !== key)
-            show(key);
+        show(key, item, tray);
     }
 
-    // The ai-panel ("chat") or the control center ("control") opened on this screen: the drawer grows from what it shows, the entry's popout when hovered, into that panel's view under the AI entry or the status capsule, pinned (docs/design.md sections 10 and 11).
+    // The ai-panel ("chat") or the control center ("control") opened on this screen: the drawer grows from what it shows into that panel's view under the AI entry or the status capsule, pinned (docs/design.md sections 10 and 11).
     function showView(key: string): void {
-        delay.stop();
-        leave.stop();
         console.info(reach <= 0 ? `bar: popout opening on ${key}` : `bar: popout growing from ${current} into ${key}`);
         engaged = true;
-        pinned = true;
         anchor = key === "chat" ? bar.aiEntry : bar.status;
         trayItem = null;
         current = key;
@@ -320,10 +250,9 @@ PanelWindow {
         Qt.callLater(motion.running ? place : retarget);
     }
 
-    // A folded tray icon's menu in place of the more item's list, pinned like a right click on a tray icon (docs/design.md 2.8).
+    // A folded tray icon's menu in place of the more item's list, like a right click on a tray icon (docs/design.md 2.8).
     function showMenu(item: SystemTrayItem): void {
-        console.info(`bar: popout showing the menu of folded tray item ${item.id}, pinned`);
-        pinned = true;
+        console.info(`bar: popout showing the menu of folded tray item ${item.id}`);
         trayItem = item;
         current = "tray";
         Qt.callLater(retarget);
@@ -332,52 +261,11 @@ PanelWindow {
     function close(): void {
         console.info(`bar: popout closing from ${current}`);
         open = false;
-        pinned = false;
-        keyed = false;
         trayMenu.reset();
         run("close", {
             reach: 0,
             neck: 0
         });
-    }
-
-    // Follows the item under the pointer: the popout waits motion.duration.tooltipDelay before it first opens, moves at once while shown, and closes over an item without one; a pinned popout stays.
-    function follow(): void {
-        const key = bar.pointed;
-        if (pinned || pinnedElsewhere)
-            return;
-        if (key === "none") {
-            delay.stop();
-            if (open)
-                close();
-            else if (!motion.running)
-                engaged = false;
-        } else if (key !== "") {
-            if (open)
-                show(key);
-            else {
-                engaged = true;
-                pointedAt = Date.now();
-                wait = 0;
-                if (!motion.running)
-                    prepare(key);
-                delay.restart();
-            }
-        } else if (!open) {
-            delay.stop();
-            if (!motion.running)
-                engaged = false;
-        }
-    }
-
-    function leaveCheck(): void {
-        console.info(`bar: popout pointer ${bar.hovered ? "on the bar" : hover.hovered ? "on the popout" : "outside"}, engaged ${engaged}`);
-        if (bar.hovered || hover.hovered || pinned)
-            leave.stop();
-        else
-        // An open child menu of the tray menu closes after menuCloseDelay first; its closing calls this again.
-        if (engaged && trayMenu.opened < 0)
-            leave.restart();
     }
 
     // Content that changes size while shown, or a screen that changes the drawer's bounds, takes the popout along, once the running motion ends; a closed drawer takes its place at once.
@@ -408,7 +296,6 @@ PanelWindow {
         if (!pinnedElsewhere)
             return;
         console.info("bar: a popout on another screen is pinned, closing this one");
-        delay.stop();
         if (open)
             close();
         else if (!motion.running)
@@ -416,33 +303,23 @@ PanelWindow {
     }
     onAnchorShownChanged: {
         if (open && !anchorShown) {
-            console.info(`bar: the item under the ${current} popout left the bar, closing`);
+            console.info(`bar: the item under the ${current} popout left the bar or has no window, closing`);
             close();
         }
     }
     onEngagedChanged: {
-        if (!engaged) {
+        if (!engaged)
             current = "";
-            depth = 0;
-        } else
-            growFor();
     }
-    // The keys belong to the tray menu that was clicked, not to other contents or another program's menu.
-    onCurrentChanged: keyed = false
-    onTrayItemChanged: keyed = false
-    onKeyedChanged: console.info(`bar: the popout ${keyed ? "takes" : "gives back"} the keys`)
-    onTargetReachChanged: {
-        growFor();
-        Qt.callLater(retarget);
-    }
+    onTargetReachChanged: Qt.callLater(retarget)
     onTargetSpanChanged: Qt.callLater(retarget)
     onBoundsChanged: Qt.callLater(retarget)
 
     screen: modelData
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "ely-bar-popout"
-    // A click on the tray menu takes the keys until the popout closes (docs/design.md 2.10); OnDemand while hovering made the pointer flap between the bar and this surface (TASKS.md T27b).
-    WlrLayershell.keyboardFocus: keyed || pinned ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    // The open popout takes the keys until it closes (docs/design.md 2.10).
+    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     exclusionMode: ExclusionMode.Ignore
     visible: engaged || catching
     onVisibleChanged: {
@@ -456,8 +333,8 @@ PanelWindow {
 
         item: popout.catching ? stage : body
     }
-    // Down to the drawer's depth, or further where the tray menu's child menus and their shadow.floating reach, up to the screen; the whole screen while a popout is pinned.
-    implicitHeight: catching ? modelData.height : Math.min(modelData.height, Math.max(depth, trayMenu.lowest + Theme.shadow.floating[1].y + Theme.shadow.floating[1].blur))
+    // The whole screen while mapped: a resize shows the old frame squeezed into the new size for a frame, so a closing popout keeps it (TASKS.md T29e).
+    implicitHeight: modelData.height
 
     anchors {
         top: true
@@ -508,43 +385,13 @@ PanelWindow {
     Connections {
         target: popout.bar
 
-        function onPointedChanged(): void {
-            popout.follow();
-        }
-
-        function onHoveredChanged(): void {
-            popout.leaveCheck();
-        }
-
         function onShownChanged(): void {
             if (!popout.bar.shown && popout.open)
                 popout.close();
         }
 
-        function onAsked(): void {
-            popout.pin();
-        }
-    }
-
-    Timer {
-        id: delay
-
-        interval: Theme.motion.duration.tooltipDelay
-        onTriggered: if (popout.bar.pointed !== "" && popout.bar.pointed !== "none")
-            popout.show(popout.bar.pointed)
-    }
-
-    // Leaving the bar for the popout crosses from one surface to the other; motion.duration.fast covers the gap between the two pointer events.
-    Timer {
-        id: leave
-
-        interval: Theme.motion.duration.fast
-        onTriggered: {
-            delay.stop();
-            if (popout.open)
-                popout.close();
-            else if (!motion.running)
-                popout.engaged = false;
+        function onAsked(key: string, item: Item, tray: SystemTrayItem): void {
+            popout.pin(key, item, tray);
         }
     }
 
@@ -558,7 +405,7 @@ PanelWindow {
         // When the first frame of the motion was drawn: the motion starts there, so a slow first frame skips none of it.
         property double startedAt
         property double requestedAt
-        // The surface's height in the last frame it presented, 0 while hidden: a surface shown or given a new size (full screen on a pinned open, deeper as it grows) is slow to present its first frame (50–90 ms in the VM, TASKS.md T29), so the clock starts once that frame is out.
+        // The surface's height in the last frame it presented, 0 while hidden: a surface shown is slow to present its first frame (50–90 ms in the VM, TASKS.md T29), so the clock starts once that frame is out.
         property real presentedHeight
 
         function log(how: string): void {
@@ -591,11 +438,7 @@ PanelWindow {
             if (popout.open)
                 popout.retarget();
             else {
-                popout.engaged = popout.bar.pointed !== "" && popout.bar.pointed !== "none";
-                if (popout.engaged)
-                    popout.prepare(popout.bar.pointed);
-                else
-                    popout.current = "";
+                popout.engaged = false;
             }
         }
     }
@@ -636,8 +479,6 @@ PanelWindow {
         }
 
         Drawer {
-            id: drawing
-
             offset: popout.left
             span: popout.span
             drawn: popout.reach
@@ -652,42 +493,6 @@ PanelWindow {
             width: popout.span
             height: popout.reach
             clip: true
-
-            PopoutContent {
-                id: aiContent
-
-                shown: popout.current === "ai"
-
-                PopoutLine {
-                    room: popout.textRoom
-                    text: popout.texts.ai
-                }
-
-                Row {
-                    spacing: Theme.space.sm
-
-                    Launcher.ModeBadge {
-                        id: badge
-
-                        mode: AiState.mode
-                    }
-
-                    Repeater {
-                        model: [AiState.provider, AiState.model].filter(text => text !== "")
-
-                        PopoutLine {
-                            required property string modelData
-
-                            room: (popout.textRoom - badge.width) / 2 - Theme.space.sm
-                            height: badge.height
-                            verticalAlignment: Text.AlignVCenter
-                            text: modelData
-                            color: Theme.color.fgMuted
-                            font.pixelSize: Theme.font.size.sm
-                        }
-                    }
-                }
-            }
 
             ViewSlot {
                 id: chatContent
@@ -846,84 +651,8 @@ PanelWindow {
                         view: trayView
                         onChosen: popout.close()
                         // The ai-panel's view, shown here before, may hold the stage's focus (TASKS.md T34).
-                        onTapped: {
-                            popout.keyed = true;
-                            trayMenu.forceActiveFocus();
-                        }
-                        onOpenedChanged: popout.leaveCheck()
+                        onTapped: trayMenu.forceActiveFocus()
                         Keys.onPressed: event => event.accepted = trayMenu.press(event.key)
-                    }
-                }
-            }
-
-            PopoutContent {
-                id: networkContent
-
-                shown: popout.current === "network"
-
-                PopoutLine {
-                    room: popout.textRoom
-                    text: popout.texts.network
-                }
-            }
-
-            PopoutContent {
-                id: volumeContent
-
-                shown: popout.current === "volume"
-
-                PopoutLine {
-                    room: popout.textRoom
-                    text: popout.texts.volume
-                }
-
-                ControlCenter.SliderRow {
-                    width: Math.min(Theme.size.bar.popoutPreview, popout.roomWidth)
-                    glyph: popout.bar.status.volumeGlyph
-                    label: Strings.text("control.volume.label")
-                    available: popout.bar.status.audioReady
-                    value: popout.bar.status.volumePercent
-                    muted: popout.bar.status.muted
-                    onMoved: percent => popout.bar.status.sink.audio.volume = percent / 100
-                }
-            }
-
-            PopoutContent {
-                id: batteryContent
-
-                shown: popout.current === "battery"
-
-                PopoutLine {
-                    room: popout.textRoom
-                    text: popout.texts.battery
-                }
-            }
-
-            PopoutContent {
-                id: dndContent
-
-                shown: popout.current === "dnd"
-
-                Row {
-                    spacing: Theme.space.lg
-
-                    PopoutLine {
-                        anchors.verticalCenter: parent.verticalCenter
-                        room: popout.textRoom - dndToggle.width - Theme.space.lg
-                        text: popout.texts.dnd
-                    }
-
-                    AiPanel.Toggle {
-                        id: dndToggle
-
-                        anchors.verticalCenter: parent.verticalCenter
-                        checked: NotificationState.dnd
-                        onToggled: NotificationState.setDnd(!NotificationState.dnd)
-
-                        TapHandler {
-                            acceptedButtons: Qt.LeftButton
-                            onTapped: dndToggle.toggled()
-                        }
                     }
                 }
             }
@@ -933,17 +662,6 @@ PanelWindow {
 
                 shown: popout.current === "weather"
                 room: popout.textRoom
-            }
-
-            PopoutContent {
-                id: sessionContent
-
-                shown: popout.current === "session"
-
-                PopoutLine {
-                    room: popout.textRoom
-                    text: popout.texts.session
-                }
             }
 
             // The tray icons the bar has no room for, top to bottom, scrolled past the room's height; a right click shows that program's menu here.
@@ -987,8 +705,6 @@ PanelWindow {
 
         HoverHandler {
             id: hover
-
-            onHoveredChanged: popout.leaveCheck()
         }
     }
 }

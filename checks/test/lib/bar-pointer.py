@@ -19,9 +19,11 @@ def pointer_events(rect, screen=None, layout=None):
 def pointer_to(rect, screen=None, layout=None):
     send_events(pointer_events(rect, screen, layout))
 
-# The desktop's middle, away from the bar; waits until no popout is left.
+# The desktop's middle, away from the bar, where a click dismisses an open popout; waits until no popout is left.
 def pointer_away():
     pointer_to({"x": 640, "y": 400, "width": 0, "height": 0})
+    if bar_state()["popout"]["shown"]:
+        press("left")
     return wait_bar(popout_closed)
 
 def press(button):

@@ -92,8 +92,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       RECORDING = "/tmp/ely-bar.nut"
       # The column the bar's edge is read on, in the empty space between the window title and the tray, and how much of it is recorded.
       EDGE_COLUMN, EDGE_SPAN = 800, 64
-      # How much of a column the popout's bottom edge is read on, from the bar's last row.
-      POPOUT_SPAN = 256
+      # How much of a column the popout's bottom edge is read on: from the bar's last row to above the 800 px screen's bottom frame, an even height for wf-recorder, deep enough for the control center's view.
+      POPOUT_SPAN = 800 - BAR_HEIGHT - FRAME
       TITLE = "ely-bar-test"
       # A workspace slot with n apps is this wide (docs/design.md section 7).
       SLOT = BAR["workspaceSlot"]
@@ -257,10 +257,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           volume_set("set-mute", "@DEFAULT_AUDIO_SINK@", "0")
           for value, percent, glyph in [("0.3", 30, "volume_down"), ("0.8", 80, "volume_up"), ("0", 0, "volume_mute")]:
               volume_set("set-volume", "@DEFAULT_AUDIO_SINK@", value)
-              wait_bar(lambda state: state["status"]["volume"] == {"ready": True, "percent": percent, "muted": False, "glyph": glyph, "tooltip": STRINGS["bar.volume.tooltip"].replace("{percent}", str(percent))})
+              wait_bar(lambda state: state["status"]["volume"] == {"ready": True, "percent": percent, "muted": False, "glyph": glyph})
           volume_set("set-volume", "@DEFAULT_AUDIO_SINK@", "0.5")
           volume_set("set-mute", "@DEFAULT_AUDIO_SINK@", "1")
-          wait_bar(lambda state: state["status"]["volume"] == {"ready": True, "percent": 50, "muted": True, "glyph": "volume_off", "tooltip": STRINGS["bar.volume.muted.tooltip"]})
+          wait_bar(lambda state: state["status"]["volume"] == {"ready": True, "percent": 50, "muted": True, "glyph": "volume_off"})
           volume_set("set-mute", "@DEFAULT_AUDIO_SINK@", "0")
           state = wait_bar(lambda state: state["status"]["volume"]["glyph"] == "volume_down")
 
@@ -272,22 +272,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           output = machine.succeed(user_shell(f"{WPCTL} get-volume @DEFAULT_AUDIO_SINK@"))
           assert output == "Volume: 0.55\n", repr(output)
 
-      with subtest("Hovering the volume icon opens its popout with the volume's text on its own surface (B10)"):
-          state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "volume")
-          # The shell's own clock: from the pointer reaching the icon to the popout opening.
-          assert state["popout"]["wait"] >= MOTION["duration"]["tooltipDelay"], state["popout"]
-          assert state["popout"]["text"] == STRINGS["bar.volume.tooltip"].replace("{percent}", "55"), state["popout"]
-          volume, rect = state["rects"]["volume"], state["popout"]["rect"]
-          # Under the icon's centre, or kept clear of the frame's right corner.
-          assert rect["y"] == BAR_HEIGHT and (abs(rect["x"] + rect["width"] / 2 - (volume["x"] + volume["width"] / 2)) <= 1 or rect["x"] + rect["width"] == monitor()["width"] - FRAME - 2 * RADIUS), state["popout"]
-          assert "ely-bar-popout" in layer_namespaces(), layer_namespaces()
-          pointer_away()
-
       with subtest("Disconnecting the network shows it as not connected, reconnecting as wired"):
-          wired = {"kind": "wired", "glyph": "lan", "tooltip": STRINGS["bar.network.ethernet.tooltip"]}
+          wired = {"kind": "wired", "glyph": "lan"}
           wait_bar(lambda state: state["status"]["network"] == wired)
           machine.succeed(f"{NMCLI} device disconnect eth1")
-          wait_bar(lambda state: state["status"]["network"] == {"kind": "none", "glyph": "wifi_off", "tooltip": STRINGS["bar.network.disconnected.tooltip"]})
+          wait_bar(lambda state: state["status"]["network"] == {"kind": "none", "glyph": "wifi_off"})
           machine.succeed(f"{NMCLI} connection up ely-test-wired")
           wait_bar(lambda state: state["status"]["network"] == wired)
 
@@ -315,11 +304,24 @@ if pkgs.stdenv.hostPlatform.isLinux then
           dispatch(f'hl.dsp.exec_cmd("{NM_APPLET} --indicator")')
           state = wait_bar(lambda state: len(state["tray"]) == 1)
 
-      with subtest("The window popout shows the title and a live preview; it moves to the tray without closing (B11)"):
+      with subtest("Hovering any bar item for tooltipDelay and 500 ms more opens nothing (D26)"):
           state = wait_bar(lambda state: active_workspace(state) == 1 and state["title"] == TITLE)
-          pointer_to(state["rects"]["title"])
+          for name, rect in [(name, state["rects"][name]) for name in ["ai", "workspaces", "title", "weather", "network", "volume", "clock", "session"]] + [("tray", state["tray"][0])]:
+              pointer_to(rect)
+              time.sleep((MOTION["duration"]["tooltipDelay"] + 500) / 1000)
+              popout = bar_state()["popout"]
+              assert (popout["shown"], popout["engaged"], popout["item"]) == (False, False, ""), (name, popout)
+          assert "ely-bar-popout" not in layer_namespaces(), layer_namespaces()
+          pointer_away()
+
+      with subtest("A click on the title opens the window popout with the title and a live preview on its own surface; a right click on the tray moves it there without closing (B11)"):
+          click(state["rects"]["title"])
           state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "window" and state["popout"]["preview"]["live"] is True and state["popout"]["rect"]["width"] == BAR["popoutPreview"] + 2 * TOKENS["space"]["lg"])
           assert state["popout"]["text"] == json.loads(machine.succeed(user_shell("hyprctl -i 0 -j activewindow")))["title"], state["popout"]
+          title, rect = state["rects"]["title"], state["popout"]["rect"]
+          # Under the title's centre, or kept clear of the frame's left corner.
+          assert rect["y"] == BAR_HEIGHT and (abs(rect["x"] + rect["width"] / 2 - (title["x"] + title["width"] / 2)) <= 1 or rect["x"] == FRAME + 2 * RADIUS), state["popout"]
+          assert "ely-bar-popout" in layer_namespaces(), layer_namespaces()
           time.sleep(1)
           preview = state["popout"]["preview"]
           box = tuple(round(v) for v in (preview["x"], preview["y"], preview["x"] + preview["width"], preview["y"] + preview["height"]))
@@ -327,6 +329,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(f"preview {box}: {len(colors)} colours {colors[:4]}")
           assert len(colors) > 1, box
           pointer_to(state["tray"][0])
+          time.sleep(0.05)
+          press("right")
           seen = []
           while not seen or seen[-1][1] != "tray":
               popout = bar_state()["popout"]
@@ -341,16 +345,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert shell_log().count("bar: popout resizing") == resizes, resizes
           pointer_away()
 
-      with subtest("Closing the previewed window with its popout open moves the preview to the next window; the shell keeps its Wayland connection (T27g)"):
+      with subtest("Closing the previewed window with its popout open closes the popout: the open popout holds the keys, so Hyprland focuses no other window; the shell keeps its Wayland connection (T27g, D26)"):
           dispatch(f'hl.dsp.exec_cmd("{FOOT} --title=ely-bar-closing {SLEEP} infinity")')
           closing = wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("title") == "ely-bar-closing")
           state = wait_bar(lambda state: state["title"] == "ely-bar-closing")
-          pointer_to(state["rects"]["title"])
+          click(state["rects"]["title"])
           wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "window" and state["popout"]["preview"]["live"] is True)
           machine.succeed(f"kill {closing['pid']}")
-          wait_bar(lambda state: state["title"] == TITLE and state["popout"]["text"] == TITLE and state["popout"]["preview"]["live"] is True)
+          wait_bar(lambda state: state["title"] == STRINGS["bar.window.empty"] and popout_closed(state))
+          machine.log(machine.succeed(user_shell("hyprctl -i 0 activewindow")))
+          assert "has no window, closing" in shell_log()
+          # Released, the keys go back: the pointer on the window under it focuses it.
           pointer_away()
-          wait_bar(lambda state: state["popout"]["shown"] is False)
+          wait_bar(lambda state: state["title"] == TITLE)
           assert_shell_kept(machine)
 
       with subtest("The popout opens, moves and closes on the spring by its frame log, and the screen shows the logged edges (B11, design.md 1.8 liquid motion)"):
@@ -358,20 +365,30 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("meta_l-2")
           wait_bar(lambda state: active_workspace(state) == 2 and capsule_settled(state))
           ipc_void("background", "toggle")
-          rects, bounds = bar_state()["rects"], popout_bounds()
-          away = {"x": 640, "y": 400, "width": 0, "height": 0}
+          before = [item["id"] for item in bar_state()["tray"]]
+          dispatch(f'hl.dsp.exec_cmd("{TRAY_TEST} plain")')
+          state = wait_bar(lambda state: len(state["tray"]) == len(before) + 1 and capsule_settled(state))
+          rects, bounds, plain = state["rects"], popout_bounds(), next(item for item in state["tray"] if item["id"] not in before)
+          click(rects["weather"])
+          wait_bar(lambda state: state["popout"]["item"] == "weather" and [line["text"] for line in state["popout"]["lines"]] == [STRINGS["weather.unset"]])
           pointer_away()
           bare = screenshot("popout-desktop")
-          # D25: batches of 5 until rule 6 has 5 usable logs of each, at most 30; an action's first verdict is final. Volume to network changes the height; network to session keeps it, so a side is judged.
-          logs: dict[str, list] = {"open": [], "move": [], "side": [], "close": []}
-          judges = {"open": ("popout open", False), "move": ("popout move", False), "side": ("popout move between items of one height", False), "close": ("popout close", True)}
+
+          def right_click(rect):
+              pointer_to(rect)
+              time.sleep(0.05)
+              press("right")
+
+          # D25: batches of 5 until rule 6 has 5 usable logs of each, at most 30; an action's first verdict is final. The menu-less program's one line to the weather item's keeps the height, so a side is judged; the weather item's to the control center's view changes it.
+          logs: dict[str, list] = {"open": [], "side": [], "move": [], "close": []}
+          judges = {"open": ("popout open", False), "side": ("popout move between items of one height", False), "move": ("popout move", False), "close": ("popout close", True)}
           picked, excluded = {}, dict.fromkeys(logs, 0)
           while True:
               for _ in range(5):
-                  logs["open"].append(popout_motion(lambda: pointer_to(rects["volume"]), "open"))
-                  logs["move"].append(popout_motion(lambda: pointer_to(rects["network"]), "move"))
-                  logs["side"].append(popout_motion(lambda: pointer_to(rects["session"]), "move"))
-                  logs["close"].append(popout_motion(lambda: pointer_to(away), "close"))
+                  logs["open"].append(popout_motion(lambda: right_click(plain), "open"))
+                  logs["side"].append(popout_motion(lambda: click(rects["weather"]), "move"))
+                  logs["move"].append(popout_motion(lambda: click(rects["status"]), "move"))
+                  logs["close"].append(popout_motion(lambda: click(rects["status"]), "close"))
                   wait_bar(popout_closed)
               for key, (name, closing) in judges.items():
                   if key in picked:
@@ -387,51 +404,55 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert len(picked) == 4, f"fewer than 5 usable logs in {len(logs['open'])}: {picked}"
           side = picked["side"]
           assert (picked["open"], picked["move"], picked["close"]) == (1, 1, 1) and side in [2, 3], picked
-          # An opening the pointer interrupts while it runs: the move starts from the edges the opening last drew (design.md 1.8, retargeting). It starts 540–750 ms after the pointer and runs 630–820 ms on this host, so 400 ms past the delay falls inside it; polling the log is too slow.
-          start, network = len(shell_log()), pointer_events(rects["network"])
-          pointer_to(rects["volume"])
-          time.sleep(MOTION["duration"]["tooltipDelay"] / 1000 + 0.4)
-          send_events(network)
+          # An opening a click on another item interrupts while it runs: the move starts from the edges the opening last drew (design.md 1.8, retargeting). It starts 50–90 ms after the click and runs 630–820 ms on this host, so 300 ms after the click falls inside it; polling the log is too slow.
+          start, weather = len(shell_log()), pointer_events(rects["weather"])
+          right_click(plain)
+          time.sleep(0.3)
+          send_events(weather)
+          press("left")
           log = wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: "popout move motion ended" in log[start:])
           motions, starts = popout_motions(log[start:]), popout_starts(log[start:])
           assert [motion[:2] for motion in motions] == [("open", "interrupted"), ("move", "ended")] and [kind for kind, _ in starts] == ["open", "move"], (motions, starts)
           drawn = motions[0][2][-1]
           assert {name: starts[1][1][name] for name in ["reach", "left", "right"]} == {"reach": drawn[1], "left": drawn[2], "right": drawn[3]}, (drawn, starts[1])
-          pointer_to(away)
+          pointer_away()
+          # Columns of the menu-less program's popout, of where the weather popout overlaps the control center's and of the control center's, and a row through the middle of the lower of the two one-line popouts, clear of the drawer's corners.
+          shown, beside, grown = logs["open"][0][-1], logs["side"][0][-1], logs["move"][0][-1]
+          low = min(frame[1] for frame in logs["side"][0])
+          drawn_as_logged(1, (shown[2] + shown[3]) // 2, lambda: right_click(plain), 1.2, "open", bounds, bare)
+          drawn_as_logged(side, BAR_HEIGHT + low // 2, lambda: click(rects["weather"]), 1.2, "move", bounds, bare)
+          drawn_as_logged(1, (max(beside[2], grown[2]) + min(beside[3], grown[3])) // 2, lambda: click(rects["status"]), 1.5, "move", bounds, bare)
+          drawn_as_logged(1, (grown[2] + grown[3]) // 2, lambda: click(rects["status"]), 1.5, "close", bounds, bare)
           wait_bar(popout_closed)
-          # Columns of the volume popout and of where it overlaps the network popout, and a row through the middle of the network popout.
-          shown, moved = logs["open"][0][-1], logs["move"][0][-1]
-          drawn_as_logged(1, (shown[2] + shown[3]) // 2, lambda: pointer_to(rects["volume"]), MOTION["duration"]["tooltipDelay"] / 1000 + 1.2, "open", bounds, bare)
-          drawn_as_logged(1, (max(shown[2], moved[2]) + min(shown[3], moved[3])) // 2, lambda: pointer_to(rects["network"]), 1.2, "move", bounds, bare)
-          drawn_as_logged(side, BAR_HEIGHT + moved[1] // 2, lambda: pointer_to(rects["session"]), 1.2, "move", bounds, bare)
-          popout_motion(lambda: pointer_to(rects["volume"]), "move")
-          drawn_as_logged(1, (shown[2] + shown[3]) // 2, lambda: pointer_to(away), 1.2, "close", bounds, bare)
-          wait_bar(popout_closed)
+          machine.succeed("pkill -f 'ely-tray-test.py plain'")
+          wait_bar(lambda state: len(state["tray"]) == len(before))
           ipc_void("background", "toggle")
           machine.send_key("meta_l-1")
           wait_bar(lambda state: active_workspace(state) == 1 and capsule_settled(state))
 
-      with subtest("Moving from the AI entry to the session item, the popout's right edge stops at the frame's corner where its overshoot would pass it (D22)"):
+      with subtest("Moving from the weather item to the control center's view, the popout's right edge stops at the frame's corner where its overshoot would pass it (D22)"):
           bound = monitor()["width"] - FRAME - 2 * RADIUS
           state = bar_state()
-          pointer_to(state["rects"]["ai"])
-          wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "ai")
+          click(state["rects"]["weather"])
+          wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "weather")
           time.sleep(1)
           start = bar_state()["popout"]["rect"]
-          frames = popout_motion(lambda: pointer_to(state["rects"]["session"]), "move")
-          machine.log(f"popout from {start} to the session item, bound {bound}: {frames}")
+          frames = popout_motion(lambda: click(state["rects"]["status"]), "move")
+          machine.log(f"popout from {start} to the control center, bound {bound}: {frames}")
           assert frames[-1][3] == bound, frames
           # Unbounded, the spring's first overshoot of 8.35 % of the travel would carry the right edge 2 px or more past the bound.
           assert bound - (start["x"] + start["width"]) > 24, (start, bound)
           assert all(right <= bound and left >= FRAME + 2 * RADIUS for _, _, left, right in frames), frames
+          click(state["rects"]["status"])
+          wait_ipc(lambda open: open == "false", "bar", "controlCenterOpen")
           pointer_away()
 
-      with subtest("A click pins the popout: hovering another item or leaving keeps it; Esc, a click outside or on its item closes it; a click on another item moves it there, still pinned (D22 (8), design.md 2.8)"):
+      with subtest("A click pins the popout: hovering another item or leaving keeps it; Esc, a click outside or on its item closes it; a click on another item moves it there, still pinned (D22 (8), D26, design.md 2.8)"):
           state = bar_state()
           rects, away = state["rects"], {"x": 640, "y": 400, "width": 0, "height": 0}
 
           def pinned(item):
-              return wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == item and state["popout"]["pinned"] is True)
+              return wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == item)
 
           click(rects["title"])
           pinned("window")
@@ -439,14 +460,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
               pointer_to(rect)
               time.sleep((MOTION["duration"]["tooltipDelay"] + MOTION["duration"]["fast"]) / 1000 + 1)
               popout = bar_state()["popout"]
-              assert (popout["shown"], popout["item"], popout["pinned"]) == (True, "window", True), popout
+              assert (popout["shown"], popout["item"]) == (True, "window"), popout
           machine.send_key("esc")
           wait_bar(popout_closed)
           click(rects["title"])
           pinned("window")
           click(rects["title"])
-          # The pointer stays on the title, which keeps the popout engaged but does not open it again.
-          wait_bar(lambda state: state["popout"]["shown"] is False and state["popout"]["rect"]["height"] == 0)
+          wait_bar(popout_closed)
           click(rects["title"])
           pinned("window")
           click(away)
@@ -475,10 +495,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
               return read(wait_ipc(lambda output: set(read(output)) == {first, "ELY-2"} and predicate(read(output)), "bar", "state"))
 
           def pinned_on(name, item):
-              return lambda states: (states[name]["popout"]["shown"], states[name]["popout"]["item"], states[name]["popout"]["pinned"]) == (True, item, True) and not states[other[name]]["popout"]["shown"]
+              return lambda states: (states[name]["popout"]["shown"], states[name]["popout"]["item"]) == (True, item) and not states[other[name]]["popout"]["shown"]
 
           def none_pinned(states):
-              return all(not state["popout"]["shown"] and not state["popout"]["pinned"] for state in states.values())
+              return all(not state["popout"]["shown"] for state in states.values())
 
           def pointer_on(name, rect=None):
               pointer_to(rect or {"x": 640, "y": 400, "width": 0, "height": 0}, places[name], monitors)
@@ -513,8 +533,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed(user_shell("hyprctl -i 0 output remove ELY-2"))
           wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["name"] for m in monitors] == [first])
           wait_ipc(lambda output: len(json.loads(output)) == 1, "bar", "state")
-          pointer_to(bar_state()["rects"]["volume"])
-          wait_bar(lambda state: (state["popout"]["shown"], state["popout"]["item"], state["popout"]["pinned"]) == (True, "volume", False))
+          click(bar_state()["rects"]["weather"])
+          wait_bar(lambda state: (state["popout"]["shown"], state["popout"]["item"]) == (True, "weather"))
           pointer_away()
 
       with subtest("A tray program's exit removes its icon and its place (B8)"):
@@ -542,9 +562,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
               machine.log(machine.succeed(user_shell("hyprctl -i 0 -j layers; hyprctl -i 0 -j clients; hyprctl -i 0 cursorpos; cat /tmp/ely-tray-test.out")))
               raise
 
-      # The drawer at its full width, so the pointer can go on to the menu without leaving the popout.
+      # Opened by a right click, the drawer at its full width.
       def tray_menu_shown(screen):
           pointer_to(bar_state()["tray"][0], screen)
+          time.sleep(0.05)
+          press("right")
           state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "tray" and len(state["popout"]["menu"]["entries"]) == 6 and state["popout"]["rect"]["width"] == state["popout"]["menu"]["entries"][0]["width"] + 2 * TOKENS["space"]["lg"])
           return state["popout"]["menu"]
 
@@ -612,13 +634,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(f"tray menu after Beta: {json.dumps(menu)}")
           assert menu["openedAfter"] >= MENU_OPEN and menu["closedAfter"] >= MENU_CLOSE, menu
 
-      with subtest("Leaving the whole popout closes the open child menu after menuCloseDelay, then the popout (T27b)"):
+      with subtest("Leaving the whole popout closes the open child menu after menuCloseDelay; the popout stays open (T27b, D26)"):
           start = len(shell_log())
-          pointer_away()
+          pointer_to({"x": 640, "y": 400, "width": 0, "height": 0}, screen)
+          tray_menu(lambda menu: menu["opened"] == -1)
+          time.sleep(0.3)
           log = shell_log()[start:]
           closing = re.findall(r"tray menu closing Beta ([0-9]+) ms after the pointer left it", log)
           assert closing and int(closing[0]) >= MENU_CLOSE, log[-3000:]
-          assert log.index("tray menu closing Beta") < log.index("popout closing from tray"), log[-3000:]
+          assert bar_state()["popout"]["shown"] is True and "popout closing" not in log, log[-3000:]
+          pointer_away()
 
       with subtest("When the program drops an entry, an open child menu does not move to the entry that takes its index (T27b)"):
           menu = tray_menu_shown(screen)
@@ -650,21 +675,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           click(menu["entries"][0])
           menu = tray_menu(lambda menu: menu["opened"] == 0)
           assert menu["openedAfter"] == 0 and menu["closedAfter"] == 0, menu
-          assert bar_state()["popout"]["keyed"] is True
-          # Other contents in the popout give the keys back.
-          pointer_to(bar_state()["rects"]["volume"], screen)
-          state = wait_bar(lambda state: state["popout"]["item"] == "volume")
-          assert state["popout"]["keyed"] is False, state["popout"]
-
-      with subtest("A right click on the tray icon opens its menu without tooltipDelay (T27b)"):
-          pointer_away()
-          pointer_to(bar_state()["tray"][0], screen)
-          time.sleep(0.05)
-          press("right")
-          state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "tray")
-          assert state["popout"]["wait"] < MOTION["duration"]["tooltipDelay"] and state["popout"]["pinned"] is True, state["popout"]
           assert "asks for its menu" in shell_log()
-          machine.send_key("esc")
           pointer_away()
 
       check_tray_closing(screen)
@@ -770,17 +781,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ipc_void("notifications", "toggleDnd")
           wait_bar(lambda state: state["status"]["dnd"] is True)
 
-      with subtest("A click on the DND popout's switch turns DND off; the popout leaves with the icon"):
-          state = bar_state()
-          pointer_to(state["rects"]["dnd"])
-          state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "dnd")
-          assert state["popout"]["text"] == STRINGS["bar.dnd.tooltip"], state["popout"]
-          click(state["popout"]["toggle"])
-          wait_bar(lambda state: state["status"]["dnd"] is False and popout_closed(state))
-          ipc_void("notifications", "toggleDnd")
-          wait_bar(lambda state: state["status"]["dnd"] is True)
-          pointer_away()
-
       with subtest("An IPC argument keeps its spaces, quotes, $ and leading dash"):
           # Strings.text names an unknown key in its error, so the shell's log shows the key exactly as it arrived.
           key = "-k  'q' \"$HOME\" $(id -u) end"
@@ -835,14 +835,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_json("hyprctl -i 0 -j clients", lambda clients: sum(client["workspace"]["id"] == 6 for client in clients) == 3)
           state = wait_bar(lambda state: [slot["id"] for slot in state["workspaces"]["slots"]] == [6, 7, 8, 9, 10] and all(len(slot["apps"]) == 3 for slot in state["workspaces"]["slots"]) and capsule_settled(state) and state["title"] == "W" * 200)
           assert state["folding"] is False, state["tray"]
-          # Long texts elide inside their popouts: the provider and model, the window's title and app ID, and a menu-less tray program's tooltip.
+          # Long texts elide inside their popouts: the window's title and app ID, and a menu-less tray program's tooltip.
           before = [item["id"] for item in state["tray"]]
           dispatch(f'hl.dsp.exec_cmd("{TRAY_TEST} plain")')
           state = wait_bar(lambda state: len(state["tray"]) == 2)
           plain = next(item for item in state["tray"] if item["id"] not in before)
-          for item, rect, long in [("ai", state["rects"]["ai"], ["p" * 60, "m" * 60]), ("window", state["rects"]["title"], ["W" * 200, LONG_APP]), ("tray", plain, [" ".join(["Plain"] * 60)])]:
+          for item, rect, button, long in [("window", state["rects"]["title"], "left", ["W" * 200, LONG_APP]), ("tray", plain, "right", [" ".join(["Plain"] * 60)])]:
               pointer_away()
               pointer_to(rect)
+              time.sleep(0.05)
+              press(button)
               wait_bar(lambda shown: shown["popout"]["shown"] is True and shown["popout"]["item"] == item and shown["popout"]["rect"]["height"] > 0)
               time.sleep(1)
               check_lines(bar_state()["popout"], long)
@@ -868,7 +870,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           width, height = 1280 / 2, 800 / 2
           for item in ["more", "title"]:
               pointer_away()
-              pointer_to(state["rects"][item])
+              click(state["rects"][item])
               wait_bar(lambda shown: shown["popout"]["shown"] is True and shown["popout"]["item"] == {"more": "more", "title": "window"}[item] and shown["popout"]["rect"]["height"] > 0)
               time.sleep(1)
               popout = bar_state()["popout"]
@@ -877,7 +879,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               assert rect["x"] >= FRAME + 2 * RADIUS and rect["x"] + rect["width"] <= width - FRAME - 2 * RADIUS and rect["y"] + rect["height"] <= height - FRAME - 2 * RADIUS, rect
           # The more item's popout lists the folded icons; the last is past its room until the wheel scrolls the list, and a right click on it shows that program's menu there.
           pointer_away()
-          pointer_to(state["rects"]["more"])
+          click(state["rects"]["more"])
           popout = wait_bar(lambda shown: shown["popout"]["shown"] is True and shown["popout"]["item"] == "more" and len(shown["popout"]["more"]) == len(folded) and shown["popout"]["rect"]["height"] > 0)["popout"]
           time.sleep(1)
           popout = bar_state()["popout"]
@@ -897,12 +899,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert last["y"] + last["height"] <= bottom and last["y"] >= top, (last, popout["rect"])
           pointer_to(last)
           press("right")
-          wait_bar(lambda shown: shown["popout"]["item"] == "tray" and len(shown["popout"]["menu"]["entries"]) > 0 and shown["popout"]["pinned"] is True)
+          wait_bar(lambda shown: shown["popout"]["item"] == "tray" and len(shown["popout"]["menu"]["entries"]) > 0)
           # Pinned: hovering another item keeps the menu (D22 (8)).
           pointer_to(state["rects"]["volume"])
           time.sleep((MOTION["duration"]["tooltipDelay"] + MOTION["duration"]["fast"]) / 1000 + 1)
           popout = bar_state()["popout"]
-          assert (popout["item"], popout["pinned"]) == ("tray", True), popout
+          assert (popout["shown"], popout["item"]) == (True, "tray"), popout
           machine.send_key("esc")
           # 400 logical pixels wide: a tray program's menu stays on the screen, its entries inside the drawer (T27d2). The menu-less program goes, so each test icon left has a menu.
           machine.succeed("pkill -f 'ely-tray-test.py plain'")
@@ -911,7 +913,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
           wait_json("hyprctl -i 0 -j monitors", lambda monitors: [round(m["width"] / m["scale"]) for m in monitors] == [400])
           state = wait_bar(lambda state: state["folding"] is True and state["rects"]["session"]["x"] + state["rects"]["session"]["width"] <= 400 and popout_closed(state))
-          pointer_to(state["rects"]["more"])
+          click(state["rects"]["more"])
           wait_bar(lambda shown: shown["popout"]["shown"] is True and shown["popout"]["item"] == "more" and shown["popout"]["rect"]["height"] > 0)
           time.sleep(1)
           popout = bar_state()["popout"]
@@ -919,7 +921,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           icon = next(icon for icon in popout["more"] if icon["id"] == "ely-tray-test" and icon["y"] >= top and icon["y"] + icon["height"] <= bottom)
           pointer_to(icon)
           press("right")
-          wait_bar(lambda shown: shown["popout"]["item"] == "tray" and len(shown["popout"]["menu"]["entries"]) == 6 and shown["popout"]["pinned"] is True)
+          wait_bar(lambda shown: shown["popout"]["item"] == "tray" and len(shown["popout"]["menu"]["entries"]) == 6)
           time.sleep(1)
           popout = bar_state()["popout"]
           rect = popout["rect"]

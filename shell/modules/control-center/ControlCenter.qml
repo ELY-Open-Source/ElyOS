@@ -894,7 +894,9 @@ Scope {
             if (parent === null)
                 return;
             const top = item.mapToItem(contentItem, 0, 0).y;
+            const from = contentY;
             contentY = Math.max(0, Math.min(contentHeight - height, top + item.height > contentY + height ? top + item.height - height : top < contentY ? top : contentY));
+            console.info(`control-center: ${item.objectName} at ${top}–${top + item.height} of ${contentHeight} in a page ${height} high scrolls it from ${from} to ${contentY}`);
         }
 
         contentWidth: implicitWidth

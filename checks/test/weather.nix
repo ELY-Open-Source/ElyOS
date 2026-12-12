@@ -97,6 +97,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${controlCenter.pythonHelpers}
 
       import re
+      import time
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
@@ -143,9 +144,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def pinned_open():
           click(bar()["rects"]["weather"])
-          return wait_bar(lambda found: found["popout"]["pinned"] and found["popout"]["item"] == "weather" and found["popout"]["shown"])
+          return wait_bar(lambda found: found["popout"]["item"] == "weather" and found["popout"]["shown"])
 
-      # The pointer stays on the weather item, which keeps the popout engaged there but closed.
       def closed():
           machine.send_key("esc")
           wait_bar(lambda found: not found["popout"]["shown"] and found["popout"]["rect"]["height"] == 0)
@@ -164,15 +164,17 @@ if pkgs.stdenv.hostPlatform.isLinux then
       BASE = machine.succeed("readlink -f /run/current-system").strip()
       park_pointer()
 
-      with subtest("Without a location the item and its popout show the unset state and no request goes out"):
+      with subtest("Without a location the item and its popout show the unset state and no request goes out; hovering the item opens nothing (D26)"):
           found = wait_bar(lambda found: found["weather"] == {"glyph": "location_off", "text": ""})
           assert log_lines("weather: no location is set, nothing is asked"), log_lines("weather:")
           pointer_at(*centre(found["rects"]["weather"]))
-          found = wait_bar(lambda found: found["popout"]["shown"] and found["popout"]["item"] == "weather")
-          assert not found["popout"]["pinned"], found["popout"]
+          time.sleep((TOKENS["motion"]["duration"]["tooltipDelay"] + 500) / 1000)
+          popout = bar()["popout"]
+          assert (popout["shown"], popout["engaged"], popout["item"]) == (False, False, ""), popout
+          pinned_open()
           assert popout_lines() == [STRINGS["weather.unset"]], popout_lines()
+          closed()
           park_pointer()
-          wait_bar(lambda found: found["popout"]["item"] == "")
           assert requests() == [], requests()
           assert log_lines("weather: request") == [], log_lines("weather:")
 

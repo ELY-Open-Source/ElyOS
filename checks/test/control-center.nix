@@ -134,7 +134,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           status = bar()["rects"]["status"]
           rect, view = popout["rect"], found["rects"]["view"]
           left = round(max(CORNER, min(width - CORNER - rect["width"], status["x"] + status["width"] / 2 - rect["width"] / 2)))
-          assert popout["item"] == "control" and popout["pinned"] is True, popout
+          assert popout["item"] == "control" and popout["shown"] is True, popout
           assert rect["y"] == BAR_HEIGHT and rect["x"] == left, (rect, status)
           assert (rect["width"], rect["height"]) == (round(view["width"] + 2 * PAD), round(view["height"] + 2 * PAD)), (rect, view)
 
@@ -240,57 +240,47 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def wait_motion_ended(start, kind):
           wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda output: f"bar: popout {kind} motion ended" in "\n".join([line for line in output.splitlines() if "bar: popout " in line][start:]))
 
-      with subtest("Pinning while the volume icon's hover popout still grows: the move waits for a frame presented at the pinned size; a move without a new surface size waits for none"):
-          icon = bar()["rects"]["volume"]
+      with subtest("A click opens the weather popout once a frame at the pinned size is presented; a move from it to the control center, without a new surface size, waits for none (D26)"):
+          weather, status = bar()["rects"]["weather"], bar()["rects"]["status"]
           screen = monitor()
           pinned = round(screen["height"] / screen["scale"])
-          moves: list[list[list[int]]] = []
-          # Moves with a tick that found the surface already at the pinned size but no frame presented at it yet, which the clock waited for.
+          opens: list[list[list[int]]] = []
+          # Openings with a tick that found the surface already at the pinned size but no frame presented at it yet, which the clock waited for.
           caught = 0
-          # The click lands while the volume popout's opening runs; a try whose click came after the opening ended is set aside.
           for _ in range(20):
               start = len(log_lines("bar: popout "))
-              pointer_at(*centre(icon))
-              time.sleep((TOKENS["motion"]["duration"]["tooltipDelay"] + 200) / 1000)
+              pointer_at(*centre(weather))
               button(True)
               button(False)
-              wait_state(lambda found: found["open"] and found["settled"])
+              wait_motion_ended(start, "open")
               text = "\n".join(log_lines("bar: popout ")[start:])
-              motions = popout_motions(start)
-              park_pointer()
-              close_gone()
-              if "popout open motion interrupted" not in text:
-                  continue
-              machine.log(text)
-              requested = text.index("popout move motion starts from")
-              began = re.search(r"popout move motion starts \d+ ms after it was asked for, once the surface was drawn at (\d+) px", text[requested:])
+              began = re.search(r"popout open motion starts \d+ ms after it was asked for, once the surface was drawn at (\d+) px", text)
               assert began is not None and int(began.group(1)) == pinned, text
-              # A first tick after the frame at the pinned size was out finds nothing to wait for.
-              waits = text[requested : requested + began.start()]
-              caught += any(int(last) != pinned for last in re.findall(rf"waits for a frame at {pinned} px; the surface is at {pinned} px, its last frame at (\d+) px", waits))
-              moves.append([frame[:2] for kind, how, frames in motions if (kind, how) == ("move", "ended") for frame in frames])
-              if len(moves) == 5:
+              caught += any(int(last) != pinned for last in re.findall(rf"waits for a frame at {pinned} px; the surface is at {pinned} px, its last frame at (\d+) px", text[: began.start()]))
+              opens.append([frame[:2] for kind, how, frames in popout_motions(start) if (kind, how) == ("open", "ended") for frame in frames])
+              machine.send_key("esc")
+              wait_for_output(machine, "true", lambda _: bar()["popout"]["item"] == "")
+              if len(opens) >= 5 and caught > 0:
                   break
-          else:
-              raise AssertionError(f"only {len(moves)} of 20 clicks came while the volume popout opened")
+          machine.log(f"{caught} of {len(opens)} openings waited for a frame at the pinned size")
           # With the frame guard off this never happens (T29: the configure came first in 4 of 5 moves).
-          assert caught > 0, "no move found the surface at its pinned size before its first frame there"
+          assert caught > 0, "no opening found the surface at its pinned size before its first frame there"
           # Logged, not judged: the ticks' intervals stayed as short with the frame guard off (TASKS.md T29).
-          machine.log(f"first frame intervals of the moves: {sorted(frames[1][0] - frames[0][0] for frames in moves)} ms")
+          machine.log(f"first frame intervals of the openings: {sorted(frames[1][0] - frames[0][0] for frames in opens)} ms")
           start = len(log_lines("bar: popout "))
-          pointer_at(*centre(icon))
+          pointer_at(*centre(weather))
+          button(True)
+          button(False)
           wait_motion_ended(start, "open")
-          pointer_at(*centre(bar()["rects"]["ai"]))
-          wait_motion_ended(start, "move")
-          # Back to the volume icon: the surface is already as deep as its popout needs.
           start = len(log_lines("bar: popout "))
-          pointer_at(*centre(icon))
+          pointer_at(*centre(status))
+          button(True)
+          button(False)
           wait_motion_ended(start, "move")
           text = "\n".join(log_lines("bar: popout ")[start:])
           assert "popout move motion starts from" in text and "motion waits for a frame" not in text, text
-          start = len(log_lines("bar: popout "))
+          close_gone()
           park_pointer()
-          wait_motion_ended(start, "close")
 
       with subtest("Opening and closing the control center: the popout's bottom edge moves on the spring by rule 6 (C7)"):
           opens: list[list[list[int]]] = []

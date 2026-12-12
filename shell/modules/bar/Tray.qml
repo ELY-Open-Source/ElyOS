@@ -14,12 +14,10 @@ Row {
     readonly property bool folding: shown < items.length
     readonly property Item moreItem: more
 
-    // The pointer entered (on) or left an icon.
-    signal pointed(Item icon, SystemTrayItem item, bool on)
-    // The pointer entered (on) or left the more item.
-    signal pointedMore(Item icon, bool on)
-    // An icon was right-clicked, for its menu, or the more item clicked, for its list.
-    signal asked
+    // An icon was right-clicked, for its menu.
+    signal asked(Item icon, SystemTrayItem item)
+    // The more item was clicked, for its list.
+    signal askedMore(Item icon)
 
     // Test reader: the programs' ids, whether each is folded into the more item, and their icons' places (the more item's for the folded) in screen-local logical pixels.
     function snapshot(): var {
@@ -47,11 +45,12 @@ Row {
         model: tray.items
 
         TrayIcon {
+            id: icon
+
             required property int index
 
             visible: index < tray.shown
-            onPointed: (icon, item, on) => tray.pointed(icon, item, on)
-            onAsked: tray.asked()
+            onAsked: tray.asked(icon, icon.modelData)
         }
     }
 
@@ -61,13 +60,9 @@ Row {
         visible: tray.folding
         glyph: "more_horiz"
 
-        HoverHandler {
-            onHoveredChanged: tray.pointedMore(more, hovered)
-        }
-
         TapHandler {
             acceptedButtons: Qt.LeftButton
-            onTapped: tray.asked()
+            onTapped: tray.askedMore(more)
         }
     }
 }

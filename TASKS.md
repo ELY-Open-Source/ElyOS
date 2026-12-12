@@ -884,11 +884,16 @@
   - 第 1 轮 FAIL：失败判定会被后续批次冲掉；日志只有累计排除数；T29e 漏了 control-center 的悬停子测试；会话菜单在 T29e 与 T30 重复。修：每个方向首个判定即为最终并立即断言；每批记排除数；T29e 补 control-center.nix；会话面留在 T30。
   - 第 2 轮 FAIL：三个弹簧 helper 在返回排除总数前断言，失败批次的排除数不进日志。advisor (b)：根因成立，改为调用处先记日志再断言。修：四个 helper 只判定并返回（判定或 None、排除总数），四个调用处一律先记本批排除数再断言。人为失败路径见 .cache/logs/forced-T29d.log（第 1 批排除 3/5、第 2 批排除 2/5，之后 AssertionError）。
   - 第 3 轮 PASS：test-bar、test-control-center、test-ai-panel 通过；verify 退出 0（.cache/logs/verify-T29d-r3.log）。
-- [ ] T29e 顶栏不悬停预览，只点击打开（D26）
+- [x] T29e 顶栏不悬停预览，只点击打开（D26）
   - 内容：去掉栏小窗的悬停打开（Popout.qml 的 follow、delay、leave 与只服务悬停的内容：AI 入口、会话按钮、状态胶囊各图标的提示）；天气项加点击打开；AI 入口点击直接长出 AI 弹窗；托盘图标右键菜单、窗口标题点击、更多项点击保持；会话按钮点击保持现有的会话菜单开合（移到栏的面归 T30）；control-center.nix 里等悬停小窗的子测试（音量悬停中钉住、AI 悬停）改为点击触发；设计稿 2.8、第 7、11 节与差距清单按 D26 改写；不再使用的文案键从 zh_CN.json 删去。
   - 完成标准：悬停任一栏项 tooltipDelay 之后再等 500 ms，`bar state()` 的小窗仍关闭；点击天气、窗口标题、状态胶囊、AI 入口各打开对应的面并钉住；托盘子菜单的开合延时与安全三角区断言保留；test-bar、test-ai-panel、test-weather、test-control-center 通过；更新截图；verify 退出 0。
   - 依赖：T29d
   - 文件：shell/modules/bar/*, shell/modules/ai-panel/*（仅入口）, shell/strings/zh_CN.json（删键）, docs/design.md, checks/test/bar.nix, checks/test/ai-panel.nix, checks/test/weather.nix, checks/test/control-center.nix, checks/test/lib/*.py
+  - 另改：tools/lib/bar-motion.test.mjs（随 springPeak 删去）, docs/screenshots/bar.png, docs/screenshots/bar-tray-menu.png, checks/test/control-center-race.nix, shell/state/AiState.qml 与 shell/modules/ai-panel/AiPanel.qml（删去只供 AI 预览读的 provider、model）, shell/modules/control-center/ControlCenter.qml（`reveal` 日志）。
+  - 假设：打开的面都钉住，`Popout.qml` 的 `pinned` 与 `open` 合并，`keyed` 删去（打开即独占键盘）；状态胶囊各图标的小窗（含音量滑条、勿扰开关）删去，点状态胶囊打开控制中心，里面有同样的控件；天气项原已可点击打开。
+  - 根因修复：点击时托盘内容的 Column 下一帧才排版，小窗先按旧尺寸展开再改尺寸，`show()` 先 `forceLayout()`；钉住的小窗收回时表面从整屏缩回，Hyprland 把旧画面压进新尺寸显示一帧（录屏下沿 490 → 347 → 490），表面显示期间改为一直整屏，按需加深表面的 `depth`/`grow`/`springPeak`/`TrayMenu.lowest` 删去；开着的小窗独占键盘，聚焦窗口关闭后 Hyprland 不聚焦别的窗口，窗口小窗在标题无窗口时收回（T27g 子测试随之改写）。
+  - 测试：弹簧录制改为右键无菜单托盘程序展开、点天气（同高换项）、点状态胶囊（换成控制中心）、再点收回；底边录制列加长到下边框之上（POPOUT_SPAN 750）；同高换项取行按真实圆角 min(R, 高/2) 放宽 1 px（一行高的小窗 49 px，R 25）。B6 一次失败（录到峰值 33，阈值需大于 33，帧稀），重跑通过，未改。
+  - verify 一轮：test-ai-panel 滚动读数子测试失败（滚动中每次读状态 0.55 s，通过时 0.22 s，主机负载），单独重跑通过，未改。test-control-center-race 两处：关闭中点旁边的子测试，读数用时约 4.5 s 长于 2.9 s 的关闭，改为点后先读状态再等 wev，刚度 1 → 0.5（关闭约 4.1 s）；小屏滚动磁贴子测试，5 格滚轮有时滚 34 px、有时 110 px，110 px 时亮度滑条移到指针下，回滚的滚轮被滑条接走（日志 `set-brightness.sh 55`），指针改放在磁贴里滑条轨道右端之外。第 1 轮评审后的 verify 里同一子测试一次失败：打开时页面已在 232 px（磁贴顶到 -102），原因未定位（信息不足）；焦点定位不是原因，单独重跑时亮度滑条最多把页面滚到 38 px。`ControlCenter.qml` 的 `reveal` 加了日志（项、位置、页高、滚动前后），单独重跑通过。
 - [ ] T30 返工：OSD 与会话菜单外观（O1–O3、S1–S2）
   - 内容：OSD 为右边框中段的窄抽屉（两根竖向滑条；没有栏入口，留在右边框）；会话菜单改为从顶栏会话按钮长出的面（D22，用 T27e2 的面；竖排按钮、错误卡）；T15b 的逻辑与断言全部保留。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； O1–O3、S1–S2 各条判据；`test-osd-session` 通过；更新截图；verify 退出 0。

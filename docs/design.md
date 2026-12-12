@@ -440,7 +440,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 - **滑块**：轨道高 `size.control.sliderTrack`、`color.sunken`、`radius.full`；已填充段 `color.focus`；圆钮直径 `size.control.sliderThumb`、`color.fg`、`shadow.raised`。OSD 的竖向滑条见第 12 节。拖动时数值实时生效，不等松手。
 - **输入框**：跟随 caelestia 的胶囊输入框（`launcher/apps`、`lock/locked`）：高 `size.auth.fieldHeight`（登录/锁屏）或 `size.launcher.inputHeight`（启动器）；`color.sunken` 底、单行 `radius.full`、多行（AI 面板）`radius.xxl`，无描边；聚焦时不加描边（光标即焦点），键盘焦点环只用于按钮类元素。
 - **焦点环**：键盘焦点在任何可点元素上都画 `border.width.focus` 的 `color.focus` 外描边，外扩 `space.xxs`。鼠标点击不显示焦点环。
-- **工具提示**：悬停 `motion.duration.tooltipDelay` 后出现，`color.tooltipBg` 底、`color.tooltipFg` 字、`font.size.sm`、`radius.full`、内边距 `space.xs` × `space.sm`，进出 `motion.duration.fast`。侧栏上的项不用工具提示，用弹出小窗（第 7 节）。
+- **工具提示**：悬停 `motion.duration.tooltipDelay` 后出现，`color.tooltipBg` 底、`color.tooltipFg` 字、`font.size.sm`、`radius.full`、内边距 `space.xs` × `space.sm`，进出 `motion.duration.fast`。顶栏上的项不用工具提示，悬停也不出小窗（D26）；点击栏项打开小窗（第 7 节）。
 - **加载指示**：直径 `size.icon.md` 的圆弧，描边 2，`color.fgSubtle`，每圈 `motion.duration.bootLoop` 匀速旋转，只在等待时出现。
 
 ### 2.6 开机 → 登录 → 桌面的连续性
@@ -507,11 +507,11 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
   - 形状：一个 QML `Shape`，贴边框的一边向外延伸 `size.frame.thickness` 盖住边框（看不出接缝），两侧与边框相接处画半径 `radius.frame` 的内凹圆角，外角 `radius.frame`；填充 `color.bg`；阴影 `shadow.frame`。
   - 位置：各节“ElyOS 的做法”写明依附的边和对齐方式，沿用上表 caelestia 的位置。
   - 动效：1.8 规则 1：展开时贴边的那条边不动，形状沿展开方向长大；内容按最终尺寸布局、随形状裁切显出。
-- **控制中心不悬停展开**（D22 (4)，T29）：上沿是顶栏，不再有上边框中段的抽屉和悬停展开。控制中心是从状态胶囊长出的钉住的栏小窗（第 10 节）：点状态胶囊、时钟或 `SUPER + N` 打开，按 `Esc`、点面外或再点状态胶囊、时钟收回；悬停状态胶囊只出它自己的栏小窗。
+- **控制中心不悬停展开**（D22 (4)，T29）：上沿是顶栏，不再有上边框中段的抽屉和悬停展开。控制中心是从状态胶囊长出的钉住的栏小窗（第 10 节）：点状态胶囊、时钟或 `SUPER + N` 打开，按 `Esc`、点面外或再点状态胶囊、时钟收回；悬停状态胶囊不打开任何面（D26）。
 - 互斥：control-center 与 ai-panel 的互斥（2.1）保留：组件逻辑不变，抽屉形态只改视觉。
 - **从栏长出的面：互斥与钉住（D22 (8)）**。栏小窗、托盘菜单、AI、天气、控制中心、会话菜单都是从栏项长出的面，同一时刻只开一个；control-center 与 ai-panel 的互斥是它的一部分。
-  - 悬停打开：指针停在栏项上时打开该项的面；指针离开栏与面满 `motion.duration.fast` 后收回（现有栏小窗的做法，第 7 节）。托盘菜单开着子菜单时，先按 2.10 的关闭延时关子菜单，再按此收回。
-  - 钉住：点击栏项或用快捷键打开的面是钉住的。钉住期间悬停别的栏项不替换它；按 `Esc`、点面外或再点该栏项收回。钉住期间点别的栏项，换成那一项的面，仍钉住。多块屏时全局只钉住一个：一块屏的面钉住，其他屏开着的面收回，悬停也不打开；在任一块屏上点面外、按 `Esc` 都收回它；它所在的屏被拔掉时不再有钉住的面。实现（T27e2，`Popout.qml`、`Bar.qml` 的 `pinnedPopout`，钉住的是哪个只由它决定）：钉住时小窗取键盘（独占），指针在哪块屏 `Esc` 都到它，先关托盘的子菜单，没有子菜单时收回；钉住期间每块屏的小窗表面都铺满栏以下整屏、整块接收输入（同控制中心的做法），点在钉住的抽屉与托盘菜单卡片之外即由 `Bar.qml` 收回钉住的面，这一下不传给下面的窗口。不用 Hyprland 的焦点抓取：抓取开始时它把键盘交给指针下的抓取表面（栏），小窗收不到 `Esc`（`src/managers/SeatManager.cpp` 的 `refocusGrab`）；层表面转为键盘独占时它又结束已有抓取（`src/desktop/view/LayerSurface.cpp`）。假设（T27e2）：现在点击即钉住的是活动窗口标题、托盘 `more_horiz` 项（左键）与托盘图标（右键，收进 `more_horiz` 的也一样）；AI 入口（T34）、状态胶囊与时钟（T29）的点击打开从栏长出的 AI 弹窗与控制中心，也是钉住的；会话按钮的点击在 T30 改为长出面之前仍按第 7 节操作表。
+  - 不悬停打开（D26，用户要求：悬停预览与点击弹出重合）：指针停在栏项上不打开任何面，栏项只有悬停底色；面只由点击或快捷键打开。指针离开栏与面不收回面；托盘菜单开着子菜单时，指针离开按 2.10 的关闭延时关子菜单。
+  - 钉住：打开的面都是钉住的。悬停别的栏项不替换它；按 `Esc`、点面外或再点该栏项收回。钉住期间点别的栏项，换成那一项的面，仍钉住。多块屏时全局只钉住一个：一块屏的面钉住，其他屏开着的面收回；在任一块屏上点面外、按 `Esc` 都收回它；它所在的屏被拔掉时不再有钉住的面。实现（T27e2，`Popout.qml`、`Bar.qml` 的 `pinnedPopout`，钉住的是哪个只由它决定）：钉住时小窗取键盘（独占），指针在哪块屏 `Esc` 都到它，先关托盘的子菜单，没有子菜单时收回；钉住期间每块屏的小窗表面都铺满栏以下整屏、整块接收输入（同控制中心的做法），点在钉住的抽屉与托盘菜单卡片之外即由 `Bar.qml` 收回钉住的面，这一下不传给下面的窗口。不用 Hyprland 的焦点抓取：抓取开始时它把键盘交给指针下的抓取表面（栏），小窗收不到 `Esc`（`src/managers/SeatManager.cpp` 的 `refocusGrab`）；层表面转为键盘独占时它又结束已有抓取（`src/desktop/view/LayerSurface.cpp`）。点击打开的栏项（T27e2、D26）：活动窗口标题、天气、托盘 `more_horiz` 项（左键）与托盘图标（右键，收进 `more_horiz` 的也一样）；AI 入口（T34）、状态胶囊与时钟（T29）的点击打开从栏长出的 AI 弹窗与控制中心，也是钉住的；会话按钮的点击在 T30 改为长出面之前仍按第 7 节操作表。
   - 替换：已开着的面换成另一项时不先收回再展开，同一个面按 1.8 的液态动效移到新栏项、换成新尺寸（换位）。
   - 不在此列：通知弹出、OSD、启动器不从栏长出，与这些面各自独立。
 
@@ -569,12 +569,12 @@ D17 的五条对所有界面生效，T26–T35 的完成标准都含此节。下
 | 项 | 值 |
 | --- | --- |
 | 开启延时 | `motion.duration.menuOpenDelay` = 200 ms：指针停在有子菜单的项上满 200 ms 才打开子菜单；点击或按 `→` 立即打开，另一项已打开的子菜单随即关闭；悬停时另一项的子菜单已打开，等它按关闭延时关闭后再打开；到期时按指针当时所在的项重新判断，该项已不在指针下（指针移动或列表滚动）、不可用或没有子菜单则不打开；滚动把另一项带到指针下时，该项重新计 200 ms |
-| 关闭延时 | `motion.duration.menuCloseDelay` = 300 ms：指针离开父项、子菜单和安全三角区满 300 ms 才关闭子菜单；指针在三角区内时不计时，回到三处任一处则取消关闭；指针离开整个小窗时同样先等子菜单按关闭延时关闭，小窗随后收起；滚动把已打开子菜单的父项带离指针时按指针离开处理；计时只在指针离开三处时开始（按键打开、指针从未到过的子菜单不计时）；指针不动而父项、任一级子菜单的卡片或屏幕变化时同样判定，离开则开始计时、回到则取消，每一级都如此 |
+| 关闭延时 | `motion.duration.menuCloseDelay` = 300 ms：指针离开父项、子菜单和安全三角区满 300 ms 才关闭子菜单；指针在三角区内时不计时，回到三处任一处则取消关闭；指针离开整个小窗时子菜单同样按关闭延时关闭，小窗保持打开（D26）；滚动把已打开子菜单的父项带离指针时按指针离开处理；计时只在指针离开三处时开始（按键打开、指针从未到过的子菜单不计时）；指针不动而父项、任一级子菜单的卡片或屏幕变化时同样判定，离开则开始计时、回到则取消，每一级都如此 |
 | 安全三角区 | 指针从父项移向子菜单时，以当前指针坐标与子菜单靠近父菜单一侧的上、下端点连成三角形（指针每移动一次，新位置在旧三角形内则以新位置为顶点）；指针在三角形内时子菜单保持打开，途经的其他项不触发开启延时；指针离开三角形后按普通悬停处理 |
 | 展开方向 | 子菜单在父菜单右侧飞出，第一项的顶边与父项顶边对齐；右侧放不下时改到左侧（尺寸上限保证至少一侧放得下）；更深一级沿上一级的方向继续，那一侧放不下时才换到另一侧；下沿越出屏幕时上移到贴住屏幕下沿 |
 | 尺寸上限 | 每一级菜单的宽、高都有上限：第一级宽不超过 `size.bar.popoutPreview` 与左右边框转角之间的宽度，高不超过栏下沿到下边框转角的高度，子菜单宽不超过父菜单左右两侧中较宽一侧的屏幕宽度、高不超过屏幕，从不盖住父菜单。超高时内容竖向滚动，每次打开的子菜单从顶部开始，滚动后按指针所在的项重新判断悬停，键盘选中项（含按键打开时的第一项）滚入视野；超宽时宽取上限，标签末尾省略，不横向滚动 |
 | 外观 | 子菜单是小抽屉：`color.bg`、`radius.xxl`、`shadow.floating`，内边距 `space.sm`；菜单项上下内边距 `space.sm`，指针或键盘所在项与已打开子菜单的父项底色 `color.hover`（`radius.lg`）；复选项前 `check_box` / `check_box_outline_blank`，单选项前 `radio_button_checked` / `radio_button_unchecked`；不可用项 `opacity.disabled` |
-| 键盘 | 点击菜单后菜单取得键盘，小窗换到其他内容或其他程序的菜单时交还；`↑` / `↓` 移动，`→` / `Enter` 打开子菜单并选中第一项（`Enter` 在无子菜单的项上执行该项），`←` / `Esc` 关闭当前子菜单回到父项；指针停在该父项上不重新打开它，指针离开该项后恢复悬停打开 |
+| 键盘 | 打开的小窗独占键盘（2.8），点击菜单后菜单取得小窗里的焦点；`↑` / `↓` 移动，`→` / `Enter` 打开子菜单并选中第一项（`Enter` 在无子菜单的项上执行该项），`←` / `Esc` 关闭当前子菜单回到父项；指针停在该父项上不重新打开它，指针离开该项后恢复悬停打开 |
 
 延时取值是假设（取推荐项，TASKS.md T25a）。偏离 caelestia：它的托盘菜单在同一个小窗里切入子菜单（锁定版本 `modules/bar/popouts/TrayMenu.qml` 是 `StackView`，点有子菜单的项 `push` 子菜单页，子菜单页的菜单项之后、页底一行 `chevron_left` 返回；对照采集里 nm-applet 的菜单没有子菜单，序列看不到这一步）。D17(2) 要求父菜单与子菜单同时可见、有安全三角区，同窗切入做不到，按 D17 优先改为侧向飞出。
 
@@ -590,8 +590,9 @@ D17 的五条对所有界面生效，T26–T35 的完成标准都含此节。下
 | `ai.welcome.body` | 在下面输入即可开始，上方会显示这次用的是本地还是云端。 | 删除 | T34 |
 | `ai.local_only.hint` | 打开后，对话内容不会离开这台电脑，也不会发到云端。 | 删除；开关只用 `ai.local_only.label` | T34 |
 | `ai.provider.picker` | 选择本地或云端的AI | writer 改写为控件名称 | T34 |
-| `bar.session.tooltip` | 锁定、注销、重启或关机 | writer 改写为控件名称 | T27 |
-| `bar.dnd.tooltip` | 勿扰已打开，普通通知不再弹出 | writer 改写为状态名称 | T27 |
+| `bar.session.tooltip` | 锁定、注销、重启或关机 | T27 改写为控件名称；D26 删除 | T29e |
+| `bar.dnd.tooltip` | 勿扰已打开，普通通知不再弹出 | T27 改写为状态名称；D26 删除 | T29e |
+| `bar.ai.tooltip`、`bar.network.*.tooltip`、`bar.volume.tooltip`、`bar.volume.muted.tooltip`、`bar.battery.tooltip`、`bar.battery.charging.tooltip` | 栏项小窗里的说明 | D26 删除：栏项悬停不出小窗，状态胶囊点击打开控制中心 | T29e |
 
 T25a 删去了当时没有任何源码引用的 11 个 key（`control.media.*` 7 个、`control.calendar.*` 4 个，原文见提交 882f3a4 的 `shell/strings/zh_CN.json`）；T29b 实现媒体页与月历时按原文加回。此后 `rule-strings-used` 要求 `zh_CN.json` 的每个 key 都被 `shell/`、`greeter/`、`lock/` 的源码引用：完整 key 出现在某个引号里（任何字符串都算，包括与取文案无关的）。源码不用模板字符串拼 key；拼出来的 key 会被判为未引用。
 
@@ -952,7 +953,7 @@ T16 必须以测试覆盖的场景：
 
 ### ElyOS 的做法
 
-跟随：边框的一部分、常驻、悬停弹出小窗、工作区胶囊的三种槽位形态与切换动效、滚轮手势。偏离（D22，用户要求，类似 macOS）：栏在屏幕上沿横排，不是 caelestia 的左侧竖栏；小窗从栏下沿长出。模块名、namespace（`ely-bar`）与 IPC 不变。其他偏离逐条写在各项下。
+跟随：边框的一部分、常驻、从栏长出的弹出小窗、工作区胶囊的三种槽位形态与切换动效、滚轮手势。偏离（D22，用户要求，类似 macOS）：栏在屏幕上沿横排，不是 caelestia 的左侧竖栏；小窗从栏下沿长出；小窗只由点击打开，悬停不打开（D26，用户要求：悬停预览与点击弹出重合）。模块名、namespace（`ely-bar`）与 IPC 不变。其他偏离逐条写在各项下。
 
 #### 布局
 
@@ -981,17 +982,16 @@ T16 必须以测试覆盖的场景：
 
 右组的次序是托盘、天气、状态胶囊、时钟、会话按钮。栏的最小宽度是 664 逻辑像素：最坏的组合是有电池、勿扰开启、托盘收到只剩“更多”项、AI 未设置（模式文字最长）、天气项只留图标、标题宽 0（`BarWindow.qml` 的 `least`，`test-weather` 实测 663.95）。窄于它的屏放不下，间距被压破，栏写一条 `bar: <屏> is <宽> px wide, the bar needs <最小宽度>` 警告，不做别的。按 2.6 第 1 条，缩放 2 从物理高 1440 起用，横屏得到的逻辑宽不低于 1280，竖放的 1440 宽屏是 720；低于 664 只出现在手动设缩放时。托盘收到只剩“更多”项后仍放不下温度时，天气项只留图标，温度在天气弹窗里看（`layout.mjs` `keeps`）。验收（T27f 第 2 轮审查）：640 逻辑像素（1280 × 800、缩放 2）、无电池、托盘为空、勿扰开启时，温度显示，标题只剩约 13 px，按第 4 项缩短到放不下一个字，各项间距不变；再加电池与托盘程序，栏写出上面的警告、最小宽度 664；768 逻辑像素（缩放 5/3）、同一组合下，相邻各项间距都等于 `space.lg`（`check_bar`）。
 
-**弹出小窗**（抽屉，2.8）：悬停栏项 `motion.duration.tooltipDelay` 后，从栏下沿长出，水平中心与该项对齐（贴近屏幕左右边时向内收，不越过边框转角）；内容的宽不超过左右边框转角之间，高不超过栏下沿到下边框转角；内边距 `space.lg`，内容如下。小窗取代原稿的工具提示：原来工具提示里的信息都移进小窗，文案 key 不变。
+**弹出小窗**（抽屉，2.8）：点击栏项后立即从栏下沿长出，钉住（2.8）；悬停不打开（D26），水平中心与该项对齐（贴近屏幕左右边时向内收，不越过边框转角）；内容的宽不超过左右边框转角之间，高不超过栏下沿到下边框转角；内边距 `space.lg`，内容如下。栏项没有工具提示（D26）。
 
-| 悬停项 | 小窗内容 |
+| 点击项 | 小窗内容 |
 | --- | --- |
-| AI 入口 | `bar.ai.tooltip`；下一行 `ModeBadge` + 当前提供方名与模型名（同第 11 节标题栏） |
+| AI 入口 | AI 弹窗（第 11 节） |
 | 工作区胶囊 | 无小窗（跟随 caelestia：`bar/hover-workspaces` 没有小窗）；悬停的槽位底色 `color.hover` |
-| 活动窗口 | 应用图标（`size.icon.xl`）、完整标题（`font.size.lg`，最多 2 行）、应用 id（`font.size.sm`、`color.fgSubtle`）；下面是窗口的实时缩略图（宽 `size.bar.popoutPreview`，新增 400，观察值；`radius.xxl`），用 Quickshell 的屏幕拷贝组件实现。无聚焦窗口时无小窗 |
-| 托盘图标 | 该程序的菜单（DBusMenu），菜单项 `font.size.md`，分隔线 `color.border`；有子菜单的项右侧 `chevron_right` |
-| 时钟 | 无小窗（跟随 caelestia）；完整日期 `common.format.date_long` 在控制中心里可见（第 10 节） |
-| 状态胶囊里的某个图标 | 该项的说明：网络 `bar.network.*`，音量 `bar.volume.*` + 一条横向滑块（同第 10 节），电量 `bar.battery.*`，勿扰 `bar.dnd.tooltip` + 勿扰开关 |
-| 会话按钮 | `bar.session.tooltip` |
+| 活动窗口 | 应用图标（`size.icon.xl`）、完整标题（`font.size.lg`，最多 2 行）、应用 id（`font.size.sm`、`color.fgSubtle`）；下面是窗口的实时缩略图（宽 `size.bar.popoutPreview`，新增 400，观察值；`radius.xxl`），用 Quickshell 的屏幕拷贝组件实现。无聚焦窗口时无小窗；小窗开着时聚焦的窗口关闭，小窗收回：开着的小窗独占键盘，Hyprland 不把焦点交给别的窗口（T29e） |
+| 托盘图标（右键） | 该程序的菜单（DBusMenu），菜单项 `font.size.md`，分隔线 `color.border`；有子菜单的项右侧 `chevron_right`。没有菜单的程序显示它的提示标题（没有时为标题或 id） |
+| 时钟、状态胶囊 | 控制中心（第 10 节）；完整日期 `common.format.date_long` 在控制中心里可见 |
+| 会话按钮 | 无小窗：打开会话菜单（T30 改为从按钮长出的面） |
 | 天气 | 有数据时：天气图标（`size.icon.xl`）右边三行：温度（`font.size.xxl`、`font.weight.medium`）、天气状况（`weather.condition.*`，`color.fgMuted`）、位置名（`font.size.sm`、`color.fgSubtle`）；下面 5 行预报，每行日（首行 `weather.today`，其余 `weather.format.day`）、图标（`size.icon.md`，`color.fgMuted`）、低高温（`weather.range`，`color.fgMuted`，右对齐），三列各按最宽的一项对齐。更新失败而有旧数据时，当前天气下多一行：`weather.error`（`color.danger`）+ `weather.updated`（旧数据到达的时刻，`common.format.time`，`color.fgSubtle`），都是 `font.size.sm`。还没有数据时只有一行：`weather.unset` / `weather.loading`（`color.fgMuted`）或 `weather.error`（`color.danger`） |
 | 托盘的 `more_horiz` 项 | 收进来的托盘图标竖排；左键激活该程序，右键在同一小窗里显示它的菜单 |
 
@@ -1015,7 +1015,7 @@ T16 必须以测试覆盖的场景：
 
 - 顶栏随会话出现：从上沿长到 `size.bar.height`，`motion.duration.drawerIn` + `motion.curve.drawerIn`；`bar toggle` 隐藏 / 显示同此动画反向（收回用 `motion.duration.drawerOut` + `motion.curve.drawerOut`）。
 - 工作区切换（依据 `bar/workspace-click-3`）：当前工作区胶囊的左沿和右沿分别移动到新槽位：朝移动方向的那条沿先走（`motion.duration.base`），另一条沿后到（`motion.duration.slow`），两者都用 `motion.curve.emphasized`，于是胶囊在途中拉长、到位后收短。这里允许动宽度：只改胶囊自己的宽度，不触发其他元素重排。
-- 弹出小窗（T27e2 起按 1.8“液态动效”）：首次出现时下沿与颈部从 0 沿 `motion.spring` 长到位，左右沿直接取目标位置；指针移到另一项时，同一个小窗的下沿、左右沿与颈部从当前位置和速度各走一段同一弹簧，内容交叉淡变 `motion.duration.fast`；指针离开栏和小窗后下沿与颈部回到 0，第一次到达栏下沿即结束。小窗的左右沿留在两侧边框圆角之间，下沿不低于下边框圆角，右沿不越过左沿：过冲要越过这些界限，那条沿就停在界限上，其他沿照常过冲回落。界限与终点都在定义处取整（弹簧的定义域）。小窗表面向下只到本次打开以来下沿可能到的最远处（弹簧的峰值，逐毫秒取样加 1 px）加阴影。
+- 弹出小窗（T27e2 起按 1.8“液态动效”）：首次出现时下沿与颈部从 0 沿 `motion.spring` 长到位，左右沿直接取目标位置；点另一项时，同一个小窗的下沿、左右沿与颈部从当前位置和速度各走一段同一弹簧，内容交叉淡变 `motion.duration.fast`；收回（`Esc`、点小窗以外、再点同一项）时下沿与颈部回到 0，第一次到达栏下沿即结束（D26）。小窗的左右沿留在两侧边框圆角之间，下沿不低于下边框圆角，右沿不越过左沿：过冲要越过这些界限，那条沿就停在界限上，其他沿照常过冲回落。界限与终点都在定义处取整（弹簧的定义域）。小窗显示期间表面一直是整屏（T29e：表面改尺寸时 Hyprland 把旧画面压进新尺寸显示一帧）。
 - 窗口标题变化：旧标题淡出、新标题淡入，`motion.duration.fast`。
 - 图标切换：交叉淡变 `motion.duration.fast`。
 - AI 模式切换：点、模式图标和文字的颜色在 `motion.duration.base` 内过渡，点按 `motion.curve.emphasized` 做一次 1 → 1.3 → 1 的弹跳。
@@ -1025,15 +1025,15 @@ T16 必须以测试覆盖的场景：
 
 | 位置 | 鼠标 | 键盘 |
 | --- | --- | --- |
-| AI 入口 | 左键：`ai-panel toggle`；悬停：小窗 | `SUPER + A` |
+| AI 入口 | 左键：`ai-panel toggle`（AI 弹窗，钉住） | `SUPER + A` |
 | 工作区槽位 | 左键：切到该工作区；在工作区胶囊上滚轮：切到上 / 下一个工作区 | Hyprland 工作区键 |
-| 活动窗口 | 悬停：小窗；左键：钉住的小窗（2.8）；点小窗的缩略图：聚焦该窗口并关闭小窗 | 钉住时 `Esc` 收回 |
-| 托盘图标 | 左键：激活该程序（`activate`）；悬停：小窗里的菜单；右键：同一菜单，钉住（2.8）；点菜单项执行 | 钉住时 `Esc` 收回 |
-| 托盘的 `more_horiz` 项 | 悬停：小窗；左键：钉住的小窗（2.8） | 钉住时 `Esc` 收回 |
+| 活动窗口 | 左键：钉住的小窗（2.8）；点小窗的缩略图：聚焦该窗口并关闭小窗 | 钉住时 `Esc` 收回 |
+| 托盘图标 | 左键：激活该程序（`activate`）；右键：小窗里的菜单，钉住（2.8）；点菜单项执行 | 钉住时 `Esc` 收回 |
+| 托盘的 `more_horiz` 项 | 左键：钉住的小窗（2.8） | 钉住时 `Esc` 收回 |
 | 时钟 | 左键：`control-center toggle` | — |
-| 状态胶囊 | 左键：`control-center toggle`；在音量图标上滚轮：音量 ±5%（触发 OSD）；悬停：小窗 | `SUPER + N` |
+| 状态胶囊 | 左键：`control-center toggle`；在音量图标上滚轮：音量 ±5%（触发 OSD） | `SUPER + N` |
 | 会话按钮 | 左键：`session toggle` | `SUPER + Escape` |
-| 天气 | 悬停：小窗；左键：钉住的小窗（2.8） | 钉住时 `Esc` 收回 |
+| 天气 | 左键：钉住的小窗（2.8） | 钉住时 `Esc` 收回 |
 
 亮度滚轮（README：`bar.scrollActions.brightness`）不做：栏上没有亮度图标，滚动的目标不明确。栏本身不接收键盘焦点。
 
@@ -1289,7 +1289,7 @@ T16 必须以测试覆盖的场景：
 
 #### 动效
 
-- 打开 / 关闭：栏小窗从状态胶囊下长出 / 收回，1.8 的液态动效（弹簧）；已开着别的栏小窗时就地变形过来。小窗表面显示或换尺寸（钉住时铺满屏）后第一帧很慢（VM 里 50–90 ms），动作的计时从表面按当前尺寸呈现出一帧（窗口的 `frameSwapped`）之后开始，不跳过动作的开头；尺寸没变的换向不等；等 `1 s` 仍没有这一帧时动作放弃并记错误日志（T29）。
+- 打开 / 关闭：栏小窗从状态胶囊下长出 / 收回，1.8 的液态动效（弹簧）；已开着别的栏小窗时就地变形过来。小窗表面显示后第一帧很慢（VM 里 50–90 ms）；表面显示期间一直铺满整屏，收回时也不改尺寸，改尺寸的那一帧 Hyprland 把旧画面压进新尺寸（T29e），动作的计时从表面按当前尺寸呈现出一帧（窗口的 `frameSwapped`）之后开始，不跳过动作的开头；尺寸没变的换向不等；等 `1 s` 仍没有这一帧时动作放弃并记错误日志（T29）。
 - 切换标签：小窗宽高按 1.8 的弹簧同时变到新页的尺寸（换位）；旧页内容 `motion.duration.fast` 淡出（淡完前保留它的位置和滚动位置，由小窗正在收的边裁切；淡出中不接受指针和按键，键盘焦点离开它），淡完后回到顶部；新页内容 `motion.duration.base` 淡入；页高超过小窗能给的高度时页内竖向滚动，每页各自滚动，键盘焦点移到的控件滚入视野；标签下的横线滑到新标签，`motion.duration.base` + `motion.curve.emphasized`。
 - 与 AI 面板互换：一个收回的同时另一个开始展开。
 - 磁贴开关：底色 `motion.duration.fast`。
@@ -1322,7 +1322,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 ### ElyOS 的做法
 
-按 D22 (2)：AI 面板是从顶栏 AI 入口长出、黏着顶栏的弹窗，与栏小窗是同一个面（第 7 节、2.8），用 1.8 的液态动效。悬停 AI 入口仍是预览小窗；点击时预览小窗就地长成 AI 弹窗，不先收回再展开。内容、状态、隐私规则与操作不变。
+按 D22 (2)：AI 面板是从顶栏 AI 入口长出、黏着顶栏的弹窗，与栏小窗是同一个面（第 7 节、2.8），用 1.8 的液态动效。悬停 AI 入口不打开任何面（D26）；点击时 AI 弹窗从栏下沿长出，已开着别的栏小窗时就地变形过来，不先收回再展开。内容、状态、隐私规则与操作不变。
 
 #### 布局
 
@@ -1391,7 +1391,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 #### 动效
 
-- 打开：小窗按 1.8 的液态动效（弹簧，颈部随展开变宽）从栏下沿长出；小窗已在显示 AI 入口的预览时，同一个面从预览的大小与位置按同一弹簧变到 AI 弹窗（换位动作，四条边都不退回预览之内）；输入框获得焦点。
+- 打开：小窗按 1.8 的液态动效（弹簧，颈部随展开变宽）从栏下沿长出；小窗已在显示另一项时，同一个面从当前的大小与位置按同一弹簧变到 AI 弹窗（换位动作）；输入框获得焦点。
 - 关闭：小窗按液态动效收回到栏下沿。
 - 新消息：用户消息从下方 `motion.distance.nudge` 处淡入上移，`motion.duration.base` + `motion.curve.decelerate`；助手回复的占位同样。
 - 流式文字：不逐字动画，直接追加；光标闪烁按 `motion.duration.caretBlink`（亮、灭各一个周期，硬切换）。
@@ -1652,7 +1652,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 - 新增：`common.format.hour`、`common.format.minute`、`notifications.history.count`、`control.tab.overview`、`control.tab.media`、`control.tab.performance`、`control.tab.notifications`、`control.resource.cpu`、`control.resource.memory`、`control.resource.storage`、`control.resource.battery`、`control.media.position`。下面各组表里标“T23 新增”。
 - 需要改写：`launcher.search.placeholder`，D17 之后改短为控件名称，见 2.10。
-- 用途改变：`bar.*.tooltip` 改为顶栏弹出小窗里的文字（第 7 节）；`session.lock`、`session.logout`、`session.reboot`、`session.poweroff` 改为工具提示和屏幕阅读器名称（第 13 节）；`osd.volume.muted` 只作屏幕阅读器名称（第 12 节）；`lock.notifications.count` 仍是屏幕阅读器名称，数量在锁屏右栏显示（第 5 节）。
+- 用途改变：`bar.*.tooltip` 改为顶栏弹出小窗里的文字（第 7 节；D26 取消悬停小窗后这些 key 已删除，T29e）；`session.lock`、`session.logout`、`session.reboot`、`session.poweroff` 改为工具提示和屏幕阅读器名称（第 13 节）；`osd.volume.muted` 只作屏幕阅读器名称（第 12 节）；`lock.notifications.count` 仍是屏幕阅读器名称，数量在锁屏右栏显示（第 5 节）。
 - 不再使用（实现删掉引用后，由 lead 决定是否从 `zh_CN.json` 删除）：`launcher.hint.open`、`launcher.hint.ask_ai`、`launcher.hint.prefix`、`launcher.hint.ask_ai_prefix_mode`、`launcher.hint.close`、`session.greeting`、`session.hint`、`bar.workspace.tooltip`、`bar.control_center.tooltip`、`common.format.weekday_short`（侧栏时钟只有时、分）、`notifications.history.title`（被 `notifications.history.count` 取代）。
 
 ### common（多处复用）
@@ -1706,19 +1706,9 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | key | 用途 |
 | --- | --- |
-| `bar.ai.tooltip` | AI 入口的工具提示 |
 | `bar.control_center.tooltip` | 状态区（控制中心入口）的工具提示 |
-| `bar.session.tooltip` | 会话按钮的工具提示 |
 | `bar.workspace.tooltip` | 工作区点的工具提示；变量 `{index}` |
 | `bar.window.empty` | 没有聚焦窗口时标题处的文字 |
-| `bar.network.wifi.tooltip` | 已连无线网络；变量 `{ssid}`、`{strength}`（0–100） |
-| `bar.network.ethernet.tooltip` | 已连有线网络 |
-| `bar.network.disconnected.tooltip` | 未连接网络 |
-| `bar.volume.tooltip` | 当前音量；变量 `{percent}` |
-| `bar.volume.muted.tooltip` | 已静音 |
-| `bar.battery.tooltip` | 电量（放电中）；变量 `{percent}` |
-| `bar.battery.charging.tooltip` | 电量（充电中）；变量 `{percent}` |
-| `bar.dnd.tooltip` | 勿扰已开启 |
 
 ### weather（顶栏天气，T27f）
 
@@ -1906,11 +1896,11 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | B7 | 窗口标题横排，最大宽 `size.bar.titleMaxWidth` | 应用图标 + 一行标题，占工作区与右组之间的剩余宽度，末尾省略；不足 `size.bar.titleMinWidth` 时托盘收进 `more_horiz`（D22） | `state()` 的标题区：右沿 ≤ 托盘左沿 − `space.lg`；200 个 W 的标题 `titleLines` == 1；最窄屏上托盘收进 `more_horiz`，小窗不越出屏幕 | `bar.nix:253` 的 `title["x"] + title["width"] <= clock["x"] - TOKENS["space"]["sm"]` |
 | B8 | 没有托盘 | 系统托盘（StatusNotifierItem） | 启动 `nm-applet --indicator` 后 `state()` 的托盘项数 == 1，退出后 == 0 且不占位 | 无 |
 | B9 | 时钟一行“时:分 星期”（`common.format.time` + `common.format.weekday_short`） | 一行“时:分”（`common.format.time`）（D22；原目标是竖排两行） | `state()` 的时钟 == `date +%H:%M` | `bar.nix:168` 的格式串断言与 `:176` 的 `f"{time} {WEEKDAYS[...]}"` |
-| B10 | 悬停显示工具提示（`bar.*.tooltip`） | 悬停弹出小窗（抽屉），工具提示文案移进小窗 | 指针停在音量图标上 `motion.duration.tooltipDelay` 后，`state()` 的小窗 == {项: volume, 文字: `bar.volume.tooltip` 填好的值}；`hyprctl -j layers` 多出小窗表面或 bar 表面的输入区扩大；小窗首次出现的动效判据见 B11 | `bar.nix:186`、`:189`、`:204` 等 `status` 断言里的 `"tooltip"` 字段 |
-| B11 | 无 | 活动窗口小窗（标题、应用 id、实时缩略图）、托盘菜单小窗、AI 入口小窗；在项之间移动时同一小窗变形 | 悬停活动窗口：`state()` 小窗项 == window、标题 == `hyprctl activewindow` 的标题；从活动窗口移到托盘：小窗不先消失（`state()` 的 `shown` 一直为真）且最终项 == tray；截图核对缩略图区域不是纯色；悬停音量后展开、移到网络（高度变）、移到会话按钮（高度不变）、离开后收回各 10 次，按 1.8“液态动效”用小窗的帧记录判定（展开、换项、收回判下沿，同高换项判左右沿中行程较大的一条）；录屏四次（在空工作区录：foot 的底色与 `color.bg` 太近，盖住小窗边沿）：展开、换项（高度变）、收回各在小窗不碰圆角的一列上自下而上取下沿，同高换项在小窗中部一行上取左右沿中被判的那条；各帧依次对上记录中的外沿（±1 px），从起点到终点、中间至少 2 个严格在两者之间的位置；展开 100 ms 被换项打断，换项从展开记下的最后一帧出发；钉住：点活动窗口标题后小窗钉住，悬停音量、指针离开都不替换不收回，`Esc`、点面外、再点标题各收回一次，钉住时右键托盘图标换成托盘菜单且仍钉住；两块屏：点标题（有窗口的屏）或右键托盘图标（两块屏各试）钉住 × 本屏或另一屏上点面外、按 `Esc`、另一屏钉住，各收回，悬停另一屏不打开，拔掉钉住所在的屏后另一屏悬停照常打开（T27e2） | 无 |
+| B10 | 悬停显示工具提示（`bar.*.tooltip`） | 按 D26 取消：栏项悬停不出工具提示，也不出小窗；点击打开小窗（B11） | 指针在 AI 入口、工作区、标题、天气、网络、音量、时钟、会话按钮与托盘图标上各停 `motion.duration.tooltipDelay` + 500 ms，`state()` 的小窗仍关闭（`shown`、`engaged` 为假，项为空），`hyprctl -j layers` 没有小窗表面 | `bar.nix:186`、`:189`、`:204` 等 `status` 断言里的 `"tooltip"` 字段 |
+| B11 | 无 | 活动窗口小窗（标题、应用 id、实时缩略图）、托盘菜单小窗、天气小窗，点击打开（D26）；在项之间换时同一小窗变形 | 点活动窗口标题：`state()` 小窗项 == window、标题 == `hyprctl activewindow` 的标题，多出小窗表面；右键托盘图标换过去：小窗不先消失（`state()` 的 `shown` 一直为真）且最终项 == tray；截图核对缩略图区域不是纯色；右键无菜单的托盘程序展开、点天气（高度不变）、点状态胶囊换成控制中心（高度变）、再点状态胶囊收回，每批 5 次，直到各有 5 次可用，至多 30 次，按 1.8“液态动效”用小窗的帧记录判定（展开、换项、收回判下沿，同高换项判左右沿中行程较大的一条）；录屏四次（在空工作区录：foot 的底色与 `color.bg` 太近，盖住小窗边沿）：展开、换项（高度变，在天气与控制中心小窗重叠处取列）、收回各在小窗不碰圆角的一列上自下而上取下沿，同高换项在小窗中部一行上取左右沿中被判的那条；各帧依次对上记录中的外沿（±1 px），从起点到终点、中间至少 2 个严格在两者之间的位置；展开时（点击后 300 ms）点天气打断，换项从展开记下的最后一帧出发；钉住：点活动窗口标题后小窗钉住，悬停音量、指针离开都不替换不收回，`Esc`、点面外、再点标题各收回一次，钉住时右键托盘图标换成托盘菜单且仍钉住；两块屏：点标题（有窗口的屏）或右键托盘图标（两块屏各试）钉住 × 本屏或另一屏上点面外、按 `Esc`、另一屏钉住，各收回，悬停另一屏不打开，拔掉钉住所在的屏后点天气照常打开（T27e2、D26） | 无 |
 | B12 | 会话按钮 `color.fg` | `color.danger` | `state()` 或截图：会话图标像素 == `color.danger` | 无 |
 | B13 | 侧栏从上方滑入（`slow` + `decelerate`） | 从上沿长出（`drawerIn`）（D22） | 录制 `bar toggle` 显示、隐藏各不少于 5 次：栏下沿按 1.8 规则 6 的四项与展开组 / 收回组的并集比，中段至少 2 个位置 | 无 |
-| B14 | 无 | 按 D22 (4) 取消：上沿是顶栏，不再悬停上边框展开控制中心；悬停状态胶囊仍是该图标的栏小窗 | 无 | 无 |
+| B14 | 无 | 按 D22 (4) 取消：上沿是顶栏，不再悬停上边框展开控制中心；悬停状态胶囊不打开任何面（D26） | 无 | 无 |
 
 ### launcher（第 8 节）
 
@@ -1983,8 +1973,8 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| A1 | 右侧浮动面板，宽 `size.aiPanel.width`（440），离屏幕边与顶栏 `space.sm`，半透明、`radius.xl`、`shadow.floating` | 顶栏 AI 入口下的栏小窗（2.8，D22 (2)），宽 `size.aiPanel.width`（432），钉住；标题行、消息区、输入区同在一个面里，不分卡、不加分割线（第 11 节） | `bar state` 的小窗：`item` == `chat`、`pinned`；上沿 == 栏下沿；宽 == `size.aiPanel.width`；左沿 == AI 入口中心减半宽，夹在边框转角之间（`popout_bounds()`）；0 < 高 ≤ 小窗界限；高随内容：一问一答后比空对话高 | `ai-panel.nix` 的 `reserved` 不变断言保留；截图（`machine.screenshot("ai-panel")`）重新核对 |
-| A2 | 从右侧滑入（`slow`） | 与栏小窗同一面、同一弹簧（1.8）：从栏下沿长出、收回；预览小窗显示时点 AI 入口，同一个面就地长成 AI 弹窗 | 点击后第一段动作是一次跑完的换位（`move`，未被打断）；高、左沿、右沿各在预览值与终值之间至少经过 2 个位置，不退回预览之内，首次到达终值前不回头；再点 AI 入口收起并解除钉住；弹簧的时长与过冲按 1.8 规则 6 由 `bar.nix` 的小窗录制判定 | `ai-panel.nix` 的 `settled` 等待保留 |
+| A1 | 右侧浮动面板，宽 `size.aiPanel.width`（440），离屏幕边与顶栏 `space.sm`，半透明、`radius.xl`、`shadow.floating` | 顶栏 AI 入口下的栏小窗（2.8，D22 (2)），宽 `size.aiPanel.width`（432），钉住；标题行、消息区、输入区同在一个面里，不分卡、不加分割线（第 11 节） | `bar state` 的小窗：`item` == `chat`、`shown`；上沿 == 栏下沿；宽 == `size.aiPanel.width`；左沿 == AI 入口中心减半宽，夹在边框转角之间（`popout_bounds()`）；0 < 高 ≤ 小窗界限；高随内容：一问一答后比空对话高 | `ai-panel.nix` 的 `reserved` 不变断言保留；截图（`machine.screenshot("ai-panel")`）重新核对 |
+| A2 | 从右侧滑入（`slow`） | 与栏小窗同一面、同一弹簧（1.8）：从栏下沿长出、收回；悬停 AI 入口不出预览（D26） | 悬停 AI 入口 `motion.duration.tooltipDelay` + 500 ms 后小窗仍关闭；点击后只有一段一次跑完的展开（`open`，未被打断），下沿从 0 起至少经过 2 个中间位置、首次到达终值前不回头，左右沿不动；再点 AI 入口收起；弹簧的时长与过冲按 1.8 规则 6 由 `bar.nix` 的小窗录制判定 | `ai-panel.nix` 的 `settled` 等待保留 |
 | A3 | 下拉菜单 `color.overlay`、`radius.lg`、`shadow.floating`；发送按钮 `color.accent` | 下拉是小抽屉（`color.bg`、`radius.xxl`）；发送按钮 `color.focus` | 截图：发送按钮像素 == `color.focus`；点开提供方选择器后：`state()` 的下拉菜单上沿 == 选择器下沿，菜单内部（离四边各 `radius.xxl` 以内的中部）像素 == `color.bg`；圆角：菜单外接矩形四角 k = 3 的像素 ≠ `color.bg`、k = 5 的像素 == `color.bg`（`radius.xxl` 16：k = 3 处 (16 − 4)·√2 = 16.97 ≥ 16，覆盖 0%；k = 5 处 (16 − 5)·√2 = 15.56 ≤ 16，覆盖 100%。原 `radius.lg` 8：k = 3 处 (8 − 3)·√2 = 7.07 ≤ 8，覆盖 100%，== `color.bg`，不通过）；录制打开不少于 5 次：下沿按 1.8 规则 6 的四项与展开组的并集比（行程小、推算过冲不足 1 px 时只要求越过终点不超过 1 px） | `ai-panel.nix` 读取 `menuOpen`、`selected` 的断言（`:514` 起）保留，只改外观 |
 
 ### greeter（第 4 节）

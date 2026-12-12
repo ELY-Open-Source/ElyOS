@@ -165,8 +165,8 @@ def drawn_as_logged(edge, line, action, seconds, kind, bounds, bare):
         # The column clear of the drawer's corners all through the motion, where the bottom edge is a whole row.
         assert all(left + RADIUS <= line and line + 2 <= right - RADIUS for _, _, left, right in frames), (line, frames)
     else:
-        # The row clear of the frame's corners and the drawer's, where the side is a whole column.
-        assert all(RADIUS <= line - BAR_HEIGHT <= reach - RADIUS for _, reach, _, _ in frames), (line, frames)
+        # The row where the side is a column to within 0.01 px: at most 1 px into the drawer's corners, min(RADIUS, reach / 2) at its top and bottom (motion.mjs neckAt), so a one-line popout has one.
+        assert all(min(RADIUS, reach / 2) - 1 <= line - BAR_HEIGHT and line + 1 - BAR_HEIGHT <= reach - min(RADIUS, reach / 2) + 1 for _, reach, _, _ in frames), (line, frames)
     origin, end = starts[0][1][["reach", "left", "right"][edge - 1]], frames[-1][edge]
     logged = [origin] + [frame[edge] for frame in frames]
     machine.log(f"popout {kind}, edge {edge}: drawn {drawn}, logged {logged}")

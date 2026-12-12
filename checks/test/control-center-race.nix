@@ -11,8 +11,8 @@ let
   };
   controlCenter = import ./lib/control-center.nix;
   tokens = lib.importJSON ../../design/tokens.json;
-  # The popout closes on motion.spring; at stiffness 1 s⁻² the close takes about 2.9 s (docs/design.md 1.8), long enough to click beside it.
-  stiffness = 1;
+  # The popout closes on motion.spring; at stiffness 0.5 s⁻² the close takes about 4.1 s (docs/design.md 1.8), longer than the test's few reads around a click beside it.
+  stiffness = 0.5;
   # motion.duration.fast, which a page fading out takes, long enough to read the control center while the overview fades.
   fade = 4000;
   # size.controlCenter.tileHeight, tall enough that the overview overflows a 640 by 400 screen and scrolls.
@@ -125,10 +125,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           set_scale(2)
           found = open_settled()
           pages, tile = found["rects"]["pages"], found["rects"]["dnd"]
-          # Just above the tile's lower edge inside the page area, so a short scroll takes the tile from under the pointer.
+          # Just above the tile's lower edge inside the page area, so a short scroll takes the tile from under the pointer; right of the slider tracks, whose wheel steps the slider, so however far the wheel scrolls the page the wheel back scrolls it too.
           bottom = min(tile["y"] + tile["height"], pages["y"] + pages["height"])
           assert bottom - tile["y"] > 12, (tile, pages)
-          spot = centre(on_screen({"x": tile["x"], "y": bottom - 8, "width": tile["width"], "height": 4}))
+          tracks = max(found["rects"][name]["x"] + found["rects"][name]["width"] for name in ["volumeTrack", "brightnessTrack"])
+          assert tile["x"] + tile["width"] - tracks > 16, (tile, tracks)
+          spot = centre(on_screen({"x": tracks, "y": bottom - 8, "width": tile["x"] + tile["width"] - tracks, "height": 4}))
           pointer_at(*spot)
           wait_state(lambda found: found["tiles"]["dnd"]["hovered"])
           for _ in range(5):
@@ -156,8 +158,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           pointer_at(drawer["x"] / 2, drawer["y"] + drawer["height"] / 2)
           button(True)
           button(False)
-          wait_for_output(machine, "cat /tmp/wev.log", lambda output: "(pressed)" in output and "(released)" in output)
           assert state()["shown"] is True, "the exit ended before the click was checked"
+          wait_for_output(machine, "cat /tmp/wev.log", lambda output: "(pressed)" in output and "(released)" in output)
           wait_state(lambda found: not found["shown"])
           park_pointer()
 

@@ -275,6 +275,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       import json
       import re
       import subprocess
+      import time
       from typing import Any
       from PIL import Image
 
@@ -400,15 +401,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
           check_placed(found["popout"], found["rects"]["ai"])
           assert reserved() == before, (before, reserved())
 
-      with subtest("Clicking the AI entry grows its preview into the ai-panel in one motion, never drawing back; clicking it again closes both (T34)"):
+      with subtest("Hovering the AI entry opens nothing; clicking it grows the ai-panel from the bar in one motion, never drawing back; clicking it again closes it (T34, D26)"):
           ipc_void("close")
           wait_state(lambda found: not found["aiPanelOpen"])
           wait_bar(lambda found: found["popout"]["item"] == "")
           entry = bar()["rects"]["ai"]
-          start = len(shell_log())
           pointer_to(round(entry["x"] + entry["width"] / 2), round(entry["y"] + entry["height"] / 2))
-          wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: any(kind == "open" and how == "ended" for kind, how, _ in popout_motions(log[start:])))
-          preview = wait_bar(lambda found: found["popout"]["item"] == "ai" and found["popout"]["shown"])["popout"]["rect"]
+          time.sleep((TOKENS["motion"]["duration"]["tooltipDelay"] + 500) / 1000)
+          popout = bar()["popout"]
+          assert (popout["shown"], popout["engaged"], popout["item"]) == (False, False, ""), popout
           start = len(shell_log())
           machine.send_monitor_command("mouse_button 1")
           machine.send_monitor_command("mouse_button 0")
@@ -419,21 +420,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
           motions = popout_motions(log)
           machine.log(f"popout motions after the click: {motions}")
           # One motion from the click until settled: no interruption, no close or second open.
-          assert [motion[:2] for motion in motions] == [("move", "ended")], motions
-          starts = re.findall(r"bar: popout move motion starts from (\{[^}]*\})", log)
+          assert [motion[:2] for motion in motions] == [("open", "ended")], motions
+          starts = re.findall(r"bar: popout open motion starts from (\{[^}]*\})", log)
           assert len(starts) == 1, starts
-          drawn = json.loads(starts[0])
-          assert (drawn["reach"], drawn["left"], drawn["right"]) == (preview["height"], preview["x"], preview["x"] + preview["width"]), (drawn, preview)
           frames = motions[0][2]
           rect = found["popout"]["rect"]
-          assert frames[-1][1:] == [rect["height"], rect["x"], rect["x"] + rect["width"]], (frames[-1], rect)
-          check_growth([frame[1] for frame in frames], preview["height"], rect["height"])
-          check_growth([frame[2] for frame in frames], preview["x"], rect["x"])
-          check_growth([frame[3] for frame in frames], preview["x"] + preview["width"], rect["x"] + rect["width"])
+          assert json.loads(starts[0])["reach"] == 0 and all(frame[2:] == [rect["x"], rect["x"] + rect["width"]] for frame in frames), (starts, frames)
+          assert frames[-1][1] == rect["height"], (frames[-1], rect)
+          check_growth([frame[1] for frame in frames], 0, rect["height"])
           machine.send_monitor_command("mouse_button 1")
           machine.send_monitor_command("mouse_button 0")
           wait_state(lambda found: not found["aiPanelOpen"])
-          wait_bar(lambda found: not found["popout"]["pinned"] and not found["popout"]["shown"])
+          wait_bar(lambda found: not found["popout"]["shown"])
           ipc_void("open")
           wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
 

@@ -54,7 +54,7 @@ def check_placed(popout, entry):
     bounds = popout_bounds()
     rect = popout["rect"]
     left = round(max(bounds["left"], min(bounds["right"] - rect["width"], entry["x"] + entry["width"] / 2 - rect["width"] / 2)))
-    assert popout["item"] == "chat" and popout["pinned"] is True, popout
+    assert popout["item"] == "chat" and popout["shown"] is True, popout
     assert rect["y"] == BAR_HEIGHT and rect["width"] == TOKENS["size"]["aiPanel"]["width"] and rect["x"] == left, (rect, entry, bounds)
     assert 0 < rect["height"] <= bounds["reach"], (rect, bounds)
 

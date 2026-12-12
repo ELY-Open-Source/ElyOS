@@ -1,10 +1,9 @@
 # The bar's layout check, shared by the bar and weather tests: needs monitor(), TOKENS, FRAME, BAR_HEIGHT and GAP.
 
-# The bar's items left to right with their screen rects, without the ones not shown: an empty tray, the more item while nothing folds, DND while off.
+# The bar's items left to right with their screen rects, without the ones not shown: an empty tray and the more item while nothing folds.
 def bar_items(state):
     hidden = {"tray"} if state["tray"] == [] or not any(not item["folded"] for item in state["tray"]) else set()
     hidden |= set() if state["folding"] else {"more"}
-    hidden |= set() if state["status"]["dnd"] else {"dnd"}
     return [(name, state["rects"][name]) for name in ["ai", "workspaces", "title", "tray", "more", "weather", "status", "clock", "session"] if name not in hidden]
 
 # Each item inside the bar and centred on its height, the left group and the right group each GAP apart, the title clear of the right group.

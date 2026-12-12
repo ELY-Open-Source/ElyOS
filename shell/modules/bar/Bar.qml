@@ -66,8 +66,8 @@ Scope {
                 modelData: screenBar.modelData
                 bar: window
                 pinnedElsewhere: root.pinnedPopout !== null && root.pinnedPopout !== popout
-                onPinnedChanged: {
-                    if (pinned)
+                onOpenChanged: {
+                    if (open)
                         root.pinnedPopout = popout;
                     else if (root.pinnedPopout === popout)
                         root.pinnedPopout = null;
