@@ -863,11 +863,16 @@
     2. `Media.qml` 的封面跳过日志用 `split(":")[0]` 取协议名；没有冒号的输入（相对路径、无效地址）整串写进日志。
     3. `NotificationHistory.qml`：两组各有三条预览时，下面一组收到第四条后移到上面，预览总高与 `contentY` 不变，`groups.move()` 不加 `shifts`；静止指针下，已移开的行的关闭按钮与徽章仍按旧命中显示（D17）。新 VM 用例只覆盖 `contentY` 变化。
     4. 本条暂存树未跑完整 verify；只跑了分项：8 个 lint / rule / type 检查、`test-control-center-race`、`test-control-center`（含截图）、`test-notifications`，均通过。
-- [ ] T29c 控制中心（三）：焦点顺序与互斥（C6；T12 余下标准）
+- [x] T29c 控制中心（三）：焦点顺序与互斥（C6；T12 余下标准）
   - 内容：标签排加入焦点顺序；控制中心与 AI 面板互斥。
   - 完成标准：C6 判据；控制中心与 AI 面板互斥的双向断言；`test-control-center` 与 `test-control-center-race` 通过；verify 退出 0。
   - 依赖：T29b
   - 文件：shell/modules/control-center/*, shell/modules/ai-panel/*（仅互斥）, checks/test/control-center*.nix
+  - 现状核对（2026-12-11）：C6 的标签排进焦点顺序在 T29 第 1 轮复审后已做，`control-center.nix` 的焦点子测试断言 `seen == ["tabs", "wifi", "dnd", "volume", "calendarPrevious", "calendarNext", "tabs"]`；互斥在 `AiPanel.qml`（控制中心打开则关 AI 面板）与 `ControlCenter.qml`（AI 面板打开则关控制中心）已双向实现。
+  - 改动：互斥子测试补反向断言：AI 面板开着时打开控制中心，AI 面板关闭（`aiPanelOpen` 为 false），栏小窗内容键从 `chat` 换成 `control` 并按 C1 位置钉住；去掉原来多余的手动关 AI 面板。
+  - 第 1 轮 FAIL：未跑完整 verify。
+  - 第 2 轮 FAIL：完整 verify 第 1 次在 test-bar 的 B13 停下（14 次录制只有 3 次可用，规则 6 要 5 次，帧间隔超过 20 ms 的被排除；.cache/logs/verify-T29c.log），同一暂存树单独跑 test-bar 通过。advisor (b)：规则 6 的有效性保护触发，不是产品断言；主机负载最可能，未证实；可声明地重跑一次并报告全部结果，第二次再红就先改录制方式。
+  - 第 3 轮 PASS：完整 verify 第 2 次退出 0，六段全跑（Nix 复用了同一树上已通过的测试输出，只新建了第 1 次未到的 rule 段）。
 - [ ] T30 返工：OSD 与会话菜单外观（O1–O3、S1–S2）
   - 内容：OSD 为右边框中段的窄抽屉（两根竖向滑条；没有栏入口，留在右边框）；会话菜单改为从顶栏会话按钮长出的面（D22，用 T27e2 的面；竖排按钮、错误卡）；T15b 的逻辑与断言全部保留。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； O1–O3、S1–S2 各条判据；`test-osd-session` 通过；更新截图；verify 退出 0。

@@ -170,16 +170,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: not found["shown"])
           park_pointer()
 
-      with subtest("The AI panel opening closes the control center; the control center opens while the AI panel is open"):
+      with subtest("The AI panel opening closes the control center, and the control center opening closes the AI panel"):
           open_settled()
           ipc_void("ai-panel", "open")
           wait_state(lambda found: not found["open"] and not found["shown"])
           wait_ipc(lambda open: open == "true", "bar", "aiPanelOpen")
-          open_settled()
-          assert state()["open"] is True
-          close_gone()
-          ipc_void("ai-panel", "close")
+          wait_for_output(machine, "true", lambda _: bar()["popout"]["item"] == "chat")
+          check_placed(open_settled())
           wait_ipc(lambda open: open == "false", "bar", "aiPanelOpen")
+          close_gone()
 
       with subtest("Four tabs; choosing one moves the popout to that page's size in one motion, its height and width changing together (C3)"):
           found = open_settled()
