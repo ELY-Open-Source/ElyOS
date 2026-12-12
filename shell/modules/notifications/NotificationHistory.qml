@@ -5,6 +5,7 @@ import QtQuick
 import QtQuick.Layouts
 import Ely.Generated
 import qs
+import "../bar/pointer.mjs" as Pointer
 
 Item {
     id: root
@@ -13,8 +14,23 @@ Item {
     property real maxListHeight: Infinity
     // Each app's entries, newest first, by app name; rebuilt with groups.
     property var entries: ({})
+    // The pointer in the window's coordinates, from an embedder whose hover handlers see none (the bar's popout); (-1, -1) otherwise.
+    property point pointer: Qt.point(-1, -1)
+    // The embedder's count of layout moves under a still pointer (the control center's view.shifts), with the list's own scroll and height added.
+    property int embedderShifts: 0
+    readonly property list<real> listLayout: [list.contentY, list.contentHeight]
+    property int listShifts: 0
+    readonly property int shifts: embedderShifts + listShifts
+    // The embedder's scroll moves the history, which counts as its list scrolling (2.10).
+    property bool scrolling: false
     // The pointer or the keyboard focus is in the history, or its list scrolls, so "clear all" shows (2.10).
-    readonly property bool intent: hover.hovered || list.moving || holdsFocus(Window.activeFocusItem)
+    readonly property bool intent: hover.hovered || under(root) || list.moving || scrolling || holdsFocus(Window.activeFocusItem)
+
+    onListLayoutChanged: listShifts += 1
+
+    function under(item: Item): bool {
+        return Pointer.under(item, pointer, shifts);
+    }
 
     function holdsFocus(item: Item): bool {
         for (let at = item; at; at = at.parent) {
@@ -158,7 +174,7 @@ Item {
             x: -width - Theme.space.xs
             anchors.verticalCenter: parent.verticalCenter
             text: Strings.text("notifications.clear_all")
-            hovered: clearArea.containsMouse
+            hovered: clearArea.containsMouse || root.under(clearButton)
         }
     }
 
@@ -241,7 +257,9 @@ Item {
             delegate: HistoryGroup {
                 width: ListView.view.width
                 entries: root.entries[app] ?? []
-                scrolling: ListView.view.moving
+                scrolling: ListView.view.moving || root.scrolling
+                pointer: root.pointer
+                shifts: root.shifts
             }
 
             remove: Transition {

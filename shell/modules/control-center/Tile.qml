@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import Ely.Generated
 import qs.modules.notifications
+import "../bar/pointer.mjs" as Pointer
 
 Item {
     id: root
@@ -16,11 +17,10 @@ Item {
     property string tooltip: ""
     // The pointer in the window's coordinates, (-1, -1) when it is not on the window; the bar's popout feeds it, as hover handlers inside it see no pointer.
     required property point pointer
+    // Counts the moves of the layout under a still pointer (view.shifts), so the hit test runs again on them.
+    required property int shifts
     // Not on a page that is fading out, which takes no input (section 10).
-    readonly property bool hovered: {
-        const at = mapFromItem(null, pointer.x, pointer.y);
-        return enabled && pointer.x >= 0 && at.x >= 0 && at.y >= 0 && at.x < width && at.y < height;
-    }
+    readonly property bool hovered: enabled && Pointer.under(root, pointer, shifts)
     readonly property real radius: face.radius
     readonly property bool tooltipShowing: tip.showing
 

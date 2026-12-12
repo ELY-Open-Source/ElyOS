@@ -707,6 +707,14 @@ PanelWindow {
                 maxHeight: popout.roomHeight
                 pointer: hover.hovered ? hover.point.position : Qt.point(-1, -1)
                 settled: popout.controlling && popout.resting
+
+                // Only the control center lays out by the room's width (docs/design.md section 10).
+                Binding {
+                    target: popout.views.control
+                    property: "maxWidth"
+                    value: popout.roomWidth
+                    when: controlContent.holds
+                }
             }
 
             PopoutContent {

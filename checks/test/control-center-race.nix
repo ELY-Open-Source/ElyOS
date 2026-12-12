@@ -73,7 +73,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       wait_for_shell(machine)
       park_pointer()
 
-      with subtest("On a 640 by 400 screen the scrolled overview fading out for an empty tab keeps its room and its scroll and takes no keys or clicks; chosen again once it has gone, it is at its top (section 10)"):
+      with subtest("On a 640 by 400 screen the scrolled overview fading out for the performance tab keeps its room and its scroll and takes no keys or clicks; chosen again once it has gone, it is at its top, and while the performance page fades out a click does not reach the overview's tiles (section 10)"):
           set_scale(2)
           found = open_settled()
           assert found["scroll"]["content"] > found["scroll"]["height"], found["scroll"]
@@ -96,8 +96,52 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert found["brightness"]["percent"] == percent and found["tiles"]["dnd"]["on"] == dnd, found
           found = wait_state(lambda found: found["overviewOpacity"] == 0)
           click(on_screen(found["rects"]["overview"]))
-          found = wait_state(lambda found: found["tab"] == "overview" and found["overviewOpacity"] == 1 and found["settled"])
+          # The performance page fades out over the slow fade, disabled; a click on the DND tile meanwhile must not pass through it. The popout still grows on the slow spring, so the tile's hover shows the click was on it.
+          found = wait_state(lambda found: found["tab"] == "overview" and found["overviewOpacity"] == 1 and found["blocking"])
+          click(on_screen(found["rects"]["dnd"]))
+          found = state()
+          assert found["blocking"] and found["tiles"]["dnd"]["hovered"] and found["tiles"]["dnd"]["on"] == dnd, found
+          found = wait_state(lambda found: found["settled"] and not found["blocking"])
           assert found["scroll"]["y"] == 0, found["scroll"]
+          click(on_screen(found["rects"]["dnd"]))
+          wait_state(lambda found: found["tiles"]["dnd"]["on"] != dnd)
+          click(on_screen(found["rects"]["dnd"]))
+          wait_state(lambda found: found["tiles"]["dnd"]["on"] == dnd)
+          close_gone()
+          set_scale(1)
+          park_pointer()
+
+      # The state once the overview's scroll has stayed put for half a second.
+      def wait_scroll_rests(found):
+          import time
+          while True:
+              time.sleep(0.5)
+              later = state()
+              if later["scroll"]["y"] == found["scroll"]["y"]:
+                  return later
+              found = later
+
+      with subtest("On a 640 by 400 screen a tile's hover follows the overview scrolling under a still pointer: the wheel scrolls the DND tile from under the pointer and back (2.10)"):
+          set_scale(2)
+          found = open_settled()
+          pages, tile = found["rects"]["pages"], found["rects"]["dnd"]
+          # Just above the tile's lower edge inside the page area, so a short scroll takes the tile from under the pointer.
+          bottom = min(tile["y"] + tile["height"], pages["y"] + pages["height"])
+          assert bottom - tile["y"] > 12, (tile, pages)
+          spot = centre(on_screen({"x": tile["x"], "y": bottom - 8, "width": tile["width"], "height": 4}))
+          pointer_at(*spot)
+          wait_state(lambda found: found["tiles"]["dnd"]["hovered"])
+          for _ in range(5):
+              machine.send_monitor_command("mouse_move 0 0 -1")
+          found = wait_scroll_rests(wait_state(lambda found: found["scroll"]["y"] > 0))
+          moved = on_screen(found["rects"]["dnd"])
+          assert not (moved["y"] <= spot[1] < moved["y"] + moved["height"]), (moved, spot, found["scroll"])
+          assert found["tiles"]["dnd"]["hovered"] is False, found["tiles"]["dnd"]
+          # The wheel flicks; twice as many notches up reach the top.
+          for _ in range(10):
+              machine.send_monitor_command("mouse_move 0 0 1")
+          found = wait_scroll_rests(wait_state(lambda found: found["scroll"]["y"] == 0))
+          assert found["tiles"]["dnd"]["hovered"] is True, found["tiles"]["dnd"]
           close_gone()
           set_scale(1)
           park_pointer()

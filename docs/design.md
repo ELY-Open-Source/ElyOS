@@ -555,7 +555,7 @@ D17 的五条对所有界面生效，T26–T35 的完成标准都含此节。下
 | 通知气泡（第 9 节） | 展开 / 收起正文的 `expand_more` 按钮 | 该气泡 | 隐藏 | T28 |
 | 通知历史（第 9 节） | 每行的关闭按钮 | 该行 | 隐藏 | T28 |
 | 通知历史（第 9 节） | “清除全部” | 历史区 | 隐藏（历史为空时始终不显示） | T28 |
-| 控制中心媒体页（第 10 节） | 上一首、下一首（播放 / 暂停常显） | 媒体区 | 隐藏 | T29b |
+| 控制中心媒体页与概览媒体卡（第 10 节） | 上一首、下一首（播放 / 暂停常显） | 媒体页 / 媒体卡 | 隐藏 | T29b |
 | 控制中心月历卡（第 10 节） | 左右翻月箭头、回到本月 | 月历卡 | 隐藏 | T29b |
 | AI 面板（第 11 节） | 回复底部的复制、重试 | 该条回复 | 隐藏（原稿“回复结束后出现”改为此条） | T34 |
 | AI 面板（第 11 节） | 头部的新对话按钮（关闭按钮、“只用本地”开关常显） | 面板头部 | 隐藏 | T34 |
@@ -1239,7 +1239,7 @@ T16 必须以测试覆盖的场景：
 
 #### 布局
 
-栏小窗（2.8）在状态胶囊下：上沿贴栏下沿，水平中心对齐状态胶囊，贴近屏幕右边时内收到边框转角以内；宽高随标签排与当前标签页的内容（概览页宽 `size.controlCenter.width`），小窗内边距 `space.lg`。实现（T29）：control-center 提供视图 `PanelState.controlView`，打开时由键盘焦点所在屏的栏小窗以内容键 `control` 显示（`ViewSlot.qml`，与 AI 弹窗相同）；Esc、点面外、再点状态胶囊或时钟都收回它并经 IPC 关闭控制中心。下图是 T23 的卡片稿，卡片与分隔线按上面的偏离不画。
+栏小窗（2.8）在状态胶囊下：上沿贴栏下沿，水平中心对齐状态胶囊，贴近屏幕右边时内收到边框转角以内；宽高随标签排与当前标签页的内容，小窗内边距 `space.lg`。概览页宽 `size.controlCenter.width` + `space.lg` + `size.controlCenter.mediaCard`（新增，160），媒体列在右；小窗给的宽度不够时（如 640 逻辑像素宽的屏）宽 `size.controlCenter.width`，媒体列移到磁贴与滑块下、居中（假设，TASKS.md T29b）。实现（T29）：control-center 提供视图 `PanelState.controlView`，打开时由键盘焦点所在屏的栏小窗以内容键 `control` 显示（`ViewSlot.qml`，与 AI 弹窗相同）；Esc、点面外、再点状态胶囊或时钟都收回它并经 IPC 关闭控制中心。下图是 T23 的卡片稿，卡片与分隔线按上面的偏离不画。
 
 ```
 ═══════════════════════════ 上边框 ═══════════════════════════
@@ -1259,17 +1259,17 @@ T16 必须以测试覆盖的场景：
 ```
 
 - **标签排**：四个标签 `control.tab.overview`、`control.tab.media`、`control.tab.performance`、`control.tab.notifications`（新增文案 key），图标分别 `dashboard`、`music_note`、`speed`、`notifications`（`size.icon.lg`），图标在上、文字在下（`font.size.md`）；当前标签图标与文字 `color.focus`，下方一条宽同文字、高 `border.width.focus`、`radius.full` 的 `color.focus` 横线；其余 `color.fgMuted`。标签排下不画分隔线（D17）。
-- **分组**：不做卡片底；概览页从上到下是错误条、磁贴一行、滑块两行，组间距 `space.lg`。
+- **分组**：不做卡片底；概览页从上到下是错误条、磁贴一行、滑块两行，再一行时钟、月历、资源环，组间距 `space.lg`；媒体列跨这两部分。
 - **概览页**：
   1. 快捷磁贴：无线网络、蓝牙、勿扰三个磁贴横排（内容、副标签、状态规则同原稿）。磁贴改为全圆角胶囊（`radius.full`，跟随 caelestia 侧边栏的快捷开关 `sidebar/panel`）：关为 `color.active` 底、`color.fg` 图标，开为 `color.focus` 底、`color.onAccent` 图标与字。
   2. 滑块：音量、亮度两行（结构、数值与禁用规则同原稿 2.5 的滑块）。
-  3. 媒体竖卡（跨两行，跟随 caelestia）：封面（宽同卡内宽、`radius.xxl`；无封面时 `color.sunken` 方块 + `music_note`），封面外一圈环形进度（`color.focus`，宽 `border.width.focus`），下面曲名、艺术家、三个按钮。多个播放器时取最近一个改变播放状态的。
-  4. 时钟竖卡：时、`•••`、分三行竖排（`font.size.headline`、`font.weight.medium`、`color.focus`，等宽数字；`•••` 为 `color.fgSubtle`），24 小时制不显示上午 / 下午。
+  3. 媒体竖卡（跨两行，跟随 caelestia；宽 `size.controlCenter.mediaCard`）：环形进度（直径同卡宽，`color.focus`，宽 `border.width.focus`）里是圆形封面（与环隔 `space.xs`；无封面时 `color.sunken` 圆 + `music_note`；圆形才能放进环里，不用 `radius.xxl`），下面曲名、艺术家、三个按钮。多个播放器时取最近一个改变播放状态的，否则第一个在播放的，否则第一个。封面只取本地文件（`file://`）；其他地址不请求，按无封面显示（D24）。
+  4. 时钟竖卡：时、`•••`、分三行竖排（`font.size.headline`、`font.weight.medium`、`color.focus`，等宽数字；`•••` 为 `color.fgSubtle`），格式串 `common.format.hour`、`common.format.minute`，24 小时制不显示上午 / 下午。
   5. 月历卡：标题 `control.calendar.title`（`{year}`、`{month}`，`color.focus`），左右 `chevron_left` / `chevron_right` 翻月；星期行用 `Qt.locale("zh_CN")` 的窄格式星期名，周一开头（偏离：caelestia 周日开头，zh_CN 习惯周一开头）；行距 `size.controlCenter.calendarCell`（改为 32）；今天用 `color.focus` 圆形底、`color.onAccent` 字（caelestia 是花形，ElyOS 用圆，不复制它的图形）；周末日期 `color.fg` 加粗，其余 `color.fgMuted`；非本月日期 `color.fgDisabled`；悬停某天 `color.hover` 圆形底。翻到别的月时标题右侧出现文字按钮 `control.calendar.today`。
-  6. 资源卡：CPU、内存、存储三个环形进度竖排（直径 `size.controlCenter.resourceRing`，新增 64，观察值），环 `color.focus`、轨道 `color.active`，环中心是图标 `developer_board`、`memory_alt`、`hard_drive`（`size.icon.lg`）；屏幕阅读器名称 `control.resource.cpu`、`control.resource.memory`、`control.resource.storage`（新增，`{percent}`）。
-- **媒体页**：大封面（`size.controlCenter.mediaArtLarge`，新增 200）居左；右侧曲名（`font.size.title`）、艺术家（`font.size.lg`、`color.fgMuted`）、进度条（2.5 的滑块，可拖动跳转）与时间 `control.media.position`（新增，`{position}`、`{length}`）、三个按钮（`size.icon.xl`）、播放器名（`font.size.sm`、`color.fgSubtle`）。不放 caelestia 的 GIF（素材）。
-- **性能页**：CPU、内存、存储、电池（仅有电池时）四个大号环形仪表横排（直径 `size.controlCenter.gauge`，新增 160），中心是百分比（`font.size.headline`、等宽数字）与名称（`control.resource.*`）。数据每 `motion.duration.resourcePoll`（新增，1000；README：`dashboard.resourceUpdateInterval = 1000`）刷新一次。
-- **通知页**：第 9 节的通知历史组件，最多显示 5 组高度，超出在组件内滚动。
+  6. 资源卡：CPU、内存、存储三个环形进度竖排（直径 `size.controlCenter.resourceRing`，新增 64，观察值），环 `color.focus`、轨道 `color.active`、宽 2 × `border.width.focus`，环中心是图标 `developer_board`、`memory_alt`、`hard_drive`（`size.icon.lg`）；屏幕阅读器名称 `control.resource.cpu`、`control.resource.memory`、`control.resource.storage`（新增，`{percent}`）。
+- **媒体页**：大封面（`size.controlCenter.mediaArtLarge`，新增 200）居左；右侧曲名（`font.size.title`）、艺术家（`font.size.lg`、`color.fgMuted`）、进度条（2.5 的滑块，可拖动跳转；拖动期间固定在按下时的播放器上，该播放器换曲即结束这次拖动，不再写位置）与时间 `control.media.position`（新增，`{position}`、`{length}`）、三个按钮（`size.icon.xl`）、播放器名（`font.size.sm`、`color.fgSubtle`）。不放 caelestia 的 GIF（素材）。
+- **性能页**：CPU、内存、存储、电池（仅有电池时）四个大号环形仪表横排（直径 `size.controlCenter.gauge`，新增 160，间距 `space.lg`；小窗给的宽度不够时折行），中心是百分比（`font.size.headline`、等宽数字）与名称（`control.resource.*.name`）；屏幕阅读器名称 `control.resource.*`。CPU 取 `/proc/stat` 两次读数之间的忙碌占比，内存取 `/proc/meminfo` 的 MemTotal 减 MemAvailable，存储取 `df -P /` 的已用 / （已用 + 可用），电池取 UPower 的显示设备；只在控制中心打开时读。数据每 `motion.duration.resourcePoll`（新增，1000；README：`dashboard.resourceUpdateInterval = 1000`）刷新一次。
+- **通知页**：第 9 节的通知历史组件（宽 `size.controlCenter.width`），控制中心打开时载入；超出小窗能给的高度时与其他页一样在页内滚动（偏离原定的“最多 5 组高度”：组高随行数与展开变化，按小窗的界限滚动，TASKS.md T29b）。
 
 #### 状态（含虚拟机无设备）
 
@@ -1599,6 +1599,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `size.controlCenter.width` / `size.controlCenter.tileHeight` | — | 删除（宽随标签页内容） | 第 10 节 |
 | `size.controlCenter.calendarCell` | 32 | 修改（原 28） | 第 10 节，观察值 |
 | `size.controlCenter.resourceRing` / `size.controlCenter.gauge` / `size.controlCenter.mediaArtLarge` | 64 / 160 / 200 | 新增 | 第 10 节 |
+| `size.controlCenter.mediaCard` | 160 | 新增 | 第 10 节，概览页的媒体列宽（T29b） |
 | `size.aiPanel.width` | 432 | 修改（原 440） | 第 11 节，观察值 |
 | `size.osd.width` / `size.osd.height` | 30 / 150 | 修改（原 280 / 56，含义改为竖向滑条的宽与长；随 O1 的竖向 OSD 一起改，T1 保留原值） | 第 12 节，观察值 |
 | `size.osd.bottomOffset` | — | 删除 | 第 12 节 |
@@ -1667,7 +1668,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `common.format.weekday_short` | 星期简写格式（模式串） |
 | `common.format.date_long` | 完整日期格式（模式串，含月、日、星期），登录、锁屏、顶栏时钟提示用 |
 | `common.format.date_short` | 短日期格式（模式串，月、日），通知历史中超过昨天的时间用 |
-| `common.format.hour` | 小时格式串（两位，24 小时制；锁屏与登录界面大时钟）（T23 新增；D22 起顶栏用 `common.format.time`，T27d 从 `zh_CN.json` 删去，用到它的任务再加回） |
+| `common.format.hour` | 小时格式串（两位，24 小时制；锁屏与登录界面大时钟）（T23 新增；D22 起顶栏用 `common.format.time`，T27d 从 `zh_CN.json` 删去，T29b 为控制中心的竖排时钟加回） |
 | `common.format.minute` | 分钟格式串（两位）（同上） |
 
 ### greeter（登录界面）
@@ -1809,6 +1810,8 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `control.resource.storage` | 存储环；变量 `{percent}`（T23 新增） |
 | `control.resource.battery` | 电池环；变量 `{percent}`（T23 新增） |
 | `control.media.position` | 媒体页的播放进度；变量 `{position}`、`{length}`（T23 新增） |
+| `control.media.seek` | 媒体页进度滑块的屏幕阅读器名称（T29b 新增） |
+| `control.resource.cpu.name` / `control.resource.memory.name` / `control.resource.storage.name` / `control.resource.battery.name` | 性能页仪表中心的名称（T29b 新增） |
 
 ### ai（AI 面板）
 

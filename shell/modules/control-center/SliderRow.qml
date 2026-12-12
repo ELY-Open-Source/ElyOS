@@ -14,6 +14,7 @@ import "../bar/wheel.mjs" as Wheel
 RowLayout {
     id: root
 
+    // "" for none (the media page's seek slider).
     required property string glyph
     // The screen reader name of the slider.
     required property string label
@@ -27,7 +28,10 @@ RowLayout {
     property bool iconClickable: false
     // Every text the value position can show, so its width stays put.
     property list<string> valueTexts: []
-    readonly property bool dragging: area.pressed
+    // Ends the drag of the press under way: the slider shows the value again and moves nothing until released (the media page's track changed).
+    property bool stopped: false
+    readonly property bool pressed: area.pressed
+    readonly property bool dragging: area.pressed && !stopped
     readonly property real dragValue: area.dragValue
     readonly property real shown: !available ? 0 : dragging ? dragValue : value
     readonly property string valueText: valueOverride !== "" ? valueOverride : Strings.text("common.percent").replace("{value}", () => Math.round(shown))
@@ -45,6 +49,7 @@ RowLayout {
     Text {
         id: iconText
 
+        visible: root.glyph !== ""
         text: root.glyph
         color: Theme.color.fg
         opacity: root.available ? 1 : Theme.opacity.disabled
@@ -148,6 +153,8 @@ RowLayout {
             property real dragValue: 0
 
             function follow(x: real): void {
+                if (root.stopped)
+                    return;
                 dragValue = Slider.percentAt(x - trackBar.x, trackBar.width);
                 root.moved(dragValue);
             }

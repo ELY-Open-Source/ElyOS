@@ -1,4 +1,4 @@
-# Boots ely.desktop and drives the control center (docs/design.md section 10): the bar's popout under the status capsule, its tabs and motion, opening by IPC and by the bar's status area, the AI panel closing it, the volume slider by mouse, keys, mute and wpctl, the Wi-Fi tile against nmcli and a refused switch, DND, Bluetooth and brightness without devices, Tab order, Esc and clicks outside.
+# Boots ely.desktop and drives the control center (docs/design.md section 10): the bar's popout under the status capsule, its tabs and motion, the media card and page against a test MPRIS player, the calendar, the resource rings and gauges, the notifications page, opening by IPC and by the bar's status area, the AI panel closing it, the volume slider by mouse, keys, mute and wpctl, the Wi-Fi tile against nmcli and a refused switch, DND, Bluetooth and brightness without devices, Tab order, Esc and clicks outside.
 {
   pkgs,
   lib,
@@ -10,6 +10,7 @@ let
     user = "alice";
   };
   controlCenter = import ./lib/control-center.nix;
+  mprisTest = import ./lib/mpris-test.nix { inherit pkgs; };
   ssid = "Ely 测试网络";
   # While this file exists polkit refuses Wi-Fi switching, so nmcli fails as with a real refusal.
   denyWifi = "/run/ely-test-deny-wifi";
@@ -94,6 +95,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       PW_CLI = "${lib.getExe' pkgs.pipewire "pw-cli"}"
       NMCLI = "${lib.getExe' pkgs.networkmanager "nmcli"}"
       NOTIFY_SEND = "${lib.getExe' pkgs.libnotify "notify-send"}"
+      MPRIS_TEST = "${mprisTest}"
       SSID = "${ssid}"
       DENY_WIFI = "${denyWifi}"
       DISABLED = TOKENS["opacity"]["disabled"]
@@ -132,6 +134,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert rect["y"] == BAR_HEIGHT and rect["x"] == left, (rect, status)
           assert (rect["width"], rect["height"]) == (round(view["width"] + 2 * PAD), round(view["height"] + 2 * PAD)), (rect, view)
 
+      # A tile as the reader gives it, without whether the pointer is on it.
+      def without_hover(tile):
+          return {key: value for key, value in tile.items() if key != "hovered"}
+
       def volume():
           return machine.succeed(user_shell(f"{WPCTL} get-volume @DEFAULT_AUDIO_SINK@"))
 
@@ -146,6 +152,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("control-center open grows the bar's popout under the status capsule, pinned, with PanelState.controlCenterOpen and without reserving space; close takes it back (C1)"):
           reserved = monitor()["reserved"]
           assert layers("ely-control-center") == []
+          resources = state()["resources"]
+          assert resources["memory"] is None and resources["storage"] is None, f"the resources were read before the control center first opened: {resources}"
           found = open_settled()
           check_placed(found)
           wait_ipc(lambda open: open == "true", "bar", "controlCenterOpen")
@@ -180,7 +188,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
           click(on_screen(found["rects"]["performance"]))
           found = wait_state(lambda found: found["tab"] == "performance" and found["settled"])
           check_placed(found)
-          assert found["rects"]["page"]["height"] == 0, found["rects"]
           motions = popout_motions(start)
           machine.log(f"popout motions after the tab: {motions}")
           assert [motion[:2] for motion in motions] == [("move", "ended")], motions
@@ -208,7 +215,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           for _ in range(5):
               machine.send_monitor_command("mouse_move 0 0 -1")
           wait_state(lambda found: found["scroll"]["y"] > 0)
-          for _ in range(5):
+          # The wheel flicks, and the page may still move down when the first notch up arrives; twice as many notches up reach the top.
+          for _ in range(10):
               machine.send_monitor_command("mouse_move 0 0 1")
           wait_state(lambda found: found["scroll"]["y"] == 0)
           # The second error, for the focus test, once the first has gone and the tile stays where the click goes.
@@ -316,13 +324,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert volume() == "Volume: 0.30\n", volume()
           park_pointer()
 
-      with subtest("Tab reaches the tab row, the Wi-Fi tile, the DND tile and the volume slider in turn; Bluetooth and brightness are unavailable and skipped"):
+      with subtest("Tab reaches the tab row, the Wi-Fi tile, the DND tile, the volume slider and the calendar's buttons in turn; Bluetooth and brightness are unavailable, and the media card has no buttons without a player"):
           wait_state(lambda found: found["active"])
-          seen: list[str] = []
-          for _ in range(5):
+          seen: list[str] = [tab_to("tabs")["focused"]]
+          for _ in range(6):
               machine.send_key("tab")
-              seen.append(wait_state(lambda found: found["focused"] != (seen[-1] if seen else ""))["focused"])
-          assert seen == ["tabs", "wifi", "dnd", "volume", "tabs"], seen
+              seen.append(wait_state(lambda found: found["focused"] != seen[-1])["focused"])
+          assert seen == ["tabs", "wifi", "dnd", "volume", "calendarPrevious", "calendarNext", "tabs"], seen
 
       with subtest("Right and Left on the focused tab row switch tabs, and stop at the first tab (section 10)"):
           machine.send_key("right")
@@ -370,7 +378,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("The Wi-Fi tile shows the connected network, switches the radio off and on, and follows nmcli"):
           machine.wait_until_succeeds(f"{NMCLI} -t -f GENERAL.STATE device show wlan0 | grep -q '(connected)'", timeout=120)
           connected = STRINGS["control.wifi.connected"].replace("{ssid}", SSID)
-          found = wait_state(lambda found: found["tiles"]["wifi"] == {"available": True, "on": True, "glyph": "wifi", "label": STRINGS["control.wifi.label"], "detail": connected, "opacity": 1, "radius": TILE_RADIUS, "tooltip": ""})
+          found = wait_state(lambda found: without_hover(found["tiles"]["wifi"]) == {"available": True, "on": True, "glyph": "wifi", "label": STRINGS["control.wifi.label"], "detail": connected, "opacity": 1, "radius": TILE_RADIUS, "tooltip": ""})
           click(on_screen(found["rects"]["wifi"]))
           wait_for_output(machine, "true", lambda _: wifi_radio() == "disabled")
           wait_state(lambda found: found["tiles"]["wifi"]["on"] is False and found["tiles"]["wifi"]["glyph"] == "wifi_off" and found["tiles"]["wifi"]["detail"] == STRINGS["control.wifi.off"])
@@ -427,13 +435,165 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Without an adapter the Bluetooth tile stays in place, dimmed, with control.bluetooth.unavailable as its state and tool tip; without a backlight the brightness row shows control.brightness.unavailable"):
           found = state()
           unavailable = STRINGS["control.bluetooth.unavailable"]
-          assert found["tiles"]["bluetooth"] == {"available": False, "on": False, "glyph": "bluetooth_disabled", "label": STRINGS["control.bluetooth.label"], "detail": unavailable, "opacity": DISABLED, "radius": TILE_RADIUS, "tooltip": ""}, found["tiles"]["bluetooth"]
+          assert without_hover(found["tiles"]["bluetooth"]) == {"available": False, "on": False, "glyph": "bluetooth_disabled", "label": STRINGS["control.bluetooth.label"], "detail": unavailable, "opacity": DISABLED, "radius": TILE_RADIUS, "tooltip": ""}, found["tiles"]["bluetooth"]
           pointer_at(*centre(on_screen(found["rects"]["bluetooth"])))
           wait_state(lambda found: found["tiles"]["bluetooth"]["tooltip"] == unavailable)
           park_pointer()
           assert found["brightness"] == {"available": False, "percent": 0, "muted": False, "glyph": "brightness_medium", "iconOpacity": DISABLED, "valueText": STRINGS["control.brightness.unavailable"], "dragging": False, "thumb": 0, "fill": 0}, found["brightness"]
 
+      # The test player's PlaybackStatus on the session bus.
+      def playback():
+          return machine.succeed(user_shell("busctl --user get-property org.mpris.MediaPlayer2.ElyTest /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player PlaybackStatus")).strip()
+
+      with subtest("Without a player the media card is one line with control.media.empty; with the test player it shows its title and artist, and its play button pauses and plays the player (C5)"):
+          found = open_settled()
+          assert found["media"]["player"] == "" and found["wide"] is True, found["media"]
+          empty = found["rects"]["mediaCard"]["height"]
+          dispatch(f'hl.dsp.exec_cmd("{MPRIS_TEST}")')
+          found = wait_state(lambda found: found["media"]["title"] == "Ely 测试曲" and found["settled"])
+          assert found["media"]["artist"] == "Ely 乐队" and found["media"]["player"] == "Ely 测试播放器" and found["media"]["playing"] is True, found["media"]
+          # The track's cover is a signed https address: it is not fetched (D24), and neither the shell's log nor the journal holds it.
+          assert found["media"]["cover"] == "", found["media"]
+          wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda output: "control-center: cover of Ely 测试播放器 not shown: https is not a local file" in output)
+          assert log_lines("ely-secret") == [], log_lines("ely-secret")
+          machine.fail("journalctl -b --no-pager | grep -F ely-secret")
+          assert found["rects"]["mediaCard"]["height"] > empty, (found["rects"]["mediaCard"], empty)
+          assert playback() == 's "Playing"', playback()
+          park_pointer()
+          wait_state(lambda found: found["actions"]["card"] == 0)
+          pointer_at(*centre(on_screen(found["rects"]["mediaCard"])))
+          wait_state(lambda found: found["actions"]["card"] == 1)
+          click(on_screen(found["rects"]["cardPlay"]))
+          wait_for_output(machine, "true", lambda _: playback() == 's "Paused"')
+          wait_state(lambda found: found["media"]["playing"] is False)
+          click(on_screen(found["rects"]["cardPlay"]))
+          wait_for_output(machine, "true", lambda _: playback() == 's "Playing"')
+          park_pointer()
+
+      with subtest("The media page seeks the player where its slider is clicked and shows the position and length; previous and next show on intent; a drag stays on its player while another changes its state, and a track change on that player ends it"):
+          found = state()
+          click(on_screen(found["rects"]["media"]))
+          found = wait_state(lambda found: found["tab"] == "media" and found["settled"] and found["media"]["seekAvailable"])
+          park_pointer()
+          wait_state(lambda found: found["actions"]["page"] == 0)
+          track = on_screen(found["rects"]["seekTrack"])
+          click({"x": track["x"] + track["width"] / 2 - 1, "y": track["y"], "width": 2, "height": track["height"]})
+          wait_state(lambda found: found["actions"]["page"] == 1)
+          wait_for_output(machine, "cat /tmp/ely-mpris-ElyTest.out", lambda output: "position 90" in output.splitlines())
+          found = wait_state(lambda found: abs(found["media"]["progress"] - 50) < 2)
+          assert found["media"]["position"].endswith(STRINGS["control.media.position"].replace("{position}", "").replace("{length}", "3:00")), found["media"]
+          machine.screenshot("control-center-media")
+          y = track["y"] + track["height"] / 2
+          pointer_at(track["x"] + track["width"] * 0.25, y)
+          button(True)
+          wait_state(lambda found: found["media"]["seekDragging"])
+          dispatch(f'hl.dsp.exec_cmd("{MPRIS_TEST} ElyTwo")')
+          wait_for_output(machine, "cat /tmp/ely-mpris-ElyTwo.out", lambda output: "ready" in output.splitlines())
+          machine.succeed(user_shell("busctl --user call org.mpris.MediaPlayer2.ElyTwo /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player Pause"))
+          wait_state(lambda found: found["media"]["chosen"] == "Ely 测试播放器 ElyTwo" and found["media"]["player"] == "Ely 测试播放器" and found["media"]["seekDragging"])
+          pointer_at(track["x"] + track["width"] * 0.75, y)
+          wait_for_output(machine, "cat /tmp/ely-mpris-ElyTest.out", lambda output: "position 135" in output.splitlines())
+          button(False)
+          wait_state(lambda found: found["media"]["player"] == "Ely 测试播放器 ElyTwo")
+          two = machine.succeed("cat /tmp/ely-mpris-ElyTwo.out")
+          assert "position" not in two, two
+          # A track change on the held player ends the drag: the slider shows the progress again and no later move seeks the new track.
+          pointer_at(track["x"] + track["width"] * 0.25, y)
+          button(True)
+          wait_for_output(machine, "cat /tmp/ely-mpris-ElyTwo.out", lambda output: "position 45" in output.splitlines())
+          machine.succeed(user_shell("busctl --user call org.mpris.MediaPlayer2.ElyTwo /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player Next"))
+          wait_state(lambda found: found["media"]["title"] == "Ely 测试曲二" and found["media"]["seekPressed"] and not found["media"]["seekDragging"] and found["media"]["player"] == "Ely 测试播放器 ElyTwo")
+          pointer_at(track["x"] + track["width"] * 0.75, y)
+          pointer_at(track["x"] + track["width"] * 0.6, y)
+          time.sleep(1)
+          button(False)
+          wait_state(lambda found: not found["media"]["seekPressed"])
+          lines = machine.succeed("cat /tmp/ely-mpris-ElyTwo.out").splitlines()
+          assert not any(line.startswith("position") for line in lines[lines.index("next") + 1:]), lines
+          found = state()
+          click(on_screen(found["rects"]["overview"]))
+          wait_state(lambda found: found["tab"] == "overview" and found["settled"])
+          machine.succeed("pkill -f ely-mpris-test")
+          wait_state(lambda found: found["media"]["player"] == "")
+          close_gone()
+          park_pointer()
+
+      with subtest("The calendar shows the VM's month with today marked; the buttons and Page Up / Page Down flip months and control.calendar.today brings this month back (C5)"):
+          found = open_settled()
+          year, month, day = machine.succeed("date '+%Y %-m %-d'").split()
+          title = STRINGS["control.calendar.title"].replace("{year}", year).replace("{month}", month)
+          assert found["calendar"]["title"] == title and found["calendar"]["today"] == day and found["calendar"]["days"] == 42, found["calendar"]
+          assert found["actions"]["calendar"] == 0, found["actions"]
+          next_month = int(month) % 12 + 1
+          click(on_screen(found["rects"]["calendarNext"]))
+          found = wait_state(lambda found: found["calendar"]["title"] == STRINGS["control.calendar.title"].replace("{year}", str(int(year) + (next_month == 1))).replace("{month}", str(next_month)) and found["calendar"]["today"] == "" and found["settled"])
+          wait_state(lambda found: found["actions"]["calendar"] == 1)
+          click(on_screen(found["rects"]["calendarToday"]))
+          wait_state(lambda found: found["calendar"]["title"] == title and found["calendar"]["today"] == day)
+          park_pointer()
+          wait_state(lambda found: found["actions"]["calendar"] == 0)
+          tab_to("calendarPrevious")
+          wait_state(lambda found: found["actions"]["calendar"] == 1)
+          machine.send_key("pgdn")
+          wait_state(lambda found: found["calendar"]["today"] == "")
+          machine.send_key("pgup")
+          wait_state(lambda found: found["calendar"]["title"] == title and found["calendar"]["today"] == day)
+          # The clock is read to the minute, so it may lag the VM's by one.
+          hour, minute = machine.succeed("date '+%H %M'").split()
+          shown = state()["clock"]
+          assert len(shown[0]) == 2 and len(shown[1]) == 2 and (int(hour) * 60 + int(minute) - int(shown[0]) * 60 - int(shown[1])) % 1440 in (0, 1), (shown, hour, minute)
+          close_gone()
+
+      with subtest("The resource rings read CPU, memory and storage in 0–100 every motion.duration.resourcePoll while open; the performance page has a gauge for each and none for a battery the VM lacks (C5)"):
+          found = open_settled()
+          found = wait_state(lambda found: all(found["resources"][name] is not None for name in ("cpu", "memory", "storage")))
+          assert all(0 <= found["resources"][name] <= 100 for name in ("cpu", "memory", "storage")) and found["resources"]["battery"] is None, found["resources"]
+          first, started = found["resources"]["polls"], time.monotonic()
+          time.sleep(3 * TOKENS["motion"]["duration"]["resourcePoll"] / 1000)
+          polls, elapsed = state()["resources"]["polls"] - first, time.monotonic() - started
+          expected = elapsed * 1000 / TOKENS["motion"]["duration"]["resourcePoll"]
+          assert abs(polls - expected) <= 1.5, (polls, elapsed)
+          click(on_screen(found["rects"]["performance"]))
+          found = wait_state(lambda found: found["tab"] == "performance" and found["settled"])
+          assert found["gauges"] == ["cpu", "memory", "storage"], found["gauges"]
+          built, polls = found["gaugesBuilt"], found["resources"]["polls"]
+          wait_state(lambda found: found["resources"]["polls"] >= polls + 2)
+          found = state()
+          assert found["gaugesBuilt"] == built, "a poll rebuilt the gauges"
+          # Each poll reads /proc/stat afresh: a stale read compares a cpu sample with itself, which is an error.
+          assert found["resources"]["cpu"] is not None and log_lines("do not advance") == [], (found["resources"], log_lines("do not advance"))
+          machine.screenshot("control-center-performance")
+          close_gone()
+          polls = state()["resources"]["polls"]
+          time.sleep(2 * TOKENS["motion"]["duration"]["resourcePoll"] / 1000)
+          assert state()["resources"]["polls"] == polls, "the resources were read while the control center was closed"
+          park_pointer()
+
+      with subtest("After 3 notifications the notifications page shows them in their apps' groups, the group counts add up to the history's count and clear all shows on intent (C5, T12)"):
+          history = int(prop("notifications", "historyCount"))
+          for app, summary in [("Ely 页一", "第一条"), ("Ely 页一", "第二条"), ("Ely 页二", "第三条")]:
+              machine.succeed(user_shell(shlex.join([NOTIFY_SEND, "--app-name", app, summary])))
+          wait_for_output(machine, "true", lambda _: prop("notifications", "historyCount") == str(history + 3))
+          # The bubbles hang under the bar's right end, over the control center's tabs, until they time out.
+          wait_for_output(machine, "true", lambda _: prop("notifications", "popupCount") == "0" and layers("ely-notifications") == [])
+          found = open_settled()
+          click(on_screen(found["rects"]["notifications"]))
+          found = wait_state(lambda found: found["tab"] == "notifications" and found["settled"] and sum(found["badges"]) == int(prop("notifications", "historyCount")))
+          groups = {group["app"]: group["summaries"] for group in found["groups"]}
+          assert groups["Ely 页一"] == ["第二条", "第一条"] and groups["Ely 页二"] == ["第三条"], found["groups"]
+          park_pointer()
+          wait_state(lambda found: found["actions"]["clearAll"] == [0])
+          pages = on_screen(found["rects"]["pages"])
+          pointer_at(pages["x"] + pages["width"] / 2, pages["y"] + 10)
+          wait_state(lambda found: found["actions"]["clearAll"] == [1])
+          machine.screenshot("control-center-notifications")
+          click(on_screen(found["rects"]["overview"]))
+          wait_state(lambda found: found["tab"] == "overview" and found["settled"])
+          close_gone()
+          park_pointer()
+
       with subtest("Esc closes the control center"):
+          open_settled()
           wait_state(lambda found: found["active"])
           machine.send_key("esc")
           wait_state(lambda found: not found["open"] and not found["shown"])

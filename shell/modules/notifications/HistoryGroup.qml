@@ -5,6 +5,7 @@ import QtQuick
 import QtQuick.Layouts
 import Ely.Generated
 import qs
+import "../bar/pointer.mjs" as Pointer
 
 Item {
     id: root
@@ -14,6 +15,10 @@ Item {
     required property var entries
     // The list is scrolling, so every row's close button shows (2.10).
     property bool scrolling: false
+    // The pointer in the window's coordinates when hover handlers see none (NotificationHistory.pointer).
+    property point pointer: Qt.point(-1, -1)
+    // NotificationHistory.shifts, so the hit tests run again when the layout moves under a still pointer.
+    property int shifts: 0
     // Set by NotificationHistory while clearing all: the group fades out after this delay.
     property real fadeDelay: -1
     property bool expanded: false
@@ -27,6 +32,10 @@ Item {
     // Every entry is on its way out, so the group's height closes with its rows.
     readonly property bool going: entries.length > 0 && staying.length === 0
     property real collapse: going ? 0 : 1
+
+    function under(item: Item): bool {
+        return Pointer.under(item, pointer, shifts);
+    }
 
     objectName: "group"
     implicitHeight: card.height * collapse
@@ -216,7 +225,7 @@ Item {
                             glyph: "close"
                             label: Strings.text("notifications.close")
                             focusable: true
-                            shown: rowHover.hovered || root.scrolling
+                            shown: rowHover.hovered || root.under(row) || root.scrolling
                             enabled: row.reveal === 1
                             onClicked: NotificationStore.removeHistory(row.modelData.key)
                         }
@@ -335,7 +344,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     z: 1
                     text: Strings.text(root.expanded ? "notifications.collapse" : "notifications.expand")
-                    hovered: badgeArea.containsMouse
+                    hovered: badgeArea.containsMouse || root.under(badgeArea)
                 }
             }
         }

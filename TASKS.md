@@ -55,6 +55,7 @@
   - (6) 按 AGENTS.md 规则“产品方向变更时同步更新 agents.md”：AGENTS.md 已被用户在工作区删除（D16：不恢复、不提交），无法同步；方向记录在本条与设计稿。
   - (7) 用户未提交的 `hosts/vm/default.nix` 改为 `-device virtio-gpu-pci,xres=1920,yres=1080`；它不入 lead 的提交，但 test-greeter 与 test-boot 会读到它。T27c 让 VM 测试不受该行影响。
 - D23 lead 决定（2026-12-10，T27h）：motion.mjs 抽屉的规则 6 ②“首次越过终点的中位数区间包含推算值”与 D20 的逐次停稳一样，在 VM 里只记日志，由 `tools/lib/bar-motion.test.mjs` 在函数上断言。原因：小窗曲线起步近乎跳变，录到的帧时刻滞后于画面，计时起点的前一帧界不住真实起点，实测比推算早约 10 ms，B11 的判定在推算值两侧起伏（见 T27h）。advisor 倾向改用 shell 自己的帧时刻判定，这项改动面大，留给 T27e 重写规则 6 时处理，本条只按 D20 的先例处理。
+- D24 lead 决定（2026-12-11，T29b 第 2 轮审查，advisor 时刻 b 的判断）：控制中心的媒体封面只加载 `file://` 地址；其他协议（http、https 等）不请求，显示占位图标，记一条只含协议名的日志。原因：Qt Image 加载失败时自己把完整地址写进日志，可能带签名查询串，这条警告不能按内容关闭；另外 shell 不应向播放器给出的任意地址发请求，与 D22 (10)“默认不向外发请求”同一口径。代价：封面为 https 的播放器（流媒体客户端、浏览器）不显示封面。下载到本地缓存再显示是新功能，不在 T29b 内。接受：本地封面加载失败时，Qt 的警告仍带本地路径（可能含曲名）。
 
 ## 需要你本人提供
 
@@ -847,11 +848,21 @@
     2. `assert_sprung` 放行跳帧的录制：首卡 0→87 的帧为 [1,0]、[358,86]、[390,86]、[404,86]、[416,87]，中间只有一个不同高度，最大帧间隔 357 ms，子测试仍通过；未按 1.8 规则 6 查帧间隔与过冲，重复高度也计入。
     3. 最后一张卡收起时，`leaving` 在淡出前置位，颈部弹簧约 135–150 ms 就收到 0，卡高要等 221 ms 淡出后才收；与 1.8“下沿与颈部同步收回”不符。
     4. 抽屉下沿不限高：表面固定屏高，但抽屉高度是卡高之和；768×480 逻辑屏上展开两张卡后约 569 px，下方卡与按钮被屏幕裁掉，下沿越过下边框转角。
-- [ ] T29b 控制中心（二）：各页内容（C5；并入 T12 的媒体、月历、通知历史）
+- [!] T29b 控制中心（二）：各页内容（C5；并入 T12 的媒体、月历、通知历史）
   - 内容：概览页（媒体竖卡、时钟竖卡、月历、资源环）、媒体页、性能页、通知页（挂 T28 的历史）。
   - 完成标准：D17 (1)(3)(4)(5) 核对；C5 判据与 T12 中媒体、月历、通知历史的完成标准；`test-control-center` 通过；更新截图；verify 退出 0。
   - 依赖：T29, T28
   - 文件：shell/modules/control-center/*, checks/test/control-center*.nix, docs/screenshots/control-center-*.png
+  - 文案：`control.calendar.*` 4 条、`control.resource.*` 8 条、`control.media.*` 9 条、`common.format.hour` / `common.format.minute`（writer，2026-12-11）。
+  - 改动：`Media.qml`（MPRIS 播放器的选取与每秒读位置）、`Resources.qml` + `resources.mjs`（`/proc/stat`、`/proc/meminfo`、`df -P /`、UPower；只在打开时每 `resourcePoll` 读）、`Ring.qml`、`Calendar.qml`、`MediaCard.qml`、`MediaPage.qml`、`MediaButtons.qml`、`ControlButton.qml`；概览页改为两列网格；通知页载入 `NotificationHistory`；`Popout.qml` 把小窗的宽度界限交给控制中心；`SliderRow` 的图标可省（进度滑块）；页淡出期间一层挡板接住页区的点击与滚轮（淡出页 `enabled: false`，命中测试会穿过它）；测试播放器 `checks/test/lib/ely-mpris-test.py`（dbus-python，VM 里没有 mpv 与 playerctl，读状态用 busctl）。
+  - 假设（recommended option）：概览页放不下媒体列时（640 逻辑像素宽）媒体列移到磁贴与滑块下；性能页仪表放不下时折行；媒体竖卡的封面为圆形，才能放进环形进度；通知页不按“5 组高度”限高，按小窗界限在页内滚动（组高随行数与展开变化）；弹窗里悬停由小窗给的指针算（与磁贴相同），所以按钮用新的 `ControlButton`，不复用通知模块按 `containsMouse` 悬停的 `IconButton`；位置每秒读一次（位置文字到秒）。
+  - 第 1 轮复审后：上一首 / 下一首（媒体页与概览媒体卡）、翻月与回到本月按 2.10 意图显示（复用 `ai-panel/Reveal.qml`）；封面失败日志不写 URL；按住进度滑块时显示的播放器固定为按下时那一个，它消失则拖动结束；嵌入的历史取小窗的指针与页的滚动；性能页仪表模型不含读数，轮询不重建；`FileView` 不预读；测试播放器可带名字，起第二个播放器测拖动。
+  - 第 2 轮复审后（advisor 时刻 b）：资源轮询的两个 FileView 改 `blockAllReads`，`reload()` 后的 `text()` 每次都同步读（`blockLoading` 只阻塞首次，之后读到上一次内容）；小窗指针的命中判断合为 `shell/modules/bar/pointer.mjs` 的 `under()`，七处共用，控制中心的 `view.shifts` 在切页、小窗到位或变尺寸、任一页滚动或内容高度变化时加一，命中随之重算（通知历史另加自己列表的滚动与高度）；页内一项自己挪位而页高不变的情形不在其内。封面只取 `file://`（D24）。按住进度滑块期间所固定的播放器换曲（`trackChanged`）即结束这次拖动，滑块回到实时进度，不再写位置。测试补：滚轮把页面从静止指针下滚走再滚回，磁贴的悬停随之变化；第二次轮询后 CPU 非空且日志无“do not advance”；测试播放器的签名 https 封面不进 shell 日志与 journal；按住拖动时播放器换曲，之后没有写位置。
+  - 第 3 轮复审未过，未解决：
+    1. `Media.qml` 只看 `file://` 前缀就把整串交给 Image；带查询串的本地地址（如 `file:///nonexistent-art.png?signature=…`）加载失败时，Qt 的 Cannot open 警告用 `url.toString()` 写出查询串，签名进 journal。D24 只接受本地路径进日志。测试夹具只覆盖 https。
+    2. `Media.qml` 的封面跳过日志用 `split(":")[0]` 取协议名；没有冒号的输入（相对路径、无效地址）整串写进日志。
+    3. `NotificationHistory.qml`：两组各有三条预览时，下面一组收到第四条后移到上面，预览总高与 `contentY` 不变，`groups.move()` 不加 `shifts`；静止指针下，已移开的行的关闭按钮与徽章仍按旧命中显示（D17）。新 VM 用例只覆盖 `contentY` 变化。
+    4. 本条暂存树未跑完整 verify；只跑了分项：8 个 lint / rule / type 检查、`test-control-center-race`、`test-control-center`（含截图）、`test-notifications`，均通过。
 - [ ] T29c 控制中心（三）：焦点顺序与互斥（C6；T12 余下标准）
   - 内容：标签排加入焦点顺序；控制中心与 AI 面板互斥。
   - 完成标准：C6 判据；控制中心与 AI 面板互斥的双向断言；`test-control-center` 与 `test-control-center-race` 通过；verify 退出 0。
