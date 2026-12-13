@@ -85,11 +85,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
       ${controlCenter.pythonHelpers}
-      import re
-      import subprocess
       import time
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
+      ${desktop.springHelpers (lib.getExe pkgs.nodejs)}
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
       PW_CLI = "${lib.getExe' pkgs.pipewire "pw-cli"}"
@@ -103,28 +102,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
       BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
       CORNER = TOKENS["size"]["frame"]["thickness"] + 2 * TOKENS["radius"]["frame"]
       TILE_RADIUS = TOKENS["size"]["controlCenter"]["tileHeight"] / 2
-      NODE = "${lib.getExe pkgs.nodejs}"
-      REFERENCE = "${../../tools/lib}/reference.mjs"
 
       # The bar popout's motions in the shell's log since `start` lines: kind, how it ended and its frames as [ms, reach, left, right].
       def popout_motions(start):
           log = "\n".join(log_lines("bar: popout ")[start:])
           return [(kind, how, json.loads(frames)) for kind, how, frames in re.findall(r"bar: popout (\w+) motion (\w+) at left -?\d+, right -?\d+, reach -?\d+; frames (\[.*\])", log)]
-
-      # Judges recordings of the popout's bottom edge, [ms, reach] frames of one travel, by design.md 1.8 rule 6 for the liquid motion (tools/lib/reference.mjs judgeSpring); the verdict, None when fewer than 5 are usable (D25), and the excluded count.
-      def judge(recordings, **options):
-          script = f"const r = await import({json.dumps(REFERENCE)}); const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); console.log(JSON.stringify(r.judgeSpring(input.recordings.map((frames) => frames.map((frame) => ({{ ms: frame[0], edge: frame[1] }}))), {{ ...input.options, spring: input.spring }})));"
-          result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exitCode = 1; }})"], input=json.dumps({"recordings": recordings, "options": options, "spring": TOKENS["motion"]["spring"]}), capture_output=True, text=True)
-          for frames in recordings:
-              machine.log(f"control center motion: longest frame interval {max(b[0] - a[0] for a, b in zip(frames, frames[1:]))} ms: {frames}")
-          short = re.search(r"only (\d+) of (\d+) recordings are usable, rule 6 needs", result.stderr)
-          if result.returncode != 0 and short:
-              machine.log(f"control center motion: {short.group(0)}")
-              return None, int(short.group(2)) - int(short.group(1))
-          assert result.returncode == 0, result.stderr.strip()
-          verdict = json.loads(result.stdout)
-          machine.log(f"control center motion: {json.dumps(verdict)}")
-          return verdict, verdict["excluded"]
 
       # The popout holds the view under the status capsule, pinned, from the bar's bottom edge, its size the view's with the padding (C1).
       def check_placed(found):

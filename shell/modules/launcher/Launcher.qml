@@ -1,8 +1,7 @@
 pragma ComponentBehavior: Bound
 
-// The launcher of docs/design.md section 8 on the focused screen, and the launcher IPC target.
+// The launcher of docs/design.md section 8 on the focused screen: a drawer grown from the middle of the bottom frame on the liquid spring, the search capsule at its bottom and the results going up from it; and the launcher IPC target.
 import QtQuick
-import QtQuick.Effects
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -10,6 +9,8 @@ import Quickshell.Wayland
 import Ely.Generated
 import qs
 import qs.state
+import qs.modules.bar
+import "../bar/motion.mjs" as Motion
 import "search.mjs" as Search
 
 Scope {
@@ -18,7 +19,7 @@ Scope {
     property bool shown: false
     property string query: ""
     property int selected: 0
-    // Name of the app whose launch failed; the hint line shows the error while it is set.
+    // Name of the app whose launch failed; the error line shows it while it is set.
     property string failedApp: ""
     // The last ask-AI call: the text sent, then the result of `ipc call ai-panel ask`.
     property string askedText: ""
@@ -35,6 +36,8 @@ Scope {
     // Last pointer position over the launcher window; the first one after opening is where the pointer already rests, and only recorded.
     property point lastPointer
     property bool pointerKnown: false
+    // The window is mapped from an opening until its close motion ends, so a close runs on the surface it opened on.
+    property bool engaged: false
 
     readonly property var parsed: Search.parse(query)
     readonly property bool aiAvailable: AiState.mode !== "none"
@@ -51,12 +54,27 @@ Scope {
         const found = Search.matches([...apps], query);
         return found.length === 0 ? [emptyRow, askRow] : [...found, askRow];
     }
-    readonly property string hint: {
-        if (failedApp !== "")
-            return Strings.text("launcher.error.launch_failed").replace("{app}", () => failedApp);
-        const keys = parsed.prefixed ? ["launcher.hint.ask_ai_prefix_mode", "launcher.hint.close"] : ["launcher.hint.open", "launcher.hint.ask_ai", "launcher.hint.prefix", "launcher.hint.close"];
-        return keys.map(key => Strings.text(key)).join(" · ");
-    }
+    readonly property string error: failedApp === "" ? "" : Strings.text("launcher.error.launch_failed").replace("{app}", () => failedApp)
+    // How long a motion waits for the shown window's first frame before it starts without it, with an error.
+    readonly property int surfaceWait: 1000
+    // The drawer: as wide as size.launcher.width and no wider than the bottom frame between its corners, centred; it reaches at most to the bar's corners.
+    readonly property int corner: Theme.size.frame.thickness + 2 * Theme.radius.frame
+    readonly property int span: Math.min(Theme.size.launcher.width, window.width - 2 * corner)
+    readonly property int left: Math.round((window.width - span) / 2)
+    readonly property var bounds: ({
+            left: 0,
+            right: 0,
+            reach: Math.max(0, window.height - Theme.size.bar.height - corner)
+        })
+    readonly property int targetReach: Math.min(bounds.reach, Math.round(column.implicitHeight + 2 * Theme.space.lg))
+    // The drawn drawer: its depth from the frame and its neck, 0 closed and 1 open.
+    property real reach: 0
+    property real neck: 0
+    readonly property var corners: Motion.neckAt({
+        reach: reach,
+        span: span,
+        neck: neck
+    }, Theme.radius.frame)
 
     signal opened
 
@@ -121,9 +139,11 @@ Scope {
         selected = firstSelectable();
         pointerKnown = false;
         opening++;
+        engaged = true;
         shown = true;
         console.info(`launcher: opened on ${targetScreen?.name}`);
         opened();
+        run("open");
     }
 
     function close(): void {
@@ -131,6 +151,38 @@ Scope {
             return;
         shown = false;
         console.info("launcher: closed");
+        run("close");
+    }
+
+    // Moves the reach toward the content's height, or to 0 closed, and the neck with it, on the spring from where they are drawn at the running motion's velocity (docs/design.md 1.8).
+    function run(kind: string): void {
+        const waiting = motion.running && motion.startedAt === 0;
+        if (motion.running && !waiting)
+            motion.log("retargeted");
+        const running = motion.running ? {
+            paths: motion.paths,
+            velocities: Motion.drawerAt(motion.paths, motion.drawnAt, bounds).velocities
+        } : null;
+        // A resize before the motion's first frame changes its target only.
+        motion.kind = waiting && kind === "resize" ? motion.kind : kind;
+        motion.paths = Motion.retarget({
+            reach: reach,
+            left: 0,
+            right: 0,
+            neck: neck
+        }, running, {
+            reach: shown ? targetReach : 0,
+            neck: shown ? 1 : 0
+        }, {
+            stiffness: Theme.motion.spring.stiffness,
+            dampingRatio: Theme.motion.spring.dampingRatio
+        }, !shown);
+        motion.frames = [];
+        motion.startedAt = 0;
+        motion.drawnAt = 0;
+        if (!waiting)
+            motion.requestedAt = Date.now();
+        motion.restart();
     }
 
     function activate(index: int): void {
@@ -200,7 +252,7 @@ Scope {
         lastPointer = position;
         pointerKnown = true;
         const inList = list.mapFromItem(surface, position);
-        if (!shown || !moved || !list.contains(inList))
+        if (!shown || !moved || !list.contains(inList) || !reveal.contains(reveal.mapFromItem(surface, position)))
             return;
         const index = list.indexAt(inList.x + list.contentX, inList.y + list.contentY);
         if (selectable(index))
@@ -210,6 +262,11 @@ Scope {
     onQueryChanged: {
         failedApp = "";
         selected = parsed.prefixed ? 0 : firstSelectable();
+    }
+    // The results' count or the error line changes the content's height: the open drawer follows it.
+    onTargetReachChanged: {
+        if (shown)
+            run("resize");
     }
 
     QtObject {
@@ -316,7 +373,7 @@ Scope {
             root.close();
         }
 
-        // Test reader: the launcher as JSON: query, selected row index and the row the view highlights, whether the input has the keyboard, rows (kind, title, enabled), hint line and whether it shows an error, last ask-AI call.
+        // Test reader: the launcher as JSON: query, selected row index and the row the view highlights, whether the input has the keyboard, rows (kind, title, enabled) from the capsule up, the error line, the drawer with the frame it grows from and its parts in the window's logical pixels, last ask-AI call.
         function state(): string {
             return JSON.stringify({
                 shown: root.shown,
@@ -331,8 +388,8 @@ Scope {
                             title: root.titleOf(row),
                             enabled: row !== askRow || root.askEnabled
                         })),
-                hint: root.hint,
-                error: root.failedApp !== "",
+                error: errorLabel.visible ? errorLabel.text : "",
+                settled: root.shown && !motion.running && root.reach === root.targetReach,
                 launch: {
                     app: root.launchApp,
                     done: root.launchDone
@@ -341,7 +398,14 @@ Scope {
                     width: window.width,
                     height: window.height
                 },
-                card: root.rect(card),
+                drawer: {
+                    x: root.left,
+                    y: window.height - Theme.size.frame.thickness - root.reach,
+                    width: root.span,
+                    height: root.reach + Theme.size.frame.thickness
+                },
+                capsule: root.rect(capsule),
+                errorRect: root.rect(errorLabel),
                 list: root.rect(list),
                 rowRects: root.rows.map((_, index) => {
                     const item = list.itemAtIndex(index);
@@ -350,7 +414,7 @@ Scope {
                 plainText: {
                     titles: root.rows.map((_, index) => (list.itemAtIndex(index) as ResultRow)?.titlePlain ?? null),
                     details: root.rows.map((_, index) => (list.itemAtIndex(index) as ResultRow)?.detailPlain ?? null),
-                    hint: hintLabel.textFormat === Text.PlainText
+                    error: errorLabel.textFormat === Text.PlainText
                 },
                 ask: {
                     text: root.askedText,
@@ -361,22 +425,79 @@ Scope {
         }
     }
 
+    FrameAnimation {
+        id: motion
+
+        property string kind
+        property var paths: ({})
+        // Each drawn frame as [ms since the first, reach]: rule 6's timing for the liquid motion (docs/design.md 1.8).
+        property var frames: []
+        property double startedAt
+        property double drawnAt
+        property double requestedAt
+        // The window presented a frame since it was shown: a surface shown is slow to present its first one, so the clock starts after it.
+        property bool presented
+
+        function log(how: string): void {
+            console.info(`launcher: drawer ${kind} motion ${how} at reach ${root.reach}; frames ${JSON.stringify(frames)}`);
+        }
+
+        onTriggered: {
+            const now = Date.now();
+            if (startedAt === 0) {
+                if (!presented && now - requestedAt <= root.surfaceWait)
+                    return;
+                if (!presented)
+                    console.error(`launcher: drawer ${kind} motion starts without a presented frame after ${now - requestedAt} ms`);
+                console.info(`launcher: drawer ${kind} motion starts ${now - requestedAt} ms after it was asked for, from reach ${paths.reach.from} at ${Math.round(paths.reach.velocity)} px/s`);
+                startedAt = now;
+            }
+            drawnAt = now - startedAt;
+            const at = Motion.drawerAt(paths, drawnAt, root.bounds);
+            root.reach = Math.round(at.edges.reach);
+            root.neck = at.edges.neck;
+            frames.push([drawnAt, root.reach]);
+            if (!at.done)
+                return;
+            log("ended");
+            stop();
+            if (!root.shown)
+                root.engaged = false;
+        }
+    }
+
     PanelWindow {
         id: window
 
         screen: root.targetScreen
-        visible: root.shown || card.opacity > 0
+        visible: root.engaged
+        onVisibleChanged: {
+            if (!visible)
+                motion.presented = false;
+        }
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "ely-launcher"
         WlrLayershell.keyboardFocus: root.shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        // While open the whole screen, so a click outside the drawer closes it; closing, nothing.
+        mask: Region {
+            item: root.shown ? surface : null
+        }
 
         anchors {
             top: true
             bottom: true
             left: true
             right: true
+        }
+
+        Connections {
+            target: surface.Window.window
+
+            function onFrameSwapped(): void {
+                motion.presented = true;
+            }
         }
 
         Item {
@@ -388,78 +509,41 @@ Scope {
                 onPointChanged: root.pointerAt(point.position)
             }
 
-            Rectangle {
-                id: scrim
-
+            MouseArea {
                 anchors.fill: parent
-                color: Theme.color.scrim
-                opacity: root.shown ? Theme.opacity.layer.dim : 0
+                onClicked: root.close()
+            }
 
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: root.shown ? Theme.motion.duration.slow : Theme.motion.duration.base
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: [...(root.shown ? Theme.motion.curve.decelerate : Theme.motion.curve.accelerate), 1, 1]
-                    }
+            // Everything above the bottom frame's inner edge; the drawer as the bar's popout draws it, flipped onto the bottom frame.
+            Item {
+                id: area
+
+                width: parent.width
+                height: parent.height - Theme.size.frame.thickness
+                transform: Matrix4x4 {
+                    matrix: Qt.matrix4x4(1, 0, 0, 0, 0, -1, 0, area.height, 0, 0, 1, 0, 0, 0, 0, 1)
                 }
 
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: root.close()
+                Drawer {
+                    offset: root.left
+                    span: root.span
+                    drawn: root.reach
+                    inner: root.corners.inner
+                    outer: root.corners.outer
+                    engaged: window.visible
                 }
             }
 
+            // The drawn drawer: its contents at their final place, shown as it reveals them; clicks on it stay here.
             Item {
-                id: card
+                id: reveal
 
-                x: (parent.width - width) / 2
-                y: parent.height * Theme.size.launcher.topRatio
-                width: Math.min(Theme.size.launcher.width, parent.width - 2 * Theme.space.sm)
-                height: column.implicitHeight + 2 * Theme.space.sm
-                transformOrigin: Item.Top
-                opacity: root.shown ? 1 : 0
-                scale: root.shown ? 1 : Theme.motion.scale.enter
+                x: root.left
+                y: area.height - root.reach
+                width: root.span
+                height: root.reach
+                clip: true
 
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: root.shown ? Theme.motion.duration.slow : Theme.motion.duration.base
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: [...(root.shown ? Theme.motion.curve.decelerate : Theme.motion.curve.accelerate), 1, 1]
-                    }
-                }
-
-                Behavior on scale {
-                    NumberAnimation {
-                        duration: root.shown ? Theme.motion.duration.slow : Theme.motion.duration.base
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: [...(root.shown ? Theme.motion.curve.decelerate : Theme.motion.curve.accelerate), 1, 1]
-                    }
-                }
-
-                Repeater {
-                    model: Theme.shadow.modal
-
-                    RectangularShadow {
-                        required property var modelData
-
-                        anchors.fill: parent
-                        offset.x: modelData.x
-                        offset.y: modelData.y
-                        blur: modelData.blur
-                        radius: Theme.radius.xxl
-                        color: Qt.alpha(Theme.color.shadow, modelData.opacity)
-                    }
-                }
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: Theme.radius.xxl
-                    color: Qt.alpha(Theme.color.surface, Theme.opacity.layer.panel)
-                    border.width: Theme.border.width.hairline
-                    border.color: Theme.color.border
-                }
-
-                // Swallows clicks on the card so they do not reach the scrim.
                 MouseArea {
                     anchors.fill: parent
                 }
@@ -467,97 +551,19 @@ Scope {
                 Column {
                     id: column
 
-                    x: Theme.space.sm
-                    y: Theme.space.sm
-                    width: parent.width - 2 * Theme.space.sm
-
-                    Item {
-                        width: parent.width
-                        height: Theme.size.launcher.inputHeight
-
-                        Text {
-                            id: searchIcon
-
-                            textFormat: Text.PlainText
-
-                            anchors.left: parent.left
-                            anchors.leftMargin: Theme.space.md
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "search"
-                            color: Theme.color.fgSubtle
-                            font.family: Theme.font.family.icon
-                            font.pixelSize: Theme.size.icon.md
-                        }
-
-                        TextInput {
-                            id: input
-
-                            anchors.left: searchIcon.right
-                            anchors.leftMargin: Theme.space.md
-                            anchors.right: parent.right
-                            anchors.rightMargin: Theme.space.md
-                            anchors.verticalCenter: parent.verticalCenter
-                            focus: true
-                            text: root.query
-                            color: Theme.color.fg
-                            selectionColor: Qt.alpha(Theme.color.focus, Theme.opacity.selection)
-                            font.family: Theme.font.family.sans
-                            font.pixelSize: Theme.font.size.lg
-                            clip: true
-                            onTextEdited: root.query = text
-                            Keys.onPressed: event => {
-                                const control = (event.modifiers & Qt.ControlModifier) !== 0;
-                                if (event.key === Qt.Key_Escape) {
-                                    root.close();
-                                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                    if (control)
-                                        root.ask(root.askText);
-                                    else
-                                        root.activate(root.selected);
-                                } else if (event.key === Qt.Key_Up || (control && event.key === Qt.Key_P)) {
-                                    root.move(-1);
-                                } else if (event.key === Qt.Key_Down || (control && event.key === Qt.Key_N)) {
-                                    root.move(1);
-                                } else {
-                                    return;
-                                }
-                                event.accepted = true;
-                            }
-
-                            Text {
-
-                                textFormat: Text.PlainText
-                                visible: input.text === ""
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Strings.text("launcher.search.placeholder")
-                                color: Theme.color.fgSubtle
-                                font: input.font
-                            }
-
-                            Connections {
-                                target: root
-
-                                function onOpened(): void {
-                                    input.forceActiveFocus();
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        width: parent.width
-                        height: Theme.border.width.hairline
-                        color: Theme.color.border
-                    }
+                    x: Theme.space.lg
+                    y: root.reach - Theme.space.lg - height
+                    width: root.span - 2 * Theme.space.lg
+                    spacing: Theme.space.sm
 
                     ListView {
                         id: list
 
                         width: parent.width
-                        // Up to maxRows rows, and no taller than the screen leaves below the card's other parts.
-                        height: Math.max(0, Math.min(Math.min(count, Theme.size.launcher.maxRows) * Theme.size.launcher.rowHeight + 2 * Theme.space.sm, surface.height - card.y - 3 * Theme.space.sm - Theme.size.launcher.inputHeight - 2 * Theme.border.width.hairline - hintLabel.height))
-                        topMargin: Theme.space.sm
-                        bottomMargin: Theme.space.sm
+                        // Up to maxRows rows, and no taller than the room above the capsule leaves.
+                        height: Math.max(0, Math.min(Math.min(count, Theme.size.launcher.maxRows) * Theme.size.launcher.rowHeight, root.bounds.reach - 2 * Theme.space.lg - Theme.space.sm - Theme.size.launcher.inputHeight - (errorLabel.visible ? errorLabel.height + Theme.space.sm : 0)))
+                        // The first row sits on the capsule and the rows go up from it.
+                        verticalLayoutDirection: ListView.BottomToTop
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
                         highlightFollowsCurrentItem: false
@@ -573,7 +579,7 @@ Scope {
                             width: list.width
                             height: Theme.size.launcher.rowHeight
                             y: list.currentItem?.y ?? 0
-                            radius: Theme.radius.md
+                            radius: Theme.radius.xxl
                             color: Theme.color.active
 
                             Behavior on y {
@@ -582,15 +588,6 @@ Scope {
                                     easing.type: Easing.BezierSpline
                                     easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
                                 }
-                            }
-
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: Theme.size.launcher.selectionBar
-                                height: parent.height - 2 * Theme.space.md
-                                radius: Theme.radius.full
-                                color: Theme.color.focus
                             }
                         }
 
@@ -628,7 +625,6 @@ Scope {
                         Connections {
                             target: root
 
-                            // The first seven rows come in one after another on every opening; later changes replace rows directly.
                             function onSelectedChanged(): void {
                                 list.currentIndex = root.selected;
                                 list.positionViewAtIndex(root.selected, ListView.Contain);
@@ -636,32 +632,100 @@ Scope {
 
                             function onOpened(): void {
                                 list.positionViewAtBeginning();
-                                for (let i = 0; i < Math.min(list.count, Theme.size.launcher.maxRows); i++)
-                                    (list.itemAtIndex(i) as ResultRow)?.enter(i * Theme.motion.duration.stagger);
                             }
                         }
                     }
 
-                    Rectangle {
-                        width: parent.width
-                        height: Theme.border.width.hairline
-                        color: Theme.color.border
-                    }
-
+                    // A failed launch, above the capsule until motion.duration.errorHold has passed.
                     Text {
-                        id: hintLabel
+                        id: errorLabel
 
                         textFormat: Text.PlainText
-
+                        visible: root.error !== ""
                         width: parent.width
-                        topPadding: Theme.space.sm
                         leftPadding: Theme.space.md
                         rightPadding: Theme.space.md
-                        text: root.hint
+                        text: root.error
                         elide: Text.ElideRight
-                        color: root.failedApp !== "" ? Theme.color.danger : Theme.color.fgSubtle
+                        color: Theme.color.danger
                         font.family: Theme.font.family.sans
-                        font.pixelSize: Theme.font.size.xs
+                        font.pixelSize: Theme.font.size.sm
+                    }
+
+                    Rectangle {
+                        id: capsule
+
+                        width: parent.width
+                        height: Theme.size.launcher.inputHeight
+                        radius: Theme.radius.full
+                        color: Theme.color.sunken
+
+                        Text {
+                            id: searchIcon
+
+                            textFormat: Text.PlainText
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.space.md
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "search"
+                            color: Theme.color.fgSubtle
+                            font.family: Theme.font.family.icon
+                            font.pixelSize: Theme.size.icon.md
+                        }
+
+                        TextInput {
+                            id: input
+
+                            anchors.left: searchIcon.right
+                            anchors.leftMargin: Theme.space.md
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.space.lg
+                            anchors.verticalCenter: parent.verticalCenter
+                            focus: true
+                            text: root.query
+                            color: Theme.color.fg
+                            selectionColor: Qt.alpha(Theme.color.focus, Theme.opacity.selection)
+                            font.family: Theme.font.family.sans
+                            font.pixelSize: Theme.font.size.lg
+                            clip: true
+                            onTextEdited: root.query = text
+                            // Up goes away from the capsule, toward later rows.
+                            Keys.onPressed: event => {
+                                const control = (event.modifiers & Qt.ControlModifier) !== 0;
+                                if (event.key === Qt.Key_Escape) {
+                                    root.close();
+                                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                    if (control)
+                                        root.ask(root.askText);
+                                    else
+                                        root.activate(root.selected);
+                                } else if (event.key === Qt.Key_Up || (control && event.key === Qt.Key_P)) {
+                                    root.move(1);
+                                } else if (event.key === Qt.Key_Down || (control && event.key === Qt.Key_N)) {
+                                    root.move(-1);
+                                } else {
+                                    return;
+                                }
+                                event.accepted = true;
+                            }
+
+                            Text {
+                                textFormat: Text.PlainText
+                                visible: input.text === ""
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Strings.text("launcher.search.placeholder")
+                                color: Theme.color.fgSubtle
+                                font: input.font
+                            }
+
+                            Connections {
+                                target: root
+
+                                function onOpened(): void {
+                                    input.forceActiveFocus();
+                                }
+                            }
+                        }
                     }
                 }
             }

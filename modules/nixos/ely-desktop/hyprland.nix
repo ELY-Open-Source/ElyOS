@@ -95,10 +95,12 @@ let
   hyprlandConfig = pkgs.writeText "hyprland.lua" ''
     ${design.hyprlandLua}
     ${bind "SUPER + Space" (ipc "launcher" "toggle") ""}${
-      bind "SUPER + A" (ipc "ai-panel" "toggle") ""
-    }${bind "SUPER + N" (ipc "control-center" "toggle") ""}${
-      bind "SUPER + SHIFT + N" (ipc "notifications" "toggleDnd") ""
-    }${bind "SUPER + L" (ipc "lock" "lock") ""}${bind "SUPER + Escape" (ipc "session" "toggle") ""}${
+      bind "SUPER + Super_L" (ipc "launcher" "toggle") "{ release = true }"
+    }${bind "SUPER + A" (ipc "ai-panel" "toggle") ""}${
+      bind "SUPER + N" (ipc "control-center" "toggle") ""
+    }${bind "SUPER + SHIFT + N" (ipc "notifications" "toggleDnd") ""}${
+      bind "SUPER + L" (ipc "lock" "lock") ""
+    }${bind "SUPER + Escape" (ipc "session" "toggle") ""}${
       bind "CTRL + ALT + Delete" (ipc "session" "open") ""
     }${bind "XF86AudioRaiseVolume" "${wpctl} set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+" mediaKey}${
       bind "XF86AudioLowerVolume" "${wpctl} set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%-" mediaKey

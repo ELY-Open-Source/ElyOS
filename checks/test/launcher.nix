@@ -98,8 +98,9 @@ let
   app = name: exec: entry (lib.toLower name) "Ely Test ${name}" exec { };
   # Matched through their keyword only; pinyin order (a, bo, ci) differs from code point order (啊 U+554A, 次 U+6B21, 波 U+6CE2).
   sortApp = id: name: entry "sort-${id}" name "${sleep} 3401" { keywords = [ "elysort" ]; };
-  # ai-panel (T13) is the only writer of AiState.mode and the ask receiver. This copy of the shell starts with a local provider selected and replaces ai-panel with a stand-in that records what ask received.
+  # ai-panel (T13) is the only writer of AiState.mode and the ask receiver. This copy of the shell starts with a local provider selected and replaces ai-panel with a stand-in that records what ask received and gives the bar's popout an empty view.
   aiPanelStandIn = pkgs.writeText "AiPanel.qml" ''
+    import QtQuick
     import Quickshell
     import Quickshell.Io
     import qs.state
@@ -108,6 +109,18 @@ let
         id: root
 
         property list<string> received: []
+
+        Item {
+            id: view
+
+            property real maxHeight
+            property point pointer
+            property bool settled
+
+            implicitWidth: 100
+            implicitHeight: 100
+            Component.onCompleted: PanelState.aiView = view
+        }
 
         IpcHandler {
             target: "ai-panel"
@@ -204,12 +217,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       TOKENS = json.load(open("${../../design/tokens.json}"))
+      ${desktop.springHelpers (lib.getExe pkgs.nodejs)}
       WTYPE = "${lib.getExe pkgs.wtype}"
       SLEEP = "${sleep}"
       FOOT = "${lib.getExe pkgs.foot}"
       PERL = "${lib.getExe pkgs.perl}"
       GATE = "/run/ely-test-gate"
-      HINT = " · ".join(STRINGS[key] for key in ["launcher.hint.open", "launcher.hint.ask_ai", "launcher.hint.prefix", "launcher.hint.close"])
+      LAUNCHER = TOKENS["size"]["launcher"]
+      PAD = TOKENS["space"]["lg"]
+      THICKNESS = TOKENS["size"]["frame"]["thickness"]
+      CORNER = THICKNESS + 2 * TOKENS["radius"]["frame"]
       FIXTURES = ["Ely Test Alpha", "Ely Test Beta", "Ely Test Broken"]
 
       # Every read also checks that the list view shows exactly the rows the launcher computed, and highlights the selected one.
@@ -254,11 +271,31 @@ if pkgs.stdenv.hostPlatform.isLinux then
           raw = wait_for_output(machine, f"cat {path}", lambda output: output.endswith("\0"))
           return raw[:-1].split("\0")
 
-      def open_with_keys():
-          machine.send_key("meta_l-spc")
+      def open_with_keys(key="meta_l-spc"):
+          machine.send_key(key)
           wait_layer(True)
           # Keys sent before the compositor gives the launcher keyboard focus would reach another window.
           return wait_state(lambda state: state["shown"] and state["focused"] and state["query"] == "")
+
+      def launcher_log():
+          return [line for line in machine.succeed(user_shell(qs_line("log", "--no-color"))).splitlines() if "launcher: " in line]
+
+      # The drawer's motions in the shell's log since `start` launcher lines: kind, how it ended and its frames as [ms, reach].
+      def drawer_motions(start):
+          log = "\n".join(launcher_log()[start:])
+          return [(kind, how, json.loads(frames)) for kind, how, frames in re.findall(r"launcher: drawer (\w+) motion (\w+) at reach -?\d+; frames (\[.*\])", log)]
+
+      # The open drawer at rest: from the bottom frame, centred, size.launcher.width wide, as deep as its rows, the error line and the capsule with the padding, the capsule lowest (L1, L4).
+      def check_drawer(state):
+          drawer, capsule, screen = state["drawer"], state["capsule"], state["screen"]
+          assert drawer["y"] + drawer["height"] == screen["height"], state
+          assert abs(drawer["x"] + drawer["width"] / 2 - screen["width"] / 2) <= 1 and drawer["width"] == min(LAUNCHER["width"], screen["width"] - 2 * CORNER), state
+          rows = min(len(state["rows"]), LAUNCHER["maxRows"]) * LAUNCHER["rowHeight"]
+          error = 0 if state["error"] == "" else state["errorRect"]["height"] + TOKENS["space"]["sm"]
+          reach = drawer["height"] - THICKNESS
+          assert reach == min(rows + TOKENS["space"]["sm"] + error + LAUNCHER["inputHeight"] + 2 * PAD, screen["height"] - TOKENS["size"]["bar"]["height"] - CORNER), state
+          assert capsule["y"] + capsule["height"] == drawer["y"] + reach - PAD, state
+          assert all(rect is None or rect["y"] + rect["height"] <= capsule["y"] for rect in state["rowRects"]), state
 
       # Run only when typed text did not reach the launcher: which surface holds the keyboard, whether a modifier is still down.
       def log_input_state():
@@ -372,8 +409,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert titles(state)[0] == app and state["selected"] == 0, state
           machine.send_key("ret")
           after_enter()
-          state = wait_state(lambda state: state["error"] and state["launch"] == {"app": app, "done": True})
-          assert state["shown"] and state["hint"] == STRINGS["launcher.error.launch_failed"].replace("{app}", app), state
+          state = wait_state(lambda state: state["error"] != "" and state["launch"] == {"app": app, "done": True})
+          assert state["shown"] and state["error"] == STRINGS["launcher.error.launch_failed"].replace("{app}", app), state
           assert "ely-launcher" in namespaces()
           # A terminal that did open closes again once its command failed.
           wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: client_classes(output) == before)
@@ -391,11 +428,75 @@ if pkgs.stdenv.hostPlatform.isLinux then
       assert json.loads(machine.succeed(user_shell("hyprctl -i 0 -j getoption input:repeat_delay")))["int"] == 2000
       foot_name = next(line[len("Name="):] for line in machine.succeed("cat /run/current-system/sw/share/applications/foot.desktop").splitlines() if line.startswith("Name="))
 
+      with subtest("A single SUPER press opens the launcher and another closes it; SUPER with another key does not (L2, H6)"):
+          start = len(launcher_log())
+          machine.send_key("meta_l-q")
+          open_with_keys("meta_l")
+          machine.send_key("meta_l")
+          wait_layer(False)
+          wait_state(lambda state: not state["shown"] and not state["visible"])
+          toggles = [line for line in launcher_log()[start:] if re.search(r"launcher: (opened|closed)", line)]
+          assert len(toggles) == 2 and "opened" in toggles[0] and "closed" in toggles[1], toggles
+
+      with subtest("No scrim: the screen around the open drawer stays as it was (L1)"):
+          ipc_void("background", "toggle")
+          before = screenshot(os.path.join(os.environ["TMPDIR"], "before.png")).getpixel((100, 400))
+          open_with_keys()
+          wait_state(lambda state: state["settled"])
+          after = screenshot(os.path.join(os.environ["TMPDIR"], "after.png")).getpixel((100, 400))
+          assert before == after, (before, after)
+          close_with_esc()
+          ipc_void("background", "toggle")
+
+      with subtest("Opening and closing the launcher: the drawer's edge moves on the spring by rule 6 (L4)"):
+          opens: list[list[list[int]]] = []
+          closes: list[list[list[int]]] = []
+          bound = monitor()["height"] - TOKENS["size"]["bar"]["height"] - CORNER
+          # D25: batches of 10 until 5 of each direction are usable, at most 100; a direction's first verdict is final.
+          judged, excluded = set(), {"open": 0, "close": 0}
+          while True:
+              for _ in range(10):
+                  start = len(launcher_log())
+                  open_with_keys()
+                  wait_state(lambda state: state["settled"])
+                  close_with_esc()
+                  wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda _: len(drawer_motions(start)) == 2)
+                  motions = drawer_motions(start)
+                  assert [motion[:2] for motion in motions] == [("open", "ended"), ("close", "ended")], motions
+                  opens.append(motions[0][2])
+                  closes.append(motions[1][2])
+              for name, recordings, options in [("open", opens, {"roomPx": bound - opens[0][-1][1]}), ("close", closes, {"closing": True})]:
+                  if name in judged:
+                      continue
+                  verdict, total = judge(recordings, **options)
+                  machine.log(f"launcher {name}: batch {len(recordings) // 10} excluded {total - excluded[name]} of 10")
+                  excluded[name] = total
+                  if verdict is not None:
+                      assert verdict["failures"] == [], (name, verdict)
+                      judged.add(name)
+              if len(judged) == 2 or len(opens) >= 100:
+                  break
+          assert len(judged) == 2, f"fewer than 5 usable recordings in {len(opens)}: {judged}"
+
+      with subtest("Esc while the drawer follows a filter turns it back from where it is at its velocity (L4)"):
+          open_with_keys()
+          wait_state(lambda state: state["settled"])
+          start = len(launcher_log())
+          machine.send_chars("zzqq")
+          machine.send_key("esc")
+          wait_layer(False)
+          lines = [line for line in launcher_log()[start:] if "launcher: drawer " in line]
+          close = next(index for index, line in enumerate(lines) if "drawer close motion starts" in line)
+          turned = re.search(r"drawer resize motion retargeted at reach (\d+);", lines[close - 1])
+          began = re.search(r"from reach (\d+) at (-?\d+) px/s", lines[close])
+          assert turned is not None and began is not None and turned.group(1) == began.group(1) and int(began.group(2)) != 0, lines
+
       with subtest("SUPER + Space opens the ely-launcher layer and the typed characters reach its query"):
           assert "ely-launcher" not in namespaces()
           state = open_with_keys()
-          assert state["hint"] == HINT and not state["error"], state
+          assert state["error"] == "", state
           assert "ask" not in [row["kind"] for row in state["rows"]], state
+          check_drawer(wait_state(lambda state: state["settled"]))
           type_query("foot")
 
       with subtest("The typed app is the first result; Enter launches it and closes the launcher"):
@@ -407,13 +508,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda state: not state["shown"])
           wait_for_output(machine, user_shell("hyprctl -i 0 -j clients"), lambda output: [client["class"] for client in json.loads(output)] == ["foot"])
 
-      with subtest("The arrow keys move the selection, without wrapping, and Enter launches the selected app"):
+      with subtest("Up moves the selection away from the capsule and Down toward it, without wrapping, and Enter launches the selected app"):
           open_with_keys()
           state = type_query("ely test")
           assert titles(state) == [*FIXTURES, STRINGS["launcher.ai_unavailable"]] and state["selected"] == 0, state
-          machine.send_key("up")
           machine.send_key("down")
-          state = wait_state(lambda state: state["selected"] == 1)
+          machine.send_key("up")
+          machine.send_key("up")
+          machine.send_key("ctrl-n")
+          state = wait_state(lambda state: state["selected"] == 1 and state["settled"])
+          check_drawer(state)
+          ys = [rect["y"] for rect in state["rowRects"]]
+          assert ys == sorted(ys, reverse=True), state
           machine.send_key("ret")
           wait_layer(False)
           wait_for_output(machine, "ps -eo args=", lambda output: f"{SLEEP} 3102" in output.splitlines())
@@ -444,8 +550,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           state = type_query("broken")
           assert titles(state)[0] == "Ely Test Broken" and state["selected"] == 0, state
           machine.send_key("ret")
-          state = wait_state(lambda state: state["error"])
-          assert state["shown"] and state["hint"] == STRINGS["launcher.error.launch_failed"].replace("{app}", "Ely Test Broken"), state
+          state = wait_state(lambda state: state["error"] != "" and state["settled"])
+          assert state["shown"] and state["error"] == STRINGS["launcher.error.launch_failed"].replace("{app}", "Ely Test Broken"), state
+          check_drawer(state)
+          assert state["errorRect"]["y"] + state["errorRect"]["height"] <= state["capsule"]["y"], state
           assert "ely-launcher" in namespaces()
           close_with_esc()
 
@@ -572,7 +680,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert state["rows"] and all(row["kind"] == "app" for row in state["rows"]), state
           state = type_query("?hello")
           assert state["rows"] == [{"kind": "ask", "title": STRINGS["launcher.ai_unavailable"], "enabled": False}], state
-          assert state["hint"] == " · ".join([STRINGS["launcher.hint.ask_ai_prefix_mode"], STRINGS["launcher.hint.close"]]), state
           machine.send_key("ret")
           state = wait_state(lambda state: state["query"] == "?hello")
           assert state["shown"] and state["ask"]["text"] == "", state
@@ -590,13 +697,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
               type_query("zzqq")
               machine.succeed(f"echo go > {GATE}")
               state = wait_state(lambda state: state["launch"]["app"] == app and state["launch"]["done"])
-              assert state["shown"] and state["query"] == "zzqq" and not state["error"], state
-              assert state["hint"] == HINT, state
+              assert state["shown"] and state["query"] == "zzqq" and state["error"] == "", state
               close_with_esc()
           machine.succeed(f"rm {GATE}")
           assert_no_receipts()
 
-      with subtest("A real pointer: moving onto a row selects it, a pointer resting over the list does not, clicks launch and the scrim closes"):
+      with subtest("A real pointer: moving onto a row selects it, a pointer resting over the list does not, clicks launch and a click outside the drawer closes"):
           pointer_to(4, monitor()["height"] / monitor()["scale"] - 4)
           open_with_keys()
           state = type_query("ely test")
@@ -626,16 +732,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert state["selected"] == 0, state
           close_with_esc()
 
-      with subtest("On a short logical screen the card stays on screen and the list scrolls to its last row"):
+      with subtest("On a short logical screen the drawer stops at the bar's corners and the list scrolls to its last row"):
           set_scale(2)
-          state = open_with_keys()
-          card, view, screen = state["card"], state["list"], state["screen"]
-          assert card["y"] + card["height"] <= screen["height"] - TOKENS["space"]["sm"], state
-          assert card["x"] >= TOKENS["space"]["sm"] and card["x"] + card["width"] <= screen["width"] - TOKENS["space"]["sm"], state
-          assert view["y"] + view["height"] <= card["y"] + card["height"], state
+          open_with_keys()
+          state = wait_state(lambda state: state["settled"])
+          check_drawer(state)
+          drawer, view = state["drawer"], state["list"]
+          assert drawer["y"] >= TOKENS["size"]["bar"]["height"] + CORNER - THICKNESS and view["y"] >= drawer["y"] + PAD, state
           last = len(state["rows"]) - 1
           for _ in range(last):
-              machine.send_key("down")
+              machine.send_key("up")
           state = wait_state(lambda state: state["selected"] == last)
           row, view = state["rowRects"][last], state["list"]
           assert row is not None and view["y"] <= row["y"] and row["y"] + row["height"] <= view["y"] + view["height"], state
@@ -679,7 +785,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           open_with_keys()
           state = type_query("?<b>x</b>$&")
           assert state["rows"] == [{"kind": "ask", "title": ask_title("<b>x</b>$&"), "enabled": True}], state
-          assert state["plainText"] == {"titles": [True], "details": [True], "hint": True}, state
+          assert state["plainText"] == {"titles": [True], "details": [True], "error": True}, state
           machine.send_key("ret")
           wait_layer(False)
           wait_received(["hello world", "你好", "--help", "-x --y", "<b>x</b>$&"])
@@ -688,7 +794,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           open_with_keys()
           state = type_query("ely test")
           assert titles(state) == [*FIXTURES, ask_title("ely test")] and state["rows"][-1]["enabled"], state
-          assert state["plainText"] == {"titles": [True] * 4, "details": [True] * 4, "hint": True}, state
+          assert state["plainText"] == {"titles": [True] * 4, "details": [True] * 4, "error": True}, state
           machine.send_key("ctrl-ret")
           wait_layer(False)
           wait_received(["hello world", "你好", "--help", "-x --y", "<b>x</b>$&", "ely test"])
@@ -746,6 +852,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert_no_receipts()
 
       with subtest("Screenshot: the open launcher with a query and its results, wallpaper drift paused"):
+          ipc_void("ai-panel", "close")
           ipc_void("background", "toggle")
           open_with_keys()
           type_query("foot")

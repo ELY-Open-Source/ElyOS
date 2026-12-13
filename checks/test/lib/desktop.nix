@@ -179,6 +179,28 @@
         assert reply == "ok", f"{lua}: {reply}"
   '';
 
+  # Rule 6 for the liquid motion (docs/design.md 1.8) through node (its path is the argument), after ipcHelpers with TOKENS loaded: judge judges recordings of one travel, [ms, edge] frames, by tools/lib/reference.mjs judgeSpring; the verdict, None when fewer than 5 are usable (D25), and the excluded count.
+  springHelpers = node: ''
+    import re
+    import subprocess
+
+    REFERENCE = "${../../../tools/lib}/reference.mjs"
+
+    def judge(recordings, **options):
+        script = f"const r = await import({json.dumps(REFERENCE)}); const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); console.log(JSON.stringify(r.judgeSpring(input.recordings.map((frames) => frames.map((frame) => ({{ ms: frame[0], edge: frame[1] }}))), {{ ...input.options, spring: input.spring }})));"
+        result = subprocess.run(["${node}", "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exitCode = 1; }})"], input=json.dumps({"recordings": recordings, "options": options, "spring": TOKENS["motion"]["spring"]}), capture_output=True, text=True)
+        for frames in recordings:
+            machine.log(f"spring motion: longest frame interval {max(b[0] - a[0] for a, b in zip(frames, frames[1:]))} ms: {frames}")
+        short = re.search(r"only (\d+) of (\d+) recordings are usable, rule 6 needs", result.stderr)
+        if result.returncode != 0 and short:
+            machine.log(f"spring motion: {short.group(0)}")
+            return None, int(short.group(2)) - int(short.group(1))
+        assert result.returncode == 0, result.stderr.strip()
+        verdict = json.loads(result.stdout)
+        machine.log(f"spring motion: {json.dumps(verdict)}")
+        return verdict, verdict["excluded"]
+  '';
+
   # The login screen (greeter/), after ipcHelpers: greeter_shell runs a command as the greeter user in its runtime directory, greeter_state waits for the greeter's state (its IPC reader) to satisfy a check, greeter_login types a password once the card has the keyboard.
   greeterHelpers = ''
     def greeter_shell(command):

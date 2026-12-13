@@ -911,11 +911,16 @@
   - 第 3 轮 PASS。
   - 测试（第 2 轮后）：互斥两个方向各测一次；从会话换到 AI、控制中心时，按日志顺序断言“换面”→“视图停止收键”→“菜单关闭”。外部 `qs ipc` 读不到这段窗口：shell 自己的异步关闭先发出，测试的读取总落在它之后。不在客户机里合成按键，所以不用按键证明。
   - 测试：S1 的“截图 (100, 400) 与打开前相同”在暂停壁纸漂移后比对；面在会话按钮下居中，靠右时收在边框转角以内（第 7 节），断言按此写。错误卡让面改宽，读错误时等 `settled`。
-- [ ] T31 返工：启动器外观（L1–L4、H6）
+- [x] T31 返工：启动器外观（L1–L4、H6）
   - 内容：下边框中段的抽屉、搜索胶囊在下、列表自下而上、“问 AI”行位置、去掉提示行、单击 SUPER 打开；T9b 的启动逻辑保留。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； L1–L4、H6 各条判据；`test-launcher` 通过；更新截图；verify 退出 0。
   - 依赖：T27e2, T9b, W2（占位文字）（开合用 D22 (5) 的液态动效）
   - 文件：shell/modules/launcher/*, checks/test/launcher.nix, modules/nixos/ely-desktop/hyprland.nix（仅单击 SUPER 的绑定）, docs/screenshots/launcher.png
+  - 另改：design/tokens.json 删 `size.launcher.topRatio`、`size.launcher.selectionBar`、`opacity.layer.dim`（只有旧启动器用）；zh_CN.json 删 `launcher.hint.*`；design.md 第 8 节动效改为液态弹簧、第 14、16 节同步；rule 6 的 `judge` 从 control-center.nix 移到 checks/test/lib/desktop.nix 的 `springHelpers`，两个测试共用；launcher.nix 的 ai-panel 替身补一个空视图（原先替身打开 AI 面板时顶栏弹窗取不到视图，报 Popout.qml TypeError，T29 起就有）。
+  - 假设：单击 SUPER 用 Hyprland 的松开绑定 `SUPER + Super_L`、`release = true`（LuaBindingsToplevel.cpp 的 BIND_FLAG_RELEASE）；L2/H6 实测：先按 `meta_l-q` 再单按 `meta_l`，日志只有一次打开、一次关闭。L3 的“firef”：VM 里没有 Firefox，用“foot”“ely test”核对“问 AI”行在最上（行序最后）。L4 按 D25 每批 10 次、最多 100 次、各方向首个判定为准；结果数变化与打开共用同一弹簧，打开后第一帧前的高度变化只改目标、不记重定向。
+  - 第 1 轮 FAIL（7 项）：关闭先隐藏再显示、首帧超时卡住、等待中再改向丢速度、悬停命中未揭开的行、替身缺 maxHeight/pointer/settled、design.md 令牌表与 L4 旧写法、无引用 id。修：窗口在打开到收回结束间保持映射（`engaged`）；超时记错误后照常开始；等待中改向沿用路径的起始速度；悬停只认已揭开的范围；替身补三个属性；令牌表与 L4 改为液态动效；删 `drawer` id。新增子测试：过滤中按 Esc，收回从改向时的位置与非零速度开始（实测 515 px、-2019 px/s）。
+  - 测试：`test-launcher` 通过（L4 第 1 批开 3/10、合 2/10 被排除，判定通过）；`test-control-center` 第一次 0/20 次打开抓到“尺寸先到、帧未到”（T29 的时序断言），重跑 1/13 通过。verify 第 1 次只有 `test-osd-session` 失败：O3 收起在最后一次变化后 2013.4 ms，超出 ±1 帧（13.3 ms）0.1 ms，主机负载；第 2 次 2005.8 ms，31 项全部 ok，退出 0。第 1 轮修复后 verify 31 项全部 ok，退出 0。
+  - 第 2 轮 FAIL（1 项）：Esc 子测试走的是已画帧的分支，把“等待中改向”的速度改回 0 也能通过。advisor (b)：根因是启动器在 QML 里自抄了一份改向规则；`springAt` 在 t = 0 给出路径的起始速度，等待与已画两种情况是同一个式子。修：`run()` 改用 motion.mjs 现有的 `retarget`（左右边固定为 0），速度一律取 `drawerAt(paths, drawnAt)`，删去等待分支；bar-motion.test.mjs 新增“首帧前再次改向保留起始位置与速度”。残留：同一帧内两次改向 VM 无法触发，只由单元测试覆盖。Osd.qml 自建路径的同类写法不属 T31，仅登记。第 2 轮修复后 verify 31 项全部 ok（`test-launcher`、`node-test` 在内），退出 0。第 3 轮 PASS。
 - [ ] T32 返工：锁屏（K1–K7）
   - 内容：正中三栏大卡、壁纸模糊压暗、方块展开入场、输错不抖动、大卡常显、解锁缩回、时钟样式；认证与空闲重锁逻辑（T14c、T14d）保留。
   - 完成标准：D17 (1)(3)(4)(5) 按 design.md 的 D17 节核对； K1–K7 各条判据；`test-lock` 通过；更新截图；verify 退出 0。

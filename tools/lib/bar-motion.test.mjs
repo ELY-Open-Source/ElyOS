@@ -297,6 +297,18 @@ test("a close during a move keeps the sides moving, and an opening during a clos
   assert.ok(reaches.includes(0) && reaches.every((reach) => reach >= 0) && reaches.at(-1) > 40, JSON.stringify(reaches));
 });
 
+// T31 review round 2: the launcher retargets twice before a frame is drawn (a filter, then Esc); the second leaves where the first path starts, at its start velocity.
+test("a retarget before the running path's first frame keeps that path's start place and velocity", () => {
+  const bounds = { left: 0, right: 0, reach: 900 };
+  const first = retarget({ reach: 300, left: 0, right: 0, neck: 1 }, null, { reach: 500, neck: 1 }, spring, false);
+  const cut = drawerAt(first, 40, bounds);
+  const second = retarget(cut.edges, { paths: first, velocities: cut.velocities }, { reach: 520, neck: 1 }, spring, false);
+  assert.ok(second.reach.velocity > 1000, `${second.reach.velocity} px/s`);
+  const unseen = drawerAt(second, 0, bounds);
+  const third = retarget(unseen.edges, { paths: second, velocities: unseen.velocities }, { reach: 0, neck: 0 }, spring, true);
+  assert.deepEqual([third.reach.from, third.reach.velocity, third.neck.from, third.neck.velocity], [second.reach.from, second.reach.velocity, second.neck.from, second.neck.velocity]);
+});
+
 // design.md 1.8 rule 6 for the liquid motion: the edges as drawerAt moves them, in whole pixels on 0.01 ms frames, have the spring token's moments, held at the range where it stops them (review round 2: on a 640 × 400 screen an opening to the 300 px range has no overshoot), and they rest only after the token's settle.
 test("spring edges have the spring token's rule 6 moments, held at their range", () => {
   const corner = tokens.size.frame.thickness + 2 * tokens.radius.frame;

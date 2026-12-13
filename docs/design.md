@@ -238,7 +238,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 
 | 令牌 | 值 | 用在 |
 | --- | --- | --- |
-| `motion.duration.drawerIn` | 483（新增，按 1.8 的量选） | 所有抽屉展开：dashboard（控制中心）、侧边栏（AI 面板）、启动器、OSD、会话菜单。顶栏小窗与通知卡的尺寸用 `motion.spring`（液态动效）；锁屏与登录界面的大卡不是抽屉，用 `motion.duration.cardExpand` |
+| `motion.duration.drawerIn` | 483（新增，按 1.8 的量选） | 所有抽屉展开：dashboard（控制中心）、侧边栏（AI 面板）、OSD、会话菜单。顶栏小窗、通知卡与启动器的尺寸用 `motion.spring`（液态动效，启动器见第 8 节）；锁屏与登录界面的大卡不是抽屉，用 `motion.duration.cardExpand` |
 | `motion.curve.drawerIn` | `[0.23, 1.31, 0.36, 0.97]`（新增，按 1.8 的量选） | 同上 |
 | `motion.duration.drawerOut` | 221（新增，按 1.8 的量选） | 上述抽屉收回；锁屏大卡缩回方块（不加回弹，第 5 节）；通知卡收起前的淡出（第 9 节） |
 | `motion.curve.drawerOut` | `[0.45, 0.32, 0.56, 0.92]`（新增，拟合值） | 同上；抽屉收回到底后再做一次 `motion.distance.nudge` 的回弹（越过边框再回来），`motion.duration.fast` + `motion.curve.decelerate` |
@@ -1097,9 +1097,9 @@ T16 必须以测试覆盖的场景：
 
 #### 动效
 
-- 打开：抽屉从下边框长出，`motion.duration.drawerIn` + `motion.curve.drawerIn`（1.8）。打开即可输入。
-- 关闭：`motion.duration.drawerOut` + `motion.curve.drawerOut`，末尾回弹。
-- 结果数变化：抽屉高度随之变化，`motion.duration.slow` + `motion.curve.decelerate`；行本身不逐行入场（原稿的逐行入场去掉：caelestia 的行随抽屉显出，`launcher/open-super`）。
+- 打开：抽屉从下边框长出，液态弹簧（1.8，D22 (5)）。打开即可输入。
+- 关闭：同一弹簧收回下边框，到 0 即止。
+- 结果数变化：抽屉高度随之变化，同一弹簧从当前位置和速度改向（1.8 重定向）；行本身不逐行入场（原稿的逐行入场去掉：caelestia 的行随抽屉显出，`launcher/open-super`）。
 - 选中行移动：`color.active` 底块从旧行滑到新行，`motion.duration.fast` + `motion.curve.standard`。
 - 进入前缀模式：其他行在 `motion.duration.fast` 内淡出，抽屉按“结果数变化”收矮到只剩“问 AI”行。
 
@@ -1593,7 +1593,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `size.bar.popoutPreview` | 400 | 新增 | 第 7 节，观察值 |
 | `size.window.gapsIn` / `size.window.gapsOut` / `size.window.glow` | 5 / 20 / 10 | 新增 | 2.9，观察值 |
 | `size.launcher.width` / `size.launcher.rowHeight` | 632 / 64 | 修改（原 640 / 48） | 第 8 节，观察值 |
-| `size.launcher.topRatio` | — | 删除（启动器贴下边框） | 第 8 节 |
+| `size.launcher.topRatio` / `size.launcher.selectionBar` | — | 删除（启动器贴下边框，选中行无竖条） | 第 8 节 |
 | `size.notification.width` / `size.notification.image` | 430 / 42 | 修改（原 360 / 40） | 第 9 节，观察值 |
 | `size.notification.groupPreview` | 3 | 新增 | README：`notifs.groupPreviewNum` |
 | `size.controlCenter.width` / `size.controlCenter.tileHeight` | — | 删除（宽随标签页内容） | 第 10 节 |
@@ -1653,7 +1653,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 - 新增：`common.format.hour`、`common.format.minute`、`notifications.history.count`、`control.tab.overview`、`control.tab.media`、`control.tab.performance`、`control.tab.notifications`、`control.resource.cpu`、`control.resource.memory`、`control.resource.storage`、`control.resource.battery`、`control.media.position`。下面各组表里标“T23 新增”。
 - 需要改写：`launcher.search.placeholder`，D17 之后改短为控件名称，见 2.10。
 - 用途改变：`bar.*.tooltip` 改为顶栏弹出小窗里的文字（第 7 节；D26 取消悬停小窗后这些 key 已删除，T29e）；`session.lock`、`session.logout`、`session.reboot`、`session.poweroff` 改为屏幕阅读器名称（第 13 节，不做工具提示）；`osd.volume.muted` 只作屏幕阅读器名称（第 12 节）；`lock.notifications.count` 仍是屏幕阅读器名称，数量在锁屏右栏显示（第 5 节）。
-- 不再使用（实现删掉引用后，由 lead 决定是否从 `zh_CN.json` 删除）：`launcher.hint.open`、`launcher.hint.ask_ai`、`launcher.hint.prefix`、`launcher.hint.ask_ai_prefix_mode`、`launcher.hint.close`、`bar.workspace.tooltip`、`bar.control_center.tooltip`、`common.format.weekday_short`（侧栏时钟只有时、分）、`notifications.history.title`（被 `notifications.history.count` 取代）。`session.greeting`、`session.hint` 已在 T30 删除。
+- 不再使用（实现删掉引用后，由 lead 决定是否从 `zh_CN.json` 删除）：`bar.workspace.tooltip`、`bar.control_center.tooltip`、`common.format.weekday_short`（侧栏时钟只有时、分）、`notifications.history.title`（被 `notifications.history.count` 取代）。`session.greeting`、`session.hint` 已在 T30 删除，`launcher.hint.*` 已在 T31 删除。
 
 ### common（多处复用）
 
@@ -1733,12 +1733,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `launcher.no_apps` | 系统里没有任何应用 |
 | `launcher.ask_ai` | “问 AI”行标题；变量 `{query}` |
 | `launcher.ai_unavailable` | 未配置 AI 时“问 AI”行的标题 |
-| `launcher.hint.open` | 提示行：回车打开 |
-| `launcher.hint.ask_ai` | 提示行：Ctrl+Enter 问 AI |
-| `launcher.hint.prefix` | 提示行：输入问号直接问 AI |
-| `launcher.hint.ask_ai_prefix_mode` | 前缀模式下的提示行：回车发给 AI |
-| `launcher.hint.close` | 提示行：Esc 关闭 |
-| `launcher.error.launch_failed` | 应用启动失败；变量 `{app}` |
+| `launcher.error.launch_failed` | 搜索胶囊上方的启动失败行；变量 `{app}` |
 
 ### notifications（通知）
 
@@ -1908,7 +1903,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | L1 | 只有 `shown` 开关，没有界面（`shell/modules/launcher/Launcher.qml`） | 下边框中段的抽屉：搜索胶囊在下、列表自下而上、最多 7 行，无遮罩 | 打开后 `hyprctl -j layers` 有 `ely-launcher`；`state()` 的抽屉：下沿 == H，水平中心 == W / 2（±1），宽 == `size.launcher.width`；搜索胶囊在最下；截图 (100, 400) 与打开前相同（无遮罩） | `theme.nix` 的 `SUPER + Space` 开关断言保留 |
 | L2 | `SUPER + Space` | 另加单击 `SUPER` | 发送单独的 `meta_l` 按下松开 → `shown` 为真；发送 `meta_l-q` → `shown` 不变 | 无（`theme.nix` 新增） |
 | L3 | 无 | “问 AI”行固定最上；无提示行；`launcher.search.placeholder` 改写 | 输入“firef”：`state()` 的行序最后一项（离胶囊最远）是“问 AI”；没有 `launcher.hint.*` 文本 | 无 |
-| L4 | 无 | 展开 / 收回按抽屉；行数变化时抽屉高度 `slow` 变化 | 录制打开、`Esc` 收回各不少于 5 次：上沿按 1.8 规则 6 的四项与展开组 / 收回组的并集比，中段至少 2 个位置；输入过滤后 `state()` 的抽屉高度 == 行数 × 行高 + 胶囊 + 内边距 | 无 |
+| L4 | 无 | 展开、收回与行数变化走液态动效（D22 (5)），从当前位置与速度改向 | 录制打开、`Esc` 收回（帧间隔超过 20 ms 的按规则 6 排除，各至少留 5 次）：抽屉上沿的帧日志按 1.8 规则 6 的液态动效判定（`judgeSpring`，令牌推算）；行数变化中按 `Esc`，收回从当时的位置与非零速度开始；输入过滤后 `state()` 的抽屉高度 == 行数 × 行高 + 胶囊 + 内边距 | 无 |
 
 ### notifications（第 9 节）
 

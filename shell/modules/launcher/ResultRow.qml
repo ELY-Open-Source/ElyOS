@@ -1,4 +1,4 @@
-// One launcher list row (docs/design.md section 8): an app, the "ask AI" row, or a centred notice for no match / no apps.
+// One launcher list row (docs/design.md section 8): an app with its name over its description, the "ask AI" row, or a centred notice for no match / no apps.
 import QtQuick
 import Quickshell
 import Ely.Generated
@@ -20,23 +20,11 @@ Item {
 
     signal clicked
 
-    // First appearance after opening: fades in from nudge above, delay set by the row's position.
-    function enter(delay: int): void {
-        entrance.stop();
-        content.opacity = 0;
-        content.y = -Theme.motion.distance.nudge;
-        pause.duration = delay;
-        entrance.start();
-    }
-
     height: Theme.size.launcher.rowHeight
 
     Item {
-        id: content
-
         width: row.width
         height: row.height
-        opacity: 1
 
         Text {
 
@@ -99,50 +87,43 @@ Item {
                 }
             }
 
-            Text {
-                id: titleLabel
-
-                textFormat: Text.PlainText
-
+            Column {
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - Theme.size.icon.xl - 2 * parent.spacing - trailing.width
-                text: row.title
-                elide: Text.ElideRight
-                color: Theme.color.fg
-                font.family: Theme.font.family.sans
-                font.pixelSize: Theme.font.size.md
-            }
+                width: parent.width - Theme.size.icon.xl - 2 * parent.spacing - badge.width
 
-            Item {
-                id: trailing
+                Text {
+                    id: titleLabel
 
-                anchors.verticalCenter: parent.verticalCenter
-                width: row.kind === "ask" ? badge.implicitWidth : Math.min(detailLabel.implicitWidth, row.width / 3)
-                height: row.height
+                    textFormat: Text.PlainText
+                    width: parent.width
+                    text: row.title
+                    elide: Text.ElideRight
+                    color: Theme.color.fg
+                    font.family: Theme.font.family.sans
+                    font.pixelSize: Theme.font.size.md
+                }
 
                 Text {
                     id: detailLabel
 
                     textFormat: Text.PlainText
-
-                    visible: row.kind === "app"
-                    anchors.verticalCenter: parent.verticalCenter
+                    visible: row.kind === "app" && row.detail !== ""
                     width: parent.width
-                    horizontalAlignment: Text.AlignRight
                     text: row.detail
                     elide: Text.ElideRight
                     color: Theme.color.fgSubtle
                     font.family: Theme.font.family.sans
                     font.pixelSize: Theme.font.size.sm
                 }
+            }
 
-                ModeBadge {
-                    id: badge
+            ModeBadge {
+                id: badge
 
-                    visible: row.kind === "ask"
-                    anchors.verticalCenter: parent.verticalCenter
-                    mode: row.aiMode
-                }
+                visible: row.kind === "ask"
+                width: visible ? implicitWidth : 0
+                anchors.verticalCenter: parent.verticalCenter
+                mode: row.aiMode
             }
         }
     }
@@ -151,33 +132,5 @@ Item {
         anchors.fill: parent
         enabled: row.kind !== "notice"
         onClicked: row.clicked()
-    }
-
-    SequentialAnimation {
-        id: entrance
-
-        PauseAnimation {
-            id: pause
-        }
-
-        ParallelAnimation {
-            NumberAnimation {
-                target: content
-                property: "opacity"
-                to: 1
-                duration: Theme.motion.duration.base
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
-            }
-
-            NumberAnimation {
-                target: content
-                property: "y"
-                to: 0
-                duration: Theme.motion.duration.base
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
-            }
-        }
     }
 }
