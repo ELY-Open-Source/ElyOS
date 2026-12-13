@@ -294,7 +294,6 @@ class Greeter {
     this.field = "";
     this.logs = [];
     this.sent = [];
-    this.shakes = 0;
     this.remembered = false;
     this.quit = false;
     this.lastEvent = null;
@@ -359,8 +358,6 @@ class Greeter {
       this.animation = "in";
     } else if (effect === "clear") {
       this.field = "";
-    } else if (effect === "shake") {
-      this.shakes += 1;
     } else if (effect === "remember") {
       this.remembered = true;
     } else if (effect === "quit") {
@@ -465,7 +462,7 @@ function drain(greeter) {
   }
 }
 
-test("a wrong password fails with greeter.error.auth_failed, empties the field, shakes, cancels greetd's failed session and closes the connection", () => {
+test("a wrong password fails with greeter.error.auth_failed, empties the field, cancels greetd's failed session and closes the connection", () => {
   const greetd = new Greetd();
   const greeter = new Greeter(greetd);
   greeter.pump();
@@ -477,7 +474,6 @@ test("a wrong password fails with greeter.error.auth_failed, empties the field, 
   assert.equal(greeter.ui, "submit");
   assert.equal(greeter.state.hint, "greeter.error.auth_failed");
   assert.equal(greeter.field, "");
-  assert.equal(greeter.shakes, 1);
   assert.deepEqual(greeter.purposes(), ["check", "check", "create", "answer", "cleanup"]);
   assert.equal(greetd.configuring, null);
   assert.equal(greeter.state.link, "closed");

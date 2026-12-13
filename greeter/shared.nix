@@ -8,4 +8,5 @@
   "modules/ai-panel/utf8.mjs"
   "modules/bar/Icon.qml"
   "modules/bar/format.mjs"
+  "modules/bar/motion.mjs"
 ]

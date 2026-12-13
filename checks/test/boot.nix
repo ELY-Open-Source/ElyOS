@@ -129,6 +129,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       import threading
       import time
 
+      TOKENS = json.load(open("${../../design/tokens.json}"))
+      HANDOFF_TOLERANCE = 2
       interval = 0.1
       # The 16 colours of the kernel console; a frame of nothing else is console text or black.
       console_colours = {bytes.fromhex(c) for c in "000000 aa0000 00aa00 aa5500 0000aa aa00aa 00aaaa aaaaaa 555555 ff5555 55ff55 ffff55 5555ff ff55ff 55ffff ffffff".split()}
@@ -252,6 +254,33 @@ if pkgs.stdenv.hostPlatform.isLinux then
               assert slack <= interval, f"slack {slack:.3f} s over {interval} s"
               assert until >= low and since <= high, (since, until, low, high)
       machine.log(f"black frames from the splash on: {len(black)}")
+
+      # Section 2.6: inside the halo's circle at the screen's centre (S = 1 on this 800 px high screen), clear of the login Hyprland's pointer, every capture of the greeter's first frames, from its first swap until the card opens, is within HANDOFF_TOLERANCE per channel of the splash's last frame in each pixel's 3 x 3 neighbourhood: the two renderers anti-alias the ring and the dot up to a pixel apart.
+      def monotonic(pattern):
+          line = machine.succeed(f"journalctl -o short-monotonic --no-pager -g {shlex.quote(pattern)} | head -1")
+          return float(line.split("]")[0].strip("[ "))
+
+      def uptimes(at, path):
+          return began[path] + uptime - (asked + trip), at + uptime + 0.01 - asked
+
+      takeover = float(next(line for line in probe[splash_from:] if line[3] != "plymouthd")[0])
+      swapped, opens = monotonic("greeter: first frame swapped"), monotonic("greeter: the card opens")
+      last = [path for at, path in guest if kinds[path] == "picture" and uptimes(at, path)[1] < takeover][-1]
+      firsts = [path for at, path in guest if kinds[path] == "picture" and uptimes(at, path)[0] > swapped and uptimes(at, path)[1] < opens]
+      machine.log(f"handoff: the splash's last capture {os.path.basename(last)}, the greeter's first frames {[os.path.basename(path) for path in firsts]} (uptime {swapped:.3f}-{opens:.3f} s)")
+      assert firsts, (swapped, opens)
+      width, height, splash_pixels = read_ppm(last)
+      radius = TOKENS["size"]["boot"]["halo"] / 2
+      # The pointer's image, from its hotspot: the 24 px cursor theme's arrow, with a margin.
+      px, py = (round(float(n)) for n in machine.succeed(greeter_shell("hyprctl -i 0 cursorpos")).split(","))
+      pointer = lambda x, y: px - 8 <= x < px + 32 and py - 8 <= y < py + 32
+      circle = [3 * (y * width + x) for y in range(height) for x in range(width) if (x + 0.5 - width / 2) ** 2 + (y + 0.5 - height / 2) ** 2 <= radius ** 2 and not pointer(x, y)]
+      around = [3 * (dy * width + dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+      for path in firsts:
+          pixels = read_ppm(path)[2]
+          deltas = [max(max(0, min(splash_pixels[i + a + c] for a in around) - pixels[i + c], pixels[i + c] - max(splash_pixels[i + a + c] for a in around)) for c in range(3)) for i in circle]
+          machine.log(f"handoff: {os.path.basename(path)} against the splash, pointer at {px},{py} left out: largest channel difference {max(deltas)}, pixels over 0 {sum(d > 0 for d in deltas)} of {len(circle)}")
+          assert max(deltas) <= HANDOFF_TOLERANCE, path
 
       picks = sorted({round(i * (len(guest) - 1) / 11) for i in range(12)})
       for n, i in enumerate(picks):

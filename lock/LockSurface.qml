@@ -21,7 +21,9 @@ WlSessionLockSurface {
     // The name of the screen Hyprland has focused.
     required property string focusedScreen
     // A new process gets Hyprland's monitor list after its surfaces exist; going through the list makes this follow it.
-    readonly property string monitorName: Hyprland.monitors.values.find(monitor => monitor === Hyprland.monitorFor(screen))?.name ?? ""
+    readonly property string screenMonitor: Hyprland.monitors.values.find(monitor => monitor === Hyprland.monitorFor(screen))?.name ?? ""
+    // The first monitor found stays: Qt moves a removed screen's surface onto another screen before the surface goes.
+    property string monitorName: ""
     readonly property bool focused: focusedScreen !== "" && monitorName === focusedScreen
     readonly property bool leaving: auth.phase === "unlocking"
     // False until the first frame, so the blur and the dimming play their entrance.
@@ -116,12 +118,17 @@ WlSessionLockSurface {
     }
 
     color: Theme.color.wallpaper.base
+    onScreenMonitorChanged: {
+        if (monitorName === "")
+            monitorName = screenMonitor;
+    }
     onFocusedChanged: open()
     onLeavingChanged: {
         if (leaving)
             close();
     }
     Component.onCompleted: {
+        monitorName = screenMonitor;
         entered = true;
         open();
     }
@@ -425,7 +432,10 @@ WlSessionLockSurface {
         property: "opacity"
         to: 0
         duration: Theme.motion.duration.fast
-        onFinished: surface.faded = true
+        onFinished: {
+            console.info(`lock: the surface on ${surface.monitorName} faded`);
+            surface.faded = true;
+        }
     }
 
     // The square during the entrance, logged once it opens: each frame as [ms since the entrance started, rotation, width, height].

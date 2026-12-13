@@ -29,7 +29,6 @@ Scope {
     readonly property string deadline: Flow.deadlineKey(state)
 
     signal clearField
-    signal shake
     signal remember
     signal fadeOut
     signal fadeIn
@@ -119,8 +118,6 @@ Scope {
             fadeIn();
         } else if (effect === "clear") {
             clearField();
-        } else if (effect === "shake") {
-            shake();
         } else if (effect === "remember") {
             remember();
         } else if (effect === "quit") {

@@ -54,7 +54,6 @@ Scope {
                 surfaces: root.surfaces.length,
                 // Which screen each surface is on as Hyprland names it, and the one that gets the card.
                 screens: root.surfaces.map(item => item.monitorName),
-                faded: root.surfaces.filter(item => item.faded).map(item => item.monitorName),
                 focusedScreen: root.focusedScreen,
                 unread: root.unread,
                 card: surface === null ? null : surface.snapshot()
@@ -116,6 +115,7 @@ Scope {
             onFadedChanged: root.release()
             Component.onCompleted: root.surfaces.push(this)
             Component.onDestruction: {
+                console.info(`lock: the surface on ${monitorName} is gone`);
                 root.surfaces = root.surfaces.filter(item => item !== this);
                 root.release();
             }

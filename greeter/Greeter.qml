@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 // The login screen (docs/design.md sections 2.6 and 4) on the first screen, as the layer ely-greeter; /etc/ely/greeter.json (modules/nixos/ely-desktop/greeter.nix) lists the users, the session command and the attempt timeout.
 import QtQuick
+import QtQuick.Effects
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -9,7 +10,7 @@ import Ely.Generated
 import qs
 import "modules/background"
 import "modules/ai-panel"
-import "modules/bar"
+import "modules/bar/motion.mjs" as Motion
 
 Scope {
     id: root
@@ -39,7 +40,7 @@ Scope {
                 trail: flow.trail,
                 users: root.users.map(user => user.name),
                 user: root.account?.name ?? null,
-                card: surface.card?.snapshot() ?? null,
+                card: surface.cardState(),
                 unreachable: surface.unreachableText,
                 noUsers: surface.noUsersText,
                 power: surface.power.snapshot(),
@@ -102,17 +103,48 @@ Scope {
         id: surface
 
         readonly property alias content: content
-        readonly property alias power: power
-        readonly property Card card: cardLoader.item as Card
+        readonly property alias power: corner
         readonly property string unreachableText: flow.ui === "unreachable" ? Strings.text("greeter.error.greetd_unavailable") : ""
         readonly property string noUsersText: root.users.length === 0 ? Strings.text("greeter.error.no_users") : ""
         // False until the first frame is up; the handoff of section 2.6 starts from there.
         property bool entered: false
         // Test reader: what the first frame draws over color.wallpaper.base, recorded before the handoff starts.
         property list<string> handoff
-        readonly property bool settled: entered && !mark.moving && powerItem.opacity === 1 && powerItem.lift === 0
+        // 0 at the square, 1 at the card; cardExpand passes 1 on its overshoot.
+        property real spread: 0
+        property bool expanded: false
+        readonly property int seed: Theme.size.lock.seed
+        readonly property int cardWidth: Theme.size.auth.fieldWidth + 2 * Theme.space.xl
+        readonly property int cardHeight: Math.ceil(card.implicitHeight) + 2 * Theme.space.xl
+        readonly property bool settled: expanded && card.settled
         readonly property list<real> standard: [...Theme.motion.curve.standard, 1, 1]
-        readonly property list<real> decelerate: [...Theme.motion.curve.decelerate, 1, 1]
+
+        // Test reader: the card's column, its rectangle on the screen, what it shows from the top down and the path it opened on.
+        function cardState(): var {
+            const places = card.snapshot().places;
+            const drawn = frame.mapToItem(null, 0, 0, frame.width, frame.height);
+            const order = [["mark", mark.drawnTop], ...Object.entries(places)].filter(([, y]) => y !== null).sort((a, b) => a[1] - b[1]).map(([name]) => name);
+            return Object.assign(card.snapshot(), {
+                rect: {
+                    x: drawn.x,
+                    y: drawn.y,
+                    width: drawn.width,
+                    height: drawn.height
+                },
+                order: order,
+                expand: motion.path === null ? null : {
+                    ms: motion.path.ms,
+                    curve: motion.path.curve
+                }
+            });
+        }
+
+        // The square turns upright under the mark, then opens into the card; the halo, the backdrop and the square start with the third frame.
+        function open(): void {
+            entered = true;
+            console.info("greeter: the card opens");
+            entrance.start();
+        }
 
         screen: Quickshell.screens[0]
         anchors {
@@ -126,10 +158,7 @@ Scope {
         WlrLayershell.namespace: "ely-greeter"
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
         color: Theme.color.wallpaper.base
-        Component.onCompleted: {
-            handoff = [["wallpaper", wallpaper], ["halo", halo], ["mark", mark], ["clock", clockItem], ["date", dateItem], ["card", cardItem], ["previous", previousItem], ["next", nextItem], ["power", powerItem]].filter(([, item]) => item.visible && item.opacity > 0).map(([name]) => name);
-            entered = true;
-        }
+        Component.onCompleted: handoff = [["wallpaper", backdrop.opacity > 0], ["halo", halo.opacity > 0], ["mark", mark.visible], ["square", frame.opacity > 0], ["power", corner.shown || corner.failure !== null]].filter(([, drawn]) => drawn).map(([name]) => name)
 
         // The whole screen fades to color.wallpaper.base before greetd starts the session, and back when the session does not start.
         Item {
@@ -173,25 +202,50 @@ Scope {
                 to: 1
                 duration: Theme.motion.duration.base
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: surface.decelerate
+                easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
                 onFinished: flow.dispatch({
                     type: "fadedIn"
                 })
             }
 
-            // The handoff frame has nothing over color.wallpaper.base but the halo and the mark; the wallpaper comes in with the handoff.
+            // Paused, so its glows, blurred and dimmed, are one texture the handoff fades in.
             Wallpaper {
                 id: wallpaper
 
                 anchors.fill: parent
-                opacity: surface.entered ? 1 : 0
+                paused: true
+                visible: false
+                layer.enabled: true
+            }
 
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: Theme.motion.duration.handoff
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: surface.standard
-                    }
+            Item {
+                id: backdrop
+
+                anchors.fill: parent
+                layer.enabled: true
+                opacity: 0
+
+                NumberAnimation on opacity {
+                    running: surface.entered
+                    to: 1
+                    duration: Theme.motion.duration.handoff
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: surface.standard
+                }
+
+                MultiEffect {
+                    anchors.fill: parent
+                    source: wallpaper
+                    autoPaddingEnabled: false
+                    blurEnabled: true
+                    blurMax: Theme.blur.lock
+                    blur: 1
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: Theme.color.scrim
+                    opacity: Theme.opacity.layer.lockScrim
                 }
             }
 
@@ -215,210 +269,192 @@ Scope {
                 }
             }
 
-            // Mark, clock, date and card, centred an eighth of the screen above its middle.
-            Column {
-                id: column
+            Item {
+                id: frame
 
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: parent.height * 3 / 8 - height / 2
-                spacing: 0
+                x: (content.width - width) / 2
+                y: (content.height - height) / 2
+                width: surface.seed + surface.spread * (surface.cardWidth - surface.seed)
+                height: surface.seed + surface.spread * (surface.cardHeight - surface.seed)
+                rotation: 45
+                // Not in the first frame; there from the start, so the field has the keyboard while the handoff runs.
+                opacity: surface.entered ? 1 : 0
 
-                Item {
-                    id: markSlot
+                // shadow.modal under the card.
+                Repeater {
+                    model: Theme.shadow.modal
 
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: Theme.size.mark.greeter
-                    height: Theme.size.mark.greeter + Theme.space.xl
-                }
+                    RectangularShadow {
+                        required property var modelData
 
-                Staggered {
-                    id: clockItem
-
-                    order: 0
-                    entered: surface.entered
-                    anchors.horizontalCenter: parent.horizontalCenter
-
-                    Text {
-                        text: Strings.formatDate(clock.date, "common.format.time")
-                        color: Theme.color.fg
-                        font.family: Theme.font.family.sans
-                        font.pixelSize: Theme.font.size.hero
-                        font.weight: Theme.font.weight.light
-                        font.features: {
-                            "tnum": 1
-                        }
+                        anchors.fill: parent
+                        offset.x: modelData.x
+                        offset.y: modelData.y
+                        blur: modelData.blur
+                        radius: background.radius
+                        color: Qt.rgba(Theme.color.shadow.r, Theme.color.shadow.g, Theme.color.shadow.b, modelData.opacity)
                     }
                 }
 
-                Item {
-                    width: 1
-                    height: Theme.space.xs
-                }
+                Rectangle {
+                    id: background
 
-                Staggered {
-                    id: dateItem
-
-                    order: 1
-                    entered: surface.entered
-                    anchors.horizontalCenter: parent.horizontalCenter
-
-                    Text {
-                        text: Strings.formatDate(clock.date, "common.format.date_long")
-                        color: Theme.color.fgMuted
-                        font.family: Theme.font.family.sans
-                        font.pixelSize: Theme.font.size.lg
-                    }
+                    anchors.fill: parent
+                    radius: Theme.radius.frame + Math.min(1, surface.spread) * (Theme.radius.lock - Theme.radius.frame)
+                    color: Theme.color.bg
                 }
 
                 Item {
-                    width: 1
-                    height: Theme.space.xxxl
+                    anchors.fill: parent
+                    clip: true
+
+                    Card {
+                        id: card
+
+                        anchors.centerIn: parent
+                        login: flow
+                        account: root.account
+                        canSwitch: root.users.length > 1
+                        pointerIn: cardHover.hovered
+                        avatarShown: restHeight + Theme.size.lock.avatarHeight + Theme.space.lg + 2 * Theme.space.xl <= content.height - 2 * Theme.space.lg
+                        onSwitchUser: by => root.switchUser(by)
+                    }
                 }
 
-                Staggered {
-                    id: cardItem
-
-                    order: 2
-                    entered: surface.entered
-                    anchors.horizontalCenter: parent.horizontalCenter
-
-                    Loader {
-                        id: cardLoader
-
-                        active: root.account !== null && flow.ui !== "unreachable"
-
-                        sourceComponent: Card {
-                            login: flow
-                            account: root.account
-                            onSwitchUser: by => root.switchUser(by)
-                        }
-                    }
-
-                    // greetd cannot be reached: the card gives way to this bar.
-                    Rectangle {
-                        visible: flow.ui === "unreachable"
-                        width: Theme.size.auth.fieldWidth + 2 * Theme.space.xl
-                        height: unreachableRow.implicitHeight + 2 * Theme.space.md
-                        radius: Theme.radius.md
-                        color: Theme.color.dangerSubtle
-
-                        Row {
-                            id: unreachableRow
-
-                            x: Theme.space.md
-                            y: Theme.space.md
-                            width: parent.width - 2 * Theme.space.md
-                            spacing: Theme.space.sm
-
-                            Icon {
-                                id: errorIcon
-
-                                glyph: "error"
-                                color: Theme.color.danger
-                            }
-
-                            Text {
-                                width: parent.width - errorIcon.width - parent.spacing
-                                text: surface.unreachableText
-                                wrapMode: Text.Wrap
-                                color: Theme.color.danger
-                                font.family: Theme.font.family.sans
-                                font.pixelSize: Theme.font.size.sm
-                            }
-                        }
-                    }
-
-                    Text {
-                        visible: root.users.length === 0 && flow.ui !== "unreachable"
-                        text: surface.noUsersText
-                        color: Theme.color.danger
-                        font.family: Theme.font.family.sans
-                        font.pixelSize: Theme.font.size.md
-                    }
+                HoverHandler {
+                    id: cardHover
                 }
             }
 
-            Staggered {
-                id: previousItem
-
-                order: 2
-                entered: surface.entered
-                visible: root.users.length > 1 && cardLoader.item !== null
-                anchors.right: column.left
-                anchors.rightMargin: Theme.space.lg
-                y: column.y + column.height - (surface.card?.height ?? 0) / 2 - height / 2
-
-                Chevron {
-                    glyph: "chevron_left"
-                    label: Strings.text("greeter.user.previous")
-                    onActivated: root.switchUser(-1)
-                }
-            }
-
-            Staggered {
-                id: nextItem
-
-                order: 2
-                entered: surface.entered
-                visible: root.users.length > 1 && cardLoader.item !== null
-                anchors.left: column.right
-                anchors.leftMargin: Theme.space.lg
-                y: column.y + column.height - (surface.card?.height ?? 0) / 2 - height / 2
-
-                Chevron {
-                    glyph: "chevron_right"
-                    label: Strings.text("greeter.user.next")
-                    onActivated: root.switchUser(1)
-                }
-            }
-
-            // The mark starts as the handoff frame's ring and dot at size.mark.boot in the middle of the screen, then moves into the column at size.mark.greeter.
+            // The handoff frame's ring and dot at size.mark.boot in the middle of the screen, carried with the card to its top at size.mark.greeter.
             Mark {
                 id: mark
 
-                readonly property bool moving: x !== column.x + markSlot.x || y !== column.y + markSlot.y || width !== Theme.size.mark.greeter
+                readonly property real reach: Math.max(0, Math.min(1, surface.spread))
+                readonly property real size: Theme.size.mark.boot + reach * (Theme.size.mark.greeter - Theme.size.mark.boot)
+                readonly property real drawnTop: (1 - reach) * (content.height - size) / 2 + reach * (frame.y + Theme.space.xl)
 
-                width: surface.entered ? Theme.size.mark.greeter : Theme.size.mark.boot
-                x: surface.entered ? column.x + markSlot.x : (content.width - width) / 2
-                y: surface.entered ? column.y + markSlot.y : (content.height - height) / 2
-
-                Behavior on width {
-                    NumberAnimation {
-                        duration: Theme.motion.duration.handoff
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: surface.standard
-                    }
-                }
-
-                Behavior on x {
-                    NumberAnimation {
-                        duration: Theme.motion.duration.handoff
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: surface.standard
-                    }
-                }
-
-                Behavior on y {
-                    NumberAnimation {
-                        duration: Theme.motion.duration.handoff
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: surface.standard
-                    }
-                }
+                // Scaled, not resized, so its curve is built once and not again every frame.
+                width: Theme.size.mark.boot
+                scale: size / Theme.size.mark.boot
+                x: (content.width - width) / 2
+                y: drawnTop + (size - width) / 2
             }
 
-            Staggered {
-                id: powerItem
-
-                order: 3
-                entered: surface.entered
+            // The lower right corner, where pointing shows the power buttons.
+            Item {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.margins: Theme.space.xl
+                width: corner.width + 2 * Theme.space.xl
+                height: corner.height + 2 * Theme.space.xl
+
+                HoverHandler {
+                    id: powerHover
+                }
 
                 Power {
-                    id: power
+                    id: corner
+
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: Theme.space.xl
+                    pointerIn: powerHover.hovered
                 }
+            }
+        }
+
+        SequentialAnimation {
+            id: entrance
+
+            NumberAnimation {
+                target: frame
+                property: "rotation"
+                to: 0
+                duration: Theme.motion.duration.base
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
+            }
+
+            // The turn's last value is set in this tick, after the frame callback, so it closes the log.
+            ScriptAction {
+                script: console.info(`greeter: card square ended; frames ${JSON.stringify([...square.frames, square.now()])}`)
+            }
+
+            ScriptAction {
+                script: motion.begin({
+                    from: 0,
+                    to: 1,
+                    curve: [...Theme.motion.curve.cardExpand],
+                    ms: Theme.motion.duration.cardExpand
+                })
+            }
+        }
+
+        // The square during the entrance, logged once it opens: each frame as [ms since the entrance started, rotation, width, height].
+        FrameAnimation {
+            id: square
+
+            property var frames: []
+            property double startedAt
+
+            function now(): var {
+                return [Date.now() - startedAt, Math.round(frame.rotation), Math.round(frame.width), Math.round(frame.height)];
+            }
+
+            running: entrance.running
+            onRunningChanged: {
+                if (!running)
+                    return;
+                frames = [];
+                startedAt = Date.now();
+            }
+            onTriggered: frames.push(now())
+        }
+
+        // The card's size on its token, drawn and logged frame by frame: each frame as [ms since the first, the card's right edge, its bottom edge], rule 6's timing (docs/design.md 1.8) on the right edge.
+        FrameAnimation {
+            id: motion
+
+            property var path: null
+            property var frames: []
+            property double startedAt
+
+            function begin(path: var): void {
+                motion.path = path;
+                frames = [];
+                startedAt = 0;
+                restart();
+            }
+
+            onTriggered: {
+                const now = Date.now();
+                if (startedAt === 0)
+                    startedAt = now;
+                const at = Motion.edgeAt(path, now - startedAt);
+                surface.spread = at.edge;
+                frames.push([now - startedAt, Math.round(frame.x + frame.width), Math.round(frame.y + frame.height)]);
+                if (!at.done)
+                    return;
+                stop();
+                console.info(`greeter: card expand ended; frames ${JSON.stringify(frames)}`);
+                surface.expanded = true;
+                card.shown = true;
+            }
+        }
+
+        // After the handoff frame, one still frame draws the blur at the scene graph's least visible opacity, so its first draw does not stall the motion; the entrance starts after it.
+        Connections {
+            id: opening
+
+            target: content.Window.window
+
+            function onFrameSwapped(): void {
+                if (backdrop.opacity === 0) {
+                    backdrop.opacity = 0.002;
+                    return;
+                }
+                opening.enabled = false;
+                surface.open();
             }
         }
 
@@ -433,12 +469,6 @@ Scope {
                 console.info("greeter: first frame swapped");
                 drawnFile.setText("drawn\n");
             }
-        }
-
-        SystemClock {
-            id: clock
-
-            precision: SystemClock.Minutes
         }
     }
 }

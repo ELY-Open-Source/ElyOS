@@ -151,6 +151,8 @@ def serve(conn):
         if "cmd" in request:
             entry["cmd"] = request["cmd"]
         log(entry)
+        if "username" in request:
+            log({"username": request["username"]})
         message = reply(conn, request)
         if message is None:
             return

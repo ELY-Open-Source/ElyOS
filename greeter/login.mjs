@@ -214,7 +214,7 @@ function authenticated(state, reply, purpose) {
     return { state: result.state, effects: result.effects.concat(["clear"]) };
   }
   if (reply.type === "success") return show(state, "fading", { reason: "" });
-  if (reply.error_type === "auth_error") return failed(state, "greeter.error.auth_failed", "", [{ log: `authentication failed: ${reply.description}` }, "clear", "shake"]);
+  if (reply.error_type === "auth_error") return failed(state, "greeter.error.auth_failed", "", [{ log: `authentication failed: ${reply.description}` }, "clear"]);
   if (purpose === "create" && reply.description === ALREADY_CONFIGURING && !attempt.rebuilt)
     return send(set(state, { attempt: set(attempt, { rebuilt: true, answered: false }) }), "rebuild", [{ log: "greetd is still configuring a session; cancelling it and creating again" }]);
   return failed(state, "greeter.error.session_failed", reply.description, [{ log: `greetd error: ${reply.description}` }]);
@@ -250,7 +250,7 @@ function replied(state, reply) {
  * { connection } (it ended or could not be made); reply { reply } (one of frames().replies); malformed { detail } (frames() threw);
  * unsendable { detail } (encode() threw for the request just sent); deadline (deadlineKey() held its value for the timeout);
  * retry (retrying() held for the retry interval); fadedOut and fadedIn (the fade animations ended).
- * Effects: connect, disconnect, { send: purpose } (write that request), fadeOut, fadeIn, clear (empty the field), shake,
+ * Effects: connect, disconnect, { send: purpose } (write that request), fadeOut, fadeIn, clear (empty the field),
  * remember (record the user as the last one), quit, and { log } entries, which never carry the password or the field's text.
  */
 export function step(state, event) {

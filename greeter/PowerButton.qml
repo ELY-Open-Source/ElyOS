@@ -1,4 +1,4 @@
-// One round icon button of the greeter's power row: diameter size.control.height + space.sm, Enter, Space or a click activates it.
+// One square icon button of the greeter's power row (docs/design.md section 4): side size.control.height + space.sm, radius.xxl on color.bg; Enter, Space or a click activates it.
 import QtQuick
 import Ely.Generated
 import "modules/bar"
@@ -13,8 +13,8 @@ Rectangle {
 
     width: Theme.size.control.height + Theme.space.sm
     height: width
-    radius: Theme.radius.full
-    color: hover.hovered ? Theme.color.hover : Qt.rgba(Theme.color.surface.r, Theme.color.surface.g, Theme.color.surface.b, Theme.opacity.layer.panel)
+    radius: Theme.radius.xxl
+    color: Theme.color.bg
     border.width: activeFocus ? Theme.border.width.focus : 0
     border.color: Theme.color.focus
     activeFocusOnTab: true
@@ -25,6 +25,13 @@ Rectangle {
             activated();
             event.accepted = true;
         }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        radius: parent.radius
+        visible: hover.hovered
+        color: Theme.color.hover
     }
 
     Icon {

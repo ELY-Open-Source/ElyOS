@@ -44,7 +44,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
     # hosts/vm takes the flake as a module argument.
     node.specialArgs = { inherit self; };
     nodes = {
-      machine = delivery;
+      machine = {
+        imports = [ delivery ];
+        environment.systemPackages = [
+          pkgs.wf-recorder
+          pkgs.ffmpeg
+        ];
+      };
       auto = {
         imports = [ delivery ];
         ely.desktop.autoLogin.user = "ely";
@@ -77,15 +83,28 @@ if pkgs.stdenv.hostPlatform.isLinux then
           systemd.services.ely-greetd-stub.serviceConfig.ExecStart = stub;
         };
     };
+    extraPythonPackages = python: [ python.pillow ];
     testScript = ''
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
       ${desktop.greeterHelpers}
+      ${desktop.motionHelpers (lib.getExe pkgs.nodejs)}
 
+      ${builtins.readFile ./lib/recording.py}
+
+      import time
       from typing import Any
 
+      from PIL import Image
+
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
+      TOKENS = json.load(open("${../../design/tokens.json}"))
+      BG = tuple(int(TOKENS["color"]["bg"][i : i + 2], 16) for i in (1, 3, 5))
+      FIELD_WIDTH = TOKENS["size"]["auth"]["fieldWidth"]
+      SEED = TOKENS["size"]["lock"]["seed"]
+      CARD_WIDTH = FIELD_WIDTH + 2 * TOKENS["space"]["xl"]
       GREETER = "pgrep -u greeter -f '^[^ ]*/bin/quickshell --path /etc/ely/greeter$'"
+      RECORDING = "/tmp/ely-greeter.nut"
       STUB = "${stubDir}"
       TEST_BIN = "${testBin}"
 
@@ -103,6 +122,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def layers(node):
           return node.succeed(greeter_shell("hyprctl -i 0 layers"))
+
+      def in_greeter(command):
+          """A shell command line run as the greeter in the login Hyprland, for record()."""
+          return greeter_shell(f"sh -c {shlex.quote(command)}")
 
       def since(state, before):
           """The UI states the greeter went through after the first len(before) of its trail."""
@@ -125,12 +148,105 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert monitor(machine)["scale"] == 1.0, monitor(machine)
           errors = machine.succeed(greeter_shell("hyprctl -i 0 configerrors")).strip()
           assert errors == "", f"the login Hyprland's config errors: {errors}"
-          machine.screenshot("greeter")
 
-      with subtest("A wrong password, sent to greetd as a padded request, shows greeter.error.auth_failed and starts no session"):
+      with subtest("The card is the lock's middle column on its own in the middle of the screen: color.bg, radius.lock, mark, clock, date, avatar, user name and capsule from the top; the power buttons are hidden (G1)"):
+          card = state["card"]
+          rect = card["rect"]
+          screen = monitor(machine)
+          assert abs(rect["x"] + rect["width"] / 2 - screen["width"] / 2) <= 2 and abs(rect["y"] + rect["height"] / 2 - screen["height"] / 2) <= 2, (rect, screen)
+          assert rect["width"] == CARD_WIDTH, rect
+          assert card["order"] == ["mark", "clock", "date", "avatar", "user", "capsule"], card
+          assert card["capsule"] == FIELD_WIDTH and card["avatar"] is True and card["chevrons"] == 0, card
+          assert state["power"]["opacity"] == 0, state["power"]
+          machine.screenshot("greeter")
+          picture = Image.open(os.path.join(machine.out_dir, "greeter.png")).convert("RGB")
+          left, top = round(rect["x"]), round(rect["y"])
+          right, bottom = left + round(rect["width"]) - 1, top + round(rect["height"]) - 1
+          assert picture.getpixel((left + TOKENS["space"]["xl"] // 2, (top + bottom) // 2)) == BG
+          # radius.lock 35: the corner's diagonal pixel k in is outside the curve at k = 8 and inside at k = 11.
+          for k, inside in [(8, False), (11, True)]:
+              pixels = [picture.getpixel((x, y)) for x, y in [(left + k, top + k), (right - k, top + k), (left + k, bottom - k), (right - k, bottom - k)]]
+              assert all((pixel == BG) is inside for pixel in pixels), (k, pixels)
+
+      with subtest("Each greeter start draws the handoff frame first, then turns the square upright and opens it into the card on cardExpand (G2)"):
+          assert state["card"]["expand"] == {"ms": TOKENS["motion"]["duration"]["cardExpand"], "curve": TOKENS["motion"]["curve"]["cardExpand"]}, state["card"]
+          seed_edge, seed_bottom = round((screen["width"] + SEED) / 2), round((screen["height"] + SEED) / 2)
+          card_edge, card_bottom = round(rect["x"] + rect["width"]), round(rect["y"] + rect["height"])
+
+          def motions():
+              journal = machine.succeed("journalctl --no-pager -o cat SYSLOG_IDENTIFIER=ely-greeter")
+              return [(kind, json.loads(frames)) for kind, frames in re.findall(r"greeter: card (square|expand) ended; frames (\[.*\])", journal)]
+
+          def restart(pid):
+              """A new greeter Quickshell in the same login Hyprland, with the old one's environment and command line, logging as ely-greeter; its launcher, which ends Hyprland once Quickshell exits, killed first."""
+              runner = machine.succeed(f"ps -o ppid= -p {pid}").strip()
+              machine.succeed(f"cp /proc/{pid}/environ /tmp/ely-greeter.env && tr '\\0' ' ' < /proc/{pid}/cmdline > /tmp/ely-greeter.cmd && chmod 644 /tmp/ely-greeter.env /tmp/ely-greeter.cmd")
+              # Only greetd's greeter has the launcher; one started here is left to PID 1 by setsid -f.
+              machine.succeed(f"kill -9 {pid}" if runner == "1" else f"kill -9 {runner} {pid}")
+              machine.succeed("runuser -u greeter -- xargs -0 -a /tmp/ely-greeter.env sh -c 'exec env -i \"$@\" setsid -f ${lib.getExe' pkgs.systemd "systemd-cat"} --identifier=ely-greeter $(cat /tmp/ely-greeter.cmd) </dev/null' sh")
+              return greeter_state(machine, lambda state: state["pid"] != pid and ready(state), timeout=300)
+
+          # The VM's display offers 1280x800 only at 75 Hz, faster than its software rendering draws a frame, so motion is recorded at 60 Hz, kept by restarting only Quickshell.
+          lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "1" })' % screen["name"]
+          machine.succeed(greeter_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}"))
+          wait_for_output(machine, greeter_shell("hyprctl -i 0 -j monitors"), lambda output: [round(m["refreshRate"]) for m in json.loads(output)] == [60])
+          # The square as drawn on the screen's middle row, past the mark (size.mark.boot) at the centre, turns upright before the card opens.
+          seen, reopened = len(motions()), []
+          rows = record(f"0,{screen['height'] // 2} {screen['width']}x2", lambda: reopened.append(restart(state["pid"])), 0.5, shell=in_greeter)["pixels"]
+          state = reopened[0]
+          square = next(frames for kind, frames in motions()[seen:] if kind == "square")
+          assert_square_turn(rows, BG, SEED, [frame[1] for frame in square], TOKENS["size"]["mark"]["boot"] // 2 + 8, "greeter")
+          seen = len(motions())
+          opens, total, verdict = [], 0, None
+          # D25: batches of 5 until rule 6 has 5 usable recordings, at most 30.
+          while verdict is None and len(opens) < 30:
+              for _ in range(5):
+                  state = restart(state["pid"])
+              batch = motions()[seen:]
+              seen += len(batch)
+              assert [kind for kind, _ in batch] == ["square", "expand"] * 5, [kind for kind, _ in batch]
+              for kind, frames in batch:
+                  if kind == "square":
+                      rotations = [rotation for _, rotation, _, _ in frames]
+                      assert rotations[0] > 0 and rotations[-1] == 0 and rotations == sorted(rotations, reverse=True), frames
+                      assert all((w, h) == (SEED, SEED) for _, _, w, h in frames), frames
+                  else:
+                      assert (frames[0][1], frames[-1][1], frames[0][2], frames[-1][2]) == (seed_edge, card_edge, seed_bottom, card_bottom), frames
+                      opens.append([frame[:2] for frame in frames])
+              verdict, excluded = judge_curve(opens, "cardExpand", "CARD", card_edge - seed_edge)
+              machine.log(f"greeter card open: batch {len(opens) // 5} excluded {excluded - total} of 5")
+              total = excluded
+          assert verdict is not None, f"fewer than 5 usable recordings in {len(opens)}"
+          assert verdict["failures"] == [], verdict
+          # Hyprland ends as after a login, so greetd starts the greeter of its own again for what follows.
+          pid = state["pid"]
+          machine.succeed(f"kill {pid} && rm /tmp/ely-greeter.env /tmp/ely-greeter.cmd")
+          machine.succeed(greeter_shell("hyprctl -i 0 dispatch 'hl.dsp.exit()'"))
+          state = greeter_state(machine, lambda state: state["pid"] != pid and ready(state), timeout=300)
+
+      with subtest("A wrong password, sent to greetd as a padded request, narrows the capsule while verifying, then shows greeter.error.auth_failed at the full width with the card where it was, and starts no session (G3)"):
           before = state["trail"]
-          machine.send_chars(f"{LONG_WRONG}\n")
-          state = greeter_state(machine, lambda state: state["ui"] == "submit" and state["card"]["hint"] != "")
+          rect = state["card"]["rect"]
+          states = []
+
+          def wrong():
+              greeter_type(machine, f"{LONG_WRONG}\n")
+              states.append(greeter_state(machine, lambda state: state["ui"] == "verifying" and state["card"]["capsule"] < FIELD_WIDTH))
+              states.append(greeter_state(machine, lambda state: state["ui"] == "submit" and state["card"]["hint"] != "" and state["card"]["capsule"] == FIELD_WIDTH))
+
+          # The card's left and right edges, shadow included, on the capsule's row stay as drawn before the submit through verifying and the failure.
+          capsule = state["card"]["capsuleRect"]
+          row = round(capsule["y"] + capsule["height"] / 2)
+          screen = monitor(machine)
+          rows = record(f"0,{row} {screen['width']}x2", wrong, 0.5, shell=in_greeter)["pixels"]
+          assert [state["card"]["rect"] for state in states] == [rect, rect], (states, rect)
+          state = states[1]
+          edges = [x for edge in (round(rect["x"]), round(rect["x"] + rect["width"]) - 1) for x in range(edge - 8, edge + 9)]
+          near = lambda a, b: all(abs(a[i] - b[i]) <= 2 for i in range(3))
+          assert any(near(rows[0][x], BG) for x in edges) and any(not near(rows[0][x], BG) for x in edges), [rows[0][x] for x in edges]
+          moved = [(f, x) for f, frame in enumerate(rows) for x in edges if not near(frame[x], rows[0][x])]
+          machine.log(f"greeter wrong password: {len(rows)} frames, edge pixels changed {moved[:10]}")
+          assert moved == [], moved
           assert state["card"]["hint"] == STRINGS["greeter.error.auth_failed"], state
           assert state["card"]["length"] == 0 and state["card"]["focused"], state
           assert since(state, before) == ["verifying", "submit"], state
@@ -138,7 +254,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert "pam_authenticate: AUTH_ERR" in machine.succeed("journalctl --no-pager -o cat -u greetd")
 
       with subtest("The right password starts Hyprland as ely with the ely-background layer, and the greeter is gone"):
-          machine.send_chars("ely\n")
+          greeter_type(machine, "ely\n")
           wait_for_shell(machine)
           machine.fail(GREETER)
           assert machine.succeed("cat /var/lib/ely-greeter/last-user") == "ely\n"
@@ -189,7 +305,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           """Type password into the greeter once it is ready; the greeter instance that got it."""
           greeter_state(stub, ready, timeout=300)
           greeter = instance()
-          stub.send_chars(f"{password}\n")
+          greeter_type(stub, f"{password}\n")
           return greeter
 
       def restart_greeter(scenario):
@@ -232,9 +348,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           stub.start()
           stub.wait_for_unit("greetd.service")
           state = greeter_state(stub, lambda state: state["settled"] and state["ui"] == "unreachable", timeout=300)
-          assert state["unreachable"] == STRINGS["greeter.error.greetd_unavailable"] and state["card"] is None, state
+          assert state["unreachable"] == STRINGS["greeter.error.greetd_unavailable"] and state["card"]["capsuleRect"] is None and state["card"]["chevrons"] == 0, state
           assert state["reason"] == "unavailable", state
-          stub.send_chars("stub-right\n")
+          greeter_type(stub, "stub-right\n")
           state = greeter_state(stub, lambda state: state["ui"] == "unreachable")
           assert "verifying" not in state["trail"], state
 
@@ -267,10 +383,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           restart_greeter("drop-auth")
           greeter = login("stub-right")
           state = greeter_state(stub, lambda state: state["ui"] == "submit" and "unreachable" in state["trail"])
-          assert state["trail"] == ["submit", "verifying", "unreachable", "submit"], state
+          assert state["trail"] == ["submit", "verifying", "unreachable", "submit"] and state["card"]["length"] == 0, state
           assert attempt() == ["create_session", "post_auth_message_response", "cancel_session"], requests()
           assert {"dropped": True} in stub_log()
-          stub.send_chars("stub-right\n")
+          greeter_type(stub, "stub-right\n")
           logged_in(greeter)
 
       with subtest("greetd restarting during authentication, while the greeter runs on, is unreachable; the greeter reopens submit on the new greetd and logs in"):
@@ -282,22 +398,33 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert state["trail"] == ["submit", "verifying", "unreachable", "submit"], state
           assert [entry["request"] for entry in requests()] == ["cancel_session"], requests()
           assert instance() == greeter
-          stub.send_chars("stub-right\n")
+          greeter_type(stub, "stub-right\n")
           logged_in(greeter)
 
       with subtest("A failed session start fades back in before submit reopens, with greeter.error.session_failed and greetd's description; the last user stays until a login starts"):
           restart_greeter("session-fails-once")
           state = greeter_state(stub, ready)
           assert state["user"] == "bob", state
-          stub.send_key("right")
-          state = greeter_state(stub, lambda state: state["user"] == "ely")
-          greeter = login("stub-right")
+          # The password goes in while bob slides out, and goes to ely; the keys go straight to QEMU's input over QMP to land inside the 200 ms slide: send_chars spaces them ~240 ms apart, and wtype waits a compositor frame per key.
+          greeter = instance()
+          mark = cursor()
+          qmp = stub.qmp_client
+          assert qmp is not None
+          for key in ["right", "s", "t", "u", "b", "minus", "r", "i", "g", "h", "t", "ret"]:
+              for down in [True, False]:
+                  event: Any = {"events": [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}]}
+                  qmp.send("input-send-event", event)
+          state = greeter_state(stub, lambda state: state["ui"] != "submit")
+          journal = wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter", lambda journal: "greeter: the old user slid out" in journal)
+          order = [journal.find(line) for line in ["greeter: next user", "greeter: submit -> verifying on submit", "greeter: the old user slid out"]]
+          assert -1 not in order and order == sorted(order), journal
+          assert [entry["username"] for entry in stub_log() if "username" in entry][-1] == "ely", stub_log()
           state = greeter_state(stub, lambda state: state["ui"] == "submit" and state["card"]["hint"] != "")
           assert state["card"]["hint"] == fill("greeter.error.session_failed", "ely-test: the session did not start"), state
           assert state["trail"] == ["submit", "verifying", "fading", "launching", "returning", "submit"], state
           assert not state["faded"], state
           assert stub.succeed("cat /var/lib/ely-greeter/last-user") == "bob\n"
-          stub.send_chars("\n")
+          greeter_type(stub, "\n")
           logged_in(greeter)
           starts = [entry for entry in requests() if entry["request"] == "start_session"]
           assert len(starts) == 2 and starts[1]["cmd"] == starts[0]["cmd"] and starts[0]["cmd"][0].endswith("-ely-session"), starts
@@ -333,7 +460,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           state = greeter_state(stub, lambda state: state["ui"] == "submit")
           assert state["card"]["hint"] == STRINGS["greeter.error.auth_failed"], state
           greeter = instance()
-          stub.send_chars("stub-right\n")
+          greeter_type(stub, "stub-right\n")
           greeter_state(stub, lambda state: state["ui"] == "unreachable" and state["trail"][-2] == "verifying")
           release()
           logged_in(greeter)
@@ -397,7 +524,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert {"sent": "an encoded surrogate"} in stub_log()
           journal = greeter_journal(mark)
           assert "greeter: verifying -> unreachable on malformed (protocol)" in journal and "a greetd reply that is not UTF-8" in journal, journal
-          stub.send_chars("stub-right\n")
+          greeter_type(stub, "stub-right\n")
           logged_in(greeter)
 
       with subtest("PAM messages each within the reply limit but adding up to over 256 KiB on one connection close it as a protocol fault; submit reopens on reconnect and the login works"):
@@ -410,7 +537,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert 100 < len(acks) < 140 and all(entry["response"] is None for entry in acks), len(acks)
           # journald forwards every 2000-character PAM message to the serial console, so the greeter's log arrives late.
           wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter", lambda journal: "over 262144" in journal, timeout=120)
-          stub.send_chars("stub-right\n")
+          greeter_type(stub, "stub-right\n")
           logged_in(greeter)
 
       def press_power(state, button):
@@ -443,10 +570,36 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A caps lock check whose hyprctl cannot start is logged, and the card stays usable"):
           stub.succeed(f"ln -sf ${unstartable} {TEST_BIN}/hyprctl")
-          stub.send_chars("x")
+          greeter_type(stub, "x")
           wait_for_output(stub, "journalctl --no-pager -o cat", lambda output: "greeter: cannot start hyprctl devices" in output)
           state = greeter_state(stub, lambda state: state["card"]["length"] == 1)
           assert state["ui"] == "submit" and state["card"]["focused"], state
+
+      with subtest("With two users the user switch shows while the field or a switch button has the keyboard, hides when the keyboard moves on and the pointer is away; on 800 x 600 it sits beside the name"):
+          # The field has the keyboard from the start, and the user switch still waits for the entrance; the new greeter's log keeps the order, polling its state is too slow for the entrance.
+          mark = cursor()
+          restart_greeter("normal")
+          events = ["greeter: the password field has the keyboard", "greeter: the card settled", "greeter: the user switch shows"]
+          journal = wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' _PID={instance()[0]}", lambda journal: events[-1] in journal)
+          order = [journal.find(event) for event in events]
+          assert -1 not in order and order == sorted(order), journal
+          # The pointer is still on the power buttons.
+          state = greeter_state(stub, lambda state: state["card"]["focused"] and state["card"]["chevrons"] == 1)
+          user = state["user"]
+          for _ in range(3):
+              stub.send_key("tab")
+          greeter_state(stub, lambda state: state["card"]["chevrons"] == 0)
+          screen = monitor(stub)
+          lua = 'hl.monitor({ output = "%s", mode = "%dx%d@%d", position = "0x0", scale = "2.4" })' % (screen["name"], screen["width"], screen["height"], round(screen["refreshRate"]))
+          stub.succeed(greeter_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}"))
+          state = greeter_state(stub, lambda state: state["card"]["avatar"] is False)
+          assert round(monitor(stub)["width"] / monitor(stub)["scale"]) == 800, monitor(stub)
+          assert abs(state["card"]["chevronsY"] - state["card"]["nameY"]) <= 1, state["card"]
+          stub.send_key("shift-tab")
+          greeter_state(stub, lambda state: state["card"]["chevrons"] == 1)
+          stub.send_key("ret")
+          state = greeter_state(stub, lambda state: state["user"] != user)
+          assert state["users"] == ["bob", "ely"], state
 
       with subtest("No password is in the journal"):
           journal = stub.succeed("journalctl --no-pager -o cat")

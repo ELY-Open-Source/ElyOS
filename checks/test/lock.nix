@@ -133,7 +133,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       ${builtins.readFile ./lib/recording.py}
 
-      import math
       import time
 
       from PIL import Image
@@ -755,26 +754,38 @@ if pkgs.stdenv.hostPlatform.isLinux then
           unlock(machine)
 
       with subtest("With two screens and the card on the second, removing that screen after the first has faded on the unlock still releases the lock"):
-          machine.succeed(user_shell("hyprctl -i 0 output create headless ELY-2"))
           lua = 'hl.monitor({ output = "ELY-2", mode = "1280x800@60", position = "1280x0", scale = "1" })'
-          machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}"))
-          monitors = wait_json("hyprctl -i 0 -j monitors", lambda monitors: len(monitors) == 2)
-          first = next(m["name"] for m in monitors if m["name"] != "ELY-2")
-          dispatch('hl.dsp.focus({ monitor = "ELY-2" })')
-          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["name"] for m in monitors if m["focused"]] == ["ELY-2"])
-          ipc_void("lock", "lock")
-          wait_locked(machine, True)
-          lock_state(machine, lambda state: sorted(state["screens"]) == sorted([first, "ELY-2"]) and state["focusedScreen"] == "ELY-2" and settled(state))
-          # On the guest, so the removal lands while the card still closes: the state it acted on is its first line.
-          state_line = "env -u QS_CONFIG_PATH " + qs_line("ipc", "-p", "/etc/ely/lock", "call", "--", "lock", "state")
-          faded = json.dumps({"faded": [first]})[1:-1].replace(" ", "")
-          machine.succeed(f"cat > /tmp/ely-remove-screen <<'EOF'\nend=$(($(date +%s) + 30))\nuntil state=$({state_line}) && printf %s \"$state\" | grep -qF '{faded}'; do [ \"$(date +%s)\" -lt \"$end\" ] || exit 1; done\nprintf '%s\\n' \"$state\"\nhyprctl -i 0 output remove ELY-2\nEOF")
-          machine.succeed(user_shell("setsid -f sh /tmp/ely-remove-screen > /tmp/ely-remove-screen.log 2>&1 < /dev/null"))
-          unlock(machine)
-          acted = json.loads(machine.succeed("head -1 /tmp/ely-remove-screen.log"))
-          assert acted["phase"] == "unlocking" and acted["faded"] == [first] and "ELY-2" in acted["screens"], acted
-          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["name"] for m in monitors] == [first])
-          machine.succeed("rm /tmp/ely-remove-screen /tmp/ely-remove-screen.log")
+          # The removal has to land in the ~250 ms between the first screen fading and the card screen fading; on the software-rendered VM it sometimes lands after the release, so attempts repeat until one lands inside, up to 10.
+          for attempt in range(1, 11):
+              machine.succeed(user_shell("hyprctl -i 0 output create headless ELY-2"))
+              machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}"))
+              monitors = wait_json("hyprctl -i 0 -j monitors", lambda monitors: len(monitors) == 2)
+              first = next(m["name"] for m in monitors if m["name"] != "ELY-2")
+              dispatch('hl.dsp.focus({ monitor = "ELY-2" })')
+              wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["name"] for m in monitors if m["focused"]] == ["ELY-2"])
+              ipc_void("lock", "lock")
+              wait_locked(machine, True)
+              lock_state(machine, lambda state: sorted(state["screens"]) == sorted([first, "ELY-2"]) and state["focusedScreen"] == "ELY-2" and settled(state))
+              # On the guest, following the journal line by line into a file; IPC polling and runuser's PAM session each took longer than the window.
+              mark = machine.succeed("journalctl --no-pager -n 1 -o cat --show-cursor").splitlines()[-1].removeprefix("-- cursor: ")
+              remove = f"XDG_RUNTIME_DIR=/run/user/$(id -u {USER}) hyprctl -i 0 output remove ELY-2"
+              machine.succeed(f"cat > /tmp/ely-remove-screen <<'EOF'\ntimeout 60 stdbuf -oL journalctl --no-pager -f -o cat --after-cursor={shlex.quote(mark)} > /tmp/ely-lock-journal &\nuntil grep -qF 'lock: the surface on {first} faded' /tmp/ely-lock-journal; do sleep 0.01; done\n{remove}\nEOF")
+              machine.succeed("setsid -f bash /tmp/ely-remove-screen > /tmp/ely-remove-screen.log 2>&1 < /dev/null")
+              unlock(machine)
+              wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["name"] for m in monitors] == [first])
+              machine.wait_until_succeeds("grep -qF 'lock: the session is unlocked, exiting' /tmp/ely-lock-journal", timeout=30)
+              machine.log(machine.succeed("cat /tmp/ely-remove-screen.log"))
+              # Journal lines carry the level and colour codes before `lock:`; surfaces left when the process exits log their end after the release.
+              order = re.findall(r"lock: (the surface on \S+ (?:faded|is gone)|unlocking the session)", machine.succeed("cat /tmp/ely-lock-journal"))
+              machine.succeed("rm /tmp/ely-remove-screen /tmp/ely-remove-screen.log /tmp/ely-lock-journal")
+              assert "unlocking the session" in order, order
+              order = order[:order.index("unlocking the session") + 1]
+              if order == [f"the surface on {first} faded", "the surface on ELY-2 is gone", "unlocking the session"]:
+                  break
+              assert order == [f"the surface on {first} faded", "the surface on ELY-2 faded", "unlocking the session"], order
+              machine.log(f"attempt {attempt}: the removal landed after the release")
+          else:
+              raise AssertionError("no removal landed inside the window in 10 attempts")
 
       with subtest("lock lock shows the square, turns it upright and opens it into the card on cardExpand; the unlock closes the card back into the square on drawerOut (K3, K6)"):
           # The VM's display offers 1280x800 only at 75 Hz, faster than its software rendering draws a frame, so motion is recorded at 60 Hz.
@@ -784,36 +795,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
           size = screen()
           seed_edge, seed_bottom = round((size["width"] + CARD["seed"]) / 2), round((size["height"] + CARD["seed"]) / 2)
           card_edge, card_bottom = round((size["width"] + round(size["width"] * CARD["cardWidthRatio"])) / 2), round((size["height"] + round(size["height"] * CARD["cardHeightRatio"])) / 2)
-          # K3's square as drawn, on the screen's middle row: from its first frame no wider than the tilted square, color.bg from the centre, past the seed icon, to centred ends each between two neighbouring logged widths (seed / cos rotation, ±3 px) in the log's order, at least 2 of them tilted, down to the seed before the card opens.
-          bg, middle, start = tuple(int(BG[i:i + 2], 16) for i in (1, 3, 5)), size["width"] // 2, len(card_motions())
+          # K3's square as drawn on the screen's middle row, past the seed icon, before the card opens.
+          bg, start = tuple(int(BG[i:i + 2], 16) for i in (1, 3, 5)), len(card_motions())
           rows = record(f"0,{size['height'] // 2} {size['width']}x2", lambda: ipc_void("lock", "lock"), 3)["pixels"]
           wait_locked(machine, True)
           lock_state(machine, settled)
           unlock(machine)
           square = next(frames for kind, frames in card_motions()[start:] if kind == "square")
-          ends = []
-          for row in rows:
-              on = lambda x: all(abs(row[x][i] - bg[i]) <= 2 for i in range(3))
-              left, right = middle - 30, middle + 30
-              if not (on(left) and on(right)):
-                  continue
-              while left > 0 and on(left - 1):
-                  left -= 1
-              while right < len(row) - 1 and on(right + 1):
-                  right += 1
-              ends.append((left, right))
-          widths = [right - left + 1 for left, right in ends]
-          expected = [CARD["seed"] / math.cos(math.radians(rotation)) for rotation in [45] + [frame[1] for frame in square]]
-          machine.log(f"lock square: drawn widths {widths}, logged {[round(width) for width in expected]}")
-          first = next(i for i, width in enumerate(widths) if width <= expected[0] + 3)
-          turn = widths[first:next((i for i in range(first + 1, len(widths)) if widths[i] > widths[i - 1] + 1), len(widths))]
-          assert len([width for width in turn if width > CARD["seed"] + 3]) >= 2 and abs(turn[-1] - CARD["seed"]) <= 3, (widths, expected)
-          assert all(abs(left + right + 1 - size["width"]) <= 2 for left, right in ends[first:first + len(turn)]), ends
-          at = 0
-          for width in turn:
-              while at + 1 < len(expected) and width < expected[at + 1] - 3:
-                  at += 1
-              assert expected[min(at + 1, len(expected) - 1)] - 3 <= width <= expected[at] + 3, (width, widths, expected)
+          assert_square_turn(rows, bg, CARD["seed"], [frame[1] for frame in square], 30, "lock")
           opens, closes, verdicts, excluded = [], [], {}, {"open": 0, "close": 0}
           seen = len(card_motions())
           # D25: batches of 5 until rule 6 has 5 usable recordings of each, at most 30; a direction's first verdict is final.

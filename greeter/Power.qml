@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// The reboot and power-off buttons at the lower right (docs/design.md section 4), with greeter.power.error above them when systemctl fails or cannot start.
+// The reboot and power-off buttons at the lower right (docs/design.md section 4), shown while pointed at or focused (D17), with greeter.power.error above them when systemctl fails or cannot start.
 import QtQuick
 import Quickshell.Io
 import Ely.Generated
@@ -12,6 +12,9 @@ Column {
 
     // systemctl's error output of the last failed action, or null while none failed.
     property var failure: null
+    // The pointer is in the lower right corner around the buttons.
+    property bool pointerIn: false
+    readonly property bool shown: pointerIn || reboot.activeFocus || poweroff.activeFocus
 
     function run(action: string): void {
         if (systemctl.running)
@@ -35,6 +38,7 @@ Column {
         return {
             reboot: centre(reboot),
             poweroff: centre(poweroff),
+            opacity: buttons.opacity,
             error: error.visible ? error.text : ""
         };
     }
@@ -56,8 +60,19 @@ Column {
     }
 
     Row {
+        id: buttons
+
         anchors.right: parent.right
         spacing: Theme.space.sm
+        opacity: power.shown ? 1 : 0
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Theme.motion.duration.fast
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+            }
+        }
 
         PowerButton {
             id: reboot

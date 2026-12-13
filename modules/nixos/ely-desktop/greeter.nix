@@ -15,6 +15,7 @@ let
   lua = builtins.toJSON;
   hyprland = config.programs.hyprland.package;
   lastUserFile = "/var/lib/ely-greeter/last-user";
+  cacheDir = "/var/cache/ely-greeter";
   # greeter/ plus the shell files it shares, copied in because Quickshell refuses imports from outside its config root; the sources stay in shell/.
   configRoot = pkgs.runCommand "ely-greeter-config" { } ''
     cp -r --no-preserve=mode ${
@@ -53,9 +54,10 @@ let
       hl.exec_cmd(${lua "${config.systemd.package}/bin/systemd-cat --identifier=ely-greeter ${run}"})
     end)
   '';
-  # greetd gives the session tty1 as its output; the login Hyprland's lines go to journald as ely-greeter-hyprland instead, so none reaches the console under the boot splash's handoff frame.
+  # greetd gives the session tty1 as its output; the login Hyprland's lines go to journald as ely-greeter-hyprland instead, so none reaches the console under the boot splash's handoff frame. XDG_CACHE_HOME keeps Mesa's shader cache across greeter starts (the greeter's home is /var/empty).
   session = pkgs.writeShellScript "ely-greeter-session" ''
     export HYPRLAND_CONFIG=${hyprlandConfig}
+    export XDG_CACHE_HOME=${cacheDir}
     exec ${config.systemd.package}/bin/systemd-cat --identifier=ely-greeter-hyprland ${lib.getExe' hyprland "start-hyprland"}
   '';
 in
@@ -92,6 +94,9 @@ in
         inherit lastUserFile;
       };
     };
-    systemd.tmpfiles.rules = [ "d ${dirOf lastUserFile} 0755 greeter greeter -" ];
+    systemd.tmpfiles.rules = [
+      "d ${dirOf lastUserFile} 0755 greeter greeter -"
+      "d ${cacheDir} 0700 greeter greeter -"
+    ];
   };
 }
