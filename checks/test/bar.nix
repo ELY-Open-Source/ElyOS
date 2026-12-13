@@ -23,6 +23,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
         # Installed, as a user would, so its tray icons are in the icon theme.
         pkgs.networkmanagerapplet
       ];
+      # B13 records over IPC with no input for longer than the 300 s idle timeout, whose lock would cover the bar.
+      ely.desktop.lock.idleSeconds = null;
       # Its name and model are longer than the AI entry's popout has room for; nothing sends it a request.
       ely.desktop.ai = {
         enable = true;
@@ -104,6 +106,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${builtins.readFile ./lib/bar-state.py}
 
       ${builtins.readFile ./lib/bar-layout.py}
+
+      ${builtins.readFile ./lib/recording.py}
 
       ${builtins.readFile ./lib/bar-motion.py}
 

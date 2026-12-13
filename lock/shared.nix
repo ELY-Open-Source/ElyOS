@@ -6,4 +6,5 @@
   "modules/background/Glow.qml"
   "modules/bar/Icon.qml"
   "modules/bar/format.mjs"
+  "modules/bar/motion.mjs"
 ]

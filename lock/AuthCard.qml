@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// The lock screen's password card (docs/design.md sections 2.5 and 5): avatar and user name in a row, the password field with its submit button, and the hint line.
+// The lock card's middle column (docs/design.md section 5): the clock, the date, the hexagonal avatar, the password capsule and the hint line.
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
@@ -14,20 +14,17 @@ Item {
     id: card
 
     required property Auth auth
-    property bool entered: false
-    // False once there has been no input for motion.duration.lockIdleFade; the card fades out and the clock stays.
-    property bool awake: true
-    property real shake: 0
     readonly property string user: Quickshell.env("USER") ?? ""
     readonly property bool unavailable: auth.messageKey === "lock.error.pam_unavailable"
-    readonly property string hint: auth.phase === "verifying" ? Strings.text("lock.verifying") : auth.messageKey !== "" && !unavailable ? Strings.text(auth.messageKey) : ""
+    readonly property bool verifying: auth.phase === "verifying"
+    readonly property string hint: auth.messageKey !== "" && !unavailable ? Strings.text(auth.messageKey) : ""
+    readonly property real dot: 2 * Theme.size.control.statusDot
+    // The column without the avatar: the clock, the date, the capsule or the error bar, and two message lines under it.
+    readonly property real restHeight: clockRow.implicitHeight + dateText.implicitHeight + (unavailable ? errorBar.height : Theme.size.auth.fieldHeight) + 2 * (Theme.space.sm + messageMetrics.height) + 2 * Theme.space.md
 
-    // Test reader: what the card shows.
+    // Test reader: what the column shows.
     function snapshot(): var {
         return {
-            visible: visible,
-            awake: awake,
-            settled: opacity === 1 && fader.opacity === 1,
             focused: field.activeFocus,
             // Whether the compositor has given this surface the keyboard.
             windowActive: Window.active,
@@ -35,23 +32,38 @@ Item {
             length: field.length,
             hint: hint,
             capsLock: capsHint.visible,
-            error: unavailable ? errorText.text : null
+            error: unavailable ? errorText.text : null,
+            capsule: Math.round(capsule.width),
+            avatar: avatar.visible,
+            // Where the capsule and the hint line are on the screen.
+            capsuleRect: place(capsule),
+            hintRect: place(hintText),
+            errorRect: unavailable ? place(errorBar) : null,
+            errorElided: errorText.truncated,
+            dotsRect: place(dots),
+            fieldRect: place(field),
+            hour: hourText.text,
+            minute: minuteText.text
         };
     }
 
-    function wake(): void {
-        awake = true;
-        idle.restart();
+    // Test reader: item's rectangle in the surface's coordinates.
+    function place(item: Item): var {
+        const rect = item.mapToItem(null, 0, 0, item.width, item.height);
+        return {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height
+        };
     }
 
-    width: Theme.size.auth.fieldWidth + 2 * Theme.space.lg
-    height: body.implicitHeight + 2 * Theme.space.lg
-    opacity: entered ? 1 : 0
-    transform: Translate {
-        x: card.shake
+    function focusField(): void {
+        field.forceActiveFocus();
+        auth.checkCapsLock();
     }
-    // While PAM is unavailable the error bar stands in for the field; the next typed character brings the field back with it.
-    // Other keys (the Enter that submitted the failed attempt among them) leave the error up.
+
+    // While PAM is unavailable the error bar stands in for the capsule until a typed character, which goes into the capsule; other keys leave it up.
     Keys.onPressed: event => {
         if (!card.unavailable || !/^[^\x00-\x1f\x7f]+$/.test(event.text))
             return;
@@ -59,20 +71,6 @@ Item {
         field.forceActiveFocus();
         field.insert(field.cursorPosition, event.text);
         event.accepted = true;
-    }
-
-    Behavior on opacity {
-        NumberAnimation {
-            duration: Theme.motion.duration.slow
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
-        }
-    }
-
-    Component.onCompleted: {
-        field.forceActiveFocus();
-        idle.restart();
-        auth.checkCapsLock();
     }
 
     Connections {
@@ -84,279 +82,412 @@ Item {
                 card.forceActiveFocus();
             else
                 field.forceActiveFocus();
-            shake.restart();
         }
     }
 
-    Timer {
-        id: idle
+    SystemClock {
+        id: systemClock
 
-        interval: Theme.motion.duration.lockIdleFade
-        onTriggered: card.awake = false
+        precision: SystemClock.Minutes
     }
 
-    // 0 → +nudge → −nudge → 0, twice, over motion.duration.slow.
-    SequentialAnimation {
-        id: shake
+    FontMetrics {
+        id: hourMetrics
 
-        loops: 2
-
-        NumberAnimation {
-            target: card
-            property: "shake"
-            to: Theme.motion.distance.nudge
-            duration: Theme.motion.duration.slow / 6
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
-        }
-
-        NumberAnimation {
-            target: card
-            property: "shake"
-            to: -Theme.motion.distance.nudge
-            duration: Theme.motion.duration.slow / 6
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
-        }
-
-        NumberAnimation {
-            target: card
-            property: "shake"
-            to: 0
-            duration: Theme.motion.duration.slow / 6
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
-        }
+        font: hourText.font
     }
 
-    Item {
-        id: fader
+    FontMetrics {
+        id: minuteMetrics
 
-        anchors.fill: parent
-        opacity: card.awake ? 1 : 0
+        font: minuteText.font
+    }
 
-        Behavior on opacity {
-            NumberAnimation {
-                duration: Theme.motion.duration.base
+    FontMetrics {
+        id: messageMetrics
+
+        font.family: Theme.font.family.sans
+        font.pixelSize: Theme.font.size.sm
+    }
+
+    Column {
+        anchors.centerIn: parent
+        spacing: Theme.space.md
+
+        Row {
+            id: clockRow
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: Theme.space.sm
+
+            Text {
+                id: hourText
+
+                text: Strings.formatDate(systemClock.date, "common.format.hour")
+                color: Theme.color.focus
+                font.family: Theme.font.family.sans
+                font.pixelSize: Theme.font.size.lockHour
+                font.weight: Theme.font.weight.medium
+                font.features: {
+                    "tnum": 1
+                }
+            }
+
+            // Its digits' tops level with the hour's.
+            Text {
+                id: minuteText
+
+                y: hourMetrics.ascent + hourMetrics.tightBoundingRect("0").y - minuteMetrics.ascent - minuteMetrics.tightBoundingRect("0").y
+                text: Strings.formatDate(systemClock.date, "common.format.minute")
+                color: Theme.color.focus
+                font.family: Theme.font.family.sans
+                font.pixelSize: Theme.font.size.hero
+                font.weight: Theme.font.weight.medium
+                font.features: {
+                    "tnum": 1
+                }
             }
         }
 
-        // shadow.modal: two layers under the card.
-        Repeater {
-            model: Theme.shadow.modal
+        Text {
+            id: dateText
 
-            RectangularShadow {
-                required property var modelData
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: Strings.formatDate(systemClock.date, "common.format.date_long")
+            color: Theme.color.fg
+            font.family: Theme.font.family.sans
+            font.pixelSize: Theme.font.size.lg
+            font.weight: Theme.font.weight.medium
+        }
+
+        // Points left and right; left out on a screen too short for it.
+        Item {
+            id: avatar
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Theme.size.lock.avatarWidth
+            height: Theme.size.lock.avatarHeight
+            visible: card.height >= card.restHeight + Theme.space.md + height
+
+            Shape {
+                id: hexagon
 
                 anchors.fill: parent
-                offset.x: modelData.x
-                offset.y: modelData.y
-                blur: modelData.blur
-                radius: Theme.radius.xxl
-                color: Qt.rgba(Theme.color.shadow.r, Theme.color.shadow.g, Theme.color.shadow.b, modelData.opacity)
+                preferredRendererType: Shape.CurveRenderer
+                layer.enabled: true
+
+                ShapePath {
+                    strokeColor: "transparent"
+                    fillColor: Theme.color.surface
+
+                    PathPolyline {
+                        path: [Qt.point(0, hexagon.height / 2), Qt.point(hexagon.width / 4, 0), Qt.point(hexagon.width * 3 / 4, 0), Qt.point(hexagon.width, hexagon.height / 2), Qt.point(hexagon.width * 3 / 4, hexagon.height), Qt.point(hexagon.width / 4, hexagon.height), Qt.point(0, hexagon.height / 2)]
+                    }
+                }
             }
-        }
 
-        Rectangle {
-            id: background
+            Text {
+                anchors.centerIn: parent
+                visible: face.status !== Image.Ready
+                text: card.user.charAt(0).toUpperCase()
+                textFormat: Text.PlainText
+                color: Theme.color.fgMuted
+                font.family: Theme.font.family.sans
+                font.pixelSize: Theme.font.size.xxl
+            }
 
-            anchors.fill: parent
-            radius: Theme.radius.xxl
-            color: Qt.rgba(Theme.color.surface.r, Theme.color.surface.g, Theme.color.surface.b, Theme.opacity.layer.panel)
+            Image {
+                id: face
+
+                anchors.fill: parent
+                source: `file://${Quickshell.env("HOME")}/.face`
+                fillMode: Image.PreserveAspectCrop
+                visible: false
+            }
+
+            MultiEffect {
+                anchors.fill: parent
+                visible: face.status === Image.Ready
+                source: face
+                maskEnabled: true
+                maskSource: hexagon
+            }
         }
 
         Column {
-            id: body
-
-            x: Theme.space.lg
-            y: Theme.space.lg
-            width: Theme.size.auth.fieldWidth
-            spacing: Theme.space.md
-
-            Row {
-                spacing: Theme.space.sm
-
-                Rectangle {
-                    readonly property real diameter: Theme.size.auth.avatar * 3 / 4
-
-                    width: diameter
-                    height: diameter
-                    radius: Theme.radius.full
-                    color: Theme.color.overlay
-                    clip: true
-
-                    Text {
-                        anchors.centerIn: parent
-                        visible: face.status !== Image.Ready
-                        text: card.user.charAt(0).toUpperCase()
-                        textFormat: Text.PlainText
-                        color: Theme.color.fg
-                        font.family: Theme.font.family.sans
-                        font.pixelSize: Theme.font.size.lg
-                    }
-
-                    Rectangle {
-                        id: mask
-
-                        anchors.fill: parent
-                        radius: Theme.radius.full
-                        visible: false
-                        layer.enabled: true
-                    }
-
-                    Image {
-                        id: face
-
-                        anchors.fill: parent
-                        source: `file://${Quickshell.env("HOME")}/.face`
-                        fillMode: Image.PreserveAspectCrop
-                        visible: false
-                    }
-
-                    MultiEffect {
-                        anchors.fill: parent
-                        visible: face.status === Image.Ready
-                        source: face
-                        maskEnabled: true
-                        maskSource: mask
-                    }
-                }
-
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: card.user
-                    textFormat: Text.PlainText
-                    color: Theme.color.fg
-                    font.family: Theme.font.family.sans
-                    font.pixelSize: Theme.font.size.lg
-                    font.weight: Theme.font.weight.medium
-                }
-            }
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: Theme.space.sm
 
             Rectangle {
-                width: parent.width
+                id: capsule
+
+                // The morphing shape and lock.verifying, with the capsule's own padding.
+                readonly property real verifyingWidth: 2 * Theme.space.md + Theme.size.icon.md + Theme.space.sm + verifyingText.implicitWidth
+
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: card.verifying ? verifyingWidth : Theme.size.auth.fieldWidth
                 height: Theme.size.auth.fieldHeight
                 visible: !card.unavailable
-                radius: Theme.radius.md
+                radius: Theme.radius.full
                 color: Theme.color.sunken
-                border.width: field.activeFocus ? Theme.border.width.focus : Theme.border.width.hairline
-                border.color: field.activeFocus ? Theme.color.focus : Theme.color.borderStrong
+                clip: true
 
-                TextInput {
-                    id: field
+                Behavior on width {
+                    NumberAnimation {
+                        duration: Theme.motion.duration.base
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+                    }
+                }
 
-                    anchors.left: parent.left
-                    anchors.right: submit.left
-                    anchors.leftMargin: Theme.space.md
-                    anchors.rightMargin: Theme.space.sm
-                    anchors.verticalCenter: parent.verticalCenter
-                    echoMode: TextInput.Password
-                    readOnly: card.auth.phase !== "ready"
-                    opacity: readOnly ? Theme.opacity.disabled : 1
-                    color: Theme.color.fg
-                    selectionColor: Theme.color.focus
-                    font.family: Theme.font.family.sans
-                    font.pixelSize: Theme.font.size.md
-                    clip: true
-                    Accessible.name: Strings.text("lock.password.placeholder")
-                    Keys.onPressed: event => {
-                        card.wake();
-                        card.auth.checkCapsLock();
-                        if (event.key === Qt.Key_Escape) {
-                            clear();
-                            event.accepted = true;
+                Item {
+                    anchors.fill: parent
+                    opacity: card.verifying ? 0 : 1
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Theme.motion.duration.base
                         }
                     }
-                    onAccepted: card.auth.submit(text)
+
+                    Icon {
+                        id: lockIcon
+
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.space.md
+                        anchors.verticalCenter: parent.verticalCenter
+                        glyph: "lock"
+                        size: Theme.size.icon.sm
+                        color: Theme.color.fgSubtle
+                    }
+
+                    TextInput {
+                        id: field
+
+                        anchors.left: lockIcon.right
+                        anchors.right: submit.left
+                        anchors.leftMargin: Theme.space.sm
+                        anchors.rightMargin: Theme.space.sm
+                        anchors.verticalCenter: parent.verticalCenter
+                        echoMode: TextInput.Password
+                        readOnly: card.auth.phase !== "ready"
+                        // The dots below stand for the characters.
+                        opacity: 0
+                        font.family: Theme.font.family.sans
+                        font.pixelSize: Theme.font.size.md
+                        Accessible.name: Strings.text("lock.password.placeholder")
+                        Keys.onPressed: event => {
+                            card.auth.checkCapsLock();
+                            if (event.key === Qt.Key_Escape) {
+                                clear();
+                                event.accepted = true;
+                            }
+                        }
+                        onAccepted: card.auth.submit(text)
+                    }
 
                     Text {
+                        anchors.left: field.left
                         anchors.verticalCenter: parent.verticalCenter
                         visible: field.length === 0
                         text: Strings.text("lock.password.placeholder")
                         color: Theme.color.fgSubtle
                         font: field.font
                     }
-                }
 
-                Rectangle {
-                    id: submit
+                    Item {
+                        anchors.fill: field
+                        clip: true
 
-                    readonly property real diameter: Theme.size.auth.fieldHeight - 2 * Theme.space.xs
+                        // Past the field's width the newest dots stay in view.
+                        Row {
+                            id: dots
 
-                    anchors.right: parent.right
-                    anchors.rightMargin: Theme.space.xs
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: diameter
-                    height: diameter
-                    radius: Theme.radius.full
-                    color: card.auth.phase === "ready" ? Theme.color.accent : "transparent"
-                    Accessible.role: Accessible.Button
-                    Accessible.name: Strings.text("lock.unlock")
+                            x: Math.min(0, parent.width - width)
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.space.xs
 
-                    Icon {
-                        anchors.centerIn: parent
-                        visible: card.auth.phase === "ready"
-                        glyph: "arrow_forward"
-                        color: Theme.color.bg
+                            Repeater {
+                                model: field.length
+
+                                Rectangle {
+                                    width: card.dot
+                                    height: card.dot
+                                    radius: Theme.radius.full
+                                    color: Theme.color.fg
+
+                                    NumberAnimation on scale {
+                                        from: 0
+                                        to: 1
+                                        duration: Theme.motion.duration.fast
+                                    }
+
+                                    NumberAnimation on opacity {
+                                        from: 0
+                                        to: 1
+                                        duration: Theme.motion.duration.fast
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    // The loading indicator of docs/design.md section 2.5.
-                    Shape {
-                        anchors.centerIn: parent
-                        width: Theme.size.icon.md
-                        height: Theme.size.icon.md
-                        visible: card.auth.phase !== "ready"
-                        preferredRendererType: Shape.CurveRenderer
+                    Rectangle {
+                        id: submit
 
-                        ShapePath {
-                            strokeColor: Theme.color.fgSubtle
-                            strokeWidth: Theme.border.width.focus
-                            fillColor: "transparent"
-                            capStyle: ShapePath.RoundCap
+                        readonly property real diameter: Theme.size.auth.fieldHeight - 2 * Theme.space.xs
 
-                            PathAngleArc {
-                                centerX: Theme.size.icon.md / 2
-                                centerY: Theme.size.icon.md / 2
-                                radiusX: (Theme.size.icon.md - Theme.border.width.focus) / 2
-                                radiusY: radiusX
-                                startAngle: 0
-                                sweepAngle: 270
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.space.xs
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: diameter
+                        height: diameter
+                        radius: Theme.radius.full
+                        color: field.length > 0 ? Theme.color.focus : Theme.color.surface
+                        Accessible.role: Accessible.Button
+                        Accessible.name: Strings.text("lock.unlock")
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: Theme.motion.duration.fast
                             }
                         }
 
-                        RotationAnimation on rotation {
-                            from: 0
-                            to: 360
-                            duration: Theme.motion.duration.bootLoop
-                            loops: Animation.Infinite
-                            running: card.auth.phase !== "ready"
+                        Icon {
+                            anchors.centerIn: parent
+                            glyph: "arrow_forward"
+                            color: field.length > 0 ? Theme.color.onAccent : Theme.color.fgMuted
+                        }
+
+                        TapHandler {
+                            onTapped: card.auth.submit(field.text)
+                        }
+                    }
+                }
+
+                Row {
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.space.md
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Theme.space.sm
+                    opacity: card.verifying ? 1 : 0
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Theme.motion.duration.base
                         }
                     }
 
-                    TapHandler {
-                        onTapped: card.auth.submit(field.text)
+                    // The loading indicator of docs/design.md 1.8 rule 5: a rounded pentagon, hexagon and circle in turn.
+                    Shape {
+                        id: morph
+
+                        // 0 the pentagon, 1 the hexagon, 2 the circle, 3 the pentagon again.
+                        property real phase: 0
+
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Theme.size.icon.md
+                        height: Theme.size.icon.md
+                        preferredRendererType: Shape.CurveRenderer
+
+                        // A regular n-gon's radius at angle a, its corners at 1; n 0 is the circle; a fifth of the circle rounds the corners.
+                        function radius(n: int, a: real): real {
+                            if (n === 0)
+                                return 1;
+                            const side = 2 * Math.PI / n;
+                            return 0.8 * Math.cos(Math.PI / n) / Math.cos(a % side - side / 2) + 0.2;
+                        }
+
+                        ShapePath {
+                            strokeColor: "transparent"
+                            fillColor: Theme.color.focus
+
+                            PathPolyline {
+                                path: {
+                                    const shapes = [5, 6, 0, 5];
+                                    const step = Math.min(Math.floor(morph.phase), 2);
+                                    const mix = morph.phase - step;
+                                    const half = morph.width / 2;
+                                    const points = [];
+                                    for (let i = 0; i <= 48; i++) {
+                                        const a = 2 * Math.PI * i / 48;
+                                        const r = half * ((1 - mix) * morph.radius(shapes[step], a) + mix * morph.radius(shapes[step + 1], a));
+                                        points.push(Qt.point(half + r * Math.sin(a), half - r * Math.cos(a)));
+                                    }
+                                    return points;
+                                }
+                            }
+                        }
+
+                        SequentialAnimation on phase {
+                            running: card.verifying
+                            loops: Animation.Infinite
+
+                            NumberAnimation {
+                                from: 0
+                                to: 1
+                                duration: Theme.motion.duration.slow
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+                            }
+
+                            NumberAnimation {
+                                from: 1
+                                to: 2
+                                duration: Theme.motion.duration.slow
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+                            }
+
+                            NumberAnimation {
+                                from: 2
+                                to: 3
+                                duration: Theme.motion.duration.slow
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
+                            }
+                        }
+                    }
+
+                    Text {
+                        id: verifyingText
+
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Strings.text("lock.verifying")
+                        color: Theme.color.fgMuted
+                        font.family: Theme.font.family.sans
+                        font.pixelSize: Theme.font.size.md
                     }
                 }
             }
 
-            // PAM could not be used: the field gives way to an error bar until the next key.
+            // PAM could not be used: the capsule gives way to an error bar until the next key.
             Rectangle {
-                width: parent.width
-                height: errorText.implicitHeight + 2 * Theme.space.sm
+                id: errorBar
+
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Theme.size.auth.fieldWidth
+                height: Math.max(Theme.size.auth.fieldHeight, errorText.implicitHeight + 2 * Theme.space.sm)
                 visible: card.unavailable
-                radius: Theme.radius.md
+                radius: Theme.radius.full
                 color: Theme.color.dangerSubtle
 
                 Text {
                     id: errorText
 
                     anchors.fill: parent
-                    anchors.margins: Theme.space.sm
+                    anchors.leftMargin: Theme.space.lg
+                    anchors.rightMargin: Theme.space.lg
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: Text.AlignHCenter
                     text: Format.fill(Strings.text("lock.error.pam_unavailable"), {
                         detail: card.auth.detail
                     })
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
+                    // Two lines fit the card on the smallest screen, 640 x 400; PAM's text stays out of the logs, so the rest is cut.
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
                     color: Theme.color.danger
                     font.family: Theme.font.family.sans
                     font.pixelSize: Theme.font.size.sm
@@ -364,13 +495,15 @@ Item {
             }
 
             Text {
-                width: parent.width
+                id: hintText
+
+                width: Theme.size.auth.fieldWidth
                 visible: opacity > 0
                 text: card.hint
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
-                color: card.auth.phase === "verifying" ? Theme.color.fgSubtle : Theme.color.danger
+                color: Theme.color.danger
                 font.family: Theme.font.family.sans
                 font.pixelSize: Theme.font.size.sm
                 opacity: card.hint !== "" ? 1 : 0

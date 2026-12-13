@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the lock screen (docs/design.md section 5), a process of its own: locking over IPC as Hyprland sees it with one lock process however often it is asked, no other lock client while locked, a wrong then a right password typed on the keyboard, input kept from the desktop while locked, PAM that asks twice, hangs (leaving a program running until the unlock, beside a new attempt) or explains itself, each attempt it abandons with no PAM helper left, PAM missing, the unread count, the shell killed or reloaded while locked, two Hyprland instances locked at once, an unlock hyprctl cannot confirm or cannot be started for, the lock process killed, idle locking, the delivery host, and that neither the password nor PAM's diagnostic is logged or on a command line.
+# Boots ely.desktop and checks the lock screen (docs/design.md section 5), a process of its own: the blurred wallpaper, the square that opens into the three-column card and closes back on the unlock, the capsule narrowing while PAM checks and the clock (K1–K7); locking over IPC as Hyprland sees it with one lock process however often it is asked, no other lock client while locked, a wrong then a right password typed on the keyboard, input kept from the desktop while locked, PAM that asks twice, hangs (leaving a program running until the unlock, beside a new attempt) or explains itself, each attempt it abandons with no PAM helper left, PAM missing, the unread count, the shell killed or reloaded while locked, two Hyprland instances locked at once, an unlock hyprctl cannot confirm or cannot be started for, the lock process killed, idle locking, the delivery host, and that neither the password nor PAM's diagnostic is logged or on a command line.
 {
   pkgs,
   lib,
@@ -7,6 +7,7 @@
 let
   user = "alice";
   desktop = import ./lib/desktop.nix { inherit self user; };
+  mprisTest = import ./lib/mpris-test.nix { inherit pkgs; };
   # Spaces, capitals and punctuation, so a password split or echoed anywhere would show.
   password = "Ely lock-4471";
   node = idleSeconds: authTimeoutSeconds: {
@@ -15,6 +16,8 @@ let
       pkgs.foot
       pkgs.swaylock
       pkgs.libnotify
+      pkgs.wf-recorder
+      pkgs.ffmpeg
     ];
     users.users.${user}.password = lib.mkForce password;
     # PAM debugging switched on for the lock unit, which must still keep PAM's messages out of its logs.
@@ -31,7 +34,7 @@ let
     exec ${lib.getExe' pkgs.hyprland "hyprctl"} "$@"
   '';
   pamModule = name: "${pkgs.pam}/lib/security/${name}.so";
-  # A PAM module that asks one more question after the password (pam_unix stacked twice would reuse the cached password), or with the argument diagnose fails with an error message of its own.
+  # A PAM module that asks one more question after the password (pam_unix stacked twice would reuse the cached password), or with the argument diagnose fails with an error message of its own, one line or as many as a second argument.
   testModule =
     pkgs.runCommandCC "pam-ely-test"
       {
@@ -43,7 +46,9 @@ let
           #include <string.h>
           int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv) {
             if (argc > 0 && strcmp(argv[0], "diagnose") == 0) {
-              pam_error(pamh, "%s", "ely-test diagnostic");
+              char text[1024] = "ely-test diagnostic";
+              for (int line = 1; argc > 1 && line < atoi(argv[1]); line++) strcat(text, "\nely-test diagnostic");
+              pam_error(pamh, "%s", text);
               return PAM_SYSTEM_ERR;
             }
             char *response = NULL;
@@ -99,6 +104,7 @@ in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
     name = "lock";
+    extraPythonPackages = python: [ python.pillow ];
     # hosts/vm takes the flake as a module argument.
     node.specialArgs = { inherit self; };
     nodes = {
@@ -123,10 +129,22 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.motionHelpers (lib.getExe pkgs.nodejs)}
 
-      import re
+      ${builtins.readFile ./lib/recording.py}
+
+      import math
+      import time
+
+      from PIL import Image
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
+      TOKENS = json.load(open("${../../design/tokens.json}"))
+      BG = TOKENS["color"]["bg"]
+      FIELD_WIDTH = TOKENS["size"]["auth"]["fieldWidth"]
+      CARD = TOKENS["size"]["lock"]
+      RECORDING = "/tmp/ely-lock.nut"
+      MPRIS_TEST = "${mprisTest}"
       RIGHT = ${builtins.toJSON password}
       WRONG = "wrong-Zq81 x"
       FOOT = "${lib.getExe pkgs.foot}"
@@ -146,6 +164,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       # A module that fails with a diagnostic of its own.
       DIAGNOSES = "auth required ${testPam} diagnose\naccount required ${pamModule "pam_unix"}\n"
       DIAGNOSTIC = "ely-test diagnostic"
+      # Ten lines of it, more than the error bar shows.
+      LONG_DIAGNOSES = DIAGNOSES.replace(" diagnose\n", " diagnose 10\n")
       PAM_GATE = "/tmp/ely-pam-gate"
       REF_UNIT = "${refUnit}/bin/ref-unit"
       # The shell's line for an ely-lock that exited 0, which it does only once the lock screen confirmed the unlock.
@@ -213,6 +233,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def shown(state):
           card = state["card"]
           return state["locked"] and state["secure"] and card is not None and card["visible"] and card["focused"] and card["windowActive"]
+
+      def settled(state):
+          return shown(state) and state["card"]["settled"]
+
+      def screen():
+          [monitor] = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
+          return monitor
+
+      def screenshot(name):
+          path = os.path.join(os.environ["TMPDIR"], f"{name}.png")
+          machine.screenshot(path)
+          return Image.open(path).convert("RGB")
+
+      def card_motions():
+          """The lock card's motions every lock process logged so far, oldest first: (kind, frames); the square's are [ms, rotation, width, height], the card's [ms, right edge, bottom edge]."""
+          journal = machine.succeed("journalctl --no-pager -o cat")
+          return [(kind, json.loads(frames)) for kind, frames in re.findall(r"lock: card (square|expand|shrink) ended; frames (\[.*\])", journal)]
 
       def lock_pids(node):
           status, output = node.execute(LOCK)
@@ -296,29 +333,68 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Hyprland keeps misc:allow_session_lock_restore off"):
           restore_option(False)
 
-      with subtest("lock lock over IPC, asked twice at once, starts one lock process that locks the session with the card focused"):
+      with subtest("The lock blurs and dims the wallpaper: points 30 px apart left of the card differ less than on the desktop (K2)"):
+          desktop_shot = screenshot("desktop")
+          ipc_void("lock", "lock")
+          wait_locked(machine, True)
+          lock_state(machine, settled)
+          locked_shot = screenshot("locked")
+          # Pairs down a column between the frame and the card, below the bar; the grain alone sets them apart on the desktop.
+          pairs = [((40, y), (70, y)) for y in range(160, 660, 20)]
+
+          def contrast(picture):
+              return sum(abs(a - b) for left, right in pairs for a, b in zip(picture.getpixel(left), picture.getpixel(right)))
+
+          machine.log(f"contrast: desktop {contrast(desktop_shot)}, lock {contrast(locked_shot)}")
+          assert contrast(desktop_shot) > contrast(locked_shot), (contrast(desktop_shot), contrast(locked_shot))
+          unlock(machine)
+
+      with subtest("lock lock over IPC, asked twice at once, starts one lock process that locks the session with the card focused, and the shell's wallpaper stops drifting"):
           # A terminal that writes whatever reaches it to TYPED; nothing typed while locked may arrive there.
           dispatch(f'hl.dsp.exec_cmd("{FOOT} sh -c \'cat > {TYPED}\'")')
           wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("class") == "foot")
           machine.wait_until_succeeds(f"test -e {TYPED}", timeout=60)
+          # A playing MPRIS player, which the lock's media card does not show.
+          dispatch(f'hl.dsp.exec_cmd("{MPRIS_TEST}")')
+          wait_for_output(machine, "cat /tmp/ely-mpris-ElyTest.out", lambda output: "ready" in output.splitlines())
           before = (namespaces(machine), clients(machine))
           wait_locked(machine, False)
           machine.succeed(ipc_command("lock", "lock") + " && " + ipc_command("lock", "lock"))
           wait_locked(machine, True)
-          state = lock_state(machine, shown)
-          assert state["card"]["hint"] == "" and state["card"]["length"] == 0, state
+          clock = [machine.succeed("date +%H:%M").strip()]
+          state = lock_state(machine, settled)
+          clock.append(machine.succeed("date +%H:%M").strip())
+          card = state["card"]
+          assert card["hint"] == "" and card["length"] == 0, state
+          # K1: the card in the middle of the screen, the media card's empty state with no control, the unread count only.
+          size = screen()
+          expected = [size["width"] * 0.11, size["height"] * 0.15, size["width"] * CARD["cardWidthRatio"], size["height"] * CARD["cardHeightRatio"]]
+          assert all(abs(card["rect"][key] - value) <= 2 for key, value in zip(["x", "y", "width", "height"], expected)), (card["rect"], expected)
+          assert card["color"] == BG, card["color"]
+          assert card["sides"] is True and card["avatar"] is True, card
+          assert machine.succeed(user_shell("busctl --user get-property org.mpris.MediaPlayer2.ElyTest /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player PlaybackStatus")).strip() == 's "Playing"'
+          assert card["media"] == {"texts": [STRINGS["control.media.empty"]], "controls": 0}, card["media"]
+          assert card["notices"] == {"texts": [STRINGS["notifications.empty"]], "controls": 0}, card["notices"]
+          # K7: hour and minute in 24-hour time.
+          assert f"{card['hour']}:{card['minute']}" in clock, (card["hour"], card["minute"], clock)
           # The shell's unread count as the lock was started (NotificationState has none yet).
           assert state["unread"] == 0, state
           shell_state(machine, lambda state: state["running"])
           pids = lock_pids(machine)
           assert len(pids) == 1, pids
           assert len(lock_units(machine)) == 1, lock_units(machine)
+          assert ipc("background", "pausedScreens") == size["name"], ipc("background", "pausedScreens")
 
       with subtest("lock lock while locked starts no second lock process"):
           ipc_void("lock", "lock")
           shell_state(machine, lambda state: state["running"])
           assert lock_pids(machine) == pids, (lock_pids(machine), pids)
           lock_state(machine, shown)
+
+      with subtest("With no input for 15 s the card stays (K5)"):
+          time.sleep(15)
+          state = lock_state(machine, settled)
+          assert state["card"]["opacity"] == 1, state["card"]
 
       with subtest("While locked, another lock client is refused by Hyprland and the lock stays"):
           # swaylock exits 2 with this message when the compositor answers its lock with finished (denied).
@@ -329,8 +405,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_locked(machine, True)
           lock_state(machine, shown)
 
-      with subtest("A wrong password typed on the keyboard shows lock.error.auth_failed and the session stays locked"):
-          submit(machine, WRONG, lambda state: state["phase"] == "ready" and state["failure"] == "failed" and state["card"]["hint"] == STRINGS["lock.error.auth_failed"] and state["card"]["length"] == 0)
+      with subtest("A wrong password typed on the keyboard narrows the capsule while PAM checks it, then shows lock.error.auth_failed at the full width, and the session stays locked (K4)"):
+          submit(machine, WRONG, lambda state: state["phase"] == "verifying" and state["card"]["capsule"] < FIELD_WIDTH)
+          lock_state(machine, lambda state: state["phase"] == "ready" and state["failure"] == "failed" and state["card"]["hint"] == STRINGS["lock.error.auth_failed"] and state["card"]["length"] == 0 and state["card"]["capsule"] == FIELD_WIDTH)
           wait_locked(machine, True)
 
       with subtest("While locked, global shortcuts and typing reach no window and open nothing"):
@@ -386,13 +463,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_locked(machine, True)
           pam_restore()
 
-      with subtest("The right password unlocks the session, the lock process exits, its unit ends what abandoned attempts left, and the desktop layers come back"):
+      with subtest("The right password unlocks the session, the lock process exits, its unit ends what abandoned attempts left, the desktop layers come back and the wallpaper drifts again"):
           unit = lock_units(machine)[0]
           cgroup = "/sys/fs/cgroup" + machine.succeed(user_shell(f"systemctl --user show -P ControlGroup {unit}")).strip()
           assert len(sleeps()) == 2, sleeps()
           for pid in sleeps():
               machine.succeed(f"grep -qxF {pid} {cgroup}/cgroup.procs")
           unlock(machine)
+          wait_ipc(lambda paused: paused == "", "background", "pausedScreens")
           wait_for_output(machine, user_shell(f"systemctl --user show -P LoadState {unit}"), lambda output: output == "not-found\n")
           assert sleeps() == [], sleeps()
           machine.fail(f"test -e {cgroup}")
@@ -405,9 +483,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           notify("Ely test before 2")
           ipc_void("lock", "lock")
           wait_locked(machine, True)
-          lock_state(machine, lambda state: shown(state) and state["unread"] == 2)
+          lock_state(machine, lambda state: settled(state) and state["unread"] == 2 and state["card"]["notices"]["texts"] == ["2"])
           notify("Ely test while locked")
-          lock_state(machine, lambda state: state["unread"] == 3)
+          lock_state(machine, lambda state: state["unread"] == 3 and state["card"]["notices"]["texts"] == ["3"])
           unlock(machine)
 
       with subtest("Killing the shell while locked leaves the lock as it is; the shell comes back by itself, takes the running lock as its own, and the password still unlocks"):
@@ -633,11 +711,153 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert lock_pids(idle) == [], lock_pids(idle)
           # Last on this node: the session stays locked with no lock screen (Hyprland's lockdead).
 
+      with subtest("On a narrow or short screen the card keeps the capsule, the error bar and the hint line inside it: the side cards and the avatar give way, PAM's text past two lines is cut (K1)"):
+          name = screen()["name"]
+
+          def inside(inner, outer):
+              return inner["x"] >= outer["x"] - 0.5 and inner["y"] >= outer["y"] - 0.5 and inner["x"] + inner["width"] <= outer["x"] + outer["width"] + 0.5 and inner["y"] + inner["height"] <= outer["y"] + outer["height"] + 0.5
+
+          # 800 x 500 still has room for the side cards beside the capsule; 640 x 400 has not.
+          for scale, wide, sides in [(1.6, 800, True), (2, 640, False)]:
+              lua = 'hl.monitor({ output = "%s", mode = "1280x800@75", position = "0x0", scale = "%s" })' % (name, scale)
+              machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}"))
+              wait_json("hyprctl -i 0 -j monitors", lambda monitors: [round(m["width"] / m["scale"]) for m in monitors] == [wide])
+              ipc_void("lock", "lock")
+              wait_locked(machine, True)
+              card = lock_state(machine, settled)["card"]
+              screen_rect = {"x": 0, "y": 0, "width": wide, "height": wide * 5 / 8}
+              assert card["sides"] is sides and card["avatar"] is False, card
+              assert inside(card["rect"], screen_rect) and inside(card["capsuleRect"], card["rect"]), card
+              if sides:
+                  assert card["mediaRect"]["x"] + card["mediaRect"]["width"] <= card["capsuleRect"]["x"] and card["capsuleRect"]["x"] + card["capsuleRect"]["width"] <= card["noticesRect"]["x"], card
+              card = submit(machine, WRONG, lambda state: state["phase"] == "ready" and state["card"]["hint"] == STRINGS["lock.error.auth_failed"])["card"]
+              assert inside(card["hintRect"], card["rect"]), card
+              for text, lines in [(LONG_DIAGNOSES, 10), (DIAGNOSES, 1)]:
+                  pam_replace(text)
+                  card = submit(machine, RIGHT, unavailable("pam-error", "\n".join([DIAGNOSTIC] * lines)))["card"]
+                  assert card["errorElided"] is (lines > 2) and inside(card["errorRect"], card["rect"]) and inside(card["hintRect"], card["rect"]), card
+                  pam_restore()
+              unlock(machine)
+          lua = 'hl.monitor({ output = "%s", mode = "1280x800@75", position = "0x0", scale = "1" })' % name
+          machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}"))
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [(m["width"], m["scale"]) for m in monitors] == [(1280, 1)])
+
+      with subtest("Typing past the capsule's width keeps the newest dots in view"):
+          ipc_void("lock", "lock")
+          wait_locked(machine, True)
+          lock_state(machine, settled)
+          machine.send_chars("a" * 24)
+          card = lock_state(machine, lambda state: state["card"]["length"] == 24)["card"]
+          dots, field = card["dotsRect"], card["fieldRect"]
+          assert dots["width"] > field["width"] and abs(dots["x"] + dots["width"] - field["x"] - field["width"]) <= 1, card
+          machine.send_key("esc")
+          lock_state(machine, lambda state: state["card"]["length"] == 0)
+          unlock(machine)
+
+      with subtest("With two screens and the card on the second, removing that screen after the first has faded on the unlock still releases the lock"):
+          machine.succeed(user_shell("hyprctl -i 0 output create headless ELY-2"))
+          lua = 'hl.monitor({ output = "ELY-2", mode = "1280x800@60", position = "1280x0", scale = "1" })'
+          machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}"))
+          monitors = wait_json("hyprctl -i 0 -j monitors", lambda monitors: len(monitors) == 2)
+          first = next(m["name"] for m in monitors if m["name"] != "ELY-2")
+          dispatch('hl.dsp.focus({ monitor = "ELY-2" })')
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["name"] for m in monitors if m["focused"]] == ["ELY-2"])
+          ipc_void("lock", "lock")
+          wait_locked(machine, True)
+          lock_state(machine, lambda state: sorted(state["screens"]) == sorted([first, "ELY-2"]) and state["focusedScreen"] == "ELY-2" and settled(state))
+          # On the guest, so the removal lands while the card still closes: the state it acted on is its first line.
+          state_line = "env -u QS_CONFIG_PATH " + qs_line("ipc", "-p", "/etc/ely/lock", "call", "--", "lock", "state")
+          faded = json.dumps({"faded": [first]})[1:-1].replace(" ", "")
+          machine.succeed(f"cat > /tmp/ely-remove-screen <<'EOF'\nend=$(($(date +%s) + 30))\nuntil state=$({state_line}) && printf %s \"$state\" | grep -qF '{faded}'; do [ \"$(date +%s)\" -lt \"$end\" ] || exit 1; done\nprintf '%s\\n' \"$state\"\nhyprctl -i 0 output remove ELY-2\nEOF")
+          machine.succeed(user_shell("setsid -f sh /tmp/ely-remove-screen > /tmp/ely-remove-screen.log 2>&1 < /dev/null"))
+          unlock(machine)
+          acted = json.loads(machine.succeed("head -1 /tmp/ely-remove-screen.log"))
+          assert acted["phase"] == "unlocking" and acted["faded"] == [first] and "ELY-2" in acted["screens"], acted
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [m["name"] for m in monitors] == [first])
+          machine.succeed("rm /tmp/ely-remove-screen /tmp/ely-remove-screen.log")
+
+      with subtest("lock lock shows the square, turns it upright and opens it into the card on cardExpand; the unlock closes the card back into the square on drawerOut (K3, K6)"):
+          # The VM's display offers 1280x800 only at 75 Hz, faster than its software rendering draws a frame, so motion is recorded at 60 Hz.
+          lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "1" })' % screen()["name"]
+          machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
+          wait_json("hyprctl -i 0 -j monitors", lambda monitors: [round(m["refreshRate"]) for m in monitors] == [60])
+          size = screen()
+          seed_edge, seed_bottom = round((size["width"] + CARD["seed"]) / 2), round((size["height"] + CARD["seed"]) / 2)
+          card_edge, card_bottom = round((size["width"] + round(size["width"] * CARD["cardWidthRatio"])) / 2), round((size["height"] + round(size["height"] * CARD["cardHeightRatio"])) / 2)
+          # K3's square as drawn, on the screen's middle row: from its first frame no wider than the tilted square, color.bg from the centre, past the seed icon, to centred ends each between two neighbouring logged widths (seed / cos rotation, ±3 px) in the log's order, at least 2 of them tilted, down to the seed before the card opens.
+          bg, middle, start = tuple(int(BG[i:i + 2], 16) for i in (1, 3, 5)), size["width"] // 2, len(card_motions())
+          rows = record(f"0,{size['height'] // 2} {size['width']}x2", lambda: ipc_void("lock", "lock"), 3)["pixels"]
+          wait_locked(machine, True)
+          lock_state(machine, settled)
+          unlock(machine)
+          square = next(frames for kind, frames in card_motions()[start:] if kind == "square")
+          ends = []
+          for row in rows:
+              on = lambda x: all(abs(row[x][i] - bg[i]) <= 2 for i in range(3))
+              left, right = middle - 30, middle + 30
+              if not (on(left) and on(right)):
+                  continue
+              while left > 0 and on(left - 1):
+                  left -= 1
+              while right < len(row) - 1 and on(right + 1):
+                  right += 1
+              ends.append((left, right))
+          widths = [right - left + 1 for left, right in ends]
+          expected = [CARD["seed"] / math.cos(math.radians(rotation)) for rotation in [45] + [frame[1] for frame in square]]
+          machine.log(f"lock square: drawn widths {widths}, logged {[round(width) for width in expected]}")
+          first = next(i for i, width in enumerate(widths) if width <= expected[0] + 3)
+          turn = widths[first:next((i for i in range(first + 1, len(widths)) if widths[i] > widths[i - 1] + 1), len(widths))]
+          assert len([width for width in turn if width > CARD["seed"] + 3]) >= 2 and abs(turn[-1] - CARD["seed"]) <= 3, (widths, expected)
+          assert all(abs(left + right + 1 - size["width"]) <= 2 for left, right in ends[first:first + len(turn)]), ends
+          at = 0
+          for width in turn:
+              while at + 1 < len(expected) and width < expected[at + 1] - 3:
+                  at += 1
+              assert expected[min(at + 1, len(expected) - 1)] - 3 <= width <= expected[at] + 3, (width, widths, expected)
+          opens, closes, verdicts, excluded = [], [], {}, {"open": 0, "close": 0}
+          seen = len(card_motions())
+          # D25: batches of 5 until rule 6 has 5 usable recordings of each, at most 30; a direction's first verdict is final.
+          while True:
+              for _ in range(5):
+                  ipc_void("lock", "lock")
+                  wait_locked(machine, True)
+                  lock_state(machine, settled)
+                  unlock(machine)
+              motions = card_motions()[seen:]
+              seen += len(motions)
+              assert [kind for kind, _ in motions] == ["square", "expand", "shrink"] * 5, [kind for kind, _ in motions]
+              for kind, frames in motions:
+                  if kind == "square":
+                      # The seed-sized square is up from the entrance's first frame, tilted, and turns upright before it opens.
+                      rotations = [rotation for _, rotation, _, _ in frames]
+                      assert rotations[0] > 0 and rotations[-1] == 0 and rotations == sorted(rotations, reverse=True), frames
+                      assert all((w, h) == (CARD["seed"], CARD["seed"]) for _, _, w, h in frames), frames
+                      continue
+                  edges, bottoms = [frame[1] for frame in frames], [frame[2] for frame in frames]
+                  if kind == "expand":
+                      assert (edges[0], edges[-1], bottoms[0], bottoms[-1]) == (seed_edge, card_edge, seed_bottom, card_bottom), frames
+                      opens.append(frames)
+                  else:
+                      # The card never passes inside the square by more than 1 px.
+                      assert (edges[0], edges[-1], bottoms[0], bottoms[-1]) == (card_edge, seed_edge, card_bottom, seed_bottom) and min(edges) >= seed_edge - 1, frames
+                      closes.append(frames)
+              for name, recordings, token, ranges in [("open", opens, "cardExpand", "CARD"), ("close", closes, "drawerOut", "CARD_CLOSE")]:
+                  if name in verdicts:
+                      continue
+                  verdict, total = judge_curve(recordings, token, ranges, card_edge - seed_edge)
+                  machine.log(f"lock card {name}: batch {len(recordings) // 5} excluded {total - excluded[name]} of 5")
+                  excluded[name] = total
+                  if verdict is not None:
+                      assert verdict["failures"] == [], (name, verdict)
+                      verdicts[name] = verdict
+              if len(verdicts) == 2 or len(opens) >= 30:
+                  break
+          assert len(verdicts) == 2, f"fewer than 5 usable recordings in {len(opens)}: {verdicts}"
+
       with subtest("Screenshot of the lock screen"):
           ipc_void("lock", "lock")
           wait_locked(machine, True)
-          machine.send_key("shift")
-          lock_state(machine, lambda state: shown(state) and state["card"]["awake"] and state["card"]["settled"])
+          lock_state(machine, settled)
           machine.screenshot("lock")
 
       with subtest("Neither password is in the journal (the lock unit's included) or in any Quickshell log"):

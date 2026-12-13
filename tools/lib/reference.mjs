@@ -216,6 +216,9 @@ export const OPEN = { t50: [0, 123.3], cross: [128.5, 279.8], settle: [89.1, 561
 export const CLOSE = { t50: [0, 140.8], cross: [144.6, 326.6], settle: [124.9, 531.7], overPx: [0, 6] };
 /** The same for the sidebar's popout, which has its own token (bar/hover-active-window). */
 export const POPOUT = { t50: [0, 75.9], cross: [49.2, 155.6], settle: [294.5, 417.2], overRatio: [0.0371, 0.0394] };
+/** The lock's large card opening (lock/lock-super-l, its own token cardExpand) and closing back into the square (lock/unlock, drawerOut without the rebound). */
+export const CARD = { t50: [48.2, 65.5], cross: [173.7, 263.3], settle: [368.5, 477.9], overRatio: [0.0168, 0.0182] };
+export const CARD_CLOSE = { t50: [47.6, 191.3], cross: [169.0, 245.7], settle: [169.0, 245.7], overPx: [0, 1] };
 
 /** Longest frame interval an ElyOS recording may have inside rule 6's window (design.md 1.8). */
 export const MAX_FRAME_GAP_MS = 20;
@@ -296,9 +299,9 @@ export function allowedSettles(frames, measures, predicted) {
   return [predicted.settle, ...predicted.alternatives.filter((alt) => avoidable(alt.excursions)).map((alt) => alt.settle)];
 }
 
-/** design.md 1.8 rule 6 over recordings of one action. Recordings frameGapExcluded sets aside are never measured; fewer than minRecordings left throws. For t50 and the first crossing the medians of the interval ends must contain the token's predicted value; every recording's settle interval must contain one of its allowedSettles. Each moment's medians must meet caelestia's range when the token's prediction lies inside it; the medians of each recording's overshoot ratio ±0.5 px on its own travel must meet the ratio range (the px range for the close group; at most 1 px each when peakOver × travel is under 1 px); every recording must pass the edge through at least 2 positions on the way. */
-export function judgeMotion(recordings, { t50, cross, settle, overPx, overRatio, peakOver, predicted, thresholdPx = 5, maxGapMs = MAX_FRAME_GAP_MS, minRecordings = 5 }) {
-  const usable = recordings.filter((frames) => !frameGapExcluded(frames, { thresholdPx, settleMs: predicted.settle, maxGapMs }));
+/** design.md 1.8 rule 6 over recordings of one action (frame logs that end where their motion stopped when `rests`). Recordings frameGapExcluded sets aside are never measured; fewer than minRecordings left throws. For t50 and the first crossing the medians of the interval ends must contain the token's predicted value; every recording's settle interval must contain one of its allowedSettles. Each moment's medians must meet caelestia's range when the token's prediction lies inside it; the medians of each recording's overshoot ratio ±0.5 px on its own travel must meet the ratio range (the px range for the close group; at most 1 px each when peakOver × travel is under 1 px); every recording must pass the edge through at least 2 positions on the way. */
+export function judgeMotion(recordings, { t50, cross, settle, overPx, overRatio, peakOver, predicted, thresholdPx = 5, maxGapMs = MAX_FRAME_GAP_MS, minRecordings = 5, rests = false }) {
+  const usable = recordings.filter((frames) => !frameGapExcluded(frames, { thresholdPx, settleMs: predicted.settle, maxGapMs, rests }));
   if (usable.length < minRecordings) throw new Error(`only ${usable.length} of ${recordings.length} recordings are usable, rule 6 needs ${minRecordings}`);
   const kept = usable.map((frames) => motionMeasures(frames, { thresholdPx }));
   const failures = [];

@@ -22,6 +22,12 @@ Item {
         paused: wallpaper.paused
     }
 
+    // A wallpaper paused from the start, as the lock's, shows its glows at once: fading them would blur the lock's screen again every frame.
+    Component.onCompleted: {
+        if (!paused)
+            glowsIn.start();
+    }
+
     Rectangle {
         anchors.fill: parent
         color: Theme.color.wallpaper.base
@@ -33,6 +39,9 @@ Item {
         anchors.fill: parent
 
         NumberAnimation on opacity {
+            id: glowsIn
+
+            running: false
             from: 0
             to: 1
             duration: Theme.motion.duration.handoff

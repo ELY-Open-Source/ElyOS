@@ -822,11 +822,12 @@ T16 必须以测试覆盖的场景：
 ```
 
 - 用 ext-session-lock 协议（Quickshell `WlSessionLock`），每块屏一个表面；每个表面都画壁纸组件，经 `blur.lock` 模糊并叠 `color.scrim` × `opacity.layer.lockScrim`；大卡只在聚焦屏上，其他屏只有模糊壁纸。
-- 大卡：屏幕正中，宽 = 屏宽 × `size.lock.cardWidthRatio`（新增，0.78），高 = 屏高 × `size.lock.cardHeightRatio`（新增，0.7）；`color.bg` 不透明，`radius.lock`（新增，35，观察值），内边距 `space.lg`，`shadow.modal`。三栏：左右栏各宽约卡宽的 27%（观察值：左栏卡 x 约 158–433），中栏占其余；栏内卡片 `color.surface` 底、`radius.xxl`、卡间距 `space.md`。
+- 大卡：屏幕正中，宽 = 屏宽 × `size.lock.cardWidthRatio`（新增，0.78），高 = 屏高 × `size.lock.cardHeightRatio`（新增，0.7）；`color.bg` 不透明，`radius.lock`（新增，35，观察值），内边距 `space.lg`，`shadow.modal`。三栏：左右栏各宽卡宽 × `size.lock.sideRatio`（新增，0.27，观察值：左栏卡 x 约 158–433），中栏占其余；栏内卡片 `color.surface` 底、`radius.xxl`、卡间距 `space.md`。
+- 窄屏、矮屏（最小支持 640 × 400，同 T27f）：左右栏宽取卡宽 × `size.lock.sideRatio` 与 (卡宽 − 2 × `space.lg` − 2 × `space.md` − `size.auth.fieldWidth`) / 2 中的小者，中栏总放得下密码胶囊；左右栏宽小于 2 × `space.md` 加空态图标与空态文字中较宽者时，左右栏隐藏，中栏占卡内全宽。中栏的时钟、日期、胶囊或错误条（实际高度）与两行提示加间距放不下时，卡高增到它们的高 + 2 × `space.lg`，至多屏高 − 2 × `space.lg`；头像只在中栏还放得下它时显示。
 - 中栏，自上而下：
   - 时钟：小时两位用 `font.size.lockHour`（新增，160；观察值：数字高约 120 px，Inter 数字高约 0.73 em）、`font.weight.medium`、`color.focus`；分钟在小时右侧、顶端对齐，`font.size.hero`、`color.focus`。24 小时制，不显示 AM/PM（偏离 1：zh_CN 用 24 小时制，2.7）。小时与分钟的格式串用新增文案 key `common.format.hour`、`common.format.minute`（16 节）。
   - 日期：`common.format.date_long`，`font.size.lg`、`font.weight.medium`、`color.fg`。
-  - 头像：六边形框（尖角朝左右，宽 `size.lock.avatarWidth` 新增 230，高 160，观察值），`color.surface` 底，里面是用户的 `~/.face` 裁成六边形；没有时画用户名首字（`font.size.xxl`、`color.fgMuted`）。
+  - 头像：六边形框（尖角朝左右，宽 `size.lock.avatarWidth` 新增 230，高 `size.lock.avatarHeight` 新增 160，观察值），`color.surface` 底，里面是用户的 `~/.face` 裁成六边形；没有时画用户名首字（`font.size.xxl`、`color.fgMuted`）。
   - 密码胶囊：宽 `size.auth.fieldWidth`、高 `size.auth.fieldHeight`、`radius.full`、`color.sunken` 底；左端 `lock` 图标（`size.icon.sm`、`color.fgSubtle`）；中间是占位 `lock.password.placeholder` 或圆点（每个字符一个直径 `size.control.statusDot` × 2 的实心圆，`color.fg`）；右端圆形提交按钮（`arrow_forward`，空输入时 `color.surface` 底、`color.fgMuted` 图标，有输入时 `color.focus` 底、`color.onAccent` 图标）。
   - 提示行：胶囊下 `space.sm`，`font.size.sm`：错误 `color.danger`；大写锁定 `color.warning` + `keyboard_capslock`。
 - 左栏：媒体卡，只取形态（依据 `lock/locked` 的空媒体态）：`color.surface` 底、`radius.xxl`，`music_note` 图标（`size.icon.xl`、`color.fgSubtle`）+ `control.media.empty`（`font.size.sm`、`color.fgSubtle`），不读当前媒体、不放任何控制。原锁屏（T14c）不提供媒体与资源信息，T23 只改视觉与动效：锁屏上显示实时曲目、艺术家、封面或资源读数，以及媒体控制，都是新的数据读取与交互，须另行确认后由单独的任务加入；在那之前不放资源卡。偏离 2：不放天气卡和系统信息卡。天气在顶栏（第 7 节），锁屏不重复；系统信息卡显示用户名、主机与运行时长，锁屏不对未解锁的人展示这些。
@@ -841,7 +842,7 @@ T16 必须以测试覆盖的场景：
 | 验证中 | 密码胶囊只读，按“动效”收窄，里面是形变图形和 `lock.verifying` |
 | 密码错误 | 清空，输错反馈（“动效”），提示行 `lock.error.auth_failed`；锁仍在，键盘输入不会到达任何窗口或全局快捷键（音量、亮度键除外） |
 | 尝试过多（PAM 拒绝） | 提示行 `lock.error.too_many`；密码框保持可输入，由 PAM 决定何时再放行 |
-| PAM 不可用 | 密码胶囊换成错误条（同宽、`radius.full`）：`color.dangerSubtle` 底，`lock.error.pam_unavailable`，`{detail}` 为 PAM 返回的消息；锁不解除 |
+| PAM 不可用 | 密码胶囊换成错误条（同宽、`radius.full`）：`color.dangerSubtle` 底，`lock.error.pam_unavailable`，`{detail}` 为 PAM 返回的消息；错误条文字至多 2 行（640 × 400 上放得下的行数），超出以省略号截断，PAM 原始诊断只给界面、不进日志（T14）；锁不解除 |
 | 大写锁定 | 提示行 `lock.caps_lock` |
 | 空闲自动锁定 | 与手动锁定完全相同 |
 | 解锁成功 | 按“动效”的解锁一段收回大卡、淡出模糊与压暗，然后释放锁 |
@@ -916,7 +917,7 @@ T16 必须以测试覆盖的场景：
 | 状态 | 呈现 |
 | --- | --- |
 | 正常 | 两团光漂移 |
-| 暂停（`background toggle` 或有全屏窗口覆盖时） | 光团停在当前位置；全屏窗口覆盖时暂停是为了省 GPU，窗口离开全屏后继续 |
+| 暂停（`background toggle`、有全屏窗口覆盖时或锁屏运行时） | 光团停在当前位置；全屏窗口覆盖时和锁屏运行时暂停是为了省 GPU，窗口离开全屏、解锁后继续；锁屏自己的壁纸一开始就暂停，光团直接显示，不做首次出现的淡入 |
 | 着色器加载失败 | 第 4 层不显示，其余照常；错误写入 Quickshell 日志（不吞错，但壁纸不因此变成纯色） |
 | 在登录界面、锁屏中复用 | 同一组件；锁屏时光团暂停 |
 
@@ -1604,7 +1605,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `size.osd.width` / `size.osd.height` | 30 / 150 | 修改（原 280 / 56，含义改为竖向滑条的宽与长；随 O1 的竖向 OSD 一起改，T1 保留原值） | 第 12 节，观察值 |
 | `size.osd.bottomOffset` | — | 删除 | 第 12 节 |
 | `size.session.button` | 80 | 修改（原 112） | 第 13 节，观察值 |
-| `size.lock.cardWidthRatio` / `size.lock.cardHeightRatio` / `size.lock.seed` / `size.lock.avatarWidth` | 0.78 / 0.7 / 300 / 230 | 新增 | 第 5 节，观察值 |
+| `size.lock.cardWidthRatio` / `size.lock.cardHeightRatio` / `size.lock.seed` / `size.lock.sideRatio` / `size.lock.avatarWidth` / `size.lock.avatarHeight` | 0.78 / 0.7 / 300 / 0.27 / 230 / 160 | 新增 | 第 5 节，观察值 |
 
 `color.focusSubtle` 的取法〔ElyOS〕：与 `color.ai.local` → `color.ai.localSubtle` 同一比例，`color.focus` 各通道乘 0.28（#69a1e8 → #1d2d41）；`color.focus` 在其上的对比度 5.2:1，`color.fg` 在其上的对比度满足 4.5:1。
 
@@ -1948,7 +1949,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 | 编号 | 现状 | 目标 | 判据 | 动到的 VM 测试断言 |
 | --- | --- | --- | --- | --- |
-| K1 | 时钟在上部（屏高 1/6），输入卡在下部，未读数在左下角 | 正中大卡（屏宽 78%、屏高 70%），三栏：媒体卡空态 / 时钟、日期、六边形头像、密码胶囊 / 通知数量 | `state()` 的大卡矩形 == (W × 0.11, H × 0.15, W × 0.78, H × 0.7)（±2）；右栏文字只有数量，不含任何通知标题或正文；有 MPRIS 播放器在播时左栏文字仍只有 `control.media.empty`，且左栏没有可聚焦或可点击的控件 | `lock.nix` 的截图（`machine.screenshot("lock")`）；读取 `state["card"]` 的字段（`hint`、`length`）保留 |
+| K1 | 时钟在上部（屏高 1/6），输入卡在下部，未读数在左下角 | 正中大卡（屏宽 78%、屏高 70%），三栏：媒体卡空态 / 时钟、日期、六边形头像、密码胶囊 / 通知数量 | 1280 × 800：`state()` 的大卡矩形 == (W × 0.11, H × 0.15, W × 0.78, H × 0.7)（±2），左右栏与头像显示；800 × 500（缩放 1.6）：左右栏显示、头像隐藏，胶囊在左右栏之间；640 × 400（缩放 2）：左右栏与头像隐藏；两种窄屏上大卡在屏内，胶囊、输错后的提示行与错误条在大卡内，10 行的 PAM 诊断截成 2 行，1 行的不截；右栏文字只有数量，不含任何通知标题或正文；有 MPRIS 播放器在播时左栏文字仍只有 `control.media.empty`，且左栏没有可聚焦或可点击的控件 | `lock.nix` 的截图（`machine.screenshot("lock")`）；读取 `state["card"]` 的字段（`hint`、`length`）保留 |
 | K2 | 壁纸 + `color.scrim` 遮罩，不模糊 | 壁纸经 `blur.lock` 模糊再压暗 | 截图：锁屏前壁纸上相距 30 px 的两点颜色差 > 锁屏后同两点的差 | 无 |
 | K3 | 入场：时钟落下、输入卡升起（`slow`） | 正中方块转正（`base`）后展开成大卡（`cardExpand` + `motion.curve.cardExpand`，第 5 节） | 录制 `lock lock` 不少于 5 次：第一处变化里正中出现约 300 见方的 `color.bg` 方块；之后大卡右沿（起点为方块右沿，行程约 349 px）按 1.8 规则 6 与 `lock/lock-super-l` 比：t50、首次越过终点、停稳的区间分别与 48.2–65.5、173.7–263.3、368.5–477.9 ms 有交集并包含按 `cardExpand` 推算的值，过冲比例的中位数在 1.68–1.82%（推算 (1.0169 − 1) × 349 = 5.9 px），中段至少 2 个位置 | 无 |
 | K4 | 输错时输入卡左右抖动 | 胶囊收窄 + 形变图形；失败后恢复宽度、提示行淡入，不抖动 | 提交错误密码：验证中 `state()` 的胶囊宽 < `size.auth.fieldWidth`；结束后 == `size.auth.fieldWidth`，提示行 == `lock.error.auth_failed` | `lock.nix:250–251` 的错误文案断言保留；没有读取抖动位移的断言（`lock/AuthCard.qml` 的 `shake` 随实现删除） |

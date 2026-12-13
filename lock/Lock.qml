@@ -7,7 +7,6 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
-import Ely.Generated
 
 Scope {
     id: root
@@ -21,6 +20,15 @@ Scope {
     // The screen that gets the card: Hyprland.focusedMonitor once Hyprland reports a focus change to this process, until then the one focused at start.
     property string startScreen: ""
     readonly property string focusedScreen: Hyprland.focusedMonitor?.name ?? startScreen
+
+    // Releases the lock once PAM has accepted a password and every surface left has faded; a removed screen's surface no longer counts.
+    function release(): void {
+        if (releasing || pam.phase !== "unlocking" || !surfaces.every(item => item.faded))
+            return;
+        console.info("lock: unlocking the session");
+        releasing = true;
+        session.locked = false;
+    }
 
     Component.onCompleted: {
         if (config === null) {
@@ -46,9 +54,10 @@ Scope {
                 surfaces: root.surfaces.length,
                 // Which screen each surface is on as Hyprland names it, and the one that gets the card.
                 screens: root.surfaces.map(item => item.monitorName),
+                faded: root.surfaces.filter(item => item.faded).map(item => item.monitorName),
                 focusedScreen: root.focusedScreen,
                 unread: root.unread,
-                card: surface === null ? null : surface.authCard.snapshot()
+                card: surface === null ? null : surface.snapshot()
             });
         }
     }
@@ -77,19 +86,6 @@ Scope {
 
         pamService: root.config?.pamService ?? ""
         timeoutSeconds: root.config?.authTimeoutSeconds ?? 0
-        onAccepted: release.restart()
-    }
-
-    // The surfaces fade out over motion.duration.handoff, then the lock is released.
-    Timer {
-        id: release
-
-        interval: Theme.motion.duration.handoff
-        onTriggered: {
-            console.info("lock: unlocking the session");
-            root.releasing = true;
-            session.locked = false;
-        }
     }
 
     WlSessionLock {
@@ -117,8 +113,12 @@ Scope {
             auth: pam
             unread: root.unread
             focusedScreen: root.focusedScreen
+            onFadedChanged: root.release()
             Component.onCompleted: root.surfaces.push(this)
-            Component.onDestruction: root.surfaces = root.surfaces.filter(item => item !== this)
+            Component.onDestruction: {
+                root.surfaces = root.surfaces.filter(item => item !== this);
+                root.release();
+            }
         }
     }
 

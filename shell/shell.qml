@@ -11,7 +11,9 @@ import "modules/session"
 import "modules/lock"
 
 ShellRoot {
-    Background {}
+    Background {
+        locked: lock.locks.running
+    }
     Bar {}
     Launcher {}
     Notifications {}
@@ -19,5 +21,7 @@ ShellRoot {
     AiPanel {}
     Osd {}
     Session {}
-    Lock {}
+    Lock {
+        id: lock
+    }
 }

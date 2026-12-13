@@ -113,7 +113,7 @@ let
     substituteInPlace $out/shell.qml \
       --replace-fail 'import "modules/lock"' 'import "modules/lock"
     import "testmount"' \
-      --replace-fail '    Lock {}' '    Lock {}
+      --replace-fail 'ShellRoot {' 'ShellRoot {
         HistoryWindow {}'
   '';
 in

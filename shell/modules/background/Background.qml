@@ -11,8 +11,9 @@ import qs
 Scope {
     id: root
 
-    // Manual pause from `background toggle`; a screen whose active workspace has a fullscreen window pauses on its own as well.
+    // Manual pause from `background toggle`; a screen whose active workspace has a fullscreen window pauses on its own as well, and every screen while a lock screen runs.
     property bool paused: false
+    required property bool locked
 
     IpcHandler {
         target: "background"
@@ -51,7 +52,7 @@ Scope {
             id: window
 
             required property ShellScreen modelData
-            readonly property bool drifting: !root.paused && !(Hyprland.monitorFor(modelData)?.activeWorkspace?.hasFullscreen ?? false)
+            readonly property bool drifting: !root.paused && !root.locked && !(Hyprland.monitorFor(modelData)?.activeWorkspace?.hasFullscreen ?? false)
 
             screen: modelData
             WlrLayershell.layer: WlrLayer.Background

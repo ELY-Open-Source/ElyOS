@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowedSettles, CLOSE, judgeMotion, motionMeasures, OPEN, POPOUT, predictMotion, sampleEdge, tokenMotion } from "./reference.mjs";
+import { allowedSettles, CARD, CARD_CLOSE, CLOSE, judgeMotion, motionMeasures, OPEN, POPOUT, predictMotion, sampleEdge, tokenMotion } from "./reference.mjs";
 
-// Comparison ranges of design.md 1.8 rule 6 for the large card, which has its own token.
-const CARD = { t50: [48.2, 65.5], cross: [173.7, 263.3], settle: [368.5, 477.9], overRatio: [0.0168, 0.0182] };
 const REBOUND = { nudgePx: 4, ms: 120, curve: [0.33, 1, 0.68, 1] };
 const TOKENS = [
   { name: "drawerIn", curve: [0.23, 1.31, 0.36, 0.97], ms: 483, ranges: OPEN, travels: [51, 81, 82, 103, 403, 430, 547, 557] },
@@ -127,6 +125,17 @@ for (const token of TOKENS) {
 test("a recording that ends before the token's settle plus 20 ms is set aside", () => {
   const token = TOKENS[0], good = sampleEdge(tokenMotion(token), 403, 16, 0), short = good.filter((f) => f.ms <= 300);
   assert.deepEqual(judgeMotion([good, good, good, good, good, short], rule(token, 403)), { failures: [], excluded: 1 });
+});
+
+// T32: the lock card logs its frames from the start of its motion to the first frame at its end, so the log rests where it ends.
+test("a frame log that ends where its motion stopped is judged whole with rests: the lock card opening and closing, 349 px every 16 ms", () => {
+  const open = tokenMotion(TOKENS[3]), close = tokenMotion({ curve: TOKENS[1].curve, ms: TOKENS[1].ms });
+  const opening = sampleEdge(open, 349, 16, 0).filter((f) => f.ms >= 0 && f.ms <= 416);
+  const closing = sampleEdge(close, 349, 16, 0).filter((f) => f.ms >= 0 && f.ms <= 224);
+  assert.deepEqual(judgeMotion(Array(5).fill(opening), { ...CARD, peakOver: open.peakOver, predicted: predictMotion(open, 349), rests: true }), { failures: [], excluded: 0 });
+  const options = { ...CARD_CLOSE, peakOver: close.peakOver, predicted: predictMotion(close, 349) };
+  assert.throws(() => judgeMotion(Array(5).fill(closing), options), /only 0 of 5 recordings are usable/);
+  assert.deepEqual(judgeMotion(Array(5).fill(closing), { ...options, rests: true }), { failures: [], excluded: 0 });
 });
 
 test("the reviewer's slow recording is set aside before anything is measured on it", () => {

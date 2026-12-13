@@ -217,7 +217,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       TOKENS = json.load(open("${../../design/tokens.json}"))
-      ${desktop.springHelpers (lib.getExe pkgs.nodejs)}
+      ${desktop.motionHelpers (lib.getExe pkgs.nodejs)}
       WTYPE = "${lib.getExe pkgs.wtype}"
       SLEEP = "${sleep}"
       FOOT = "${lib.getExe pkgs.foot}"

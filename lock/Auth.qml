@@ -11,7 +11,7 @@ Scope {
     required property string pamService
     // An attempt without PAM's result after this long is abandoned.
     required property int timeoutSeconds
-    // "ready" (can submit), "verifying", or "unlocking" (accepted, fading out before the lock is released).
+    // "ready" (can submit), "verifying", or "unlocking" (accepted, the card closing before the lock is released).
     property string phase: "ready"
     // A lock.* key shown on the hint line, or "" for none.
     property string messageKey: ""
@@ -25,7 +25,6 @@ Scope {
     property string failure: ""
 
     signal rejected
-    signal accepted
 
     function submit(password: string): void {
         if (phase !== "ready" || password === "")
@@ -102,7 +101,6 @@ Scope {
             if (result === PamResult.Success) {
                 console.info("lock: authentication succeeded");
                 auth.phase = "unlocking";
-                auth.accepted();
             } else if (result === PamResult.Failed) {
                 auth.fail("lock.error.auth_failed", "", "failed", "");
             } else if (result === PamResult.MaxTries) {

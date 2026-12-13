@@ -88,7 +88,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       import time
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
-      ${desktop.springHelpers (lib.getExe pkgs.nodejs)}
+      ${desktop.motionHelpers (lib.getExe pkgs.nodejs)}
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       WPCTL = "${lib.getExe' pkgs.wireplumber "wpctl"}"
       PW_CLI = "${lib.getExe' pkgs.pipewire "pw-cli"}"
