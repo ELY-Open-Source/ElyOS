@@ -42,8 +42,15 @@ Scope {
         target: PanelState
 
         function onControlCenterOpenChanged(): void {
-            if (!PanelState.controlCenterOpen)
+            if (!PanelState.controlCenterOpen) {
+                // The next opening starts at the view, so its page is at its top (section 10).
+                if (view.innerFocus !== null) {
+                    console.info(`control-center: closing drops the focus on ${view.innerFocus.objectName}`);
+                    view.innerFocus.focus = false;
+                    view.innerFocus = null;
+                }
                 return;
+            }
             brightness.reload();
             for (const group of [tiles, sliders, mediaGroup, timeGroup])
                 group.enter();
@@ -275,6 +282,8 @@ Scope {
         // A page fading out keeps its room until it has faded, so the drawer's own edge clips it (section 10).
         readonly property list<Item> shownPages: [overview, mediaTab, performance, notificationsTab].filter(item => item.visible)
         readonly property Item focusedItem: Window.activeFocusItem
+        // The last item in this view that had the keyboard focus; the popout's other faces share its window.
+        property Item innerFocus: null
 
         function choose(name: string): void {
             if (!tabs.includes(name))
@@ -294,7 +303,14 @@ Scope {
         height: implicitHeight
         focus: true
         Component.onCompleted: PanelState.controlView = view
-        onFocusedItemChanged: page.reveal(focusedItem)
+        onFocusedItemChanged: {
+            let inside = focusedItem;
+            while (inside !== null && inside !== view)
+                inside = inside.parent;
+            if (inside === view && focusedItem !== view)
+                innerFocus = focusedItem;
+            page.reveal(focusedItem);
+        }
         onLayoutChanged: shifts += 1
 
         Row {
@@ -893,6 +909,10 @@ Scope {
                 parent = parent.parent;
             if (parent === null)
                 return;
+            if (height <= 0) {
+                console.info(`control-center: ${item.objectName} waits for its page to be laid out before it scrolls into view`);
+                return;
+            }
             const top = item.mapToItem(contentItem, 0, 0).y;
             const from = contentY;
             contentY = Math.max(0, Math.min(contentHeight - height, top + item.height > contentY + height ? top + item.height - height : top < contentY ? top : contentY));
@@ -910,6 +930,10 @@ Scope {
         onVisibleChanged: {
             if (!visible)
                 contentY = 0;
+        }
+        onHeightChanged: {
+            if (Window.activeFocusItem !== null)
+                reveal(Window.activeFocusItem);
         }
 
         // Fading in takes base and fading out fast; the target is set before the animation starts, which `current` is not.
