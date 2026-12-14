@@ -1,5 +1,37 @@
 # ElyOS
 
+基于 NixOS + Hyprland + Quickshell 的系统级桌面外壳（MIT 许可），以 NixOS module（`nixosModules.default` / `ely.desktop.*`）交付，开机直接进入，不是用户级 dotfiles。
+
+## 已实现
+
+- **系统集成与模块（`modules/nixos/ely-desktop/`）**：单一 flake 入口锁定最新稳定版 NixOS 与 Hyprland，提供 `ely.desktop.*` 选项；主 shell 由监管脚本 `ely-shell` 托管（崩溃自动拉起）；锁屏由 `ely-lock` 作为独立 systemd 用户单元 `ely-lock-<实例>-<UUID>.service` 启动，不随主 shell 重载或崩溃解锁。
+- **设计令牌与主题（`design/tokens.json`、`modules/nixos/ely-desktop/apps-theme.nix`）**：单一令牌源生成 QML `Theme` 单例、Hyprland 配置（边框、圆角、投影、窗口动效）、Plymouth 主题与 GTK3/GTK4/Qt（`qt6ct` Fusion）深色配色；统一 Inter + Noto Sans CJK SC + JetBrains Mono + Material Symbols Rounded 字体与 phinger-cursors-dark 光标。
+- **开机动画（`boot/plymouth/`）**：Plymouth `ely` 主题，纯底色上呈现品牌光晕与环点循环动效；支持 LUKS 磁盘加密密码提示（锁图标与圆点、多盘切换与输错两周抖动、1x/`@2x` 缩放与窄屏动态圆点上限），并与登录界面衔接。
+- **登录界面（`greeter/`）**：基于 `greetd` + 独立登录 Hyprland 会话；居中卡片（标志、时钟、日期、六边形头像、多用户切换、密码输入与胶囊校验动效）、右下角按意图显出的电源/重启按钮与错误提示。
+- **锁屏（`lock/`）**：基于 `ext-session-lock` 与 PAM 的独立进程；模糊压暗壁纸、旋转展开三栏大卡（左栏媒体空态、中栏时钟/头像/密码输入、右栏仅显示未读通知数，无嵌套卡片）、空闲自动锁定。
+- **桌面壁纸（`shell/modules/background/`）**：深色底色上缓慢漂移的双色品牌光团、细环与噪点颗粒，首次出现淡入；全屏、锁屏或手动切换（`background toggle`）时暂停漂移。
+- **顶栏与液态弹窗（`shell/modules/bar/`）**：全宽顶栏（左：AI 入口与本地/云端模式标识、5 槽分页工作区、活动窗口标题与预览；右：系统托盘与带开启/关闭延时及安全三角区的多级菜单、天气、状态胶囊、时钟、会话按钮）；所有顶栏弹窗点击打开并钉住，采用带回弹的液态弹簧与内凹圆角动效，同屏互斥。
+- **启动器（`shell/modules/launcher/`）**：底边框液态抽屉，`Super` / `Super+Space` 呼出，支持名称/`GenericName`/可执行名/`Keywords` 搜索与中文拼音排序、启动桌面与终端应用，以及 `?` / `？` 前缀或 `Ctrl+Enter` 直达 AI 面板。
+- **AI 面板（`shell/modules/ai-panel/`）**：顶栏 AI 入口弹窗，对接 OpenAI 兼容流式接口（按字节解析 SSE）；支持 `ely.desktop.ai.providers.<名>.kind = "local" | "cloud"`、系统密钥环读取云端密钥（不入 Nix store 与日志）、每条回复固定去向标签、“只用本地”一键开关与复制/重试/新对话。
+- **控制中心（`shell/modules/control-center/`）**：顶栏状态胶囊弹窗，含概览（Wi-Fi/蓝牙/勿扰磁贴、音量/亮度滑块、媒体卡、时钟月历、资源环）、媒体、性能、通知 4 个标签页；次要操作按意图显出。
+- **通知中心（`shell/modules/notifications/`）**：内置 `org.freedesktop.Notifications` 守护进程，右上角液态抽屉气泡（支持展开、动作、横拖关闭、勿扰与多条折叠胶囊），以及嵌入控制中心的按应用分组历史与横拖/清除全部。
+- **OSD 与会话菜单（`shell/modules/osd/`、`shell/modules/session/`）**：右边框竖向音量/亮度液态抽屉（空输入区域，点击穿透到底层窗口，不抢焦点）；顶栏会话按钮下拉四枚动作（锁定、注销、关机、重启）及快捷键与失败错误条。
+- **验证与预览工具（`tools/`、`checks/`）**：`node tools/verify.mjs` 串联 lint、type、build、虚拟机功能与动效测试（含 `test-e2e` 端到端全流程）、预览自检与规则检查；GitHub Actions Linux CI 同步执行验证。
+
+## 未实现与已延期
+
+按项目范围决定（`TASKS.md` D9、D11、D18、D27 及已登记项）：
+
+- **已延期，不在本次范围（D9）**：完整图形设置中心（将 `ely.*` NixOS 选项映射为图形开关）、自研 freedesktop 图标主题 `ely-icons`（当前使用 Adwaita 回退）、声音主题、引导菜单主题、图形安装器、首次开机向导，以及 `elyd` 守护进程与 `/ely` 记忆/技能/自进化后端。
+- **未在真机硬件验证（D11、D18、D27）**：
+  - 亮度与蓝牙：虚拟机无真实背光与蓝牙硬件，测试仅验证无设备时的禁用/占位呈现及模拟背光路径；真实笔记本背光调节与蓝牙设备连接未在实机验证。
+  - 开机动画交接黑帧时长（D18）：VM 软件渲染下 Hyprland 首次接管帧缓冲约有 1 s 黑帧，真机 GPU 下的时长未在实机验证。
+  - 壁纸首次淡入屏幕平滑度（D27）：VM 软件渲染录屏帧率受限，测试以 shell 帧日志判定，真机 GPU 下的视觉平滑度未在实机验证。
+- **已知实现边界**：
+  - AI 回复中的 Markdown 代码块当前使用 Qt `TextEdit.MarkdownText` 默认等宽字族，未定制代码块底色、圆角与内边距（见 `TASKS.md` T13 登记）。
+  - Qt 应用保持 Fusion 风格固定圆角，不单独套用 `radius.md` QSS（`TASKS.md` D19）。
+  - 媒体封面仅加载本地 `file://` 地址，不拉取远程 HTTP/HTTPS 封面（`TASKS.md` D24）。
+
 ## 预览
 
 在仓库根目录运行：

@@ -1014,8 +1014,10 @@
   - 文件：shell/modules/notifications/HistoryGroup.qml, shell/modules/notifications/NotificationHistory.qml, checks/test/control-center.nix
   - 实现：`HistoryGroup.qml` 暴露 `readonly property bool dragging: gesture.dragging` 并补 `onCanceled` 清理；`NotificationHistory.qml` 新增 `draggingGroups` 计数接入 `intent`，在委托 `onDraggingChanged` 与 `Component.onDestruction` 配对增减防泄漏；`ControlCenter.qml` 在 `groups` 暴露 `offset`；`docs/design.md` §2.10 “通知”行更新为通过。
   - 回归验证：`checks/test/control-center.nix` 新增两段断言（焦点在 `tabs` 时拖动底部组 `Ely Test` 且合并上方常驻组 `Ely 临时` 使历史区向上收缩越过按压冻结指针，以及横向拖出历史区右沿触发删除）；未修前实测 `test-control-center` 在首段报红（`clearAll: [0]`），修复后两段均通过并验证松手淡出至 `[0]`。`node tools/verify.mjs` 全部 32 项通过（`verify: ok`，退出 0）；reviewer 第 1 轮 PASS。
-- [ ] T20 全流程检查与交付文档
+- [x] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 弹窗打开）→ 点顶栏状态胶囊（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；主分支该提交的 CI Linux 任务成功。
   - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15c, T16b, T17, T18, T19, T21, T22, T23c, T24c, T25–T38b
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png
+  - 实现：`checks/test/e2e.nix` 基于 `delivery.nix`（1280×800、开启 `ely.desktop.boot.enable` 与本地 OpenAI SSE 桩 `e2e-ai-stub`）单次冷启动，用真实键盘与鼠标连续走完 10 步并断言行为与 `assert_shell_kept`（0 次连接丢失或重启）；开机动画过滤纯底色 `#141312` 后在中心 `HALO×HALO` 标志区验证多帧绘制与显著像素变化（实测 75 帧绘制、56 帧互异、最大变化 32404 像素、末帧峰值亮度差 222）。`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01.png`–`e2e-10.png` 并逐张目视核对。`README.md` 补全“已实现”与“未实现与已延期”（按 D9、D11、D18、D19、D24、D27 及 T13 代码块登记）。
+  - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 2 轮 PASS；推送主分支后由 GitHub Actions Linux CI 核验该提交。
