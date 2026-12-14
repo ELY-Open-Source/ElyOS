@@ -7,7 +7,7 @@
 }:
 let
   desktop = import ./lib/desktop.nix {
-    inherit self;
+    inherit pkgs self;
     user = "alice";
   };
 in
@@ -39,7 +39,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     };
     testScript = ''
       ${desktop.pythonHelpers}
-      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.ipcHelpers}
       ${desktop.greeterHelpers}
       ${desktop.agreetyHelpers}
 

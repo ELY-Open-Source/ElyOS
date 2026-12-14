@@ -12,9 +12,13 @@ import "modules/lock"
 
 ShellRoot {
     Background {
+        id: background
+
         locked: lock.locks.running
     }
-    Bar {}
+    Bar {
+        appearedScreens: background.appearedScreens
+    }
     Launcher {}
     Notifications {}
     ControlCenter {}

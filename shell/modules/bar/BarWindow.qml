@@ -103,7 +103,7 @@ PanelWindow {
     // The bar grows from the frame's thickness with drawerIn and shrinks back with drawerOut and the rebound (docs/design.md 1.8 rule 1).
     // The edge follows the wall clock on each frame: Qt Quick's animations advance one refresh interval per frame, which runs slow or fast where frames do not come once per refresh (a virtual machine's display).
     function move(): void {
-        console.info(`bar: bar ${shown ? "showing" : "hiding"} from edge ${edge}`);
+        console.info(`bar: bar on ${modelData.name} ${shown ? "showing" : "hiding"} from edge ${edge}`);
         motion.path = shown ? {
             from: edge,
             to: barHeight,
@@ -124,12 +124,19 @@ PanelWindow {
         motion.restart();
     }
 
-    onShownChanged: move()
+    // A removed screen's bar is being destroyed: it has no edge to move.
+    onShownChanged: {
+        if (modelData !== null)
+            move();
+    }
     onFitsChanged: {
         if (!fits)
             console.warn(`bar: ${modelData.name} is ${width} px wide, the bar needs ${least}`);
     }
-    Component.onCompleted: move()
+    Component.onCompleted: {
+        if (shown)
+            move();
+    }
 
     screen: modelData
     WlrLayershell.layer: WlrLayer.Top

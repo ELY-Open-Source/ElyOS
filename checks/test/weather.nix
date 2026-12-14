@@ -1,12 +1,8 @@
 # Boots ely.desktop with a loopback stub in place of Open-Meteo and checks the bar's weather item and its popout (docs/design.md section 7, weather): no location sends nothing; a location shows the stub's forecast; a failed or unanswered update shows the error under the older forecast with its time; a failure before any forecast shows the error alone; the bar keeps its gaps down to its least width and logs a narrower screen.
-{
-  pkgs,
-  lib,
-  self,
-}:
+{ pkgs, self, ... }:
 let
   desktop = import ./lib/desktop.nix {
-    inherit self;
+    inherit pkgs self;
     user = "alice";
   };
   controlCenter = import ./lib/control-center.nix;
@@ -93,7 +89,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     };
     testScript = ''
       ${desktop.pythonHelpers}
-      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.ipcHelpers}
       ${controlCenter.pythonHelpers}
 
       import re
@@ -156,7 +152,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.wait_until_fails(QUICKSHELL, timeout=60)
           reply = machine.succeed(user_shell(f"hyprctl -i 0 dispatch {shlex.quote('hl.dsp.exec_cmd(\"/run/current-system/sw/bin/ely-shell\")')}")).strip()
           assert reply == "ok", reply
-          machine.wait_until_succeeds(user_shell(ipc_line("bar", "state")) + " | grep -q weather", timeout=120)
+          # The bar grows once the wallpaper has appeared (TASKS.md T35), so a click waits for it.
+          wait_for_shell(machine)
+          wait_bar(lambda found: found["edge"] == BAR_HEIGHT)
 
       machine.start()
       machine.wait_for_unit("ely-weather-stub.service")

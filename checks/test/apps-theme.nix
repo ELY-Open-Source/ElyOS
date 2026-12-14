@@ -6,7 +6,7 @@
 }:
 let
   desktop = import ./lib/desktop.nix {
-    inherit self;
+    inherit pkgs self;
     user = "alice";
   };
   python = pkgs.python3.withPackages (p: [
@@ -147,7 +147,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         from PIL import Image
 
         ${desktop.pythonHelpers}
-        ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+        ${desktop.ipcHelpers}
 
         TOKENS = json.load(open("${../../design/tokens.json}"))
         SETTINGS = {}

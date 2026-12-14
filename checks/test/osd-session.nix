@@ -6,7 +6,7 @@
 }:
 let
   desktop = import ./lib/desktop.nix {
-    inherit self;
+    inherit pkgs self;
     user = "alice";
   };
   # Follows Hyprland's events: prints the OSD's state (through the qs given) when its layer opens, then "closed" when it closes; socat says "starting data transfer loop" on stderr once connected.
@@ -90,7 +90,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       from PIL import Image
 
       ${desktop.pythonHelpers}
-      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.ipcHelpers}
       ${desktop.agreetyHelpers}
 
       TOKENS = json.load(open("${../../design/tokens.json}"))

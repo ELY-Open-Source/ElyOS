@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 // The wallpaper layer on every screen, and the background IPC target.
+import QtQml
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -14,6 +15,8 @@ Scope {
     // Manual pause from `background toggle`; a screen whose active workspace has a fullscreen window pauses on its own as well, and every screen while a lock screen runs.
     property bool paused: false
     required property bool locked
+    // The screens whose wallpaper has appeared (docs/design.md 2.6, item 5): the bar on each grows after it.
+    property list<string> appearedScreens: []
 
     IpcHandler {
         target: "background"
@@ -37,6 +40,11 @@ Scope {
             return screens.instances.filter(window => !window.drifting).map(window => window.screen.name).join(",");
         }
 
+        // Test reader: the names of the screens whose wallpaper has not appeared yet, comma separated.
+        function appearing(): string {
+            return Quickshell.screens.map(screen => screen.name).filter(name => !root.appearedScreens.includes(name)).join(",");
+        }
+
         // Test reader: a Theme value by dotted path, e.g. radius.xl.
         function token(path: string): string {
             return String(path.split(".").reduce((group, name) => group[name], Theme));
@@ -52,6 +60,8 @@ Scope {
             id: window
 
             required property ShellScreen modelData
+            // The screen's name, kept for the destruction, when modelData is already null.
+            property string screenName
             readonly property bool drifting: !root.paused && !root.locked && !(Hyprland.monitorFor(modelData)?.activeWorkspace?.hasFullscreen ?? false)
 
             screen: modelData
@@ -72,7 +82,14 @@ Scope {
             Wallpaper {
                 anchors.fill: parent
                 paused: !window.drifting
+                onAppeared: {
+                    console.info(`background: the wallpaper on ${window.modelData.name} has appeared`);
+                    root.appearedScreens = [...root.appearedScreens, window.modelData.name];
+                }
             }
+
+            Component.onCompleted: screenName = modelData.name
+            Component.onDestruction: root.appearedScreens = root.appearedScreens.filter(name => name !== screenName)
         }
     }
 }

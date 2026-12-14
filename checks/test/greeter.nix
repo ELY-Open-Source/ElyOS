@@ -8,7 +8,7 @@
 }:
 let
   desktop = import ./lib/desktop.nix {
-    inherit self;
+    inherit pkgs self;
     user = "ely";
   };
   # QEMU's default virtio-gpu size.
@@ -86,7 +86,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
       ${desktop.pythonHelpers}
-      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.ipcHelpers}
       ${desktop.greeterHelpers}
       ${desktop.motionHelpers (lib.getExe pkgs.nodejs)}
 

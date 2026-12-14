@@ -6,7 +6,7 @@
 }:
 let
   user = "alice";
-  desktop = import ./lib/desktop.nix { inherit self user; };
+  desktop = import ./lib/desktop.nix { inherit pkgs self user; };
   mprisTest = import ./lib/mpris-test.nix { inherit pkgs; };
   # Spaces, capitals and punctuation, so a password split or echoed anywhere would show.
   password = "Ely lock-4471";
@@ -128,7 +128,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     };
     testScript = ''
       ${desktop.pythonHelpers}
-      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.ipcHelpers}
       ${desktop.motionHelpers (lib.getExe pkgs.nodejs)}
 
       ${builtins.readFile ./lib/recording.py}

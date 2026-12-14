@@ -6,7 +6,7 @@
 }:
 let
   desktop = import ./lib/desktop.nix {
-    inherit self;
+    inherit pkgs self;
     user = "alice";
   };
   trayTest = import ./lib/tray-test.nix { inherit pkgs; };
@@ -72,7 +72,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       from PIL import Image
 
       ${desktop.pythonHelpers}
-      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.ipcHelpers}
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
@@ -486,6 +486,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert "outside the pinned popout, closing it" in shell_log()
 
       with subtest("With two screens one popout is pinned at a time: pinned by a click on the title (on the screen with a window) or a right click on a tray icon on either screen, it closes on a click outside or Esc with the pointer on either screen, or when the other screen pins; hovering the other screen opens nothing; its screen's removal unpins it (D22 (8), design.md 2.8)"):
+          cursor = machine.succeed("journalctl --no-pager -n 1 -o cat --show-cursor").splitlines()[-1].removeprefix("-- cursor: ")
           machine.succeed(user_shell("hyprctl -i 0 output create headless ELY-2"))
           lua = 'hl.monitor({ output = "ELY-2", mode = "1280x800@60", position = "1280x0", scale = "1" })'
           machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
@@ -508,7 +509,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
               pointer_to(rect or {"x": 640, "y": 400, "width": 0, "height": 0}, places[name], monitors)
 
           states = screens(lambda states: len(states["ELY-2"]["tray"]) > 0)
-          entries = {"title": ("window", "left"), "tray": ("tray", "right")}
+          # 2.6 item 5 per screen: the first screen's wallpaper appeared long ago, so a bar released by any screen would show on ELY-2 before ELY-2's own wallpaper.
+          order = wait_for_output(machine, f"journalctl --no-pager -o cat -t ely-shell --after-cursor={shlex.quote(cursor)} | grep -E 'wallpaper on ELY-2 has appeared|bar: bar on ELY-2 showing'", lambda output: "showing" in output).splitlines()
+          assert "has appeared" in order[0] and "showing" in order[1], order
+          entries ={"title": ("window", "left"), "tray": ("tray", "right")}
 
           def pin(name, entry):
               pointer_on(name, states[name]["rects"]["title"] if entry == "title" else states[name]["tray"][0])

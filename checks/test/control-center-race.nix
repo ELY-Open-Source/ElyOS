@@ -6,7 +6,7 @@
 }:
 let
   desktop = import ./lib/desktop.nix {
-    inherit self;
+    inherit pkgs self;
     user = "alice";
   };
   controlCenter = import ./lib/control-center.nix;
@@ -57,7 +57,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     };
     testScript = ''
       ${desktop.pythonHelpers}
-      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.ipcHelpers}
       ${controlCenter.pythonHelpers}
 
       BUSCTL_LOG = "${busctlLog}"

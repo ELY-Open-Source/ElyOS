@@ -126,7 +126,6 @@ in
 
     TOKENS = json.load(open("${../../../design/tokens.json}"))
     STRINGS = json.load(open("${../../../shell/strings/zh_CN.json}"))
-    QS = "${lib.getExe' pkgs.quickshell "qs"}"
     NOTIFY_SEND = "${lib.getExe' pkgs.libnotify "notify-send"}"
     DBUS_TEST_TOOL = "${lib.getExe' pkgs.dbus "dbus-test-tool"}"
     IMAGE = "${pkgs.nixos-icons}/share/icons/hicolor/64x64/apps/nix-snowflake.png"

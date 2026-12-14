@@ -7,7 +7,7 @@
 }:
 let
   desktop = import ./lib/desktop.nix {
-    inherit self;
+    inherit pkgs self;
     user = "alice";
   };
   ports = {
@@ -288,7 +288,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
       NODE = "${lib.getExe pkgs.nodejs}"
       REFERENCE = "${../../tools/lib}/reference.mjs"
-      QS = "${lib.getExe' pkgs.quickshell "qs"}"
       CURL = "${lib.getExe pkgs.curl}"
       KEY = "${key}"
       KEY_FILE = "${keyFile}"

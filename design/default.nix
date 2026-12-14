@@ -154,6 +154,12 @@ in
         },
       },
       animations = { enabled = true },
+      -- design.md 2.6: the session starts on color.wallpaper.base, under the wallpaper until the shell draws it.
+      misc = {
+        disable_hyprland_logo = true,
+        disable_splash_rendering = true,
+        background_color = ${lua (rgba color.wallpaper.base 1)},
+      },
     })
     ${lib.concatStrings (lib.mapAttrsToList curve motion.curve)}
     ${animation "windowsIn" motion.duration.base "emphasized" popin}

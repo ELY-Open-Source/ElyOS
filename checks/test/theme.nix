@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the token wiring: Hyprland options, the nine IPC targets, shortcuts, the wallpaper layer and its pausing, fonts and their licenses, strings and dates, and a token change applied by a system switch.
+# Boots ely.desktop and checks the token wiring: Hyprland options, the nine IPC targets, shortcuts, the wallpaper layer, its first appearance and its pausing, fonts and their licenses, strings and dates, and a token change applied by a system switch.
 {
   pkgs,
   lib,
@@ -6,7 +6,7 @@
 }:
 let
   desktop = import ./lib/desktop.nix {
-    inherit self;
+    inherit pkgs self;
     user = "alice";
   };
   tokens = lib.importJSON ../../design/tokens.json;
@@ -18,7 +18,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
     name = "theme";
     nodes.machine = {
       imports = [ desktop.node ];
-      environment.systemPackages = [ pkgs.foot ];
+      # The wallpaper redraws the whole screen in software every frame; with fewer cores or a busy host its frames come over 20 ms apart and W1 fails at the D25 cap (TASKS.md D27).
+      virtualisation.cores = lib.mkForce 16;
+      environment.systemPackages = [
+        pkgs.foot
+        pkgs.wf-recorder
+        pkgs.ffmpeg
+      ];
       # The VM has no sound card; a null sink gives the volume keys a default sink.
       services.pipewire.extraConfig.pipewire."90-ely-test-sink"."context.objects" = [
         {
@@ -38,10 +44,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
       import re
+      import time
       from PIL import Image, ImageChops, ImageStat
 
       ${desktop.pythonHelpers}
-      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.ipcHelpers}
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
@@ -51,6 +58,57 @@ if pkgs.stdenv.hostPlatform.isLinux then
       FOOT = "${lib.getExe pkgs.foot}"
       TARGETS = {"background", "bar", "launcher", "notifications", "control-center", "ai-panel", "osd", "session", "lock"}
       FONT_LICENSES = {"inter": "LICENSE.txt", "noto-fonts-cjk-sans": "LICENSE", "jetbrains-mono": "OFL.txt", "material-symbols": "LICENSE"}
+      RECORDING = "/tmp/ely-theme.nut"
+      QUIT_SHELL = user_shell("pkill -f '^[^ ]*/bin/quickshell( |$)'")
+
+      ${builtins.readFile ./lib/recording.py}
+
+      # The standard curve's progress at a fraction of its duration (motion.mjs bezier).
+      def standard(x):
+          x1, y1, x2, y2 = TOKENS["motion"]["curve"]["standard"]
+          if x <= 0 or x >= 1:
+              return min(max(x, 0), 1)
+          at = lambda u, a, b: 3 * (1 - u) ** 2 * u * a + 3 * (1 - u) * u * u * b + u ** 3
+          low, high = 0.0, 1.0
+          for _ in range(40):
+              middle = (low + high) / 2
+              low, high = (middle, high) if at(middle, x1, x2) < x else (low, middle)
+          return at((low + high) / 2, y1, y2)
+
+      # W1 by D27: the shell's frame log of the first appearance, [ms, the glows' opacity, the layer's scale] per frame, lies on the standard curve over wallpaperFade and ends on its first frame at or past it; False when rule 6 of 1.8 sets it aside, a frame interval over 20 ms.
+      def appearance_usable(frames, fade):
+          assert frames[0] == [0, 0, 1.02], frames[:2]
+          for ms, opacity, scale in frames:
+              assert abs(opacity - standard(ms / fade)) <= 2e-4 and abs(scale - (1.02 - 0.02 * opacity)) <= 2e-5, (ms, opacity, scale)
+          assert frames[-1][0] >= fade > frames[-2][0] and frames[-1][1:] == [1, 1], frames[-2:]
+          longest = max(b[0] - a[0] for a, b in zip(frames, frames[1:]))
+          machine.log(f"wallpaper appearance: longest frame interval {longest} ms, the log ends at {frames[-1][0]} ms")
+          return longest <= 20
+
+      # The recording cross-checks that a usable log was drawn: at least 2 changed frames between the first and the last, which comes by the log's end and two frames (2 × 20 ms, rule 6) after it: the screen may show the log's first and its last frame a frame late each.
+      def appearance_drawn(md5, end):
+          tb = re.search(r"^#tb 0: (\d+)/(\d+)$", md5, re.M)
+          assert tb is not None, md5[:500]
+          rows = [[field.strip() for field in line.split(",")] for line in md5.splitlines() if line.startswith("0,")]
+          ms = [(int(row[2]) - int(rows[0][2])) * int(tb.group(1)) * 1000 / int(tb.group(2)) for row in rows]
+          changes = [i for i in range(1, len(rows)) if rows[i][5] != rows[i - 1][5]]
+          machine.log(f"wallpaper appearance: changed frames at {[round(ms[i] - ms[changes[0]], 1) for i in changes]} ms after the first")
+          assert len(changes) >= 4, changes
+          last = round(ms[changes[-1]] - ms[changes[0]], 1)
+          assert last <= end + 40, (last, end)
+          return last
+
+      # The last visible change in the screen area box (x, y, w, h), logged beside the measured one (D27): the grain is drawn per pixel, so the area is final once the layer's scale about the screen's centre moves no pixel centre half a pixel from its final place.
+      def appearance_last_change(box, center, fade):
+          x1, y1, x2, y2 = TOKENS["motion"]["curve"]["standard"]
+          reach = max(abs(edge + 0.5 - middle) for edge, middle in [(box[0], center[0]), (box[0] + box[2] - 1, center[0]), (box[1], center[1]), (box[1] + box[3] - 1, center[1])])
+          progress = (1.02 - 1 / (1 - 0.5 / reach)) / 0.02
+          at = lambda u, a, b: 3 * (1 - u) ** 2 * u * a + 3 * (1 - u) * u * u * b + u ** 3
+          low, high = 0.0, 1.0
+          for _ in range(60):
+              u = (low + high) / 2
+              low, high = (u, high) if at(u, y1, y2) < progress else (low, u)
+          return round(at(high, x1, x2) * fade, 3)
 
       def option(name):
           reply = json.loads(machine.succeed(user_shell(f"hyprctl -i 0 -j getoption {name}")))
@@ -98,6 +156,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
               sides = [int(side) for side in option(name)["css"].split()]
               assert sides and all(side == TOKENS["size"]["window"][token] for side in sides), (name, sides)
           assert option("decoration:blur:enabled")["bool"] is False
+          assert option("misc:disable_hyprland_logo")["bool"] is True and option("misc:disable_splash_rendering")["bool"] is True
+          assert option("misc:background_color")["int"] == 0xFF000000 | int(color["wallpaper"]["base"].lstrip("#"), 16)
           assert option("decoration:shadow:range")["int"] == TOKENS["size"]["window"]["glow"]
           assert option("decoration:shadow:offset")["vec2"] == [0, 0]
           assert option("decoration:shadow:color")["gradient"] == gradient((color["focus"], 1))
@@ -198,6 +258,42 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert set(re.findall(r"namespace: (ely-[^,\s]+)", layers)) == {"ely-background", "ely-bar"}
           ipc_void("background", "toggle")
 
+      with subtest("W1 (D27): at the shell's start the wallpaper's frame log follows motion.curve.standard over motion.duration.wallpaperFade, and the screen shows it"):
+          fade = TOKENS["motion"]["duration"]["wallpaperFade"]
+          screen = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))[0]
+          width, height = screen["width"] / screen["scale"], screen["height"] / screen["scale"]
+          # Clear of both glows wherever they drift, of the ring and of the frame: only the grain changes there, moved by the scale.
+          box = (round(width * 0.05), round(height * 0.86), 2 * round(width * 0.07), 16)
+          predicted = appearance_last_change(box, (width / 2, height / 2), fade)
+
+          usable, excluded, drawn = 0, 0, []
+          # D25: rule 6 needs 5 usable logs; up to 30 shell starts are made.
+          while usable < 5 and usable + excluded < 30:
+              machine.succeed(QUIT_SHELL)
+              machine.wait_until_fails(QUICKSHELL, timeout=60)
+              cursor = machine.succeed("journalctl --no-pager -n 1 -o cat --show-cursor").splitlines()[-1].removeprefix("-- cursor: ")
+              # The shell's start takes 6 to 26 s here; the recording ends 0.5 s after the shell logs the fade's end, waited on by one blocking journalctl --follow, since polling while recording takes the VM's CPU from the frames.
+              def start_shell():
+                  dispatch('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")')
+                  machine.succeed(f"timeout 120 sh -c \"journalctl --no-pager -o cat -t ely-shell -f --after-cursor={shlex.quote(cursor)} | grep -q -m1 'first appearance ended'\"")
+              md5 = record(f"{box[0]},{box[1]} {box[2]}x{box[3]}", start_shell, 0.5)["md5"]
+              journal = wait_for_output(machine, f"journalctl --no-pager -o short-monotonic -t ely-shell --after-cursor={shlex.quote(cursor)} | grep -v WARN | grep -A1000 -m1 'Launching config'", lambda output: re.search(r"bar: bar on \S+ showing", output) is not None)
+              machine.log(journal)
+              logged = re.search(r"first appearance ended; frames (\[.*\])$", journal, re.M)
+              assert logged is not None, journal
+              frames = json.loads(logged.group(1))
+              # 2.6 item 5: the screen's bar grows only after its wallpaper has appeared.
+              order = [line for line in journal.splitlines() if re.search(r"wallpaper on \S+ has appeared|bar: bar on \S+ showing", line)]
+              assert len(order) == 2 and "has appeared" in order[0] and order[0].split(" on ")[1].split()[0] == order[1].split(" on ")[1].split()[0], order
+              if appearance_usable(frames, fade):
+                  drawn.append(appearance_drawn(md5, frames[-1][0]))
+                  usable += 1
+              else:
+                  excluded += 1
+              wait_ipc(lambda paused: paused == "", "background", "pausedScreens")
+          machine.log(f"wallpaper appearance: {usable} usable logs, {excluded} excluded; last visible change in the recordings {drawn} ms, predicted {predicted} ms")
+          assert usable == 5, f"only {usable} of {usable + excluded} logs are usable, rule 6 needs 5"
+
       with subtest("A fullscreen window pauses the drift on its screen; it and the manual pause do not override each other"):
           screens = [monitor["name"] for monitor in json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))]
           assert len(screens) == 1, screens
@@ -244,7 +340,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(f"decoration:rounding after the switch and reload: {rounding}")
           errors = machine.succeed(user_shell("hyprctl -i 0 configerrors")).strip()
           assert errors == "", f"Hyprland config errors: {errors}"
-          machine.succeed(user_shell("pkill -f '^[^ ]*/bin/quickshell( |$)'"))
+          machine.succeed(QUIT_SHELL)
           machine.wait_until_fails(QUICKSHELL, timeout=60)
           dispatch('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")')
           wait_ipc(lambda value: value == str(ROUNDER), "background", "token", "radius.xl")

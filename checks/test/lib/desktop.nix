@@ -1,5 +1,9 @@
 # Shared by desktop VM tests: a node module that cold-boots ely.desktop for `user`, and Python helpers.
-{ self, user }:
+{
+  pkgs,
+  self,
+  user,
+}:
 {
   node = {
     imports = [ self.nixosModules.default ];
@@ -74,6 +78,7 @@
     PASSWORD = "ely-test"
     HYPRLAND = "pgrep -f '^([^ ]*/)?Hyprland( |$)'"
     QUICKSHELL = "pgrep -f '^[^ ]*/bin/quickshell( |$)'"
+    QS = "${pkgs.lib.getExe' pkgs.quickshell "qs"}"
 
     def user_shell(command):
         env = "export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-1; "
@@ -116,7 +121,8 @@
             found = owners(machine, executable)
             machine.log(f"{executable} runs as {found}")
             assert found == [USER], f"{executable} runs as {found}, expected [{USER!r}]"
-        machine.wait_until_succeeds(user_shell("hyprctl -i 0 layers") + " | grep -q 'namespace: ely-background'", timeout=120)
+        # The session starts on color.wallpaper.base: the running shell is ready once the wallpaper on every screen has appeared (TASKS.md T35).
+        wait_for_output(machine, user_shell(shlex.join([QS, "ipc", "call", "--", "background", "appearing"]) + " 2>&1"), lambda output: output == "\n", timeout=120)
 
     # Each test but shell-supervision's calls it for every session of the main shell, before the machine stops or the session's compositor exits (the end of a session can cut the connection legally): in the journal of ely-shell and the shell after the cursor since, or else of this boot, the shell never lost its Wayland connection, and ely-shell restarted it only after the `killed` SIGKILLs the test sent it.
     def assert_shell_kept(node, killed=0, since=None):
@@ -137,11 +143,9 @@
         return cursor.removeprefix("-- cursor: ")
   '';
 
-  # The shell's IPC through `qs` (its path is the argument), after pythonHelpers: qs_line and ipc_line build quoted command lines, ipc, ipc_void and wait_ipc call a target's function, wait_prop waits for a property, wait_json waits for a command's JSON, dispatch runs one Hyprland dispatch.
-  ipcHelpers = qs: ''
+  # The shell's IPC through `qs` (QS of pythonHelpers), after pythonHelpers: qs_line and ipc_line build quoted command lines, ipc, ipc_void and wait_ipc call a target's function, wait_prop waits for a property, wait_json waits for a command's JSON, dispatch runs one Hyprland dispatch.
+  ipcHelpers = ''
     import json
-
-    QS = "${qs}"
 
     def one_line(output):
         assert output.endswith("\n") and output.count("\n") == 1, repr(output)

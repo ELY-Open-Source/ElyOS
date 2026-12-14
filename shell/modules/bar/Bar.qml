@@ -11,6 +11,8 @@ Scope {
     id: root
 
     property bool shown: true
+    // The screens whose wallpaper has appeared: a screen's bar grows only then (docs/design.md 2.6, item 5).
+    required property list<string> appearedScreens
     // The one pinned popout across the screens (docs/design.md 2.8).
     property Popout pinnedPopout: null
 
@@ -57,7 +59,7 @@ Scope {
                 id: window
 
                 modelData: screenBar.modelData
-                shown: root.shown
+                shown: root.shown && screenBar.modelData !== null && root.appearedScreens.includes(screenBar.modelData.name)
             }
 
             Popout {

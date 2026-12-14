@@ -1,12 +1,8 @@
 # Boots ely.desktop and checks that the main shell runs supervised: its output goes straight to journald, a crash brings it back in its login session, crashes in a row stop being restarted, and a logout leaves nothing of it.
-{
-  pkgs,
-  lib,
-  self,
-}:
+{ pkgs, self, ... }:
 let
   desktop = import ./lib/desktop.nix {
-    inherit self;
+    inherit pkgs self;
     user = "alice";
   };
 in
@@ -18,7 +14,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       import re
 
       ${desktop.pythonHelpers}
-      ${desktop.ipcHelpers (lib.getExe' pkgs.quickshell "qs")}
+      ${desktop.ipcHelpers}
 
       SHELL = "pgrep -u alice -f '^[^ ]*/bin/quickshell --path /etc/ely/shell$'"
       SUPERVISOR = "pgrep -u alice -f '/nix/store/[^ ]*-ely-shell-supervise$'"
