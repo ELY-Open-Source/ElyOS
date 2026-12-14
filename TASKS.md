@@ -1007,11 +1007,13 @@
   - 顾问 (b) 与负对照：第 2 轮因缺启动器副文字“不再出现”断言及 `docs/design.md` 两处事实疏漏被打回；按顾问建议在 `Launcher.qml` 从 `ResultRow` 委托根递归遍历可见 `Text`（`rowTexts` / `rowIcons`，`ResultRow.qml` 不含 `TextEdit`/`TextInput`），在 `checks/test/launcher.nix` 新增带 `GenericName` 与 `Comment` 的夹具 `ely-test-described.desktop` 断言按 `GenericName` 可搜到且仅显应用名、仅在 `Comment` 中的词搜不到，并查全部已渲染行；负对照临时加回第二行 `Text` 不动 IPC 时 `test-launcher` 报红（`rowTexts: [['Described App', 'subtitle'], ...]`）；同步修正 `docs/design.md` 搜索规则、代码块规格（保留 `color.sunken`/`radius.md`/`space.sm` 并指向 T13 登记）及全部 diff 与 11 行核对表表述。
   - 令牌扫描：Node 递归扫描 `design/tokens.json` 除去顶层 `meta` 共 173 个设计令牌叶节点，对照 `shell/`、`greeter/`、`lock/`（`Theme.<path>`）与 `modules/`、`boot/`、`design/`（Nix 引用），结果 `{"leaves":173,"qml":160,"nixOnly":13,"unused":[]}`。
   - 验证与评审：`node tools/verify.mjs` 全部 32 项通过（`verify: ok`，退出 0，含 `rule-strings-used`）；reviewer 第 3 轮 PASS。
-- [ ] T38b 通知历史：拖动组时保持“清除全部”显示（T38 核查拆出）
+- [x] T38b 通知历史：拖动组时保持“清除全部”显示（T38 核查拆出）
   - 内容：焦点不在通知历史区（例如在控制中心标签排）时，按住通知组横向拖离历史区且不松手期间，“清除全部”按钮保持显出，松手并离开后淡出（D17(1) 开始操作该区域）。
   - 完成标准：新增 VM 断言覆盖“焦点不在历史区 → 按住通知组拖离历史区不松手时 `clearAll` 不透明 → 松手后淡出”（未修前失败）；verify 退出 0。
   - 依赖：T38
   - 文件：shell/modules/notifications/HistoryGroup.qml, shell/modules/notifications/NotificationHistory.qml, checks/test/control-center.nix
+  - 实现：`HistoryGroup.qml` 暴露 `readonly property bool dragging: gesture.dragging` 并补 `onCanceled` 清理；`NotificationHistory.qml` 新增 `draggingGroups` 计数接入 `intent`，在委托 `onDraggingChanged` 与 `Component.onDestruction` 配对增减防泄漏；`ControlCenter.qml` 在 `groups` 暴露 `offset`；`docs/design.md` §2.10 “通知”行更新为通过。
+  - 回归验证：`checks/test/control-center.nix` 新增两段断言（焦点在 `tabs` 时拖动底部组 `Ely Test` 且合并上方常驻组 `Ely 临时` 使历史区向上收缩越过按压冻结指针，以及横向拖出历史区右沿触发删除）；未修前实测 `test-control-center` 在首段报红（`clearAll: [0]`），修复后两段均通过并验证松手淡出至 `[0]`。`node tools/verify.mjs` 全部 32 项通过（`verify: ok`，退出 0）；reviewer 第 1 轮 PASS。
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 弹窗打开）→ 点顶栏状态胶囊（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；主分支该提交的 CI Linux 任务成功。

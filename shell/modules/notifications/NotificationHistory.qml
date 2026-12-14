@@ -24,8 +24,10 @@ Item {
     readonly property int shifts: embedderShifts + listShifts
     // The embedder's scroll moves the history, which counts as its list scrolling (2.10).
     property bool scrolling: false
-    // The pointer or the keyboard focus is in the history, or its list scrolls, so "clear all" shows (2.10).
-    readonly property bool intent: hover.hovered || under(root) || list.moving || scrolling || holdsFocus(Window.activeFocusItem)
+    // Number of groups currently being dragged horizontally (2.10).
+    property int draggingGroups: 0
+    // The pointer or the keyboard focus is in the history, its list scrolls, or a group is dragged, so "clear all" shows (2.10).
+    readonly property bool intent: hover.hovered || under(root) || list.moving || scrolling || draggingGroups > 0 || holdsFocus(Window.activeFocusItem)
 
     onListLayoutChanged: listShifts += 1
 
@@ -256,11 +258,23 @@ Item {
             model: groups
 
             delegate: HistoryGroup {
+                property bool trackedDrag: false
+
                 width: ListView.view.width
                 entries: root.entries[app] ?? []
                 scrolling: ListView.view.moving || root.scrolling
                 pointer: root.pointer
                 shifts: root.shifts
+                onDraggingChanged: {
+                    if (dragging === trackedDrag)
+                        return;
+                    trackedDrag = dragging;
+                    root.draggingGroups += dragging ? 1 : -1;
+                }
+                Component.onDestruction: {
+                    if (trackedDrag)
+                        root.draggingGroups -= 1;
+                }
             }
 
             remove: Transition {

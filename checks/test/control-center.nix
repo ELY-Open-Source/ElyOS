@@ -595,6 +595,53 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: by_app(found)["Ely 页二"]["closes"][0]["opacity"] == 1 and all(close["opacity"] == 0 for close in by_app(found)["Ely 页一"]["closes"]))
           machine.succeed(user_shell(shlex.join([NOTIFY_SEND, "--app-name", "Ely 页一", "第四条页一"])))
           wait_state(lambda found: by_app(found)["Ely 页一"]["closes"][0]["rect"]["y"] < by_app(found)["Ely 页二"]["closes"][0]["rect"]["y"] and by_app(found)["Ely 页一"]["closes"][0]["opacity"] == 1 and all(close["opacity"] == 0 for close in by_app(found)["Ely 页二"]["closes"]))
+          # Add a live resident group above a bottom group so merging it into Ely 页一 shrinks the history under the frozen press point during a drag.
+          ipc_void("notifications", "toggleDnd")
+          wait_for_output(machine, "true", lambda _: ipc_prop("notifications", "dnd") == "false")
+          close_gone()
+          merge_id = machine.succeed(user_shell(shlex.join(["busctl", "--user", "call", "--", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", "Ely 临时", "0", "", "临时项", "", "2", "default", "打开", "1", "resident", "b", "true", "0"]))).split()[1]
+          [bubble] = json.loads(wait_ipc(lambda output: len(json.loads(output)) == 1 and json.loads(output)[0]["settled"], "notifications", "bubbles"))
+          notif_layer = layers("ely-notifications")[0]
+          card = bubble["card"]
+          click({"x": notif_layer["x"] + card["x"] + TOKENS["space"]["xl"], "y": notif_layer["y"] + card["y"] + card["h"] - TOKENS["space"]["md"] / 2, "width": 2, "height": 2})
+          wait_for_output(machine, "true", lambda _: ipc_prop("notifications", "popupCount") == "0" and layers("ely-notifications") == [])
+          ipc_void("notifications", "toggleDnd")
+          wait_for_output(machine, "true", lambda _: ipc_prop("notifications", "dnd") == "true")
+          found = open_settled()
+          click(on_screen(found["rects"]["notifications"]))
+          found = wait_state(lambda found: found["tab"] == "notifications" and found["settled"] and "Ely 临时" in by_app(found))
+          # With focus on the tab bar (outside history), dragging the bottom group keeps clearAll shown even after the history shrinks past the frozen press point (D17(1), T38b).
+          tab_to("tabs")
+          assert state()["focused"] == "tabs", state()["focused"]
+          pages = on_screen(state()["rects"]["pages"])
+          bottom_close = on_screen(by_app(state())["Ely Test"]["closes"][0]["rect"])
+          drag_start_x = pages["x"] + 60
+          drag_start_y = bottom_close["y"] + bottom_close["height"] / 2
+          drag_out_x = pages["x"] + pages["width"] + 20
+          assert drag_out_x < monitor()["width"] / monitor()["scale"], (drag_out_x, monitor())
+          pointer_at(drag_start_x, drag_start_y)
+          wait_state(lambda found: found["actions"]["clearAll"] == [1])
+          button(True)
+          pointer_at(drag_start_x + 50, drag_start_y)
+          wait_state(lambda found: by_app(found)["Ely Test"]["offset"] > 0)
+          pointer_at(drag_start_x + 50, pages["y"] + pages["height"] + 50)
+          machine.succeed(user_shell(shlex.join(["busctl", "--user", "call", "--", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", "Ely 页一", merge_id, "", "已合并", "", "0", "0", "-1"])))
+          wait_state(lambda found: "Ely 临时" not in by_app(found) and found["rects"]["pages"]["height"] < pages["height"])
+          time.sleep(TOKENS["motion"]["duration"]["fast"] / 1000 + 0.15)
+          assert state()["focused"] == "tabs" and state()["actions"]["clearAll"] == [1], state()["actions"]
+          button(False)
+          wait_state(lambda found: by_app(found)["Ely Test"]["offset"] == 0 and found["actions"]["clearAll"] == [0])
+          # Dragging horizontally off the right edge of history keeps clearAll shown until release dismisses the group.
+          top_close = on_screen(by_app(state())["Ely 页一"]["closes"][0]["rect"])
+          pointer_at(drag_start_x, top_close["y"] + top_close["height"] / 2)
+          wait_state(lambda found: found["actions"]["clearAll"] == [1])
+          button(True)
+          pointer_at(drag_out_x, top_close["y"] + top_close["height"] / 2)
+          wait_state(lambda found: by_app(found)["Ely 页一"]["offset"] > 0)
+          time.sleep(TOKENS["motion"]["duration"]["fast"] / 1000 + 0.15)
+          assert state()["focused"] == "tabs" and state()["actions"]["clearAll"] == [1], state()["actions"]
+          button(False)
+          wait_state(lambda found: "Ely 页一" not in by_app(found) and "Ely 页二" in by_app(found) and found["actions"]["clearAll"] == [0])
           ipc_void("notifications", "toggleDnd")
           wait_for_output(machine, "true", lambda _: ipc_prop("notifications", "dnd") == "false")
           click(on_screen(found["rects"]["overview"]))

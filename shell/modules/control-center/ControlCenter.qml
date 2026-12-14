@@ -238,6 +238,7 @@ Scope {
                 groups: named(notificationsPage, "group", []).map(group => ({
                             app: group.appText,
                             summaries: group.entries.map(entry => entry.summary),
+                            offset: group.offset,
                             closes: named(group, "close", []).map(item => ({
                                         opacity: item.opacity,
                                         rect: rect(item)

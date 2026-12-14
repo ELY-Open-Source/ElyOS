@@ -28,6 +28,7 @@ Item {
     readonly property string badgeText: countLabel.text
     readonly property real offset: card.x
     readonly property real cardOpacity: card.opacity
+    readonly property bool dragging: gesture.dragging
     // The entries not queued for removal in NotificationStore.
     readonly property var staying: entries.filter(entry => !NotificationStore.pending(entry.key))
     // Every entry is on its way out, so the group's height closes with its rows.
@@ -150,6 +151,11 @@ Item {
                         NotificationStore.removeHistory(entry.key);
                     slideOut.start();
                 } else if (dragging)
+                    snapBack.start();
+                dragging = false;
+            }
+            onCanceled: {
+                if (dragging && !slideOut.running)
                     snapBack.start();
                 dragging = false;
             }
