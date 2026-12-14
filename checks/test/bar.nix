@@ -158,37 +158,40 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert shown.crop(inside).tobytes() == hidden.crop(inside).tobytes(), inside
 
       with subtest("bar toggle grows the bar from the top with drawerIn and shrinks it with drawerOut and the rebound (B13)"):
-          # The VM's display offers 1280x800 only at 75 Hz, faster than its software rendering draws a frame, so motion is recorded at 60 Hz.
+          # The VM's display offers 1280x800 only at 75 Hz, faster than its software rendering draws a frame, so motion is measured at 60 Hz.
           lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "1" })' % monitor()["name"]
           machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
           wait_json("hyprctl -i 0 -j monitors", lambda monitors: [round(m["refreshRate"]) for m in monitors] == [60])
           ipc_void("background", "toggle")
           opening, closing = [], []
-          # D25: batches of 7 until rule 6 has 5 usable recordings of each, at most 70 (one run kept 4 closings of 35); a direction's first verdict is final.
+          # D25: rule 6 judges BarWindow's own frame logs in batches of 5 until 5 usable per direction (at most 30); one screen recording per direction cross-checks the drawn pixels (design.md 1.8).
           results, excluded = {}, {"open": 0, "close": 0}
           while True:
-              for _ in range(7):
-                  closing.append(record_toggle())
+              for _ in range(5):
+                  closing.append(bar_toggle_motion("close"))
                   wait_bar(lambda state: state["edge"] == FRAME)
-                  opening.append(record_toggle())
+                  opening.append(bar_toggle_motion("open"))
                   wait_bar(lambda state: state["edge"] == BAR_HEIGHT)
-              for name, recordings, token, rebound, ranges, ends in [("open", opening, "drawerIn", False, "OPEN", (FRAME - 1, BAR_HEIGHT - 1)), ("close", closing, "drawerOut", True, "CLOSE", (BAR_HEIGHT - 1, FRAME - 1))]:
-                  for recording in recordings:
-                      assert (recording["edges"][0], recording["edges"][-1]) == ends, (name, recording["edges"])
+              for name, logs, token, rebound, ranges, ends in [("open", opening, "drawerIn", False, "OPEN", (FRAME, BAR_HEIGHT)), ("close", closing, "drawerOut", True, "CLOSE", (BAR_HEIGHT, FRAME))]:
+                  for frames in logs:
+                      assert (frames[0][1], frames[-1][1]) == ends, (name, frames)
                   if name in results:
                       continue
-                  verdict, total = judge(recordings, token, rebound, ranges, BAR_HEIGHT - FRAME)
-                  if total is not None:
-                      machine.log(f"bar toggle {name}: batch {len(recordings) // 7} excluded {total - excluded[name]} of 7")
-                      excluded[name] = total
+                  verdict, total = judge_bar(logs, token, rebound, ranges, BAR_HEIGHT - FRAME)
+                  machine.log(f"bar toggle {name}: batch {len(logs) // 5} excluded {total - excluded[name]} of 5")
+                  excluded[name] = total
                   if verdict is not None:
                       machine.log(f"bar toggle {name}: {verdict}")
-                      assert judged(verdict), (name, verdict)
+                      assert verdict["failures"] == [], (name, verdict)
                       results[name] = verdict
-              if len(results) == 2 or len(opening) >= 70:
+              if len(results) == 2 or len(opening) >= 30:
                   break
+          assert len(results) == 2, f"fewer than 5 usable logs in {len(opening)}: {results}"
+          bar_drawn_as_logged("close")
+          wait_bar(lambda state: state["edge"] == FRAME)
+          bar_drawn_as_logged("open")
+          wait_bar(lambda state: state["edge"] == BAR_HEIGHT)
           ipc_void("background", "toggle")
-          assert len(results) == 2, f"fewer than 5 usable recordings in {len(opening)}: {results}"
 
       with subtest("The AI entry shows the mark, the mode's icon and the mode's name in a row (B4)"):
           state = wait_bar(lambda state: state["edge"] == BAR_HEIGHT)

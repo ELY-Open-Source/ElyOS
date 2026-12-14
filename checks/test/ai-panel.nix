@@ -718,20 +718,24 @@ if pkgs.stdenv.hostPlatform.isLinux then
           replies = lambda found: {i: message["actions"] for i, message in enumerate(found["messages"]) if message["actions"] is not None}
           seen: set[int] = set()
           reads = []
-          for _ in range(30):
-              machine.send_monitor_command("mouse_move 0 0 1")
-              found = state()
-              reads.append((found["moving"], replies(found)))
-              if found["moving"]:
-                  assert all(replies(found).values()), (reads, found)
-                  seen |= replies(found).keys()
-              if len(seen) >= 2:
-                  break
+          # Send two notches per step so the flick outlasts su+qs IPC latency on loaded runners; if scrolling up misses reply 3, scroll back down to catch it while moving.
+          for dz in (1, -1):
+              for _ in range(40):
+                  if len(seen) >= 2:
+                      break
+                  machine.send_monitor_command(f"mouse_move 0 0 {dz}")
+                  machine.send_monitor_command(f"mouse_move 0 0 {dz}")
+                  found = state()
+                  reads.append((found["moving"], replies(found)))
+                  if found["moving"]:
+                      assert all(replies(found).values()), (reads, found)
+                      seen |= replies(found).keys()
           machine.log(f"replies' actions while scrolling, as (moving, {{reply: shown}}): {reads}")
           assert len(seen) >= 2, (reads, state())
-          wait_state(lambda found: not found["moving"] and not any(replies(found).values()))
+          found = wait_state(lambda found: not found["moving"] and not any(replies(found).values()))
           wait_opacity("actions", 0)
-          click("toBottom")
+          if not found["atEnd"]:
+              click("toBottom")
           wait_state(lambda found: found["atEnd"] and found["follow"])
 
       with subtest("The send button is color.focus; the provider menu is a small drawer of color.bg with radius.xxl from the selector's bottom edge, opening on the spring (T34, A3)"):

@@ -128,6 +128,7 @@ PanelWindow {
             }
         };
         motion.startedAt = 0;
+        motion.frames = [];
         motion.restart();
     }
 
@@ -168,14 +169,21 @@ PanelWindow {
         property var path
         // When the first frame of the motion was drawn: the motion starts there, so a slow first frame skips none of it.
         property double startedAt
+        property var frames: []
 
         onTriggered: {
+            const now = Date.now();
             if (startedAt === 0)
-                startedAt = Date.now();
-            const at = Motion.edgeAt(path, Date.now() - startedAt);
+                startedAt = now;
+            const elapsed = now - startedAt;
+            const at = Motion.edgeAt(path, elapsed);
             window.edge = Math.round(at.edge);
-            if (at.done)
-                stop();
+            frames.push([elapsed, window.edge]);
+            if (!at.done)
+                return;
+            stop();
+            if (window.modelData !== null)
+                console.info(`bar: bar on ${window.modelData.name} motion ${window.shown ? "open" : "close"} ended; frames ${JSON.stringify(frames)}`);
         }
     }
 

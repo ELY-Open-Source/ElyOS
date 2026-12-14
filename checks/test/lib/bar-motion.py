@@ -8,44 +8,67 @@ def edges(recording):
         while x < len(row) and near(row[x], BG):
             x += 1
         result.append(x - 1)
-    return {"md5": recording["md5"], "edges": result}
+    return result
 
 
-# Judges recordings of one action by design.md 1.8 rule 6 with tools/lib/reference.mjs, on the driver's side; `ranges` names its export; the verdict, None when too few are usable, and the excluded count.
-def judge(recordings, token, rebound, ranges, travel):
+# The bar's own motion logs in `log` (BarWindow.qml's FrameAnimation): kind ("open" or "close") and frames as [ms, edge].
+def bar_motions(log):
+    return [(kind, json.loads(frames)) for kind, frames in re.findall(r"bar: bar on \S+ motion (open|close) ended; frames (\[.*\])", log)]
+
+
+# Toggles the bar once and returns the completed motion's [ms, edge] frame log.
+def bar_toggle_motion(kind):
+    start = len(shell_log())
+    ipc_void("bar", "toggle")
+    log = wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: len(bar_motions(log[start:])) >= 1)
+    motions = bar_motions(log[start:])
+    assert motions[0][0] == kind, motions
+    return motions[0][1]
+
+
+# Judges bar frame logs of one action by design.md 1.8 rule 6 with tools/lib/reference.mjs, on the driver's side; `ranges` names its export; the verdict, None when too few are usable, and the excluded count.
+def judge_bar(logs, token, rebound, ranges, travel):
     motion = {"curve": MOTION["curve"][token], "ms": MOTION["duration"][token]}
     if rebound:
         motion["rebound"] = {"nudgePx": MOTION["distance"]["nudge"], "ms": MOTION["duration"]["fast"], "curve": MOTION["curve"]["decelerate"]}
+    for frames in logs:
+        machine.log(f"{token}: longest frame interval {max(b[0] - a[0] for a, b in zip(frames, frames[1:]))} ms: {frames}")
     script = (
         f"const r = await import({json.dumps(REFERENCE)});"
         "const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));"
-        "const recordings = input.recordings.map(({ md5, edges }) => r.framesFromMd5(md5).map((frame, i) => ({ ms: frame.ms, edge: edges[i] })));"
+        "const recordings = input.logs.map((frames) => frames.map((frame) => ({ ms: frame[0], edge: frame[1] })));"
         "const motion = r.tokenMotion(input.motion);"
-        "console.log(JSON.stringify(recordings));"
-        "console.log(JSON.stringify(r.judgeMotion(recordings, { ...r[input.ranges], peakOver: motion.peakOver, predicted: r.predictMotion(motion, input.travel) })));"
+        "console.log(JSON.stringify(r.judgeMotion(recordings, { ...r[input.ranges], peakOver: motion.peakOver, predicted: r.predictMotion(motion, input.travel), rests: true })));"
     )
-    result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exitCode = 1; }})"], input=json.dumps({"recordings": recordings, "motion": motion, "ranges": ranges, "travel": travel}), capture_output=True, text=True)
-    lines = result.stdout.splitlines()
-    # The frames print before the judging, so a judge error still logs them; an unreadable frame line reports the judge's exit code and stderr.
-    try:
-        logged = json.loads(lines[0]) if lines else []
-    except json.JSONDecodeError as error:
-        raise AssertionError(f"{token}: the judge's frame line is unreadable ({error}); exit {result.returncode}: {result.stderr.strip()}") from error
-    for frames in logged:
-        machine.log(f"{token}: longest frame interval {max(b['ms'] - a['ms'] for a, b in zip(frames, frames[1:]))} ms: {[(frame['ms'], frame['edge']) for frame in frames]}")
-    if result.returncode == 0:
-        verdict = json.loads(lines[1])
-        return verdict, verdict["excluded"]
+    result = subprocess.run([NODE, "--input-type=commonjs", "-e", f"(async () => {{ {script} }})().catch((error) => {{ console.error(error); process.exitCode = 1; }})"], input=json.dumps({"logs": logs, "motion": motion, "ranges": ranges, "travel": travel}), capture_output=True, text=True)
     # Fewer than five usable recordings (D25): no verdict, so the caller records more.
     short = re.search(r"only (\d+) of (\d+) recordings are usable, rule 6 needs", result.stderr)
     if result.returncode != 0 and short:
         machine.log(f"{token}: {short.group(0)}")
         return None, int(short.group(2)) - int(short.group(1))
-    return {"failures": [result.stderr.strip()], "excluded": None}, None
+    assert result.returncode == 0, f"{token}: {result.stderr.strip()}"
+    verdict = json.loads(result.stdout)
+    return verdict, verdict["excluded"]
 
-# D20: a recording's token settle is logged only; tools/lib/bar-motion.test.mjs asserts it on the edge's own motion.
-def judged(result):
-    return [failure for failure in result["failures"] if failure != "token settle"] == []
+
+# Cross-checks one screen recording of `bar toggle` against the bar's own frame log: drawn edges match logged edges (±1 px) in order, from start to end, with at least 2 intermediate positions (design.md 1.8).
+def bar_drawn_as_logged(kind):
+    start = len(shell_log())
+    rec = record_toggle()
+    log = wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: len(bar_motions(log[start:])) >= 1)
+    motions = bar_motions(log[start:])
+    assert [m[0] for m in motions] == [kind], motions
+    logged = [frame[1] for frame in motions[0][1]]
+    drawn = [y + 1 for y in rec]
+    origin, end = logged[0], logged[-1]
+    machine.log(f"bar toggle {kind}: drawn {drawn}, logged {logged}")
+    assert abs(drawn[0] - origin) <= 1 and abs(drawn[-1] - end) <= 1, (drawn, origin, end)
+    assert len({place for place in drawn if min(origin, end) + 1 < place < max(origin, end) - 1}) >= 2, (drawn, origin, end)
+    at = 0
+    for place in drawn:
+        while at < len(logged) and abs(place - logged[at]) > 1:
+            at += 1
+        assert at < len(logged), (place, drawn, logged)
 
 
 # Where the popout may be (Popout.qml's bounds): its sides between the frame's corners, its bottom edge down to the bottom frame's corners.

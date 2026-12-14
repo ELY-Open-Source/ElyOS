@@ -18,8 +18,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
     name = "theme";
     nodes.machine = {
       imports = [ desktop.node ];
-      # The wallpaper redraws the whole screen in software every frame; with fewer cores or a busy host its frames come over 20 ms apart and W1 fails at the D25 cap (TASKS.md D27).
-      virtualisation.cores = lib.mkForce 16;
       environment.systemPackages = [
         pkgs.foot
         pkgs.wf-recorder
@@ -264,17 +262,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
           box = (round(width * 0.05), round(height * 0.86), 2 * round(width * 0.07), 16)
           predicted = appearance_last_change(box, (width / 2, height / 2), fade)
 
-          usable, excluded, drawn = 0, 0, []
-          # D25: rule 6 needs 5 usable logs; up to 30 shell starts are made.
-          while usable < 5 and usable + excluded < 30:
+          def run_appearance(with_recording):
               machine.succeed(QUIT_SHELL)
               machine.wait_until_fails(QUICKSHELL, timeout=60)
               cursor = machine.succeed("journalctl --no-pager -n 1 -o cat --show-cursor").splitlines()[-1].removeprefix("-- cursor: ")
-              # The shell's start takes 6 to 26 s here; the recording ends 0.5 s after the shell logs the fade's end, waited on by one blocking journalctl --follow, since polling while recording takes the VM's CPU from the frames.
+
               def start_shell():
                   dispatch('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")')
                   machine.succeed(f"timeout 120 sh -c \"journalctl --no-pager -o cat -t ely-shell -f --after-cursor={shlex.quote(cursor)} | grep -q -m1 'first appearance ended'\"")
-              md5 = record(f"{box[0]},{box[1]} {box[2]}x{box[3]}", start_shell, 0.5)["md5"]
+
+              md5 = record(f"{box[0]},{box[1]} {box[2]}x{box[3]}", start_shell, 0.5)["md5"] if with_recording else None
+              if not with_recording:
+                  start_shell()
               journal = wait_for_output(machine, f"journalctl --no-pager -o short-monotonic -t ely-shell --after-cursor={shlex.quote(cursor)} | grep -v WARN | grep -A1000 -m1 'Launching config'", lambda output: re.search(r"bar: bar on \S+ showing", output) is not None)
               machine.log(journal)
               logged = re.search(r"first appearance ended; frames (\[.*\])$", journal, re.M)
@@ -283,14 +282,29 @@ if pkgs.stdenv.hostPlatform.isLinux then
               # 2.6 item 5: the screen's bar grows only after its wallpaper has appeared.
               order = [line for line in journal.splitlines() if re.search(r"wallpaper on \S+ has appeared|bar: bar on \S+ showing", line)]
               assert len(order) == 2 and "has appeared" in order[0] and order[0].split(" on ")[1].split()[0] == order[1].split(" on ")[1].split()[0], order
+              wait_ipc(lambda paused: paused == "", "background", "pausedScreens")
+              return frames, md5
+
+          usable, excluded = 0, 0
+          # D25/D27/D28: collect 5 usable shell frame logs without wf-recorder contending for software-GL CPU (up to 30 starts).
+          while usable < 5 and usable + excluded < 30:
+              frames, _ = run_appearance(False)
               if appearance_usable(frames, fade):
-                  drawn.append(appearance_drawn(md5, frames[-1][0]))
                   usable += 1
               else:
                   excluded += 1
-              wait_ipc(lambda paused: paused == "", "background", "pausedScreens")
-          machine.log(f"wallpaper appearance: {usable} usable logs, {excluded} excluded; last visible change in the recordings {drawn} ms, predicted {predicted} ms")
           assert usable == 5, f"only {usable} of {usable + excluded} logs are usable, rule 6 needs 5"
+          # D27/D28: cross-check on screen only against a recorded start whose own frame log is also usable (<= 20 ms).
+          drawn = None
+          for cross_attempt in range(1, 16):
+              cross_frames, md5 = run_appearance(True)
+              assert md5 is not None
+              if appearance_usable(cross_frames, fade):
+                  drawn = appearance_drawn(md5, cross_frames[-1][0])
+                  break
+              machine.log(f"wallpaper appearance cross-check attempt {cross_attempt}: frame interval > 20 ms, retrying")
+          assert drawn is not None, "no recorded wallpaper appearance had a usable (<= 20 ms) frame log in 15 attempts"
+          machine.log(f"wallpaper appearance: {usable} usable logs, {excluded} excluded; cross-check last visible change {drawn} ms, predicted {predicted} ms")
 
       with subtest("A fullscreen window pauses the drift on its screen; it and the manual pause do not override each other"):
           screens = [monitor["name"] for monitor in json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))]
