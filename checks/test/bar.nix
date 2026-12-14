@@ -412,13 +412,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           side = picked["side"]
           assert (picked["open"], picked["move"], picked["close"]) == (1, 1, 1) and side in [2, 3], picked
           # An opening a click on another item interrupts while it runs: the move starts from the edges the opening last drew (design.md 1.8, retargeting). It starts 50–90 ms after the click and runs 630–820 ms on this host, so 300 ms after the click falls inside it; polling the log is too slow.
-          start, weather = len(shell_log()), pointer_events(rects["weather"])
+          cursor, weather = log_cursor(), pointer_events(rects["weather"])
           right_click(plain)
           time.sleep(0.3)
           send_events(weather)
           press("left")
-          log = wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: "popout move motion ended" in log[start:])
-          motions, starts = popout_motions(log[start:]), popout_starts(log[start:])
+          log = wait_for_output(machine, log_since_cmd(cursor), lambda log: "popout move motion ended" in log)
+          motions, starts = popout_motions(log), popout_starts(log)
           assert [motion[:2] for motion in motions] == [("open", "interrupted"), ("move", "ended")] and [kind for kind, _ in starts] == ["open", "move"], (motions, starts)
           drawn = motions[0][2][-1]
           assert {name: starts[1][1][name] for name in ["reach", "left", "right"]} == {"reach": drawn[1], "left": drawn[2], "right": drawn[3]}, (drawn, starts[1])
@@ -643,11 +643,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert menu["openedAfter"] >= MENU_OPEN and menu["closedAfter"] >= MENU_CLOSE, menu
 
       with subtest("Leaving the whole popout closes the open child menu after menuCloseDelay; the popout stays open (T27b, D26)"):
-          start = len(shell_log())
+          cursor = log_cursor()
           pointer_to({"x": 640, "y": 400, "width": 0, "height": 0}, screen)
           tray_menu(lambda menu: menu["opened"] == -1)
           time.sleep(0.3)
-          log = shell_log()[start:]
+          log = log_since(cursor)
           closing = re.findall(r"tray menu closing Beta ([0-9]+) ms after the pointer left it", log)
           assert closing and int(closing[0]) >= MENU_CLOSE, log[-3000:]
           assert bar_state()["popout"]["shown"] is True and "popout closing" not in log, log[-3000:]
@@ -705,20 +705,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
           sub = menu["child"]["entries"][1]
           assert sub["text"] == "Sub" and sub["children"] is True, sub
           # Sub turns off 100 ms after the signal, inside menuOpenDelay from the pointer's arrival: the waiting entry is read again when it is due.
-          start = len(shell_log())
+          cursor = log_cursor()
           machine.succeed("pkill -USR2 -f ely-tray-test")
           pointer_to(sub, screen)
           wait_for_output(machine, "cat /tmp/ely-tray-test.out", lambda output: "sub enabled False" in output.splitlines())
           time.sleep((MENU_OPEN + MENU_CLOSE) / 1000 + 0.3)
           menu = bar_state()["popout"]["menu"]
           assert menu["child"]["entries"][1]["enabled"] is False and menu["child"]["opened"] == -1, menu["child"]
-          log = shell_log()[start:]
+          log = log_since(cursor)
           assert "tray menu not opening entry 1" in log and "tray menu opening Sub" not in log, log[-3000:]
           machine.succeed("pkill -USR2 -f ely-tray-test")
           tray_menu(lambda menu: menu["child"]["entries"][1]["enabled"] is True)
           # Off Sub and back, so the pointer's arrival starts menuOpenDelay again; the wheel takes Sub away during it.
           pointer_to(long, screen)
-          start = len(shell_log())
+          cursor = log_cursor()
           pointer_to(sub, screen)
           for _ in range(3):
               press("wheel-down")
@@ -729,15 +729,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(f"tray menu after the scroll: {json.dumps(menu)}")
           under = [index for index, entry in enumerate(menu["child"]["entries"]) if entry["y"] <= below < entry["y"] + entry["height"]]
           assert menu["child"]["opened"] == -1 and menu["child"]["selected"] in under, (under, menu["child"]["selected"], menu["child"]["opened"])
-          assert "tray menu opening Sub" not in shell_log()[start:]
+          assert "tray menu opening Sub" not in log_since(cursor)
           # ← leaves the child menu closed under the still pointer; → opens it again at its top, not at the last scroll, with its first entry marked and shown.
           point_on(centre(wide), screen)
-          start = len(shell_log())
+          cursor = log_cursor()
           machine.send_key("left")
           tray_menu(lambda menu: menu["opened"] == -1 and menu["selected"] == 5)
           time.sleep(MENU_OPEN / 1000 + 0.3)
           assert bar_state()["popout"]["menu"]["opened"] == -1
-          assert "tray menu opening Wide" not in shell_log()[start:]
+          assert "tray menu opening Wide" not in log_since(cursor)
           machine.send_key("right")
           menu = tray_menu(lambda menu: menu["opened"] == 5 and menu["child"] is not None and len(menu["child"]["entries"]) == 30 and menu["child"]["selected"] == 0)
           first = menu["child"]["entries"][0]
@@ -792,8 +792,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("An IPC argument keeps its spaces, quotes, $ and leading dash"):
           # Strings.text names an unknown key in its error, so the shell's log shows the key exactly as it arrived.
           key = "-k  'q' \"$HOME\" $(id -u) end"
+          cursor = log_cursor()
           machine.log(machine.succeed(ipc_command("background", "text", key)))
-          wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: f'Strings: no zh_CN text for key "{key}"' in log)
+          wait_for_output(machine, log_since_cmd(cursor), lambda log: f'Strings: no zh_CN text for key "{key}"' in log)
 
       with subtest("A window title is plain text, not markup"):
           markup = "ely<br>bar"

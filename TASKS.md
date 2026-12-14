@@ -1028,4 +1028,11 @@
   - 依赖：T20
   - 文件：shell/modules/bar/BarWindow.qml, checks/test/lib/bar-motion.py, checks/test/bar.nix, checks/test/lock.nix, checks/test/theme.nix, checks/test/ai-panel.nix, docs/design.md, TASKS.md
   - 实现：(1) `BarWindow.qml` 与 `checks/test/lib/bar-motion.py`、`checks/test/bar.nix`：记录 `FrameAnimation` 顶栏边沿帧日志并按 D28 判收尾与时长（含 `token settle`），再各录屏 1 次核对像素位置顺序；(2) `checks/test/lock.nix`：`machine`/`idle`/`delivery` 顺序启停避免 12 vCPU 争抢 4 核 runner，`delivery` 在解锁前显式等待 `shown`，`removeScreen` 改为 Python 通过 PTY 读 `journalctl -f` 并直写 Hyprland UNIX 套接字，异常/超时打印诊断并退出 1；(3) `checks/test/theme.nix`：移除 `cores = 16` 强覆写改用默认 4 核，将 5 次 `appearance_usable` 无录屏采样与录屏像素交叉核对分离，且仅在录屏当次 `appearance_usable` 为真时通过；(4) `checks/test/ai-panel.nix`：滚动按钮测试每次发送 2 格滚轮、最多 40 步，使滚动惯性长于 CI 跨进程查询延迟；(5) 记录决定 D28 并同步 `docs/design.md`。
-  - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 2 轮 PASS；待推送主分支后核验 GitHub Actions Linux CI。
+  - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 2 轮 PASS；`bc5c4b1` 的 Linux CI Run #87（`49375010038`）中 18/19 项 VM 测试通过（含 `test-ai-panel`、`test-lock`、`test-theme` 及 `test-bar` B13），仅余 `test-bar` B11 `drawn_as_logged` 日志读取问题，由 T20c 修复。
+- [x] T20c 修复 test-bar 在 4 核 Linux CI 的日志切片竞态与大日志截断
+  - 内容：解决 Run #87 中 `test-bar` B11 `drawn_as_logged` 因经虚拟机后门重复输出超 100 KiB 累积 `qs log` 切片且未等待结束行入志而报 `AssertionError: ([], [])` 的问题。
+  - 完成标准：`test-bar` 改用 `journalctl` 游标增量读取与共享目录全量日志传输；本地完整 `node tools/verify.mjs` 全部 33 项通过、退出 0；reviewer 审查通过；推送 `origin/main` 后 GitHub Actions Linux CI 对应提交全部阶段通过（conclusion `success`）。
+  - 依赖：T20b
+  - 文件：checks/test/lib/bar-state.py, checks/test/lib/bar-motion.py, checks/test/bar.nix, checks/test/lib/bar-tray-close.py, TASKS.md
+  - 实现：`bar-state.py` 新增 `log_cursor()`、`log_since_cmd()`、`log_since()` 读取游标后的增量 `ely-shell` 日志，全量 `shell_log()` 改为 `journalctl -b -t ely-shell -o cat` 经 `copy_from_machine` 传输并清理临时文件；`bar-motion.py`、`bar.nix`、`bar-tray-close.py` 全部去除按全量日志长度切片，并在 `drawn_as_logged` 与托盘菜单关闭断言中等待目标日志行到达。
+  - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 1 轮 PASS；推送主分支后核验 GitHub Actions Linux CI。

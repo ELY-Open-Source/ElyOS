@@ -12,8 +12,29 @@ def capsule_settled(state):
     active = [slot for slot in state["workspaces"]["slots"] if slot["kind"] == "active"]
     return len(active) == 1 and state["workspaces"]["capsule"] == {"visible": True, "x": active[0]["x"], "width": active[0]["width"], "height": BAR["workspaceActive"], "settled": True}
 
+# Cursor of the last journal entry; log_since_cmd reads only ely-shell lines after it, avoiding full-log command output over the backdoor (which can arrive short past ~100 KiB, TASKS.md T27) and qs log's async file writer.
+def log_cursor():
+    cursor = machine.succeed("journalctl --no-pager -n 1 -o cat --show-cursor").splitlines()[-1]
+    assert cursor.startswith("-- cursor: "), cursor
+    return cursor.removeprefix("-- cursor: ")
+
+def log_since_cmd(cursor):
+    return f"journalctl --no-pager -q -t ely-shell -o cat --after-cursor={shlex.quote(cursor)}"
+
+def log_since(cursor):
+    return machine.succeed(log_since_cmd(cursor))
+
+# Full ely-shell log of this boot via the shared directory, so large logs never arrive short over the backdoor (recording.py).
 def shell_log():
-    return machine.succeed(user_shell(qs_line("log", "--no-color")))
+    machine.succeed("journalctl --no-pager -b -t ely-shell -o cat >/tmp/ely-shell.log")
+    machine.copy_from_machine("/tmp/ely-shell.log", "log")
+    copied = os.path.join(machine.out_dir, "log", "ely-shell.log")
+    with open(copied, "r", encoding="utf-8", errors="replace") as file:
+        text = file.read()
+    os.remove(copied)
+    os.rmdir(os.path.dirname(copied))
+    machine.succeed("rm -f /tmp/ely-shell.log")
+    return text
 
 # A popout is no wider than a preview and its lines end inside its padding; a line longer than its room elides, and a line starting with each text in `long` is among those.
 def check_lines(popout, long):

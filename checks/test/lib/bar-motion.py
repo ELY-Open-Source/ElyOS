@@ -18,10 +18,10 @@ def bar_motions(log):
 
 # Toggles the bar once and returns the completed motion's [ms, edge] frame log.
 def bar_toggle_motion(kind):
-    start = len(shell_log())
+    cursor = log_cursor()
     ipc_void("bar", "toggle")
-    log = wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: len(bar_motions(log[start:])) >= 1)
-    motions = bar_motions(log[start:])
+    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: len(bar_motions(log)) >= 1)
+    motions = bar_motions(log)
     assert motions[0][0] == kind, motions
     return motions[0][1]
 
@@ -53,10 +53,10 @@ def judge_bar(logs, token, rebound, ranges, travel):
 
 # Cross-checks one screen recording of `bar toggle` against the bar's own frame log: drawn edges match logged edges (±1 px) in order, from start to end, with at least 2 intermediate positions (design.md 1.8).
 def bar_drawn_as_logged(kind):
-    start = len(shell_log())
+    cursor = log_cursor()
     rec = record_toggle()
-    log = wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: len(bar_motions(log[start:])) >= 1)
-    motions = bar_motions(log[start:])
+    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: len(bar_motions(log)) >= 1)
+    motions = bar_motions(log)
     assert [m[0] for m in motions] == [kind], motions
     logged = [frame[1] for frame in motions[0][1]]
     drawn = [y + 1 for y in rec]
@@ -86,10 +86,10 @@ def popout_starts(log):
 
 # Runs `action` and returns the frames of the first popout motion after it, a motion of `kind` that ran to its end.
 def popout_motion(action, kind):
-    start = len(shell_log())
+    cursor = log_cursor()
     action()
-    log = wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: any(how == "ended" for _, how, _ in popout_motions(log[start:])))
-    motions = popout_motions(log[start:])
+    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: any(how == "ended" for _, how, _ in popout_motions(log)))
+    motions = popout_motions(log)
     assert motions[0][:2] == (kind, "ended"), motions
     return motions[0][2]
 
@@ -135,7 +135,7 @@ def shaded(pixel, under):
 
 # One screen recording of `action`: the bottom edge (1) on the column `line` from the bar's last row, the lowest pixel that is not the paused desktop in `bare` (a screenshot without the popout) or its shadow, so content the drawer cuts does not hide it, or the left (2) or right (3) edge on the row `line` between the bounds. Each drawn edge is a logged one (±1 px) in the log's order, from where the motion starts to where it ends, with at least 2 places strictly between the two: what it draws is what it logs (design.md 1.8, the timing of rule 6).
 def drawn_as_logged(edge, line, action, seconds, kind, bounds, bare):
-    start = len(shell_log())
+    cursor = log_cursor()
     if edge == 1:
         under = [bare.getpixel((line, BAR_HEIGHT - 1 + y)) for y in range(POPOUT_SPAN)]
         drawn = []
@@ -149,7 +149,7 @@ def drawn_as_logged(edge, line, action, seconds, kind, bounds, bare):
         on = [[x for x, pixel in enumerate(row) if near(pixel, BG)] for row in rows]
         assert all(on), "a frame without the drawer on the row"
         drawn = [bounds["left"] + (xs[0] if edge == 2 else xs[-1] + 1) for xs in on]
-    log = shell_log()[start:]
+    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: any(how == "ended" for _, how, _ in popout_motions(log)))
     motions, starts = popout_motions(log), popout_starts(log)
     assert [motion[:2] for motion in motions] == [(kind, "ended")] and [kind for kind, _ in starts] == [kind], (motions, starts)
     frames = motions[0][2]

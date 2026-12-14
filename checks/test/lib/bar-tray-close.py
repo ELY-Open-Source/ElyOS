@@ -28,30 +28,31 @@ def check_tray_closing(screen):
         card = menu["card"]
         # Two rows below the card: off the drawer, the card and the safe triangle, on the pinned popout's surface; Alpha's four more rows reach it.
         below = (card["x"] + card["width"] / 2, card["y"] + card["height"] + 2 * menu["child"]["entries"][0]["height"])
-        start, before = len(shell_log()), tray_lines()
+        cursor, before = log_cursor(), tray_lines()
         machine.succeed("pkill -HUP -f ely-tray-test")
         point_on(below, screen)
         tray_printed(before, "alpha entries 8")
         time.sleep(MENU_CLOSE / 1000 + 0.3)
         menu = bar_state()["popout"]["menu"]
-        log = shell_log()[start:]
+        log = log_since(cursor)
         machine.log(f"tray menu after Alpha grew: {json.dumps(menu)}")
         assert menu["opened"] == 0 and menu["card"]["y"] + menu["card"]["height"] > below[1], (menu["card"], below)
         assert re.search(r"tray menu keeping Alpha open, the pointer is back on it [0-9]+ ms after it left", log), log[-3000:]
-        start, before = len(shell_log()), tray_lines()
+        cursor, before = log_cursor(), tray_lines()
         machine.succeed("pkill -HUP -f ely-tray-test")
         tray_printed(before, "alpha entries 4")
         menu = tray_menu(lambda menu: menu["opened"] == -1)
-        assert menu["closedAfter"] >= MENU_CLOSE and closings(shell_log()[start:], "Alpha") == [menu["closedAfter"]], menu
+        log = wait_for_output(machine, log_since_cmd(cursor), lambda log: bool(closings(log, "Alpha")))
+        assert menu["closedAfter"] >= MENU_CLOSE and closings(log, "Alpha") == [menu["closedAfter"]], (menu, log)
         # Grown 100 ms after the pointer left and shrunk 150 ms later: the close delay starts over at the shrink.
         pointer_to(entries[0], screen)
         tray_menu(lambda menu: menu["opened"] == 0 and menu["child"] is not None and len(menu["child"]["entries"]) == 4 and beside(menu))
-        start, before = len(shell_log()), tray_lines()
+        cursor, before = log_cursor(), tray_lines()
         machine.succeed("pkill -WINCH -f ely-tray-test")
         point_on(below, screen)
         tray_printed(before, "alpha entries 8", "alpha entries 4")
         menu = tray_menu(lambda menu: menu["opened"] == -1)
-        log = shell_log()[start:]
+        log = wait_for_output(machine, log_since_cmd(cursor), lambda log: "tray menu closing Alpha" in log)
         machine.log(f"tray menu after Alpha grew and shrank: {log[-3000:]}")
         kept = log.find("tray menu keeping Alpha open, the pointer is back on it")
         assert 0 <= kept < log.find("tray menu closing Alpha"), log[-3000:]
@@ -68,25 +69,25 @@ def check_tray_closing(screen):
         tray_printed(before, "alpha entries 8")
         tray_menu(lambda menu: menu["child"] is not None and menu["child"]["child"] is not None and len(menu["child"]["child"]["entries"]) == 6)
         # On Alpha deep, the middle level's open entry: the deepest card shrinking leaves both open.
-        start, before = len(shell_log()), tray_lines()
+        cursor, before = log_cursor(), tray_lines()
         machine.succeed("pkill -HUP -f ely-tray-test")
         tray_printed(before, "alpha entries 4")
         tray_menu(lambda menu: menu["child"] is not None and menu["child"]["child"] is not None and len(menu["child"]["child"]["entries"]) == 2)
         time.sleep(MENU_CLOSE / 1000 + 0.3)
         menu = bar_state()["popout"]["menu"]
         assert menu["opened"] == 0 and menu["child"]["opened"] == 3, menu
-        assert "tray menu closing" not in shell_log()[start:]
+        assert "tray menu closing" not in log_since(cursor)
         before = tray_lines()
         machine.succeed("pkill -HUP -f ely-tray-test")
         tray_printed(before, "alpha entries 8")
         menu = tray_menu(lambda menu: menu["child"] is not None and menu["child"]["child"] is not None and len(menu["child"]["child"]["entries"]) == 6)
         pointer_to(menu["child"]["child"]["entries"][5], screen)
         time.sleep(0.2)
-        start, before = len(shell_log()), tray_lines()
+        cursor, before = log_cursor(), tray_lines()
         machine.succeed("pkill -HUP -f ely-tray-test")
         tray_printed(before, "alpha entries 4")
         menu = tray_menu(lambda menu: menu["opened"] == -1)
-        log = shell_log()[start:]
+        log = wait_for_output(machine, log_since_cmd(cursor), lambda log: bool(closings(log, "Alpha")))
         machine.log(f"tray menu after the deepest card shrank: {log[-3000:]}")
         assert menu["closedAfter"] >= MENU_CLOSE and closings(log, "Alpha") == [menu["closedAfter"]], menu
         assert all(ms >= MENU_CLOSE for ms in closings(log, "Alpha deep")), log[-3000:]
@@ -112,11 +113,12 @@ def check_tray_closing(screen):
         tray_menu(lambda menu: menu["opened"] == -1 and menu["selected"] == 0)
         machine.send_key("right")
         tray_menu(lambda menu: menu["opened"] == 0 and menu["child"] is not None)
-        start = len(shell_log())
+        cursor = log_cursor()
         point_on((20, 400), screen)
         time.sleep(MENU_CLOSE / 1000 + 0.3)
         menu = bar_state()["popout"]["menu"]
-        assert menu["opened"] == 0 and "tray menu closing" not in shell_log()[start:], (menu, shell_log()[start:][-2000:])
+        log = log_since(cursor)
+        assert menu["opened"] == 0 and "tray menu closing" not in log, (menu, log[-2000:])
         click(entries[5])
         tray_menu(lambda menu: menu["opened"] == 5 and menu["child"] is not None and len(menu["child"]["entries"]) == 30)
 
