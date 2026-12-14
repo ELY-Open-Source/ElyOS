@@ -21,10 +21,8 @@ Scope {
     property int selected: 0
     // Name of the app whose launch failed; the error line shows it while it is set.
     property string failedApp: ""
-    // The last ask-AI call: the text sent, then the result of `ipc call ai-panel ask`.
+    // The text of the last ask-AI request.
     property string askedText: ""
-    property int askExitCode: -1
-    property string askError: ""
     property ShellScreen targetScreen: null
     // Longest wait for a terminal to report that it executed the app's program; covers a cold terminal start on a loaded machine.
     readonly property int terminalDeadline: 30000
@@ -202,19 +200,10 @@ Scope {
             console.info("launcher: ask AI ignored, AI is not set up or the text is empty");
             return;
         }
-        if (askCall.running) {
-            console.warn("launcher: an ask-AI call is still running, ignored");
-            return;
-        }
         askedText = text;
-        askExitCode = -1;
-        askError = "";
         console.info("launcher: asking ai-panel");
-        // "--" ends the qs options, so text starting with "-" is passed on as the argument.
-        askCall.command = ["/proc/self/exe", "ipc", "call", "ai-panel", "ask", "--", text];
-        askCall.exitSeen = false;
-        askCall.running = true;
         close();
+        PanelState.aiAskRequested(text);
     }
 
     function launch(app: DesktopEntry): void {
@@ -321,30 +310,6 @@ Scope {
         }
     }
 
-    Process {
-        id: askCall
-
-        property bool exitSeen: false
-
-        stderr: StdioCollector {
-            onStreamFinished: {
-                root.askError = text;
-                if (text !== "")
-                    console.error(`launcher: ai-panel ask failed: ${text}`);
-            }
-        }
-        onExited: (code, status) => {
-            exitSeen = true;
-            root.askExitCode = code;
-            if (code !== 0)
-                console.error(`launcher: ai-panel ask exited with ${code}, status ${status}`);
-        }
-        onRunningChanged: {
-            if (!running && !exitSeen)
-                console.error("launcher: the ai-panel ask call could not be started");
-        }
-    }
-
     Timer {
         id: errorTimer
 
@@ -417,9 +382,7 @@ Scope {
                     error: errorLabel.textFormat === Text.PlainText
                 },
                 ask: {
-                    text: root.askedText,
-                    exitCode: root.askExitCode,
-                    error: root.askError
+                    text: root.askedText
                 }
             });
         }

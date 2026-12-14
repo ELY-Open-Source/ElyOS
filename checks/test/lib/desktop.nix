@@ -73,6 +73,7 @@
     import datetime as dt
     import os
     import shlex
+    from typing import Any
 
     USER = "${user}"
     PASSWORD = "ely-test"
@@ -104,6 +105,25 @@
         with machine.nested(f"waiting for output: {command}"):
             retry(check, timeout=dt.timedelta(seconds=timeout))
         return output
+
+    # A real pointer or key event on `node`: QEMU's USB tablet/keyboard over QMP (`input-send-event`).
+    def send_events(events, node=None):
+        target = machine if node is None else node
+        qmp = target.qmp_client
+        assert qmp is not None
+        arguments: Any = {"events": events}
+        qmp.send("input-send-event", arguments)
+
+    def pointer_at_on(x, y, screen, node=None):
+        send_events([{"type": "abs", "data": {"axis": axis, "value": round(position * screen["scale"] / size * 0x7FFF)}} for axis, position, size in [("x", x, screen["width"]), ("y", y, screen["height"])]], node)
+
+    def pointer_button(down, button="left", node=None):
+        send_events([{"type": "btn", "data": {"down": down, "button": button}}], node)
+
+    def click_at_on(x, y, screen, button="left", node=None):
+        pointer_at_on(x, y, screen, node)
+        pointer_button(True, button, node)
+        pointer_button(False, button, node)
 
     def owners(machine, executable):
         found = set()
@@ -143,7 +163,7 @@
         return cursor.removeprefix("-- cursor: ")
   '';
 
-  # The shell's IPC through `qs` (QS of pythonHelpers), after pythonHelpers: qs_line and ipc_line build quoted command lines, ipc, ipc_void and wait_ipc call a target's function, wait_prop waits for a property, wait_json waits for a command's JSON, dispatch runs one Hyprland dispatch.
+  # The shell's IPC through `qs` (QS of pythonHelpers), after pythonHelpers: qs_line and ipc_line build quoted command lines, ipc, ipc_void, ipc_prop and wait_ipc call a target's function or read a property, wait_prop waits for a property, wait_json waits for a command's JSON, dispatch runs one Hyprland dispatch.
   ipcHelpers = ''
     import json
 
@@ -169,11 +189,14 @@
     def ipc(target, *args):
         return one_line(machine.succeed(ipc_command(target, *args)))
 
+    def ipc_prop(target, name):
+        return one_line(machine.succeed(user_shell(qs_line("ipc", "prop", "get", "--", target, name))))
+
     def wait_ipc(predicate, target, *args):
         return one_line(wait_for_output(machine, ipc_command(target, *args), lambda output: predicate(one_line(output))))
 
-    def wait_prop(expected, target, name):
-        wait_for_output(machine, user_shell(qs_line("ipc", "prop", "get", "--", target, name)), lambda output: one_line(output) == expected)
+    def wait_prop(expected, target, name, timeout=60):
+        wait_for_output(machine, user_shell(qs_line("ipc", "prop", "get", "--", target, name)), lambda output: one_line(output) == expected, timeout)
 
     def wait_json(command, predicate):
         return json.loads(wait_for_output(machine, user_shell(command), lambda output: predicate(json.loads(output))))
@@ -181,6 +204,72 @@
     def dispatch(lua):
         reply = machine.succeed(user_shell(f"hyprctl -i 0 dispatch {shlex.quote(lua)}")).strip()
         assert reply == "ok", f"{lua}: {reply}"
+
+    def screen_state(output):
+        screens = json.loads(output)
+        assert len(screens) == 1, screens
+        return screens[0]
+
+    def bar_state():
+        return screen_state(ipc("bar", "state"))
+
+    def wait_bar(predicate):
+        state = screen_state(wait_ipc(lambda output: predicate(screen_state(output)), "bar", "state"))
+        machine.log(f"bar: {json.dumps(state, ensure_ascii=False)}")
+        return state
+  '';
+
+  # Single-machine desktop helpers after pythonHelpers and ipcHelpers: monitor/layer queries, QMP tablet pointer and clicks, colour tokens and popout motion log parsing.
+  pointerHelpers = ''
+    _COLORS = json.load(open("${../../../design/tokens.json}"))["color"]
+
+    def monitor():
+        monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
+        assert len(monitors) == 1, monitors
+        return monitors[0]
+
+    def layers(namespace):
+        data = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))
+        return [layer for screen in data.values() for level in screen["levels"].values() for layer in level if layer["namespace"] == namespace]
+
+    def pointer_at(x, y):
+        pointer_at_on(x, y, monitor())
+
+    def click_at(x, y, button="left"):
+        click_at_on(x, y, monitor(), button)
+
+    def centre(rect):
+        return rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+
+    def click_rect(rect, button="left"):
+        click_at(*centre(rect), button)
+
+    # A colour token of design/tokens.json as (r, g, b), and whether a pixel is within 2 of it per channel.
+    def rgb(name):
+        value = _COLORS[name]
+        return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
+
+    def near(pixel, color):
+        return all(abs(pixel[i] - color[i]) <= 2 for i in range(3))
+
+    # The popout's motions in `log` (Popout.qml's frame log): kind, how it ended and its frames as [ms, reach, left, right].
+    def popout_motions(log):
+        import re
+        return [(kind, how, json.loads(frames)) for kind, how, frames in re.findall(r"bar: popout (\w+) motion (\w+) at left -?\d+, right -?\d+, reach -?\d+; frames (\[.*\])", log)]
+  '';
+
+  # Screenshot and logical-pixel readers after pointerHelpers, for tests with Pillow in extraPythonPackages.
+  imageHelpers = ''
+    def screenshot(name):
+        from PIL import Image
+        path = os.path.join(os.environ["TMPDIR"], f"{name}.png")
+        machine.screenshot(path)
+        return Image.open(path).convert("RGB")
+
+    # The screenshot pixel at logical (x, y) on the only monitor.
+    def pixel(picture, x, y):
+        scale = monitor()["scale"]
+        return picture.getpixel((int(x * scale), int(y * scale)))
   '';
 
   # Rule 6 (docs/design.md 1.8) through node (its path is the argument) on frame logs of one travel, [ms, edge] frames that end where the motion stopped, after ipcHelpers with TOKENS loaded: judge by tools/lib/reference.mjs judgeSpring for the liquid motion, judge_curve by judgeMotion for a bezier token against an export of its ranges; each gives the verdict, None when fewer than 5 are usable (D25), and the excluded count.

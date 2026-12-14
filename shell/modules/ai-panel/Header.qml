@@ -3,6 +3,8 @@ import QtQuick
 import QtQuick.Layouts
 import Ely.Generated
 import qs
+import qs.components
+import "../bar/pointer.mjs" as Pointer
 
 Item {
     id: header
@@ -30,6 +32,7 @@ Item {
         Mark {
             Layout.preferredWidth: Theme.size.mark.bar
             dotColor: header.modeColor
+            onDotColorChanged: pop()
         }
 
         Label {
@@ -86,7 +89,8 @@ Item {
                 }
 
                 Icon {
-                    name: "expand_more"
+                    glyph: "expand_more"
+                    size: Theme.size.icon.sm
                     color: Theme.color.fgMuted
                 }
             }
@@ -105,7 +109,11 @@ Item {
                 cornerRadius: selector.radius
             }
 
-            Tip {
+            Tooltip {
+                x: (parent.width - width) / 2
+                y: parent.height + Theme.space.xs
+                z: 10
+                maxWidth: Theme.size.aiPanel.width - 4 * Theme.space.lg + 2 * Theme.space.sm
                 text: Strings.text("ai.provider.picker")
                 hovered: selectorArea.containsMouse && !header.menuOpen
             }
@@ -140,19 +148,23 @@ Item {
             active: header.pointed
 
             IconButton {
+                id: newChat
+
                 objectName: "newChat"
-                icon: "add_comment"
-                tip: Strings.text("ai.new_chat")
-                tipAlignRight: true
+                glyph: "add_comment"
+                label: Strings.text("ai.new_chat")
+                hovered: Pointer.under(newChat, header.pointer, 0)
                 onClicked: header.chat.newChat()
             }
         }
 
         IconButton {
+            id: closeButton
+
             objectName: "close"
-            icon: "close"
-            tip: Strings.text("common.close")
-            tipAlignRight: true
+            glyph: "close"
+            label: Strings.text("common.close")
+            hovered: Pointer.under(closeButton, header.pointer, 0)
             onClicked: header.closeRequested()
         }
     }

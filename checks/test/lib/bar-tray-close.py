@@ -30,7 +30,7 @@ def check_tray_closing(screen):
         below = (card["x"] + card["width"] / 2, card["y"] + card["height"] + 2 * menu["child"]["entries"][0]["height"])
         start, before = len(shell_log()), tray_lines()
         machine.succeed("pkill -HUP -f ely-tray-test")
-        pointer_at(below, screen)
+        point_on(below, screen)
         tray_printed(before, "alpha entries 8")
         time.sleep(MENU_CLOSE / 1000 + 0.3)
         menu = bar_state()["popout"]["menu"]
@@ -48,7 +48,7 @@ def check_tray_closing(screen):
         tray_menu(lambda menu: menu["opened"] == 0 and menu["child"] is not None and len(menu["child"]["entries"]) == 4 and beside(menu))
         start, before = len(shell_log()), tray_lines()
         machine.succeed("pkill -WINCH -f ely-tray-test")
-        pointer_at(below, screen)
+        point_on(below, screen)
         tray_printed(before, "alpha entries 8", "alpha entries 4")
         menu = tray_menu(lambda menu: menu["opened"] == -1)
         log = shell_log()[start:]
@@ -111,7 +111,7 @@ def check_tray_closing(screen):
             return check
 
         # Inside the card at both scales, so no change of the screen takes the pointer off it.
-        pointer_at((100, 400), screen)
+        point_on((100, 400), screen)
         for scale, width, height in [(1, 1280, 800), (1.25, 1024, 640), (1, 1280, 800)]:
             lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "%s" })' % (screen["name"], scale)
             machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))

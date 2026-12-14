@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import Ely.Generated
 import qs
 import "../bar/pointer.mjs" as Pointer
+import qs.components
 
 Item {
     id: root
@@ -149,7 +150,7 @@ Item {
 
         FocusRing {
             shown: clearButton.activeFocus
-            radius: Theme.radius.xxl + Theme.space.xxs
+            cornerRadius: Theme.radius.xxl
         }
 
         Text {

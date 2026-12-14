@@ -1,6 +1,7 @@
 // The switch of docs/design.md section 2.5.
 import QtQuick
 import Ely.Generated
+import qs.components
 
 Rectangle {
     id: toggle

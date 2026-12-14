@@ -8,6 +8,7 @@ import Quickshell
 import Quickshell.Widgets
 import Ely.Generated
 import "menu.mjs" as Menu
+import qs.components
 
 Item {
     id: menu

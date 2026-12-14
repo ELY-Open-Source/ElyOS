@@ -22,23 +22,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
 
       ${desktop.pythonHelpers}
+      ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
+      ${desktop.imageHelpers}
 
       ${notifications.pythonHelpers}
 
       from PIL import Image
 
       BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
-
-      def hex_rgb(value):
-          return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
-
-      # The screenshot pixel at logical (x, y) on the only monitor.
-      def pixel(picture, x, y):
-          [monitor] = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
-          return picture.getpixel((int(x * monitor["scale"]), int(y * monitor["scale"])))
-
-      def near(found, expected):
-          return all(abs(a - b) <= 2 for a, b in zip(found, expected))
 
       def texts(sent):
           return {key: sent[key] for key in ["summary", "body"]}
@@ -54,7 +46,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("This shell owns org.freedesktop.Notifications"):
           machine.wait_until_succeeds(user_shell("busctl --user status " + BUS), timeout=60)
           assert owner_pid() == int(machine.succeed(QUICKSHELL).strip())
-          wait_prop("false", "serviceTaken")
+          wait_notif("false", "serviceTaken")
           assert ipc("test-history", "errorText") == ""
 
       with subtest("notify-send shows a bubble whose app, title and body are what was sent"):
@@ -77,9 +69,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Without a timeout from the sender the bubble expires after motion.duration.notificationTimeout and stays in the history"):
           timed = {"app": "Ely Test", "summary": "会超时的标题", "body": "会超时的正文"}
           notify("--app-name", timed["app"], timed["summary"], timed["body"])
-          wait_prop("2", "historyCount")
+          wait_notif("2", "historyCount")
           wait_layers(lambda found: found == [])
-          wait_prop("0", "popupCount")
+          wait_notif("0", "popupCount")
           lifetime = float(prop("lastExpiredLifetime"))
           machine.log(f"the bubble expired after {lifetime} ms, timeout token {TIMEOUT_MS} ms")
           assert lifetime >= TIMEOUT_MS, lifetime
@@ -87,16 +79,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("With DND on a normal notification goes to the history without a bubble"):
           ipc_void("notifications", "toggleDnd")
-          wait_prop("true", "dnd")
+          wait_notif("true", "dnd")
           quiet = {"app": "Ely Test", "summary": "勿扰时的标题", "body": "勿扰时的正文"}
           notify("--app-name", quiet["app"], quiet["summary"], quiet["body"])
-          wait_prop("3", "historyCount")
+          wait_notif("3", "historyCount")
           # The bubble queue is filled in the same handler that adds the history entry, and the layer exists exactly while the queue is non-empty.
           assert prop("popupCount") == "0"
           assert layers_now() == [], layers_now()
           assert latest() == quiet, latest()
           ipc_void("notifications", "toggleDnd")
-          wait_prop("false", "dnd")
+          wait_notif("false", "dnd")
 
       def expand_and_close():
           urgent = {"app": "Ely Test", "summary": "紧急标题", "body": "紧急正文。" * 40}
@@ -151,7 +143,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           count = int(prop("historyCount"))
           # Seven steps of 20 px: 140 px, past the card width times motion.distance.dismissRatio (129 px).
           drag("拖动关闭", 7, 20)
-          wait_prop("0", "popupCount")
+          wait_notif("0", "popupCount")
           wait_layers(lambda found: found == [])
           assert prop("historyCount") == str(count + 1)
           assert latest()["summary"] == "拖动关闭", latest()
@@ -171,7 +163,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               notify("--expire-time", "0", "--app-name", "Ely 构建", "构建成功", "elyos-desktop 用时 3 分 12 秒。"),
               notify("--urgency", "critical", "--app-name", "Ely 电源", "电量低", "剩余 5%，请连接电源。"),
           ]
-          wait_prop("5", "popupCount")
+          wait_notif("5", "popupCount")
           expected = STRINGS["notifications.more"].replace("{count}", str(5 - MAX_VISIBLE))
           more = wait_ipc(lambda text: text == expected, "notifications", "more")
           machine.log(f"more capsule: {more}")
@@ -193,7 +185,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.screenshot("notifications")
           picture = Image.open(os.path.join(machine.out_dir, "notifications.png")).convert("RGB")
           ipc_void("background", "toggle")
-          surface = hex_rgb(TOKENS["color"]["surface"])
+          surface = rgb("surface")
           for bubble in shown:
               card = bubble["card"]
               bottom = pixel(picture, found["x"] + card["x"] + card["w"] / 2, found["y"] + card["y"] + card["h"] - 2)
@@ -262,7 +254,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def resident():
           watch_actions()
           notification_id = click_resident_action("常驻通知")
-          wait_prop("0", "popupCount")
+          wait_notif("0", "popupCount")
           wait_for_output(machine, "cat /tmp/actions", lambda output: f"uint32 {notification_id}" in output and 'string "act"' in output)
           assert latest()["summary"] == "常驻通知", latest()
           count = prop("historyCount")
@@ -279,20 +271,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def unread():
           ipc_void("notifications", "toggleDnd")
-          wait_prop("true", "dnd")
+          wait_notif("true", "dnd")
           unread_before = int(prop("unreadCount"))
           machine.succeed(user_shell(f"for i in $(seq 101); do busctl --user call -- {BUS} {PATH} {BUS} Notify susssasa{{sv}}i 'Ely Test' 0 \"\" \"批量 $i\" \"\" 0 0 -1 > /dev/null; done"))
-          wait_prop("100", "historyCount")
+          wait_notif("100", "historyCount")
           assert prop("unreadCount") == str(unread_before + 101), prop("unreadCount")
 
       check("unreadCount counts every notification since the control center last opened, past the history's capacity", unread)
 
       def keyboard():
           ipc_void("notifications", "clearAll")
-          wait_prop("0", "historyCount")
+          wait_notif("0", "historyCount")
           for i in range(4):
               notify("--app-name", "Ely 分组", f"分组 {i}", "")
-          wait_prop("4", "historyCount")
+          wait_notif("4", "historyCount")
           wait_ipc(lambda output: [(group["app"], group["badge"], group["rows"]) for group in json.loads(output)] == [("Ely 分组", "4", 3)], "test-history", "groups")
           unread_before = prop("unreadCount")
           machine.send_key("tab")
@@ -300,18 +292,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("tab")
           wait_ipc(lambda name: name == "close", "test-history", "focused")
           machine.send_key("spc")
-          wait_prop("3", "historyCount")
+          wait_notif("3", "historyCount")
           assert prop("unreadCount") == unread_before, prop("unreadCount")
           wait_ipc(lambda output: [(group["badge"], group["rows"]) for group in json.loads(output)] == [("3", 3)], "test-history", "groups")
           ipc_void("notifications", "clearAll")
-          wait_prop("0", "historyCount")
+          wait_notif("0", "historyCount")
           notify("--app-name", "Ely Test", "键盘清除", "")
-          wait_prop("1", "historyCount")
+          wait_notif("1", "historyCount")
           ipc_void("test-history", "focus", "clearAll")
           machine.send_key("ret")
-          wait_prop("0", "historyCount")
+          wait_notif("0", "historyCount")
           ipc_void("notifications", "toggleDnd")
-          wait_prop("false", "dnd")
+          wait_notif("false", "dnd")
 
       check("Four notifications of one app make one group with badge 4 and 3 rows; Tab reaches clear-all and then the first row's close button; Space removes that entry without changing unreadCount and the badge shows 3; Enter on clear-all clears", keyboard)
 
@@ -319,7 +311,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("clearAll empties the history and resets unreadCount"):
           ipc_void("notifications", "clearAll")
-          wait_prop("0", "historyCount")
+          wait_notif("0", "historyCount")
           assert prop("unreadCount") == "0"
           assert latest() is None
 
@@ -334,23 +326,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.wait_until_succeeds(user_shell("busctl --user status " + BUS), timeout=60)
           holder = owner_pid()
           start_shell()
-          wait_prop("true", "serviceTaken")
+          wait_notif("true", "serviceTaken")
           assert owner_pid() == holder
           wait_ipc(lambda text: text == STRINGS["notifications.error.service_taken"], "test-history", "errorText")
           # SIGKILL while another daemon holds the name: the shell cannot stop its children, and no owner change wakes an orphaned monitor into its closed pipe; the shell comes back by itself.
           killed = machine.succeed(QUICKSHELL).strip()
           machine.succeed(f"kill -KILL {killed}")
           shell = int(wait_for_output(machine, QUICKSHELL, lambda output: len(output.split()) == 1 and output.split() != [killed]).strip())
-          wait_prop("true", "serviceTaken")
+          wait_notif("true", "serviceTaken")
           monitors = monitors_of_shell()
           machine.log(f"name-owner monitors (pid, ppid): {monitors}, shell {shell}")
           assert [ppid for _, ppid in monitors] == [shell], monitors
           machine.succeed(user_shell("pkill -f '^[^ ]*/bin/dbus-test-tool black-hole'"))
-          wait_prop("false", "serviceTaken")
+          wait_notif("false", "serviceTaken")
           wait_ipc(lambda text: text == "", "test-history", "errorText")
           assert owner_pid() == shell
           notify("--app-name", "Ely Test", "恢复后的标题", "恢复后的正文")
-          wait_prop("1", "historyCount")
+          wait_notif("1", "historyCount")
 
       check("Another daemon holding the bus name shows the error bar in the history; once it quits, the shell takes the name back and the bar goes; one name-owner monitor runs, the shell's own", service_taken)
       assert_shell_kept(machine, 1)

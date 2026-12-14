@@ -390,7 +390,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `PanelState.aiPanelOpen` | bool | `false` | ai-panel | control-center、bar | AI 面板是否打开（含进场动画期间） |
 | `PanelState.sessionOpen` | bool | `false` | session | bar | 会话菜单是否打开；栏小窗按它显示会话菜单的面（T30） |
 
-唯一的跨模块写入口是 `NotificationState.setDnd(on: bool)`：由 notifications 实现，控制中心的勿扰磁贴调用它（同进程，不经 IPC）。
+跨模块写与请求入口（同进程，不经 IPC）：`NotificationState.setDnd(on: bool)` 由 notifications 实现，控制中心的勿扰磁贴调用；`PanelState` 提供 `aiPanelToggleRequested`、`aiPanelCloseRequested`、`aiAskRequested(text: string)`、`controlCenterToggleRequested`、`controlCenterCloseRequested`、`sessionToggleRequested`、`sessionCloseRequested` 信号，由顶栏与启动器发出、对应拥有状态的模块接收（T21）。
 
 **互斥**：control-center（上边框抽屉）和 ai-panel（右边框全高抽屉）在屏幕右上部分重叠，各自监听对方的 `PanelState.*Open`：对方变为 `true` 时自己以收回动画关闭（同时对方开始展开）。会话菜单也是栏小窗的一个面（第 13 节），与 AI、控制中心互斥由栏小窗完成（2.8）；launcher 打开时，其余面板保持原状但不接收键盘。
 
@@ -424,7 +424,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 ### 2.3 启动器到 AI 的约定
 
-- **前缀**：输入以半角 `?` 或全角 `？` 开头时进入“问 AI”模式：结果列表只剩一行“问 AI”，回车调用 `qs ipc call ai-panel ask '<去掉前缀和首尾空白后的文本>'`，启动器关闭。去掉前缀后为空则回车无效果。
+- **前缀**：输入以半角 `?` 或全角 `？` 开头时进入“问 AI”模式：结果列表只剩一行“问 AI”，回车经同进程信号 `PanelState.aiAskRequested('<去掉前缀和首尾空白后的文本>')` 交由 ai-panel 打开面板并发送，启动器关闭（进程外仍可调 `qs ipc call ai-panel ask`）。去掉前缀后为空则回车无效果。
 - **不带前缀也能问**：任何非空输入，结果列表最后一行固定是“问 AI”行；选中它回车，或在任意行上按 `CTRL + Enter`，效果同上（发送的是完整输入）。
 - 选全角也认，是因为中文输入法开着时打出的问号默认是全角。
 

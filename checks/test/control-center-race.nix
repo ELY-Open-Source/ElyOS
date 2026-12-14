@@ -58,6 +58,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
       ${controlCenter.pythonHelpers}
 
       BUSCTL_LOG = "${busctlLog}"

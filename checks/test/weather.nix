@@ -90,6 +90,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
       ${controlCenter.pythonHelpers}
 
       import re
@@ -125,12 +126,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           return machine.succeed(f"cat {REQUESTS} 2>/dev/null || true").splitlines()
 
       def popout_lines():
-          return [line["text"] for line in bar()["popout"]["lines"]]
-
-      def wait_bar(predicate):
-          [found] = json.loads(wait_ipc(lambda output: predicate(json.loads(output)[0]), "bar", "state"))
-          machine.log(f"bar: {json.dumps(found, ensure_ascii=False)}")
-          return found
+          return [line["text"] for line in bar_state()["popout"]["lines"]]
 
       ${builtins.readFile ./lib/bar-layout.py}
 
@@ -139,7 +135,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           return {machine.succeed(f"date -d @{now - back} +%H:%M").strip() for back in range(seconds + 1)}
 
       def pinned_open():
-          click(bar()["rects"]["weather"])
+          click(bar_state()["rects"]["weather"])
           return wait_bar(lambda found: found["popout"]["item"] == "weather" and found["popout"]["shown"])
 
       def closed():
@@ -167,7 +163,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert log_lines("weather: no location is set, nothing is asked"), log_lines("weather:")
           pointer_at(*centre(found["rects"]["weather"]))
           time.sleep((TOKENS["motion"]["duration"]["tooltipDelay"] + 500) / 1000)
-          popout = bar()["popout"]
+          popout = bar_state()["popout"]
           assert (popout["shown"], popout["engaged"], popout["item"]) == (False, False, ""), popout
           pinned_open()
           assert popout_lines() == [STRINGS["weather.unset"]], popout_lines()
@@ -198,7 +194,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           lines = popout_lines()
           shown = UPDATED.fullmatch(lines[4])
           assert lines[:3] == FORECAST and shown and shown.group(1) in answered and lines[5:] == day_lines(), (lines, answered)
-          assert bar()["weather"] == {"glyph": "cloud", "text": degrees(8)}, bar()["weather"]
+          assert bar_state()["weather"] == {"glyph": "cloud", "text": degrees(8)}, bar_state()["weather"]
           assert log_lines("failed with HTTP status 500"), log_lines("weather:")
           machine.succeed(f"rm {FAIL}")
           wait_for_output(machine, "true", lambda _: popout_lines() == FORECAST + day_lines())

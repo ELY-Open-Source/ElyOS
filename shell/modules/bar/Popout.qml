@@ -299,19 +299,28 @@ PanelWindow {
         if (chatting || !PanelState.aiPanelOpen)
             return;
         console.info(`bar: popout left the ai-panel for ${current === "" || !open ? "closed" : current}, closing the ai-panel`);
-        aiClose.run();
+        Qt.callLater(() => {
+            if (!chatting && PanelState.aiPanelOpen)
+                PanelState.aiPanelCloseRequested();
+        });
     }
     onControllingChanged: {
         if (controlling || !PanelState.controlCenterOpen)
             return;
         console.info(`bar: popout left the control center for ${current === "" || !open ? "closed" : current}, closing the control center`);
-        controlClose.run();
+        Qt.callLater(() => {
+            if (!controlling && PanelState.controlCenterOpen)
+                PanelState.controlCenterCloseRequested();
+        });
     }
     onSessioningChanged: {
         if (sessioning || !PanelState.sessionOpen)
             return;
         console.info(`bar: popout left the session menu for ${current === "" || !open ? "closed" : current}, closing the session menu`);
-        sessionClose.run();
+        Qt.callLater(() => {
+            if (!sessioning && PanelState.sessionOpen)
+                PanelState.sessionCloseRequested();
+        });
     }
     onPinnedElsewhereChanged: {
         if (!pinnedElsewhere)
@@ -386,27 +395,6 @@ PanelWindow {
             else if (!PanelState.sessionOpen && popout.sessioning)
                 popout.close();
         }
-    }
-
-    IpcCall {
-        id: aiClose
-
-        target: "ai-panel"
-        method: "close"
-    }
-
-    IpcCall {
-        id: controlClose
-
-        target: "control-center"
-        method: "close"
-    }
-
-    IpcCall {
-        id: sessionClose
-
-        target: "session"
-        method: "close"
     }
 
     Connections {

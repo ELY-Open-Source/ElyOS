@@ -5,6 +5,7 @@ import QtQuick
 import Ely.Generated
 import qs
 import qs.modules.weather
+import qs.components
 
 PopoutContent {
     id: content

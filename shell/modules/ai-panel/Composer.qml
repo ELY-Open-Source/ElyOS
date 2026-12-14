@@ -2,12 +2,17 @@
 import QtQuick
 import Ely.Generated
 import qs
+import qs.components
+import "../bar/pointer.mjs" as Pointer
 
 Item {
     id: composer
 
     required property Chat chat
+    required property point pointer
+    property real shifts: 0
     readonly property alias input: edit
+    readonly property alias sendButton: action
     property bool usable: true
 
     signal sent
@@ -93,15 +98,15 @@ Item {
         anchors.bottom: field.bottom
         width: Theme.size.aiPanel.inputMinHeight
         height: width
-        radius: width / 2
+        cornerRadius: width / 2
         active: composer.usable
-        icon: composer.chat.busy ? "stop" : "send"
-        tip: Strings.text(composer.chat.busy ? "ai.stop" : "ai.send")
-        tipAbove: true
-        tipAlignRight: true
+        glyph: composer.chat.busy ? "stop" : "send"
+        label: Strings.text(composer.chat.busy ? "ai.stop" : "ai.send")
+        hovered: Pointer.under(action, composer.pointer, composer.shifts)
+        tipSide: "above"
         restColor: Theme.color.focus
         hoverColor: Theme.color.focus
-        iconColor: Theme.color.onAccent
+        glyphColor: Theme.color.onAccent
         onClicked: composer.chat.busy ? composer.chat.stop() : composer.submit()
     }
 }

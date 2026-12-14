@@ -1,4 +1,4 @@
-// The local/cloud badge of docs/design.md section 2.4 for AiState.mode: colour, icon and text together.
+// The local/cloud capsule of docs/design.md section 2.4: colour, icon and text together; text defaults to the mode's name.
 import QtQuick
 import Ely.Generated
 import qs
@@ -8,39 +8,42 @@ Rectangle {
 
     required property string mode
     readonly property bool known: mode === "local" || mode === "cloud"
+    property string text: Strings.text({
+        local: "common.ai.mode.local",
+        cloud: "common.ai.mode.cloud",
+        none: "common.ai.mode.none"
+    }[known ? mode : "none"])
     readonly property color foreground: mode === "local" ? Theme.color.ai.local : mode === "cloud" ? Theme.color.ai.cloud : Theme.color.fgSubtle
 
+    implicitWidth: row.implicitWidth + 2 * Theme.space.sm
     implicitHeight: Theme.size.control.badgeHeight
-    implicitWidth: content.implicitWidth + 2 * Theme.space.sm
     radius: Theme.radius.full
     color: mode === "local" ? Theme.color.ai.localSubtle : mode === "cloud" ? Theme.color.ai.cloudSubtle : Theme.color.sunken
 
+    Behavior on color {
+        ColorAnimation {
+            duration: Theme.motion.duration.base
+        }
+    }
+
     Row {
-        id: content
+        id: row
 
         anchors.centerIn: parent
         spacing: Theme.space.xs
 
-        Text {
-
-            textFormat: Text.PlainText
+        Icon {
             visible: badge.known
             anchors.verticalCenter: parent.verticalCenter
-            text: badge.mode === "local" ? "memory" : "cloud"
+            glyph: badge.mode === "cloud" ? "cloud" : "memory"
+            size: Theme.size.icon.sm
             color: badge.foreground
-            font.family: Theme.font.family.icon
-            font.pixelSize: Theme.size.icon.sm
         }
 
         Text {
-
-            textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
-            text: Strings.text({
-                local: "common.ai.mode.local",
-                cloud: "common.ai.mode.cloud",
-                none: "common.ai.mode.none"
-            }[badge.known ? badge.mode : "none"])
+            text: badge.text
+            textFormat: Text.PlainText
             color: badge.foreground
             font.family: Theme.font.family.sans
             font.pixelSize: Theme.font.size.sm

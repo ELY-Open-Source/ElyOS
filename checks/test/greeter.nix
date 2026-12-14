@@ -93,7 +93,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${builtins.readFile ./lib/recording.py}
 
       import time
-      from typing import Any
 
       from PIL import Image
 
@@ -408,12 +407,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # The password goes in while bob slides out, and goes to ely; the keys go straight to QEMU's input over QMP to land inside the 200 ms slide: send_chars spaces them ~240 ms apart, and wtype waits a compositor frame per key.
           greeter = instance()
           mark = cursor()
-          qmp = stub.qmp_client
-          assert qmp is not None
           for key in ["right", "s", "t", "u", "b", "minus", "r", "i", "g", "h", "t", "ret"]:
               for down in [True, False]:
-                  event: Any = {"events": [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}]}
-                  qmp.send("input-send-event", event)
+                  send_events([{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}], stub)
           state = greeter_state(stub, lambda state: state["ui"] != "submit")
           journal = wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter", lambda journal: "greeter: the old user slid out" in journal)
           order = [journal.find(line) for line in ["greeter: next user", "greeter: submit -> verifying on submit", "greeter: the old user slid out"]]
@@ -541,16 +537,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           logged_in(greeter)
 
       def press_power(state, button):
-          screen = monitor(stub)
           centre = state["power"][button]
-          events = [{"type": "abs", "data": {"axis": axis, "value": round(position * screen["scale"] / size * 0x7FFF)}} for axis, position, size in [("x", centre["x"], screen["width"]), ("y", centre["y"], screen["height"])]]
-          arguments: Any = {"events": events}
-          qmp = stub.qmp_client
-          assert qmp is not None
-          qmp.send("input-send-event", arguments)
-          for down in [True, False]:
-              button: Any = {"events": [{"type": "btn", "data": {"down": down, "button": "left"}}]}
-              qmp.send("input-send-event", button)
+          click_at_on(centre["x"], centre["y"], monitor(stub), node=stub)
 
       with subtest("Reboot and power-off run systemctl; its error output, or failing to start it, shows greeter.power.error"):
           restart_greeter("normal")

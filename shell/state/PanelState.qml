@@ -11,4 +11,13 @@ Singleton {
     property Item controlView: null
     property bool sessionOpen: false
     property Item sessionView: null
+
+    // Requests from another module in this shell (the bar, the launcher); only the module that owns the state handles them.
+    signal aiPanelToggleRequested
+    signal aiPanelCloseRequested
+    signal aiAskRequested(string text)
+    signal controlCenterToggleRequested
+    signal controlCenterCloseRequested
+    signal sessionToggleRequested
+    signal sessionCloseRequested
 }

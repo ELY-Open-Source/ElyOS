@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import Ely.Generated
 import qs
 import "../bar/motion.mjs" as Motion
+import qs.components
 
 Item {
     id: root
@@ -334,6 +335,13 @@ Item {
 
                             objectName: "expand"
                             glyph: "expand_more"
+                            implicitWidth: Theme.size.icon.md
+                            implicitHeight: Theme.size.icon.md
+                            glyphSize: Theme.size.icon.sm
+                            glyphColor: Theme.color.fgSubtle
+                            cornerRadius: Theme.radius.full
+                            tipSide: "left"
+                            focusable: false
                             label: Strings.text(root.expanded ? "notifications.collapse" : "notifications.expand")
                             shown: root.hovered
                             glyphRotation: root.expanded ? 180 : 0

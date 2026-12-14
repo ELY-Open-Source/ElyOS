@@ -1,9 +1,9 @@
-// The keyboard focus ring: border.width.focus in color.focus, outset by space.xxs; keyboard focus only, so a click never shows it.
+// The keyboard focus ring of docs/design.md section 2.5: border.width.focus of color.focus, space.xxs outside its parent; mouse clicks never give focus, so it only follows the keyboard.
 import QtQuick
 import Ely.Generated
 
 Rectangle {
-    property bool shown: false
+    required property bool shown
     property real cornerRadius: Theme.radius.md
 
     anchors.fill: parent

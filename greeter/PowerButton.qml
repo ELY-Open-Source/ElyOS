@@ -1,7 +1,7 @@
 // One square icon button of the greeter's power row (docs/design.md section 4): side size.control.height + space.sm, radius.xxl on color.bg; Enter, Space or a click activates it.
 import QtQuick
 import Ely.Generated
-import "modules/bar"
+import qs.components
 
 Rectangle {
     id: button

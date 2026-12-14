@@ -1,12 +1,5 @@
 # The bar test's real pointer (checks/test/bar.nix): the VM's USB tablet, driven through QMP with absolute coordinates (0–0x7fff across the screen).
 
-# QMPSession.send declares its arguments as dict[str, str], but input-send-event takes a list of events.
-def send_events(events):
-    qmp = machine.qmp_client
-    assert qmp is not None
-    arguments: Any = {"events": events}
-    qmp.send("input-send-event", arguments)
-
 # The middle of `rect` in logical pixels of `screen` (a monitor of hyprctl, by default the only one); the tablet spans `layout`, all the monitors (Hyprland's CPointerManager::warpAbsolute), by default `screen` alone.
 def pointer_events(rect, screen=None, layout=None):
     layout = layout or ([screen] if screen else json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors"))))
@@ -27,8 +20,8 @@ def pointer_away():
     return wait_bar(popout_closed)
 
 def press(button):
-    for down in [True, False]:
-        send_events([{"type": "btn", "data": {"down": down, "button": button}}])
+    pointer_button(True, button)
+    pointer_button(False, button)
 
 def click(rect):
     pointer_to(rect)

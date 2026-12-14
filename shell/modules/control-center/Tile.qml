@@ -2,8 +2,8 @@
 import QtQuick
 import QtQuick.Layouts
 import Ely.Generated
-import qs.modules.notifications
 import "../bar/pointer.mjs" as Pointer
+import qs.components
 
 Item {
     id: root

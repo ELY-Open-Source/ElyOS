@@ -49,6 +49,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
+      ${desktop.imageHelpers}
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
@@ -138,10 +140,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def wait_volume(predicate):
           output = wait_for_output(machine, user_shell(f"{WPCTL} get-volume @DEFAULT_AUDIO_SINK@"), lambda output: predicate(*volume(output)))
           machine.log(output)
-
-      def screenshot(path):
-          machine.screenshot(path)
-          return Image.open(path).convert("RGB")
 
       start_all()
       wait_for_shell(machine)
@@ -235,8 +233,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_for_output(machine, user_shell("hyprctl -i 0 layers"), lambda layers: "namespace: ely-osd" not in layers)
           ipc_void("background", "toggle")
           # A frame rendered before the pause may still be on screen; the next two must then be identical.
-          screenshot(os.path.join(os.environ["TMPDIR"], "settle.png"))
-          before = screenshot(os.path.join(os.environ["TMPDIR"], "paused.png"))
+          screenshot("settle")
+          before = screenshot("paused")
           machine.screenshot("theme")
           shot = Image.open(os.path.join(machine.out_dir, "theme.png")).convert("RGB")
           # Only the wallpaper inside the bar's surfaces is compared and measured: the bar's clock changes every minute.
@@ -253,9 +251,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           spread = ImageStat.Stat(picture).stddev
           machine.log(f"wallpaper: {colors} distinct colors, per-channel stddev {spread}")
           assert colors >= 256 and max(spread) > 1, (colors, spread)
-          layers = machine.succeed(user_shell("hyprctl -i 0 layers"))
-          machine.log(layers)
-          assert set(re.findall(r"namespace: (ely-[^,\s]+)", layers)) == {"ely-background", "ely-bar"}
+          layer_text = machine.succeed(user_shell("hyprctl -i 0 layers"))
+          machine.log(layer_text)
+          assert set(re.findall(r"namespace: (ely-[^,\s]+)", layer_text)) == {"ely-background", "ely-bar"}
           ipc_void("background", "toggle")
 
       with subtest("W1 (D27): at the shell's start the wallpaper's frame log follows motion.curve.standard over motion.duration.wallpaperFade, and the screen shows it"):

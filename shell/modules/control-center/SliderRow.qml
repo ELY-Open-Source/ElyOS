@@ -7,9 +7,9 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Ely.Generated
 import qs
-import qs.modules.notifications
 import "slider.mjs" as Slider
 import "../bar/wheel.mjs" as Wheel
+import qs.components
 
 RowLayout {
     id: root

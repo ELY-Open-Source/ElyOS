@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell.Services.SystemTray
 import Ely.Generated
+import qs.components
 
 Row {
     id: tray

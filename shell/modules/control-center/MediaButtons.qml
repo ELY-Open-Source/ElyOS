@@ -2,7 +2,9 @@
 import QtQuick
 import Ely.Generated
 import qs
+import qs.components
 import "../ai-panel" as AiPanel
+import "../bar/pointer.mjs" as Pointer
 
 Row {
     id: root
@@ -17,7 +19,8 @@ Row {
     // The media area whose pointer, scroll or keyboard focus shows previous and next.
     required property Item area
     required property bool active
-    readonly property Item playButton: play
+    readonly property IconButton previousButton: previous
+    readonly property IconButton playButton: play
     readonly property Item nextButton: next
 
     spacing: Theme.space.sm
@@ -26,10 +29,15 @@ Row {
         area: root.area
         active: root.active
 
-        ControlButton {
+        IconButton {
+            id: previous
+
             objectName: `${root.name}Previous`
-            pointer: root.pointer
-            shifts: root.shifts
+            implicitWidth: glyphSize + 2 * Theme.space.xs
+            implicitHeight: implicitWidth
+            cornerRadius: Theme.radius.full
+            tipSide: "center"
+            hovered: Pointer.under(previous, root.pointer, root.shifts)
             glyphSize: root.glyphSize
             glyph: "skip_previous"
             label: Strings.text("control.media.previous")
@@ -38,12 +46,15 @@ Row {
         }
     }
 
-    ControlButton {
+    IconButton {
         id: play
 
         objectName: `${root.name}Play`
-        pointer: root.pointer
-        shifts: root.shifts
+        implicitWidth: glyphSize + 2 * Theme.space.xs
+        implicitHeight: implicitWidth
+        cornerRadius: Theme.radius.full
+        tipSide: "center"
+        hovered: Pointer.under(play, root.pointer, root.shifts)
         glyphSize: root.glyphSize
         glyph: root.media.player !== null && root.media.player.isPlaying ? "pause" : "play_arrow"
         label: Strings.text(root.media.player !== null && root.media.player.isPlaying ? "control.media.pause" : "control.media.play")
@@ -55,12 +66,15 @@ Row {
         area: root.area
         active: root.active
 
-        ControlButton {
+        IconButton {
             id: next
 
             objectName: `${root.name}Next`
-            pointer: root.pointer
-            shifts: root.shifts
+            implicitWidth: glyphSize + 2 * Theme.space.xs
+            implicitHeight: implicitWidth
+            cornerRadius: Theme.radius.full
+            tipSide: "center"
+            hovered: Pointer.under(next, root.pointer, root.shifts)
             glyphSize: root.glyphSize
             glyph: "skip_next"
             label: Strings.text("control.media.next")

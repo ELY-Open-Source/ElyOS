@@ -84,6 +84,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
       ${controlCenter.pythonHelpers}
       import time
 
@@ -104,16 +105,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
       TILE_RADIUS = TOKENS["size"]["controlCenter"]["tileHeight"] / 2
 
       # The bar popout's motions in the shell's log since `start` lines: kind, how it ended and its frames as [ms, reach, left, right].
-      def popout_motions(start):
-          log = "\n".join(log_lines("bar: popout ")[start:])
-          return [(kind, how, json.loads(frames)) for kind, how, frames in re.findall(r"bar: popout (\w+) motion (\w+) at left -?\d+, right -?\d+, reach -?\d+; frames (\[.*\])", log)]
+      def motions_since(start):
+          return popout_motions("\n".join(log_lines("bar: popout ")[start:]))
 
       # The popout holds the view under the status capsule, pinned, from the bar's bottom edge, its size the view's with the padding (C1).
       def check_placed(found):
-          popout = bar()["popout"]
+          popout = bar_state()["popout"]
           screen = monitor()
           width = screen["width"] / screen["scale"]
-          status = bar()["rects"]["status"]
+          status = bar_state()["rects"]["status"]
           rect, view = popout["rect"], found["rects"]["view"]
           left = round(max(CORNER, min(width - CORNER - rect["width"], status["x"] + status["width"] / 2 - rect["width"] / 2)))
           assert popout["item"] == "control" and popout["shown"] is True, popout
@@ -149,7 +149,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert monitor()["reserved"] == reserved
 
       with subtest("A real click on the bar's status area opens the control center and another closes it"):
-          status = bar()["rects"]["status"]
+          status = bar_state()["rects"]["status"]
           click(status)
           wait_state(lambda found: found["open"] and found["settled"])
           click(status)
@@ -161,7 +161,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ipc_void("ai-panel", "open")
           wait_state(lambda found: not found["open"] and not found["shown"])
           wait_ipc(lambda open: open == "true", "bar", "aiPanelOpen")
-          wait_for_output(machine, "true", lambda _: bar()["popout"]["item"] == "chat")
+          wait_for_output(machine, "true", lambda _: bar_state()["popout"]["item"] == "chat")
           check_placed(open_settled())
           wait_ipc(lambda open: open == "false", "bar", "aiPanelOpen")
           close_gone()
@@ -173,7 +173,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           click(on_screen(found["rects"]["performance"]))
           found = wait_state(lambda found: found["tab"] == "performance" and found["settled"])
           check_placed(found)
-          motions = popout_motions(start)
+          motions = motions_since(start)
           machine.log(f"popout motions after the tab: {motions}")
           assert [motion[:2] for motion in motions] == [("move", "ended")], motions
           frames = motions[0][2]
@@ -223,7 +223,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda output: f"bar: popout {kind} motion ended" in "\n".join([line for line in output.splitlines() if "bar: popout " in line][start:]))
 
       with subtest("A click opens the weather popout once a frame at the pinned size is presented; a move from it to the control center, without a new surface size, waits for none (D26)"):
-          weather, status = bar()["rects"]["weather"], bar()["rects"]["status"]
+          weather, status = bar_state()["rects"]["weather"], bar_state()["rects"]["status"]
           screen = monitor()
           pinned = round(screen["height"] / screen["scale"])
           opens: list[list[list[int]]] = []
@@ -239,9 +239,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
               began = re.search(r"popout open motion starts \d+ ms after it was asked for, once the surface was drawn at (\d+) px", text)
               assert began is not None and int(began.group(1)) == pinned, text
               caught += any(int(last) != pinned for last in re.findall(rf"waits for a frame at {pinned} px; the surface is at {pinned} px, its last frame at (\d+) px", text[: began.start()]))
-              opens.append([frame[:2] for kind, how, frames in popout_motions(start) if (kind, how) == ("open", "ended") for frame in frames])
+              opens.append([frame[:2] for kind, how, frames in motions_since(start) if (kind, how) == ("open", "ended") for frame in frames])
               machine.send_key("esc")
-              wait_for_output(machine, "true", lambda _: bar()["popout"]["item"] == "")
+              wait_for_output(machine, "true", lambda _: bar_state()["popout"]["item"] == "")
               if len(opens) >= 5 and caught > 0:
                   break
           machine.log(f"{caught} of {len(opens)} openings waited for a frame at the pinned size")
@@ -276,7 +276,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
                   start = len(log_lines("bar: popout "))
                   found = open_settled()
                   close_gone()
-                  motions = popout_motions(start)
+                  motions = motions_since(start)
                   assert [motion[:2] for motion in motions] == [("open", "ended"), ("close", "ended")], motions
                   opens.append([frame[:2] for frame in motions[0][2]])
                   closes.append([frame[:2] for frame in motions[1][2]])
@@ -407,16 +407,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert found["tiles"]["dnd"]["detail"] == STRINGS["control.dnd.off"], found["tiles"]["dnd"]
           click(on_screen(found["rects"]["dnd"]))
           wait_state(lambda found: found["tiles"]["dnd"]["on"] is True and found["tiles"]["dnd"]["detail"] == STRINGS["control.dnd.on"])
-          assert prop("notifications", "dnd") == "true"
-          wait_for_output(machine, "true", lambda _: bar()["status"]["dnd"] is True)
-          history = int(prop("notifications", "historyCount"))
+          assert ipc_prop("notifications", "dnd") == "true"
+          wait_for_output(machine, "true", lambda _: bar_state()["status"]["dnd"] is True)
+          history = int(ipc_prop("notifications", "historyCount"))
           machine.succeed(user_shell(shlex.join([NOTIFY_SEND, "--app-name", "Ely Test", "勿扰时的通知"])))
-          wait_for_output(machine, "true", lambda _: prop("notifications", "historyCount") == str(history + 1))
-          assert prop("notifications", "popupCount") == "0"
+          wait_for_output(machine, "true", lambda _: ipc_prop("notifications", "historyCount") == str(history + 1))
+          assert ipc_prop("notifications", "popupCount") == "0"
           assert layers("ely-notifications") == []
           click(on_screen(found["rects"]["dnd"]))
           wait_state(lambda found: found["tiles"]["dnd"]["on"] is False)
-          assert prop("notifications", "dnd") == "false"
+          assert ipc_prop("notifications", "dnd") == "false"
           park_pointer()
 
       with subtest("Without an adapter the Bluetooth tile stays in place, dimmed, with control.bluetooth.unavailable as its state and tool tip; without a backlight the brightness row shows control.brightness.unavailable"):
@@ -450,6 +450,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: found["actions"]["card"] == 0)
           pointer_at(*centre(on_screen(found["rects"]["mediaCard"])))
           wait_state(lambda found: found["actions"]["card"] == 1)
+          pointer_at(*centre(on_screen(found["rects"]["cardPlay"])))
+          wait_state(lambda found: found["media"]["playTooltip"] == STRINGS["control.media.pause"])
+          pointer_at(*centre(on_screen(found["rects"]["cardPrevious"])))
+          time.sleep((TOKENS["motion"]["duration"]["tooltipDelay"] + 300) / 1000)
+          assert state()["media"]["previousTooltip"] == "", state()["media"]
           click(on_screen(found["rects"]["cardPlay"]))
           wait_for_output(machine, "true", lambda _: playback() == 's "Paused"')
           wait_state(lambda found: found["media"]["playing"] is False)
@@ -557,15 +562,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
           park_pointer()
 
       with subtest("After 3 notifications the notifications page shows them in their apps' groups, the group counts add up to the history's count and clear all shows on intent (C5, T12)"):
-          history = int(prop("notifications", "historyCount"))
+          history = int(ipc_prop("notifications", "historyCount"))
           for app, summary in [("Ely 页一", "第一条"), ("Ely 页一", "第二条"), ("Ely 页二", "第三条")]:
               machine.succeed(user_shell(shlex.join([NOTIFY_SEND, "--app-name", app, summary])))
-          wait_for_output(machine, "true", lambda _: prop("notifications", "historyCount") == str(history + 3))
+          wait_for_output(machine, "true", lambda _: ipc_prop("notifications", "historyCount") == str(history + 3))
           # The bubbles hang under the bar's right end, over the control center's tabs, until they time out.
-          wait_for_output(machine, "true", lambda _: prop("notifications", "popupCount") == "0" and layers("ely-notifications") == [])
+          wait_for_output(machine, "true", lambda _: ipc_prop("notifications", "popupCount") == "0" and layers("ely-notifications") == [])
           found = open_settled()
           click(on_screen(found["rects"]["notifications"]))
-          found = wait_state(lambda found: found["tab"] == "notifications" and found["settled"] and sum(found["badges"]) == int(prop("notifications", "historyCount")))
+          found = wait_state(lambda found: found["tab"] == "notifications" and found["settled"] and sum(found["badges"]) == int(ipc_prop("notifications", "historyCount")))
           groups = {group["app"]: group["summaries"] for group in found["groups"]}
           assert groups["Ely 页一"] == ["第二条", "第一条"] and groups["Ely 页二"] == ["第三条"], found["groups"]
           park_pointer()

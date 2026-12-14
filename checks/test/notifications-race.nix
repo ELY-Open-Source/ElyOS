@@ -34,6 +34,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
 
       ${desktop.pythonHelpers}
+      ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
 
       ${notifications.pythonHelpers}
 
@@ -53,7 +55,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_for_output(machine, "cat /tmp/actions", lambda output: output.count(f"uint32 {notification_id}") == 1)
           assert bus_notify("离开时已更新", replaces=notification_id, actions=[("act", "执行")], hints=[("resident", "b", "true")], timeout=0) == notification_id
           # The bubble that was leaving finishes its exit; the replacement stays in a bubble of its own.
-          wait_prop("1", "popupCount", timeout=BASE // 1000 + 60)
+          wait_notif("1", "popupCount", timeout=BASE // 1000 + 60)
           wait_bubbles(lambda found: [(bubble["summary"], bubble["leaving"]) for bubble in found] == [("离开时已更新", False)] and found[0]["settled"])
           assert prop("popupCount") == "1"
           assert latest()["summary"] == "离开时已更新", latest()
@@ -63,12 +65,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
       check("A resident notification replaced while its bubble is leaving after an action keeps the new bubble; the old exit removes only the old one", resident_replaced_while_leaving)
       def clear_race():
           ipc_void("notifications", "toggleDnd")
-          wait_prop("true", "dnd")
+          wait_notif("true", "dnd")
           ipc_void("notifications", "clearAll")
-          wait_prop("0", "historyCount")
+          wait_notif("0", "historyCount")
           notify("--app-name", "Ely Test", "清除前一", "")
           notify("--app-name", "Ely Test", "清除前二", "")
-          wait_prop("2", "historyCount")
+          wait_notif("2", "historyCount")
           found = layer("ely-test-history")
           button = json.loads(ipc("test-history", "geometry", "clearAll", "0"))
           pointer_to(found["x"] + button["x"] + button["w"] / 2, found["y"] + button["y"] + button["h"] / 2)
@@ -77,7 +79,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_history_prop("true", "clearing")
           assert prop("unreadCount") == "0", prop("unreadCount")
           notify("--app-name", "Ely Test", "清除时到达", "")
-          wait_prop("3", "historyCount")
+          wait_notif("3", "historyCount")
           # Both entries are one group, which fades out over motion.duration.base, so the clearing is still on.
           assert history_prop("clearing") == "true"
           wait_history_prop("false", "clearing", timeout=STAGGER // 1000 + 60)
@@ -85,30 +87,30 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert latest()["summary"] == "清除时到达", latest()
           assert prop("unreadCount") == "1", prop("unreadCount")
           ipc_void("notifications", "toggleDnd")
-          wait_prop("false", "dnd")
+          wait_notif("false", "dnd")
 
       check("Clicking clear-all clears the entries shown at that moment; one arriving during the fade-out stays", clear_race)
       def clear_unmounted():
           ipc_void("notifications", "toggleDnd")
-          wait_prop("true", "dnd")
+          wait_notif("true", "dnd")
           ipc_void("notifications", "clearAll")
-          wait_prop("0", "historyCount")
+          wait_notif("0", "historyCount")
           notify("--app-name", "Ely Test", "卸载前一", "")
           notify("--app-name", "Ely Test", "卸载前二", "")
-          wait_prop("2", "historyCount")
+          wait_notif("2", "historyCount")
           ipc_void("test-history", "focus", "clearAll")
           machine.send_key("ret")
           wait_history_prop("true", "clearing")
           ipc_void("test-history", "unmount")
           wait_history_prop("false", "mounted")
           assert history_prop("clearing") == "true"
-          wait_prop("0", "historyCount", timeout=(STAGGER + BASE) // 1000 + 60)
+          wait_notif("0", "historyCount", timeout=(STAGGER + BASE) // 1000 + 60)
           assert prop("unreadCount") == "0", prop("unreadCount")
           assert history_prop("clearing") == "false"
           ipc_void("test-history", "mount")
           wait_history_prop("true", "mounted")
           ipc_void("notifications", "toggleDnd")
-          wait_prop("false", "dnd")
+          wait_notif("false", "dnd")
 
       check("A clear-all finishes when the history is unloaded during its fade-out", clear_unmounted)
 
@@ -128,9 +130,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def group_dragged_away_then_arrival():
           ipc_void("notifications", "toggleDnd")
-          wait_prop("true", "dnd")
+          wait_notif("true", "dnd")
           ipc_void("notifications", "clearAll")
-          wait_prop("0", "historyCount")
+          wait_notif("0", "historyCount")
           history_of("Ely 拖走", "拖走前一", "拖走前二")
           found = layer("ely-test-history")
           box = json.loads(ipc("test-history", "geometry", "group", "0"))
@@ -145,21 +147,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # Released past the threshold: both entries are queued and the card slides out over motion.duration.base.
           wait_ipc(lambda output: json.loads(output)[0]["offset"] > box["w"] * 0.4 and json.loads(output)[0]["rows"] == 2, "test-history", "groups")
           notify("--app-name", "Ely 拖走", "拖走后到达", "")
-          wait_prop("3", "historyCount")
+          wait_notif("3", "historyCount")
           # The card slides back over motion.duration.base while the dragged entries wait out theirs.
-          wait_prop("1", "historyCount", timeout=BASE // 1000 + 60)
+          wait_notif("1", "historyCount", timeout=BASE // 1000 + 60)
           wait_for_output(machine, ipc_command("test-history", "groups"), lambda output: in_place("Ely 拖走", ["拖走后到达"])(one_line(output)), BASE // 1000 + 60)
           back_in_place_logged("Ely 拖走")
           ipc_void("notifications", "toggleDnd")
-          wait_prop("false", "dnd")
+          wait_notif("false", "dnd")
 
       check("A notification arriving while its app's group slides out after a drag stays, and the card comes back in place and opaque; the dragged entries are removed", group_dragged_away_then_arrival)
 
       def row_removed_then_arrival():
           ipc_void("notifications", "toggleDnd")
-          wait_prop("true", "dnd")
+          wait_notif("true", "dnd")
           ipc_void("notifications", "clearAll")
-          wait_prop("0", "historyCount")
+          wait_notif("0", "historyCount")
           history_of("Ely 逐条", "逐条一", "逐条二")
           ipc_void("test-history", "focus", "close")
           machine.send_key("spc")
@@ -167,11 +169,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_ipc(lambda output: json.loads(output)[0]["badge"] == "1", "test-history", "groups")
           assert prop("historyCount") == "2", prop("historyCount")
           notify("--app-name", "Ely 逐条", "逐条后到达", "")
-          wait_prop("3", "historyCount")
-          wait_prop("2", "historyCount", timeout=BASE // 1000 + 60)
+          wait_notif("3", "historyCount")
+          wait_notif("2", "historyCount", timeout=BASE // 1000 + 60)
           wait_for_output(machine, ipc_command("test-history", "groups"), lambda output: in_place("Ely 逐条", ["逐条后到达", "逐条一"])(one_line(output)), BASE // 1000 + 60)
           ipc_void("notifications", "toggleDnd")
-          wait_prop("false", "dnd")
+          wait_notif("false", "dnd")
 
       check("A notification arriving while a removed row of its app collapses does not cancel the removal; the group stays in place with the new and the remaining entry", row_removed_then_arrival)
 
@@ -183,7 +185,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_for_output(machine, "cat /tmp/actions", lambda output: [action for key, action in invoked(output) if key == notification_id] == ["act"])
           # Under DND the replacement gets no bubble, so nothing slides in under the old one while it is clicked.
           ipc_void("notifications", "toggleDnd")
-          wait_prop("true", "dnd")
+          wait_notif("true", "dnd")
           new_actions = [("default", "打开新的"), ("act", "新执行"), ("more", "更多")]
           assert bus_notify("新动作", replaces=notification_id, actions=new_actions, hints=[("resident", "b", "true")], timeout=0) == notification_id
           wait_ipc(lambda output: json.loads(output)["summary"] == "新动作", "notifications", "latest")
@@ -199,9 +201,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           after_body = json.loads(ipc("notifications", "bubbles"))
           assert [(bubble["summary"], bubble["leaving"]) for bubble in after_body] == [("旧动作", True)], after_body
           park_pointer()
-          wait_prop("0", "popupCount", timeout=BASE // 1000 + 60)
+          wait_notif("0", "popupCount", timeout=BASE // 1000 + 60)
           ipc_void("notifications", "toggleDnd")
-          wait_prop("false", "dnd")
+          wait_notif("false", "dnd")
           # Quickshell signals only changed fields, so this replacement changes the summary to show the bubble again.
           assert bus_notify("新动作再显示", replaces=notification_id, actions=new_actions, hints=[("resident", "b", "true")], timeout=0) == notification_id
           [new] = wait_bubbles(lambda found: len(found) == 1 and found[0]["summary"] == "新动作再显示" and found[0]["settled"])

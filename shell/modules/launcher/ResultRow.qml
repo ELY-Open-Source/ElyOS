@@ -2,6 +2,7 @@
 import QtQuick
 import Quickshell
 import Ely.Generated
+import qs.components
 
 Item {
     id: row

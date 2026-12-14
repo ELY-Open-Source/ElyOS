@@ -1,4 +1,4 @@
-// A Material Symbols glyph that cross-fades when it changes.
+// A Material Symbols glyph (docs/design.md section 1.9) that cross-fades when it changes.
 import QtQuick
 import Ely.Generated
 
@@ -9,16 +9,22 @@ Item {
     property color color: Theme.color.fg
     property real size: Theme.size.icon.md
     property string last: ""
+    property bool ready: false
 
     implicitWidth: size
     implicitHeight: size
 
     onGlyphChanged: {
+        if (!ready)
+            return;
         old.text = last;
         last = glyph;
         crossfade.restart();
     }
-    Component.onCompleted: last = glyph
+    Component.onCompleted: {
+        last = glyph;
+        ready = true;
+    }
 
     Text {
         id: old
@@ -28,6 +34,7 @@ Item {
         color: icon.color
         font.family: Theme.font.family.icon
         font.pixelSize: icon.size
+        font.variableAxes: front.font.variableAxes
     }
 
     Text {
@@ -38,6 +45,10 @@ Item {
         color: icon.color
         font.family: Theme.font.family.icon
         font.pixelSize: icon.size
+        font.variableAxes: {
+            "FILL": 0,
+            "wght": Theme.font.weight.regular
+        }
     }
 
     ParallelAnimation {

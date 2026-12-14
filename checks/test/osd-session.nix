@@ -86,11 +86,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
       import datetime
       import re
       import time
-      from typing import Any
-      from PIL import Image
 
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
+      ${desktop.imageHelpers}
       ${desktop.agreetyHelpers}
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
@@ -123,15 +123,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
               text = text.replace("{" + name + "}", str(value))
           return text
 
-      def monitor():
-          monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
-          assert len(monitors) == 1, monitors
-          return monitors[0]
-
-      def layers(namespace):
-          found = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))
-          return [layer for screen in found.values() for level in screen["levels"].values() for layer in level if layer["namespace"] == namespace]
-
       def wait_osd(predicate):
           state = json.loads(wait_ipc(lambda output: predicate(json.loads(output)), "osd", "state"))
           machine.log(f"osd: {json.dumps(state, ensure_ascii=False)}")
@@ -141,9 +132,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
           state = json.loads(wait_ipc(lambda output: predicate(json.loads(output)), "session", "state"))
           machine.log(f"session: {json.dumps(state, ensure_ascii=False)}")
           return state
-
-      def wait_bar(predicate):
-          return json.loads(wait_ipc(lambda output: predicate(json.loads(output)[0]), "bar", "state"))[0]
 
       def volume(*args):
           machine.succeed(user_shell(shlex.join([WPCTL, *args])))
@@ -161,30 +149,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def reserved_unchanged():
           assert monitor()["reserved"] == RESERVED, monitor()["reserved"]
-
-      # A real pointer: the VM's USB tablet, driven through QMP with absolute coordinates (0–0x7fff across the screen).
-      # QMPSession.send declares its arguments as dict[str, str], but input-send-event takes a list of events.
-      def send_events(events):
-          qmp = machine.qmp_client
-          assert qmp is not None
-          arguments: Any = {"events": events}
-          qmp.send("input-send-event", arguments)
-
-      def point_at(rect):
-          screen = monitor()
-          x = (rect["x"] + rect["width"] / 2) * screen["scale"]
-          y = (rect["y"] + rect["height"] / 2) * screen["scale"]
-          send_events([{"type": "abs", "data": {"axis": axis, "value": round(position / size * 0x7FFF)}} for axis, position, size in [("x", x, screen["width"]), ("y", y, screen["height"])]])
-
-      def click(rect):
-          point_at(rect)
-          for down in [True, False]:
-              send_events([{"type": "btn", "data": {"down": down, "button": "left"}}])
-
-      def screenshot(name):
-          path = os.path.join(os.environ["TMPDIR"], f"{name}.png")
-          machine.screenshot(path)
-          return Image.open(path).convert("RGB")
 
       def ready(state):
           return state["shown"] and state["settled"] and state["windowActive"]
@@ -363,13 +327,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("The bar's session button grows the menu from itself, four buttons in a column with the keyboard and lock focused, no scrim (S1)"):
           wait_session(closed)
-          bar = wait_bar(lambda state: True)
+          bar = wait_bar(lambda state: not state["sessionActive"])
           screen = monitor()
           # A desktop point away from the menu, in physical pixels, with the wallpaper's drift paused.
           spot = (round(100 * screen["scale"]), round(400 * screen["scale"]))
           ipc_void("background", "toggle")
           bare = screenshot("session-bare").getpixel(spot)
-          click(bar["rects"]["session"])
+          click_rect(bar["rects"]["session"])
           state = wait_session(lambda state: ready(state) and state["focused"] == "lock")
           assert state["error"] == "" and state["errorRect"] is None, state
           assert [(item["name"], item["label"], item["glyph"]) for item in state["buttons"]] == [("lock", STRINGS["session.lock"], "lock"), ("logout", STRINGS["session.logout"], "logout"), ("poweroff", STRINGS["session.poweroff"], "power_settings_new"), ("reboot", STRINGS["session.reboot"], "restart_alt")], state["buttons"]
@@ -377,7 +341,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           rects = [item["rect"] for item in state["buttons"]]
           assert all(rect["width"] == size and rect["height"] == size and rect["x"] == rects[0]["x"] for rect in rects), rects
           assert all(rects[i + 1]["y"] - rects[i]["y"] == size + TOKENS["space"]["lg"] for i in range(3)), rects
-          popout = wait_bar(lambda state: state["popout"]["item"] == "session")["popout"]
+          open_bar = wait_bar(lambda state: state["popout"]["item"] == "session" and state["sessionActive"] is True)
+          popout = open_bar["popout"]
           face = popout["rect"]
           # Centred under the button, or kept clear of the frame's corner at the screen's right edge (docs/design.md section 7).
           button_centre = bar["rects"]["session"]["x"] + bar["rects"]["session"]["width"] / 2
@@ -385,7 +350,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert abs(face["x"] + face["width"] - min(button_centre + face["width"] / 2, right_bound)) <= 1 and face["y"] == TOKENS["size"]["bar"]["height"], (face, bar["rects"]["session"], right_bound)
           assert all(face["x"] <= rect["x"] and rect["x"] + size <= face["x"] + face["width"] and rect["y"] + size <= face["y"] + face["height"] for rect in rects), (face, rects)
           assert len(layers("ely-bar-popout")) == 1 and layers("ely-session") == [], layers("ely-bar-popout")
-          assert screenshot("session-open").getpixel(spot) == bare, spot
+          open_shot = screenshot("session-open")
+          assert open_shot.getpixel(spot) == bare, spot
+          button_rect = bar["rects"]["session"]
+          active_pixel = open_shot.getpixel((round((button_rect["x"] + 4) * screen["scale"]), round((button_rect["y"] + button_rect["height"] / 2) * screen["scale"])))
+          assert near(active_pixel, rgb("active")), (active_pixel, rgb("active"))
           ipc_void("background", "toggle")
           reserved_unchanged()
 
@@ -402,20 +371,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
           popout = wait_bar(lambda state: not state["popout"]["shown"])["popout"]
           assert popout["input"]["height"] == 0, popout
           wait_session(closed)
-          wait_bar(lambda state: state["popout"]["item"] == "")
+          wait_bar(lambda state: state["popout"]["item"] == "" and state["sessionActive"] is False)
           assert layers("ely-bar-popout") == [], layers("ely-bar-popout")
 
       with subtest("CTRL+ALT+Delete opens the menu, and clicking outside the buttons closes it"):
           machine.send_key("ctrl-alt-delete")
           state = wait_session(lambda state: ready(state) and state["focused"] == "lock")
-          click({"x": 0, "y": monitor()["height"] / monitor()["scale"] - 1, "width": 0, "height": 0})
+          click_rect({"x": 0, "y": monitor()["height"] / monitor()["scale"] - 1, "width": 0, "height": 0})
           wait_session(closed)
 
       with subtest("A click on another bar item closes the menu at once: its keys stop and Esc closes the new face"):
           bar = wait_bar(lambda state: True)
-          click(bar["rects"]["session"])
+          click_rect(bar["rects"]["session"])
           wait_session(lambda state: ready(state) and state["focused"] == "lock")
-          click(bar["rects"]["weather"])
+          click_rect(bar["rects"]["weather"])
           wait_bar(lambda state: state["popout"]["item"] == "weather" and state["popout"]["shown"])
           state = wait_session(lambda state: not state["shown"])
           assert not state["windowActive"], state
@@ -439,7 +408,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               machine.log(f"{target}: {lines}")
               order = [next(i for i, line in enumerate(lines) if part in line) for part in [f"growing from session into {face}", "session: view stops taking keys", "session: closing"]]
               assert order == sorted(order), lines
-              click(bar["rects"]["session"])
+              click_rect(bar["rects"]["session"])
               state = wait_session(lambda state: ready(state) and state["focused"] == "lock")
               assert state["takesKeys"] and not opened(), (target, state)
               machine.send_key("down")
@@ -470,7 +439,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_session(closed)
           state = open_menu()
           face = session_face()
-          point_at(face)
+          pointer_at(*centre(face))
           # Wheel notches down (QEMU's mouse_move dz < 0) until lock has left the face.
           for _ in range(10):
               machine.send_monitor_command("mouse_move 0 0 -1")
@@ -599,7 +568,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("Lock in the menu locks the session through the lock screen and closes the menu"):
           state = open_menu()
-          click(button(state, "lock")["rect"])
+          click_rect(button(state, "lock")["rect"])
           wait_session(lambda state: not state["shown"])
           # The menu stays open until Hyprland reports the session locked (S1).
           assert machine.succeed(user_shell("hyprctl -i 0 locked")) == "true\n"
@@ -626,7 +595,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Reboot in the menu restarts the VM into the session"):
           before = boot_id()
           state = open_menu()
-          click(button(state, "reboot")["rect"])
+          click_rect(button(state, "reboot")["rect"])
           event = machine.wait_for_qmp_event(lambda event: event["event"] == "RESET", timeout=dt.timedelta(minutes=5))
           machine.log(f"qmp: {event}")
           assert event["data"]["guest"] is True and event["data"]["reason"] == "guest-reset", event

@@ -1,7 +1,7 @@
 // A user switch button beside the input card (docs/design.md section 4): chevron_left or chevron_right, shown when more than one user can log in.
 import QtQuick
 import Ely.Generated
-import "modules/bar"
+import qs.components
 
 Item {
     id: chevron

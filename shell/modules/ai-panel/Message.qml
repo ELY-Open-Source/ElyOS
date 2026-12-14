@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Quickshell
 import Ely.Generated
 import qs
+import qs.components
 
 Item {
     id: message
@@ -28,6 +29,13 @@ Item {
     readonly property bool assistant: author === "assistant"
     readonly property bool actionsShown: actions.shown
     readonly property color modeColor: mode === "cloud" ? Theme.color.ai.cloud : Theme.color.ai.local
+
+    function under(item: Item): bool {
+        if (pointer.x < 0)
+            return false;
+        const at = item.mapFromItem(message, pointer.x, pointer.y - y);
+        return at.x >= 0 && at.y >= 0 && at.x < item.width && at.y < item.height;
+    }
 
     width: contentWidth
     implicitHeight: assistant ? reply.implicitHeight : bubble.height
@@ -173,7 +181,7 @@ Item {
 
                 Icon {
                     Layout.alignment: Qt.AlignTop
-                    name: "error"
+                    glyph: "error"
                     size: Theme.size.icon.md
                     color: Theme.color.danger
                 }
@@ -250,10 +258,10 @@ Item {
                     property bool copied: false
 
                     visible: message.phase === "done" || message.phase === "stopped"
-                    icon: copied ? "check" : "content_copy"
-                    tip: Strings.text("ai.copy")
-                    tipAlignRight: true
-                    tipAbove: true
+                    glyph: copied ? "check" : "content_copy"
+                    label: Strings.text("ai.copy")
+                    hovered: message.under(copy)
+                    tipSide: "above"
                     onClicked: {
                         Quickshell.clipboardText = message.body;
                         copied = true;
@@ -269,12 +277,14 @@ Item {
                 }
 
                 IconButton {
+                    id: retry
+
                     objectName: message.last ? "retry" : ""
                     visible: message.last && (message.phase === "done" || message.phase === "stopped")
-                    icon: "refresh"
-                    tip: Strings.text("ai.retry")
-                    tipAlignRight: true
-                    tipAbove: true
+                    glyph: "refresh"
+                    label: Strings.text("ai.retry")
+                    hovered: message.under(retry)
+                    tipSide: "above"
                     onClicked: message.chat.retry()
                 }
             }

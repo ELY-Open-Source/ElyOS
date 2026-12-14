@@ -120,9 +120,7 @@ in
 {
   inherit testShell;
   pythonHelpers = ''
-    import json
     import re
-    from typing import Any, cast
 
     TOKENS = json.load(open("${../../../design/tokens.json}"))
     STRINGS = json.load(open("${../../../shell/strings/zh_CN.json}"))
@@ -137,32 +135,11 @@ in
     MAX_VISIBLE = TOKENS["size"]["notification"]["maxVisible"]
     SPACE = TOKENS["space"]
 
-    def one_line(output):
-        assert output.endswith("\n") and output.count("\n") == 1, repr(output)
-        return output[:-1]
-
-    # Quickshell 0.3.2 `qs ipc` exits 0 even for a missing target or function and reports it on stderr, so stderr is part of the checked output.
-    def ipc_command(target, *args):
-        return user_shell(" ".join([QS, "ipc", "call", target, *args]) + " 2>&1")
-
-    def ipc_void(target, *args):
-        output = machine.succeed(ipc_command(target, *args))
-        assert output == "", repr(output)
-
-    def ipc(target, *args):
-        return one_line(machine.succeed(ipc_command(target, *args)))
-
-    def wait_ipc(predicate, target, *args):
-        return one_line(wait_for_output(machine, ipc_command(target, *args), lambda output: predicate(one_line(output))))
-
-    def prop_command(name):
-        return user_shell(f"{QS} ipc prop get notifications {name} 2>&1")
-
     def prop(name):
-        return one_line(machine.succeed(prop_command(name)))
+        return ipc_prop("notifications", name)
 
-    def wait_prop(expected, name, timeout=60):
-        wait_for_output(machine, prop_command(name), lambda output: one_line(output) == expected, timeout)
+    def wait_notif(expected, name, timeout=60):
+        wait_prop(expected, "notifications", name, timeout)
 
     def wait_bubbles(predicate):
         return json.loads(wait_ipc(lambda output: predicate(json.loads(output)), "notifications", "bubbles"))
@@ -194,36 +171,30 @@ in
     # Read once: the test never changes the monitor, and a pointer move then costs no command in the guest.
     def screen_size():
         if not screen:
-            monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
-            assert len(monitors) == 1 and (monitors[0]["x"], monitors[0]["y"]) == (0, 0), monitors
-            screen.extend([monitors[0]["width"] / monitors[0]["scale"], monitors[0]["height"] / monitors[0]["scale"]])
+            found = monitor()
+            assert (found["x"], found["y"]) == (0, 0), found
+            screen.extend([found["width"] / found["scale"], found["height"] / found["scale"]])
         return screen[0], screen[1]
-
-    def qmp_events(arguments):
-        qmp = machine.qmp_client
-        assert qmp is not None
-        qmp.send("input-send-event", cast(Any, arguments))
 
     def pointer_to(x, y):
         width, height = screen_size()
-        qmp_events({"events": [
+        send_events([
             {"type": "abs", "data": {"axis": "x", "value": round(x * ABS_MAX / width)}},
             {"type": "abs", "data": {"axis": "y", "value": round(y * ABS_MAX / height)}},
-        ]})
+        ])
 
     def click():
-        for down in [True, False]:
-            qmp_events({"events": [{"type": "btn", "data": {"down": down, "button": "left"}}]})
+        pointer_button(True)
+        pointer_button(False)
 
     def press(down):
-        qmp_events({"events": [{"type": "btn", "data": {"down": down, "button": "left"}}]})
+        pointer_button(down)
 
     def bubble_texts(bubble):
         return {key: bubble[key] for key in ["summary", "body"]}
 
     def layer(namespace):
-        data = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j layers")))
-        [found] = [layer for monitor in data.values() for level in monitor["levels"].values() for layer in level if layer["namespace"] == namespace]
+        [found] = layers(namespace)
         return found
 
     def park_pointer():
@@ -246,10 +217,10 @@ in
         busctl("call", BUS, PATH, BUS, "CloseNotification", "u", notification_id)
 
     def history_prop(name):
-        return one_line(machine.succeed(user_shell(f"{QS} ipc prop get test-history {name} 2>&1")))
+        return ipc_prop("test-history", name)
 
     def wait_history_prop(expected, name, timeout=60):
-        wait_for_output(machine, user_shell(f"{QS} ipc prop get test-history {name} 2>&1"), lambda output: one_line(output) == expected, timeout)
+        wait_prop(expected, "test-history", name, timeout)
 
     def monitors_of_shell():
         found = []

@@ -132,7 +132,21 @@ Scope {
         }
     }
 
+    Connections {
+        target: PanelState
+
+        function onSessionToggleRequested(): void {
+            ipc.toggle();
+        }
+
+        function onSessionCloseRequested(): void {
+            ipc.close();
+        }
+    }
+
     IpcHandler {
+        id: ipc
+
         target: "session"
 
         function toggle(): void {

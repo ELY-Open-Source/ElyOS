@@ -10,6 +10,7 @@ import qs.state
 import qs.modules.weather
 import "motion.mjs" as Motion
 import "layout.mjs" as Layout
+import qs.components
 
 PanelWindow {
     id: window
@@ -71,6 +72,7 @@ PanelWindow {
             tray: tray.snapshot(),
             clockActive: clockButton.active,
             statusActive: statusItem.active,
+            sessionActive: session.active,
             clock: clock.text,
             folding: tray.folding,
             weather: {
@@ -100,8 +102,13 @@ PanelWindow {
         };
     }
 
-    // The bar grows from the frame's thickness with drawerIn and shrinks back with drawerOut and the rebound (docs/design.md 1.8 rule 1).
-    // The edge follows the wall clock on each frame: Qt Quick's animations advance one refresh interval per frame, which runs slow or fast where frames do not come once per refresh (a virtual machine's display).
+    // Asks a module in this shell to toggle its surface (docs/design.md section 2.1).
+    function request(module: string, toggle: var): void {
+        console.info(`bar: asking ${module} to toggle`);
+        toggle();
+    }
+
+    // Moves the bar edge on the wall clock with drawerIn or drawerOut plus rebound (docs/design.md 1.8 rule 1).
     function move(): void {
         console.info(`bar: bar on ${modelData.name} ${shown ? "showing" : "hiding"} from edge ${edge}`);
         motion.path = shown ? {
@@ -206,10 +213,10 @@ PanelWindow {
 
                 anchors.verticalCenter: parent.verticalCenter
                 active: PanelState.aiPanelOpen
-                onClicked: aiCall.run()
+                onClicked: window.request("ai-panel", PanelState.aiPanelToggleRequested)
                 onModeColorChanged: logo.bounce()
 
-                Logo {
+                Mark {
                     id: logo
 
                     anchors.verticalCenter: parent.verticalCenter
@@ -328,7 +335,7 @@ PanelWindow {
                 id: statusItem
 
                 anchors.verticalCenter: parent.verticalCenter
-                onClicked: controlCenterCall.run()
+                onClicked: window.request("control-center", PanelState.controlCenterToggleRequested)
             }
 
             BarButton {
@@ -336,7 +343,7 @@ PanelWindow {
 
                 anchors.verticalCenter: parent.verticalCenter
                 active: PanelState.controlCenterOpen
-                onClicked: controlCenterCall.run()
+                onClicked: window.request("control-center", PanelState.controlCenterToggleRequested)
 
                 Text {
                     id: clock
@@ -357,7 +364,7 @@ PanelWindow {
 
                 anchors.verticalCenter: parent.verticalCenter
                 active: PanelState.sessionOpen
-                onClicked: sessionCall.run()
+                onClicked: window.request("session", PanelState.sessionToggleRequested)
 
                 Icon {
                     glyph: "power_settings_new"
@@ -371,26 +378,5 @@ PanelWindow {
         id: systemClock
 
         precision: SystemClock.Minutes
-    }
-
-    IpcCall {
-        id: aiCall
-
-        target: "ai-panel"
-        method: "toggle"
-    }
-
-    IpcCall {
-        id: controlCenterCall
-
-        target: "control-center"
-        method: "toggle"
-    }
-
-    IpcCall {
-        id: sessionCall
-
-        target: "session"
-        method: "toggle"
     }
 }

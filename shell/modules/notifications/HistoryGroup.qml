@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import Ely.Generated
 import qs
 import "../bar/pointer.mjs" as Pointer
+import qs.components
 
 Item {
     id: root
@@ -223,8 +224,15 @@ Item {
                         IconButton {
                             objectName: "close"
                             glyph: "close"
+                            implicitWidth: Theme.size.icon.md
+                            implicitHeight: Theme.size.icon.md
+                            glyphSize: Theme.size.icon.sm
+                            glyphColor: Theme.color.fgSubtle
+                            cornerRadius: Theme.radius.full
+                            tipSide: "left"
                             label: Strings.text("notifications.close")
                             focusable: true
+                            dimDisabled: false
                             shown: rowHover.hovered || root.under(row) || root.scrolling
                             enabled: row.reveal === 1
                             onClicked: NotificationStore.removeHistory(row.modelData.key)
@@ -288,7 +296,7 @@ Item {
 
                 FocusRing {
                     shown: badge.activeFocus
-                    radius: Theme.radius.full
+                    cornerRadius: Theme.radius.full
                 }
 
                 Row {

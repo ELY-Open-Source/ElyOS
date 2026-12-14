@@ -8,9 +8,9 @@ import Quickshell
 import Quickshell.Io
 import Ely.Generated
 import qs
-import "modules/bar"
 import "modules/bar/format.mjs" as Format
 import "login.mjs" as Flow
+import qs.components
 
 Item {
     id: card

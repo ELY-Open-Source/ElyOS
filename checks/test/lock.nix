@@ -129,13 +129,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
+      ${desktop.imageHelpers}
       ${desktop.motionHelpers (lib.getExe pkgs.nodejs)}
 
       ${builtins.readFile ./lib/recording.py}
 
       import time
-
-      from PIL import Image
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       TOKENS = json.load(open("${../../design/tokens.json}"))
@@ -235,15 +235,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def settled(state):
           return shown(state) and state["card"]["settled"]
-
-      def screen():
-          [monitor] = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
-          return monitor
-
-      def screenshot(name):
-          path = os.path.join(os.environ["TMPDIR"], f"{name}.png")
-          machine.screenshot(path)
-          return Image.open(path).convert("RGB")
 
       def card_motions():
           """The lock card's motions every lock process logged so far, oldest first: (kind, frames); the square's are [ms, rotation, width, height], the card's [ms, right edge, bottom edge]."""
@@ -366,7 +357,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           card = state["card"]
           assert card["hint"] == "" and card["length"] == 0, state
           # K1: the card in the middle of the screen, the media card's empty state with no control, the unread count only.
-          size = screen()
+          size = monitor()
           expected = [size["width"] * 0.11, size["height"] * 0.15, size["width"] * CARD["cardWidthRatio"], size["height"] * CARD["cardHeightRatio"]]
           assert all(abs(card["rect"][key] - value) <= 2 for key, value in zip(["x", "y", "width", "height"], expected)), (card["rect"], expected)
           assert card["color"] == BG, card["color"]
@@ -711,7 +702,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # Last on this node: the session stays locked with no lock screen (Hyprland's lockdead).
 
       with subtest("On a narrow or short screen the card keeps the capsule, the error bar and the hint line inside it: the side cards and the avatar give way, PAM's text past two lines is cut (K1)"):
-          name = screen()["name"]
+          name = monitor()["name"]
 
           def inside(inner, outer):
               return inner["x"] >= outer["x"] - 0.5 and inner["y"] >= outer["y"] - 0.5 and inner["x"] + inner["width"] <= outer["x"] + outer["width"] + 0.5 and inner["y"] + inner["height"] <= outer["y"] + outer["height"] + 0.5
@@ -789,10 +780,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("lock lock shows the square, turns it upright and opens it into the card on cardExpand; the unlock closes the card back into the square on drawerOut (K3, K6)"):
           # The VM's display offers 1280x800 only at 75 Hz, faster than its software rendering draws a frame, so motion is recorded at 60 Hz.
-          lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "1" })' % screen()["name"]
+          lua = 'hl.monitor({ output = "%s", mode = "1280x800@60", position = "0x0", scale = "1" })' % monitor()["name"]
           machine.log(machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}")))
           wait_json("hyprctl -i 0 -j monitors", lambda monitors: [round(m["refreshRate"]) for m in monitors] == [60])
-          size = screen()
+          size = monitor()
           seed_edge, seed_bottom = round((size["width"] + CARD["seed"]) / 2), round((size["height"] + CARD["seed"]) / 2)
           card_edge, card_bottom = round((size["width"] + round(size["width"] * CARD["cardWidthRatio"])) / 2), round((size["height"] + round(size["height"] * CARD["cardHeightRatio"])) / 2)
           # K3's square as drawn on the screen's middle row, past the seed icon, before the card opens.

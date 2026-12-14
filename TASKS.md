@@ -981,11 +981,15 @@
   - 对照：把 Bar.qml 的放行改回“任一屏已出现”，`test-bar` 的双屏子测试失败（ELY-2 的“顶栏展开”早于它的壁纸出现），改回后通过。
   - 第 5 次：全量全部 ok（17 个 VM 测试），`verify: ok`，退出 0；宿主上两个 Android 模拟器仍在运行。
   - 未解决（reviewer 第 3 轮 FAIL）：(1) 移除屏幕时 Bar.qml 的 `shown` 因 modelData 为 null 变为 false，BarWindow 的 `move()` 读 `modelData.name` 抛 TypeError（verify.log 中 test-lock 记录）。第 3 轮后已改为屏幕已移除时不移动，`test-bar` 通过、该错误不再出现，未经复审。(2) 控制中心的焦点与滚动修复超出 W1，按 reviewer 意见单独提交（HEAD 同样复现）。另：移除屏幕时 BarWindow 177 行、Popout 51/703 行读 null 屏幕的警告在 HEAD 已存在，未处理。
-- [ ] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
+- [x] T21 共用控件与同进程接口（自进化：同类重复出现两次以上）
   - 内容：把各模块各自带的 Mark/Logo、ModeBadge、Icon、Tooltip、IconButton 等合成 `shell/components/` 的一份（设计稿 2.5）；各测试文件里重复的 IPC、点击辅助并入 `checks/test/lib/desktop.nix`；顶栏、启动器经 `/proc/self/exe ipc call` 调其他模块处改为同进程接口；补会话按钮的打开态底色。行为不变，不引入违反 D17 的东西。
   - 完成标准：各模块目录里不再有上述控件的副本（给出查的命令和结果）；现有 VM 测试全部通过且断言不减；verify 退出 0。
   - 依赖：T8, T9b, T10b, T13c, T15c, T29c, T35
   - 文件：shell/components/*, shell/modules/*, checks/test/*
+  - 实现：共用控件合入 `shell/components/{FocusRing,Icon,IconButton,Mark,ModeBadge,Tooltip}.qml`，删除 `ai-panel`、`bar`、`control-center`、`launcher`、`notifications` 内的重复控件与 `bar/IpcCall.qml`，`greeter/`、`lock/` 改为共享 `shell/components/`；`PanelState.qml` 增加同进程信号（`aiPanelToggleRequested`、`aiPanelCloseRequested`、`aiAskRequested`、`controlCenterToggleRequested`、`controlCenterCloseRequested`、`sessionToggleRequested`、`sessionCloseRequested`），替换 `BarWindow`、`Popout`、`Launcher` 的 `/proc/self/exe ipc call`，同步更新 `docs/design.md` 2.1/2.3；`BarWindow` 会话按钮打开态底色由 `PanelState.sessionOpen` 驱动并在 `test-osd-session` 补 `sessionActive` 与像素断言；重复的 `ipc_prop`、`bar_state`、`wait_bar`、`pointer_at_on`、`click_at_on`、`monitor`、`layers`、`popout_motions`、`screenshot`/`pixel` 并入 `checks/test/lib/desktop.nix`。
+  - 顾问 (b)：第 2 轮 `IconButton` 提示误受 `usable` 限制被 reviewer 打回；按顾问建议把提示改为 `enabled && hovered`，拆分根 `shown` 渐变与内层即时禁灰，`HistoryGroup` 关闭钮设 `dimDisabled: false`，并补正反提示实测（AI 面板无本地提供方时悬停 `send` 显示 `ai.send`、控制中心禁用 `cardPrevious` 悬停无提示）；实测中暴露 AI 小窗内 `area.containsMouse` 收不到指针移动，已将 AI 面板 6 个 `IconButton` 接入 `view.pointer` / `Pointer.under`。
+  - 查重结果：`git ls-files shell/modules greeter lock | grep -E '/(Mark|Logo|ModeBadge|Icon|Tooltip|Tip|FocusRing|IconButton|ControlButton|IpcCall)\.qml$'` 无输出；`git grep -n "/proc/self/exe" shell/` 仅剩 `shell/modules/session/Session.qml:22`（调独立锁屏进程）。
+  - 验证与评审：`node tools/verify.mjs` 全部 31 项通过（`verify: ok`，退出 0）；reviewer 第 3 轮 PASS。
 - [ ] T37 开机动画：磁盘密码状态
   - 内容：补齐 design.md 第 3 节“需要磁盘密码”状态缺的 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长曲线与形状、2 倍缩放素材、圆点上限；只用已有令牌），并在 ely 主题里实现。
   - 完成标准：新测试用带 LUKS 加密盘的虚拟机冷启动：出现提示帧（锁图标与圆点可见）、输入正确密码后进入系统、输错后圆点清空；导出截图；verify 退出 0。

@@ -272,22 +272,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
     };
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
-      import json
-      import re
-      import subprocess
       import time
-      from typing import Any
-      from PIL import Image
 
       ${desktop.pythonHelpers}
+      ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
+      ${desktop.imageHelpers}
+      ${desktop.motionHelpers (lib.getExe pkgs.nodejs)}
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       TOKENS = json.load(open("${../../design/tokens.json}"))
       FRAME = TOKENS["size"]["frame"]["thickness"]
       RADIUS = TOKENS["radius"]["frame"]
       BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
-      NODE = "${lib.getExe pkgs.nodejs}"
-      REFERENCE = "${../../tools/lib}/reference.mjs"
       CURL = "${lib.getExe pkgs.curl}"
       KEY = "${key}"
       KEY_FILE = "${keyFile}"
@@ -311,20 +308,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def via(mode, model):
           return fill("ai.message.via", mode=mode, model=model)
 
-      def one_line(output):
-          assert output.endswith("\n") and output.count("\n") == 1, repr(output)
-          return output[:-1]
+      def ai_command(*args):
+          return ipc_command("ai-panel", *args)
 
-      # Quickshell 0.3.2 `qs ipc` exits 0 even for a missing target or function and reports it on stderr, so stderr is part of the checked output.
-      def ipc_command(*args):
-          return user_shell(" ".join([QS, "ipc", "call", "ai-panel", *[shlex.quote(arg) for arg in args]]) + " 2>&1")
-
-      def ipc_void(*args):
-          output = machine.succeed(ipc_command(*args))
-          assert output == "", repr(output)
+      def ai_void(*args):
+          ipc_void("ai-panel", *args)
 
       def state():
-          return json.loads(one_line(machine.succeed(ipc_command("state"))))
+          return json.loads(ipc("ai-panel", "state"))
 
       def shell_log():
           return machine.succeed(user_shell(f"{QS} log 2>&1"))
@@ -332,7 +323,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       # On a timeout the shell's log and the stubs' journals show what happened in between.
       def wait_state(predicate, timeout=60):
           try:
-              output = wait_for_output(machine, ipc_command("state"), lambda output: predicate(json.loads(one_line(output))), timeout)
+              output = wait_for_output(machine, ai_command("state"), lambda output: predicate(json.loads(one_line(output))), timeout)
           except AssertionError:
               machine.log(machine.execute(user_shell(f"{QS} log 2>&1"))[1])
               machine.log(machine.execute("journalctl --no-pager -o cat -u ai-stub-local -u ai-stub-remote")[1])
@@ -393,27 +384,27 @@ if pkgs.stdenv.hostPlatform.isLinux then
           before = reserved()
           found = state()
           assert found["aiPanelOpen"] is False and found["selected"] == "ollama" and found["mode"] == "local", found
-          assert bar()["popout"]["item"] == "", bar()["popout"]
-          ipc_void("open")
+          assert bar_state()["popout"]["item"] == "", bar_state()["popout"]
+          ai_void("open")
           wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
-          found = bar()
+          found = bar_state()
           check_placed(found["popout"], found["rects"]["ai"])
           assert reserved() == before, (before, reserved())
 
       with subtest("Hovering the AI entry opens nothing; clicking it grows the ai-panel from the bar in one motion, never drawing back; clicking it again closes it (T34, D26)"):
-          ipc_void("close")
+          ai_void("close")
           wait_state(lambda found: not found["aiPanelOpen"])
           wait_bar(lambda found: found["popout"]["item"] == "")
-          entry = bar()["rects"]["ai"]
-          pointer_to(round(entry["x"] + entry["width"] / 2), round(entry["y"] + entry["height"] / 2))
+          entry = bar_state()["rects"]["ai"]
+          pointer_at(round(entry["x"] + entry["width"] / 2), round(entry["y"] + entry["height"] / 2))
           time.sleep((TOKENS["motion"]["duration"]["tooltipDelay"] + 500) / 1000)
-          popout = bar()["popout"]
+          popout = bar_state()["popout"]
           assert (popout["shown"], popout["engaged"], popout["item"]) == (False, False, ""), popout
           start = len(shell_log())
           machine.send_monitor_command("mouse_button 1")
           machine.send_monitor_command("mouse_button 0")
           wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
-          found = bar()
+          found = bar_state()
           check_placed(found["popout"], found["rects"]["ai"])
           log = shell_log()[start:]
           motions = popout_motions(log)
@@ -431,7 +422,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_monitor_command("mouse_button 0")
           wait_state(lambda found: not found["aiPanelOpen"])
           wait_bar(lambda found: not found["popout"]["shown"])
-          ipc_void("open")
+          ai_void("open")
           wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
 
       with subtest("A local reply streams: the first chunk shows with the local label while the stub holds, then the whole text; the user's curlrc is not read"):
@@ -452,20 +443,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("The reply ends at [DONE] even when the server keeps the connection open"):
           answer_next("local", "linger")
-          ipc_void("ask", "linger")
+          ai_void("ask", "linger")
           found = wait_state(lambda found: last(found)["phase"] == "done" and not found["busy"])
           assert last(found)["body"] == FULL, last(found)
           wait_stub("local", lambda seen: seen["disconnects"] == 1)
 
       with subtest("An event whose JSON spans several data lines is one chunk"):
           answer_next("local", "multiline")
-          ipc_void("ask", "multiline")
+          ai_void("ask", "multiline")
           found = wait_state(lambda found: last(found)["phase"] in ("done", "error"))
           assert last(found)["phase"] == "done" and last(found)["body"] == FULL, last(found)
 
       with subtest("A CRLF stream shows its first chunk while the server holds the rest"):
           answer_next("local", "crlf-hold")
-          ipc_void("ask", "crlf")
+          ai_void("ask", "crlf")
           found = wait_state(lambda found: last(found)["body"] == FIRST)
           assert last(found)["phase"] == "streaming" and found["busy"] is True, found
           stub("local", "POST", "/control/release")
@@ -474,7 +465,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A body that starts with a byte order mark shows its first chunk while the server holds the rest"):
           answer_next("local", "bom-hold")
-          ipc_void("ask", "bom")
+          ai_void("ask", "bom")
           found = wait_state(lambda found: last(found)["body"] == FIRST)
           assert last(found)["phase"] == "streaming" and found["busy"] is True, found
           stub("local", "POST", "/control/release")
@@ -483,47 +474,47 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("Fifty thousand keep-alive comments under the receive limit, then the reply shows in full"):
           answer_next("local", "pings")
-          ipc_void("ask", "pings")
+          ai_void("ask", "pings")
           found = wait_state(lambda found: last(found)["phase"] in ("done", "error"))
           assert last(found)["phase"] == "done" and last(found)["body"] == FULL, last(found)
 
       with subtest("Keep-alive comments of more than 4 MiB in UTF-8, though fewer than 4 Mi characters, end in ai.error.interrupted"):
           answer_next("local", "wide-pings")
-          ipc_void("ask", "wide pings")
+          ai_void("ask", "wide pings")
           found = wait_state(lambda found: not found["busy"] and last(found)["phase"] in ("done", "error"))
           assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"] and last(found)["body"] == "", last(found)
 
       with subtest("A header that is not UTF-8, then an unfinished data value one byte past the event limit, ends in ai.error.interrupted"):
           answer_next("local", "latin1-long")
-          ipc_void("ask", "latin1 header")
+          ai_void("ask", "latin1 header")
           found = wait_state(lambda found: not found["busy"] and last(found)["phase"] in ("done", "error"))
           assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"] and last(found)["body"] == FIRST, last(found)
 
       with subtest("A data line that is not UTF-8 ends in ai.error.interrupted at its line end, while the server holds the stream open"):
           answer_next("local", "bad-line")
-          ipc_void("ask", "bad line")
+          ai_void("ask", "bad line")
           found = wait_state(lambda found: not found["busy"] and last(found)["phase"] in ("done", "error"))
           assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"] and last(found)["body"] == FIRST, last(found)
 
       with subtest("A stream cut inside its [DONE] event, and an event whose data is null, end in ai.error.interrupted"):
           for mode, body in [("cut-done", FIRST), ("null", "")]:
               answer_next("local", mode)
-              ipc_void("ask", mode)
+              ai_void("ask", mode)
               found = wait_state(lambda found: last(found)["phase"] in ("done", "error") and not found["busy"])
               assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"] and last(found)["body"] == body, (mode, last(found))
 
       with subtest("The HTTP status decides before the body: a 401 event stream is ai.error.auth, a 500 whose body is [DONE] is ai.error.http"):
           for mode, error in [("auth-sse", fill("ai.error.auth", provider="ollama")), ("http-done", fill("ai.error.http", status="500"))]:
               answer_next("local", mode)
-              ipc_void("ask", mode)
+              ai_void("ask", mode)
               found = wait_state(lambda found: last(found)["phase"] in ("done", "error") and not found["busy"])
               assert last(found)["phase"] == "error" and last(found)["error"] == error and last(found)["body"] == "", (mode, last(found))
 
       with subtest("Scrolling up while a reply streams stops following; later chunks do not pull the view down"):
           answer_next("local", "long-hold")
-          ipc_void("ask", "long")
+          ai_void("ask", "long")
           wait_state(lambda found: last(found)["body"] == LONG and found["atEnd"] and found["follow"])
-          pointer_to(*centre("messages"))
+          pointer_at(*control_centre("messages"))
           # Five wheel notches up (QEMU's mouse_move dz > 0); the rest of the reply is released right after them.
           for _ in range(5):
               machine.send_monitor_command("mouse_move 0 0 1")
@@ -544,7 +535,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Without a key in the keyring a cloud request ends in ai.error.no_key"):
           machine.succeed(user_shell("printf %s ely-test | gnome-keyring-daemon --unlock > /dev/null"))
           machine.succeed(user_shell("gnome-keyring-daemon --start --components=secrets > /dev/null"))
-          ipc_void("ask", "no key")
+          ai_void("ask", "no key")
           found = wait_state(lambda found: last(found)["phase"] == "error")
           reply = last(found)
           assert reply["error"] == fill("ai.error.no_key", provider="remote"), reply
@@ -553,7 +544,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("With the key stored, the cloud request carries it as the bearer token and the reply is labelled cloud"):
           machine.succeed(user_shell(f"secret-tool store --label='ElyOS AI remote' ely-ai-provider remote < {KEY_FILE}"))
-          ipc_void("ask", "cloud question")
+          ai_void("ask", "cloud question")
           found = wait_state(lambda found: last(found)["phase"] == "done")
           reply = last(found)
           assert reply["body"] == FULL and reply["mode"] == "cloud" and reply["via"] == via(CLOUD, "cloud-large"), reply
@@ -566,7 +557,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Errors that echo the key and the question reach the panel as error blocks, and neither reaches the shell's log"):
           for mode, error in [("401", fill("ai.error.auth", provider="remote")), ("leak-error", STRINGS["ai.error.interrupted"]), ("leak-bad", STRINGS["ai.error.interrupted"])]:
               answer_next("remote", mode)
-              ipc_void("ask", f"{mode} {SECRET_TOPIC}")
+              ai_void("ask", f"{mode} {SECRET_TOPIC}")
               found = wait_state(lambda found: last(found)["phase"] == "error")
               assert last(found)["error"] == error, (mode, last(found))
           log = shell_log()
@@ -576,7 +567,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("Turning on local only during a cloud stream: the cloud request is closed before the selection moves to the first local provider"):
           answer_next("remote", "hold")
-          ipc_void("ask", "long cloud answer")
+          ai_void("ask", "long cloud answer")
           found = wait_state(lambda found: last(found)["body"] == FIRST)
           assert last(found)["mode"] == "cloud" and found["mode"] == "cloud", found
           held = stub_state("remote")
@@ -607,7 +598,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           type_line("typed")
           found = wait_state(lambda found: last(found)["phase"] == "done" and found["messages"][-2]["body"] == "typed")
           assert last(found)["mode"] == "local", last(found)
-          ipc_void("ask", "stay local")
+          ai_void("ask", "stay local")
           found = wait_state(lambda found: last(found)["phase"] == "done" and found["messages"][-2]["body"] == "stay local")
           assert last(found)["mode"] == "local", last(found)
           machine.send_key("ctrl-l")
@@ -626,7 +617,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A stream that breaks off reads as ai.error.interrupted; clicking retry asks again and succeeds"):
           answer_next("local", "drop")
-          ipc_void("ask", "fragile")
+          ai_void("ask", "fragile")
           found = wait_state(lambda found: last(found)["phase"] == "error")
           reply = last(found)
           assert reply["error"] == STRINGS["ai.error.interrupted"] and reply["body"] == FIRST and reply["via"] == via(LOCAL, "llama3"), reply
@@ -640,27 +631,44 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("An error while the panel is closed sets AiState.unseenError until the panel opens"):
           answer_next("local", "hold-drop")
-          ipc_void("ask", "while away")
+          ai_void("ask", "while away")
           wait_state(lambda found: last(found)["body"] == FIRST)
-          ipc_void("close")
+          ai_void("close")
           wait_state(lambda found: not found["aiPanelOpen"])
           stub("local", "POST", "/control/release")
           found = wait_state(lambda found: last(found)["phase"] == "error")
           assert found["unseenError"] is True and last(found)["error"] == STRINGS["ai.error.interrupted"], found
-          ipc_void("open")
+          ai_void("open")
           found = wait_state(lambda found: found["aiPanelOpen"])
           assert found["unseenError"] is False, found
 
       with subtest("ask with the panel closed opens it and sends the text"):
-          ipc_void("close")
+          ai_void("close")
           wait_state(lambda found: not found["aiPanelOpen"] and not found["settled"])
           wait_bar(lambda found: found["popout"]["item"] == "")
           requests = stub_state("local")["requests"]
-          ipc_void("ask", "from the launcher")
+          ai_void("ask", "from the launcher")
           found = wait_state(lambda found: found["aiPanelOpen"] and last(found)["phase"] == "done")
           assert found["messages"][-2] == {"author": "user", "body": "from the launcher", "phase": "done", "mode": "", "via": "", "stopped": "", "error": "", "actions": None}, found
           seen = stub_state("local")
           assert seen["requests"] == requests + 1 and seen["messages"][-1][-1] == {"role": "user", "content": "from the launcher"}, seen
+
+      with subtest("Asking AI from the launcher reaches ai-panel in process, closes the launcher and sends the text"):
+          ai_void("close")
+          wait_state(lambda found: not found["aiPanelOpen"] and not found["settled"])
+          wait_bar(lambda found: found["popout"]["item"] == "")
+          requests = stub_state("local")["requests"]
+          hypr(f"eval {shlex.quote('hl.config({ input = { repeat_delay = 2000 } })')}")
+          ipc_void("launcher", "open")
+          wait_ipc(lambda output: json.loads(output)["shown"] and json.loads(output)["settled"], "launcher", "state")
+          machine.send_chars("?ask in process")
+          wait_ipc(lambda output: json.loads(output)["query"] == "?ask in process", "launcher", "state")
+          machine.send_key("ret")
+          wait_ipc(lambda output: not json.loads(output)["shown"], "launcher", "state")
+          found = wait_state(lambda found: found["aiPanelOpen"] and last(found)["phase"] == "done")
+          assert found["messages"][-2] == {"author": "user", "body": "ask in process", "phase": "done", "mode": "", "via": "", "stopped": "", "error": "", "actions": None}, found
+          seen = stub_state("local")
+          assert seen["requests"] == requests + 1 and seen["messages"][-1][-1] == {"role": "user", "content": "ask in process"}, seen
 
       with subtest("Screenshot: one question and answer with its destination label"):
           click("localOnly")
@@ -669,29 +677,29 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: found["inputFocused"])
           machine.send_key("ctrl-l")
           wait_state(lambda found: found["messages"] == [] and found["settled"])
-          empty = bar()["popout"]["rect"]["height"]
-          ipc_void("ask", "hello")
+          empty = bar_state()["popout"]["rect"]["height"]
+          ai_void("ask", "hello")
           wait_state(lambda found: len(found["messages"]) == 2 and last(found)["phase"] == "done" and found["settled"])
           # As tall as its contents: the reply makes it taller (T34).
-          grown = bar()["popout"]["rect"]["height"]
+          grown = bar_state()["popout"]["rect"]["height"]
           assert empty < grown <= popout_bounds()["reach"], (empty, grown)
           output = machine.succeed(user_shell(f"{QS} ipc call background toggle 2>&1"))
           assert output == "", repr(output)
           left, top = panel_origin()
-          pointer_to(left // 2, top + 300)
+          pointer_at(left // 2, top + 300)
           machine.screenshot("ai-panel")
 
       with subtest("New chat shows only while the pointer or the keys are in the title row, a reply's copy and retry only while they are in that reply or the list scrolls (T34, docs/design.md 2.10)"):
           wait_state(lambda found: found["inputFocused"])
           wait_opacity("headerActions", 0)
           wait_opacity("actions", 0)
-          pointer_to(*centre("provider"))
+          pointer_at(*control_centre("provider"))
           wait_opacity("headerActions", 1)
           wait_opacity("actions", 0)
-          pointer_to(*centre("via"))
+          pointer_at(*control_centre("via"))
           wait_opacity("actions", 1)
           wait_opacity("headerActions", 0)
-          pointer_to(0, 300)
+          pointer_at(0, 300)
           wait_opacity("actions", 0)
           machine.send_key("shift-tab")
           wait_state(lambda found: not found["inputFocused"])
@@ -701,11 +709,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_opacity("actions", 0)
           # While the list scrolls every reply shows its actions: wheel notches up with the pointer beside a question taller than the list, away from the last reply; each state read while the list moves holds every reply built, until two replies are seen.
           answer_next("local", "full")
-          ipc_void("ask", "问" * 1500)
+          ai_void("ask", "问" * 1500)
           wait_state(lambda found: last(found)["phase"] == "done" and found["atEnd"] and found["settled"])
-          x, y, _, _ = (float(value) for value in one_line(machine.succeed(ipc_command("rect", "messages"))).split())
+          x, y, _, _ = (float(value) for value in ipc("ai-panel", "rect", "messages").split())
           left, top = panel_origin()
-          pointer_to(round(left + x + 10), round(top + y + 20))
+          pointer_at(round(left + x + 10), round(top + y + 20))
           wait_opacity("actions", 0)
           replies = lambda found: {i: message["actions"] for i, message in enumerate(found["messages"]) if message["actions"] is not None}
           seen: set[int] = set()
@@ -756,7 +764,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
                   machine.send_key("esc")
                   wait_state(lambda found: not found["menuOpen"])
                   wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu close motion ended" in log[start:])
-              verdict, total = judge_menu(logs)
+              verdict, total = judge(logs)
               machine.log(f"provider menu: batch {len(logs) // 5} excluded {total - excluded} of 5")
               excluded = total
               if verdict is not None or len(logs) >= 25:
@@ -776,10 +784,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("A cloud reply that has ended stays in progress until curl has exited; local only switches after that"):
           machine.succeed("mkfifo -m 666 /tmp/ely-curl-gate")
           restart_shell("curlGated")
-          ipc_void("open")
+          ai_void("open")
           choose_remote()
           answer_next("remote", "linger")
-          ipc_void("ask", "gated end")
+          ai_void("ask", "gated end")
           wait_state(lambda found: last(found)["body"] == FULL)
           machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
           found = state()
@@ -798,12 +806,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: not found["localOnly"])
           choose_remote()
           answer_next("remote", "hold")
-          ipc_void("ask", "gated cloud")
+          ai_void("ask", "gated cloud")
           wait_state(lambda found: last(found)["body"] == FIRST)
           cloud_requests = stub_state("remote")["requests"]
           local_requests = stub_state("local")["requests"]
           answer_next("local", "linger")
-          ipc_void("ask", "after the switch")
+          ai_void("ask", "after the switch")
           machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
           found = state()
           assert found["busy"] is True and found["messages"][-2]["body"] == "gated cloud", found
@@ -824,10 +832,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("ask, then a new chat, while a reply streams: once it finishes the conversation is empty and the question is never sent"):
           answer_next("local", "hold")
-          ipc_void("ask", "in progress")
+          ai_void("ask", "in progress")
           wait_state(lambda found: last(found)["body"] == FIRST)
           requests = stub_state("local")["requests"]
-          ipc_void("ask", "queued ask")
+          ai_void("ask", "queued ask")
           machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
           click("newChat")
           found = wait_state(lambda found: found["queued"][-1:] == ["clear"])
@@ -840,12 +848,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("Two asks while a reply streams: once it finishes, both go out in order, each after the reply before it"):
           answer_next("local", "hold")
-          ipc_void("ask", "in progress")
+          ai_void("ask", "in progress")
           wait_state(lambda found: last(found)["body"] == FIRST)
           requests = stub_state("local")["requests"]
           answer_next("local", "linger")
-          ipc_void("ask", "first")
-          ipc_void("ask", "second")
+          ai_void("ask", "first")
+          ai_void("ask", "second")
           wait_state(lambda found: found["queued"] == ["send", "send"])
           machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
           open_gate()
@@ -863,12 +871,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A blank ask while a reply streams is ignored; the ask after it goes out"):
           answer_next("local", "hold")
-          ipc_void("ask", "in progress")
+          ai_void("ask", "in progress")
           wait_state(lambda found: last(found)["body"] == FIRST)
           requests = stub_state("local")["requests"]
           answer_next("local", "linger")
-          ipc_void("ask", "  ")
-          ipc_void("ask", "valid")
+          ai_void("ask", "  ")
+          ai_void("ask", "valid")
           wait_state(lambda found: found["queued"] == ["send"])
           machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
           open_gate()
@@ -883,14 +891,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A new chat, then ask, while a reply streams: once it finishes the conversation holds that question and its answer only"):
           answer_next("local", "hold")
-          ipc_void("ask", "in progress")
+          ai_void("ask", "in progress")
           wait_state(lambda found: last(found)["body"] == FIRST)
           requests = stub_state("local")["requests"]
           answer_next("local", "linger")
           click("newChat")
           wait_state(lambda found: found["queued"] == ["clear"])
           machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
-          ipc_void("ask", "fresh question")
+          ai_void("ask", "fresh question")
           wait_state(lambda found: found["queued"] == ["clear", "send"])
           open_gate()
           # The new reply lingers after [DONE] and goes through the same gated curl, so it too ends only once the gate opens.
@@ -903,7 +911,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A reply past the receive limit ends in ai.error.interrupted and the panel is no longer busy"):
           answer_next("local", "pings")
-          ipc_void("ask", "too much")
+          ai_void("ask", "too much")
           machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
           open_gate()
           found = wait_state(lambda found: not found["busy"])
@@ -911,13 +919,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def asks_refused_after_local_only(draft):
           restart_shell("cloudOnlyGated", "remote")
-          ipc_void("open")
+          ai_void("open")
           answer_next("remote", "hold")
-          ipc_void("ask", "in progress")
+          ai_void("ask", "in progress")
           wait_state(lambda found: last(found)["body"] == FIRST)
           cloud_requests = stub_state("remote")["requests"]
-          ipc_void("ask", "first")
-          ipc_void("ask", "second")
+          ai_void("ask", "first")
+          ai_void("ask", "second")
           wait_state(lambda found: found["queued"] == ["send", "send"])
           machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
           if draft != "":
@@ -934,9 +942,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.fail("pgrep -u alice -x curl")
           return found
 
-      with subtest("Asks refused once local only leaves no provider all wait in the input, in the order asked"):
+      with subtest("Asks refused once local only leaves no provider all wait in the input, in the order asked; the inactive send button keeps its tooltip"):
           found = asks_refused_after_local_only("")
-          assert found["input"] == "first\nsecond", found
+          assert found["input"] == "first\nsecond" and found["unavailable"] == STRINGS["ai.error.no_local_provider"], found
+          pointer_at(*control_centre("send"))
+          wait_state(lambda found: found["sendTooltip"] == STRINGS["ai.send"])
 
       with subtest("Asks refused while the input holds a draft come before the draft"):
           found = asks_refused_after_local_only("draft")
@@ -944,13 +954,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A keyring that never answers ends the wait with ai.error.timeout and secret-tool is stopped"):
           restart_shell("keyringHangs")
-          ipc_void("open")
+          ai_void("open")
           click("provider")
           wait_state(lambda found: found["menuOpen"])
           click("provider:remote")
           wait_state(lambda found: found["selected"] == "remote")
           requests = stub_state("remote")["requests"]
-          ipc_void("ask", "hanging keyring")
+          ai_void("ask", "hanging keyring")
           wait_state(lambda found: last(found)["phase"] == "waiting")
           machine.succeed("pgrep -u alice -x sleep")
           found = wait_state(lambda found: last(found)["phase"] == "error", timeout=120)
@@ -960,12 +970,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A secret-tool that cannot start ends the wait with ai.error.no_key"):
           restart_shell("keyringMissing")
-          ipc_void("open")
+          ai_void("open")
           click("provider")
           wait_state(lambda found: found["menuOpen"])
           click("provider:remote")
           wait_state(lambda found: found["selected"] == "remote")
-          ipc_void("ask", "missing keyring")
+          ai_void("ask", "missing keyring")
           found = wait_state(lambda found: last(found)["phase"] == "error")
           assert last(found)["error"] == fill("ai.error.no_key", provider="remote") and found["busy"] is False, found
 

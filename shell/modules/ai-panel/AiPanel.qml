@@ -65,7 +65,25 @@ Scope {
         }
     }
 
+    Connections {
+        target: PanelState
+
+        function onAiPanelToggleRequested(): void {
+            ipc.toggle();
+        }
+
+        function onAiPanelCloseRequested(): void {
+            ipc.close();
+        }
+
+        function onAiAskRequested(text: string): void {
+            ipc.ask(text);
+        }
+    }
+
     IpcHandler {
+        id: ipc
+
         target: "ai-panel"
 
         function toggle(): void {
@@ -125,6 +143,7 @@ Scope {
                 atEnd: view.list.atYEnd,
                 trace: conversation.trace,
                 input: view.input.text,
+                sendTooltip: view.sendButton.tooltipText,
                 messages
             });
         }

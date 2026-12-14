@@ -55,10 +55,6 @@ def popout_bounds():
     return {"left": corner, "right": round(screen["width"] / screen["scale"] - corner), "reach": round(screen["height"] / screen["scale"] - BAR_HEIGHT - corner)}
 
 
-# The popout's motions in `log` (Popout.qml's frame log): kind, how it ended and its frames as [ms, reach, left, right].
-def popout_motions(log):
-    return [(kind, how, json.loads(frames)) for kind, how, frames in re.findall(r"bar: popout (\w+) motion (\w+) at left -?\d+, right -?\d+, reach -?\d+; frames (\[.*\])", log)]
-
 
 # The edges each popout motion in `log` starts from (Popout.qml's run): kind and {edge: px}.
 def popout_starts(log):

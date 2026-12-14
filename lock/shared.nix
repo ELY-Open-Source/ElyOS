@@ -4,7 +4,7 @@
   "strings/zh_CN.json"
   "modules/background/Wallpaper.qml"
   "modules/background/Glow.qml"
-  "modules/bar/Icon.qml"
+  "components/Icon.qml"
   "modules/bar/format.mjs"
   "modules/bar/motion.mjs"
 ]

@@ -12,6 +12,7 @@ import qs
 import qs.state
 import qs.modules.notifications
 import "../bar/format.mjs" as Format
+import qs.components
 
 Scope {
     id: root
@@ -106,7 +107,21 @@ Scope {
         onTriggered: root.error = ""
     }
 
+    Connections {
+        target: PanelState
+
+        function onControlCenterToggleRequested(): void {
+            ipc.toggle();
+        }
+
+        function onControlCenterCloseRequested(): void {
+            ipc.close();
+        }
+    }
+
     IpcHandler {
+        id: ipc
+
         target: "control-center"
 
         function toggle(): void {
@@ -191,7 +206,9 @@ Scope {
                     seekDragging: mediaPage.seek.dragging,
                     chosen: media.chosen?.identity ?? "",
                     seekPressed: mediaPage.seek.pressed,
-                    cover: media.cover
+                    cover: media.cover,
+                    previousTooltip: mediaCard.buttons.previousButton.tooltipText,
+                    playTooltip: mediaCard.buttons.playButton.tooltipText
                 },
                 calendar: {
                     title: calendar.title,
@@ -248,6 +265,7 @@ Scope {
                     volumeTrack: rect(volumeRow.track),
                     brightnessTrack: rect(brightnessRow.track),
                     mediaCard: rect(mediaCard),
+                    cardPrevious: rect(mediaCard.buttons.previousButton),
                     cardPlay: rect(mediaCard.buttons.playButton),
                     pagePlay: rect(mediaPage.buttons.playButton),
                     seekTrack: rect(mediaPage.seek.track),

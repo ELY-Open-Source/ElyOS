@@ -122,7 +122,26 @@ let
             Component.onCompleted: PanelState.aiView = view
         }
 
+        Connections {
+            target: PanelState
+
+            function onAiPanelToggleRequested(): void {
+                ipc.toggle();
+            }
+
+            function onAiPanelCloseRequested(): void {
+                ipc.close();
+            }
+
+            function onAiAskRequested(text: string): void {
+                root.received = [...root.received, text];
+                PanelState.aiPanelOpen = true;
+            }
+        }
+
         IpcHandler {
+            id: ipc
+
             target: "ai-panel"
 
             function toggle(): void {
@@ -135,11 +154,6 @@ let
 
             function close(): void {
                 PanelState.aiPanelOpen = false;
-            }
-
-            function ask(text: string): void {
-                root.received = [...root.received, text];
-                PanelState.aiPanelOpen = true;
             }
 
             function received(): string {
@@ -209,11 +223,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
       };
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
-      from typing import Any
-      from PIL import Image, ImageChops
+      from PIL import ImageChops
 
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
+      ${desktop.imageHelpers}
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       TOKENS = json.load(open("${../../design/tokens.json}"))
@@ -327,30 +342,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_layer(False)
           wait_state(lambda state: not state["shown"] and not state["visible"])
 
-      def monitor():
-          monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
-          assert len(monitors) == 1, monitors
-          return monitors[0]
-
-      # A real pointer: the VM's USB tablet, driven through QMP with absolute coordinates (0–0x7fff across the screen).
-      def send_events(events):
-          qmp = machine.qmp_client
-          assert qmp is not None
-          arguments: Any = {"events": events}
-          qmp.send("input-send-event", arguments)
-
-      def pointer_to(x, y):
-          screen = monitor()
-          send_events([{"type": "abs", "data": {"axis": axis, "value": round(position * screen["scale"] / size * 0x7FFF)}} for axis, position, size in [("x", x, screen["width"]), ("y", y, screen["height"])]])
-
-      def center(rect):
-          return rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
-
-      def click_at(x, y):
-          pointer_to(x, y)
-          for down in [True, False]:
-              send_events([{"type": "btn", "data": {"down": down, "button": "left"}}])
-
       def set_scale(scale):
           name = monitor()["name"]
           lua = f'hl.monitor({{ output = "{name}", mode = "preferred", position = "auto", scale = {scale} }})'
@@ -417,10 +408,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert_no_receipts()
           close_with_esc()
 
-      def screenshot(path):
-          machine.screenshot(path)
-          return Image.open(path).convert("RGB")
-
       start_all()
       wait_for_shell(machine)
       # Under load a QEMU key release can arrive after the default 600 ms repeat delay (2000 ms is the maximum); queries must not gain repeated characters.
@@ -440,10 +427,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("No scrim: the screen around the open drawer stays as it was (L1)"):
           ipc_void("background", "toggle")
-          before = screenshot(os.path.join(os.environ["TMPDIR"], "before.png")).getpixel((100, 400))
+          before = screenshot("before").getpixel((100, 400))
           open_with_keys()
           wait_state(lambda state: state["settled"])
-          after = screenshot(os.path.join(os.environ["TMPDIR"], "after.png")).getpixel((100, 400))
+          after = screenshot("after").getpixel((100, 400))
           assert before == after, (before, after)
           close_with_esc()
           ipc_void("background", "toggle")
@@ -703,17 +690,17 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert_no_receipts()
 
       with subtest("A real pointer: moving onto a row selects it, a pointer resting over the list does not, clicks launch and a click outside the drawer closes"):
-          pointer_to(4, monitor()["height"] / monitor()["scale"] - 4)
+          pointer_at(4, monitor()["height"] / monitor()["scale"] - 4)
           open_with_keys()
           state = type_query("ely test")
           assert state["selected"] == 0, state
-          pointer_to(*center(state["rowRects"][2]))
+          pointer_at(*centre(state["rowRects"][2]))
           state = wait_state(lambda state: state["selected"] == 2)
           machine.send_chars(" b")
           state = wait_state(lambda state: state["query"] == "ely test b" and titles(state)[:2] == ["Ely Test Beta", "Ely Test Broken"])
           assert state["selected"] == 0, state
           before = processes().count(f"{SLEEP} 3102")
-          click_at(*center(state["rowRects"][0]))
+          click_rect(state["rowRects"][0])
           wait_layer(False)
           wait_for_output(machine, "ps -eo args=", lambda output: output.splitlines().count(f"{SLEEP} 3102") == before + 1)
           state = open_with_keys()
@@ -724,7 +711,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("A pointer already resting over the list when the launcher opens does not select a row"):
           open_with_keys()
           state = type_query("ely test")
-          pointer_to(*center(state["rowRects"][2]))
+          pointer_at(*centre(state["rowRects"][2]))
           wait_state(lambda state: state["selected"] == 2)
           close_with_esc()
           open_with_keys()
@@ -857,9 +844,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           open_with_keys()
           type_query("foot")
           # Wait out the opening animation: two consecutive frames must be identical.
-          previous = screenshot(os.path.join(os.environ["TMPDIR"], "settle-0.png"))
+          previous = screenshot("settle-0")
           for attempt in range(1, 20):
-              current = screenshot(os.path.join(os.environ["TMPDIR"], f"settle-{attempt}.png"))
+              current = screenshot(f"settle-{attempt}")
               if ImageChops.difference(previous, current).getbbox() is None:
                   break
               previous = current

@@ -4,6 +4,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Ely.Generated
 import qs
+import qs.components
+import "../bar/pointer.mjs" as Pointer
 
 FocusScope {
     id: view
@@ -22,6 +24,7 @@ FocusScope {
         return pointer.x >= 0 && at.x >= 0 && at.y >= 0 && at.x < messageList.width && at.y < messageList.height ? Qt.point(at.x, at.y + messageList.contentY) : Qt.point(-1, -1);
     }
     readonly property alias input: composer.input
+    readonly property alias sendButton: composer.sendButton
     readonly property alias list: messageList
     // The messages' natural height: the list, the suggestions or the unavailable page with their margins.
     readonly property real bodyHeight: (conversationShown ? messageList.contentHeight : chat.unavailable !== "" ? unavailablePage.implicitHeight : suggestions.implicitHeight) + 2 * Theme.space.lg
@@ -114,14 +117,18 @@ FocusScope {
         }
 
         IconButton {
+            id: toBottom
+
             objectName: "toBottom"
             visible: messageList.visible && !messageList.follow
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: Theme.space.sm
-            radius: width / 2
+            cornerRadius: width / 2
             restColor: Theme.color.overlay
-            icon: "expand_more"
+            glyph: "expand_more"
+            label: ""
+            hovered: Pointer.under(toBottom, view.pointer, view.height)
             onClicked: {
                 messageList.follow = true;
                 messageList.positionViewAtEnd();
@@ -191,13 +198,13 @@ FocusScope {
                 spacing: Theme.space.sm
 
                 Icon {
-                    name: "memory"
+                    glyph: "memory"
                     size: Theme.size.icon.xl
                     color: Theme.color.fgSubtle
                 }
 
                 Icon {
-                    name: "cloud"
+                    glyph: "cloud"
                     size: Theme.size.icon.xl
                     color: Theme.color.fgSubtle
                 }
@@ -221,6 +228,8 @@ FocusScope {
         anchors.bottom: parent.bottom
         width: parent.width
         chat: view.chat
+        pointer: view.pointer
+        shifts: view.height
         usable: view.chat.unavailable === ""
         onSent: messageList.follow = true
     }

@@ -9,8 +9,8 @@ import Quickshell.Wayland
 import Ely.Generated
 import qs
 import "modules/background"
-import "modules/ai-panel"
 import "modules/bar/motion.mjs" as Motion
+import qs.components
 
 Scope {
     id: root
@@ -334,8 +334,10 @@ Scope {
                 readonly property real size: Theme.size.mark.boot + reach * (Theme.size.mark.greeter - Theme.size.mark.boot)
                 readonly property real drawnTop: (1 - reach) * (content.height - size) / 2 + reach * (frame.y + Theme.space.xl)
 
+                dotColor: Theme.color.ai.local
                 // Scaled, not resized, so its curve is built once and not again every frame.
                 width: Theme.size.mark.boot
+                height: width
                 scale: size / Theme.size.mark.boot
                 x: (content.width - width) / 2
                 y: drawnTop + (size - width) / 2

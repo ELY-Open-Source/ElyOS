@@ -1,10 +1,10 @@
-// The ElyOS mark (docs/design.md section 1.10) at size.mark.bar: a ring open to the upper right with the AI dot in the gap.
+// The ElyOS mark of docs/design.md section 1.10: a ring open to the upper right with the AI dot in the gap, drawn at any size; its stroke is at least size.mark.minStroke.
 import QtQuick
 import QtQuick.Shapes
 import Ely.Generated
 
 Item {
-    id: logo
+    id: mark
 
     required property color dotColor
     property bool pulsing: false
@@ -13,13 +13,20 @@ Item {
     readonly property real peak: 1.3
     readonly property real unit: width / canvas
 
+    // The bar's mode change (section 7).
     function bounce(): void {
         if (!pulse.running)
             bounceAnimation.restart();
     }
 
+    // The AI panel's mode change: the dot grows in from motion.scale.enter (section 11).
+    function pop(): void {
+        if (!pulse.running)
+            popAnimation.restart();
+    }
+
     implicitWidth: Theme.size.mark.bar
-    implicitHeight: Theme.size.mark.bar
+    implicitHeight: implicitWidth
 
     onPulsingChanged: {
         if (pulsing) {
@@ -37,15 +44,15 @@ Item {
 
         ShapePath {
             strokeColor: Theme.color.fg
-            strokeWidth: Math.max(6 * logo.unit, Theme.size.mark.minStroke)
+            strokeWidth: Math.max(6 * mark.unit, Theme.size.mark.minStroke)
             fillColor: "transparent"
             capStyle: ShapePath.RoundCap
 
             PathAngleArc {
-                centerX: 48 * logo.unit
-                centerY: 48 * logo.unit
-                radiusX: 40 * logo.unit
-                radiusY: 40 * logo.unit
+                centerX: 48 * mark.unit
+                centerY: 48 * mark.unit
+                radiusX: 40 * mark.unit
+                radiusY: 40 * mark.unit
                 startAngle: 340
                 sweepAngle: 310
             }
@@ -55,12 +62,12 @@ Item {
     Rectangle {
         id: dot
 
-        x: (76.28 - 6) * logo.unit
-        y: (19.72 - 6) * logo.unit
-        width: 12 * logo.unit
+        x: (76.28 - 6) * mark.unit
+        y: (19.72 - 6) * mark.unit
+        width: 12 * mark.unit
         height: width
         radius: width / 2
-        color: logo.dotColor
+        color: mark.dotColor
 
         Behavior on color {
             ColorAnimation {
@@ -77,7 +84,7 @@ Item {
         NumberAnimation {
             target: dot
             property: "scale"
-            to: logo.peak
+            to: mark.peak
             duration: Theme.motion.duration.bootLoop / 2
             easing.type: Easing.BezierSpline
             easing.bezierCurve: [...Theme.motion.curve.standard, 1, 1]
@@ -110,7 +117,7 @@ Item {
         NumberAnimation {
             target: dot
             property: "scale"
-            to: logo.peak
+            to: mark.peak
             duration: Theme.motion.duration.base / 2
             easing.type: Easing.BezierSpline
             easing.bezierCurve: [...Theme.motion.curve.emphasized, 1, 1]
@@ -124,5 +131,17 @@ Item {
             easing.type: Easing.BezierSpline
             easing.bezierCurve: [...Theme.motion.curve.emphasized, 1, 1]
         }
+    }
+
+    NumberAnimation {
+        id: popAnimation
+
+        target: dot
+        property: "scale"
+        from: Theme.motion.scale.enter
+        to: 1
+        duration: Theme.motion.duration.base
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [...Theme.motion.curve.emphasized, 1, 1]
     }
 }

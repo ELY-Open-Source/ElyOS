@@ -8,9 +8,9 @@ import Quickshell.Wayland
 import Ely.Generated
 import qs
 import "modules/background"
-import "modules/bar"
 import "modules/bar/format.mjs" as Format
 import "modules/bar/motion.mjs" as Motion
+import qs.components
 
 WlSessionLockSurface {
     id: surface

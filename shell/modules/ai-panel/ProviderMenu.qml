@@ -6,6 +6,7 @@ import QtQuick.Effects
 import Ely.Generated
 import qs
 import "../bar/motion.mjs" as Motion
+import qs.components
 
 Item {
     id: menu
@@ -217,7 +218,8 @@ Item {
 
                                     Icon {
                                         anchors.verticalCenter: parent.verticalCenter
-                                        name: group.modelData === "cloud" ? "cloud" : "memory"
+                                        glyph: group.modelData === "cloud" ? "cloud" : "memory"
+                                        size: Theme.size.icon.sm
                                         color: group.modelData === "cloud" ? Theme.color.ai.cloud : Theme.color.ai.local
                                     }
 
@@ -236,7 +238,8 @@ Item {
                                     Icon {
                                         anchors.verticalCenter: parent.verticalCenter
                                         visible: menu.chat.selectedName === item.modelData.name
-                                        name: "check"
+                                        glyph: "check"
+                                        size: Theme.size.icon.sm
                                     }
                                 }
 

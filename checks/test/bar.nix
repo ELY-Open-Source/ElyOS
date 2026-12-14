@@ -68,11 +68,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
       import re
       import subprocess
       import time
-      from typing import Any
-      from PIL import Image
 
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
+      ${desktop.imageHelpers}
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
@@ -554,11 +554,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       MENU_OPEN, MENU_CLOSE = MOTION["duration"]["menuOpenDelay"], MOTION["duration"]["menuCloseDelay"]
       CARD_PAD = TOKENS["space"]["sm"]
 
-      def centre(rect):
-          return (rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
-
       # A pointer at (x, y), with the screen read once for a path of several moves.
-      def pointer_at(point, screen):
+      def point_on(point, screen):
           pointer_to({"x": point[0], "y": point[1], "width": 0, "height": 0}, screen)
 
       # On a timeout the shell's own log, the compositor's surfaces and the pointer go to the test's log, as the journal on the console drops lines.
@@ -623,19 +620,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
           over = ((low + (min(beta["x"] + beta["width"], side) if right else max(beta["x"], side))) / 2, y)
           assert (low < over[0] < beta["x"] + beta["width"]) if right else (beta["x"] < over[0] < low), (low, over, beta, card)
           for t in [0.25, 0.5, 0.75, 1]:
-              pointer_at((apex[0] + t * (over[0] - apex[0]), apex[1] + t * (over[1] - apex[1])), screen)
+              point_on((apex[0] + t * (over[0] - apex[0]), apex[1] + t * (over[1] - apex[1])), screen)
               time.sleep(0.05)
           time.sleep((MENU_OPEN + MENU_CLOSE) / 1000 + 0.2)
           menu = bar_state()["popout"]["menu"]
           assert menu["opened"] == 0, menu
           target = centre(menu["child"]["entries"][2])
           for t in [0.5, 1]:
-              pointer_at((over[0] + t * (target[0] - over[0]), over[1] + t * (target[1] - over[1])), screen)
+              point_on((over[0] + t * (target[0] - over[0]), over[1] + t * (target[1] - over[1])), screen)
               time.sleep(0.05)
           menu = tray_menu(lambda menu: menu["child"] is not None and menu["child"]["selected"] == 2)
           assert menu["opened"] == 0, menu
           assert "tray menu opening Beta" not in shell_log()
-          pointer_at(apex, screen)
+          point_on(apex, screen)
           time.sleep(0.1)
           pointer_to(beta, screen)
           menu = tray_menu(lambda menu: menu["opened"] == 1)
@@ -731,7 +728,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert menu["child"]["opened"] == -1 and menu["child"]["selected"] in under, (under, menu["child"]["selected"], menu["child"]["opened"])
           assert "tray menu opening Sub" not in shell_log()[start:]
           # ← leaves the child menu closed under the still pointer; → opens it again at its top, not at the last scroll, with its first entry marked and shown.
-          pointer_at(centre(wide), screen)
+          point_on(centre(wide), screen)
           start = len(shell_log())
           machine.send_key("left")
           tray_menu(lambda menu: menu["opened"] == -1 and menu["selected"] == 5)

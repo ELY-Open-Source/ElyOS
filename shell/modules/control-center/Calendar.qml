@@ -5,10 +5,10 @@ import QtQuick
 import QtQuick.Layouts
 import Ely.Generated
 import qs
-import qs.modules.notifications
 import "../ai-panel" as AiPanel
 import "../bar/format.mjs" as Format
 import "../bar/pointer.mjs" as Pointer
+import qs.components
 
 FocusScope {
     id: root
@@ -186,24 +186,30 @@ FocusScope {
                 area: root
                 active: root.pointed || root.scrolling
 
-                ControlButton {
+                IconButton {
                     id: previous
 
                     objectName: "calendarPrevious"
-                    pointer: root.pointer
-                    shifts: root.shifts
+                    implicitWidth: glyphSize + 2 * Theme.space.xs
+                    implicitHeight: implicitWidth
+                    cornerRadius: Theme.radius.full
+                    tipSide: "center"
+                    hovered: root.under(previous)
                     glyph: "chevron_left"
                     label: Strings.text("control.calendar.previous")
                     glyphColor: Theme.color.fgMuted
                     onClicked: root.flip(-1)
                 }
 
-                ControlButton {
+                IconButton {
                     id: next
 
                     objectName: "calendarNext"
-                    pointer: root.pointer
-                    shifts: root.shifts
+                    implicitWidth: glyphSize + 2 * Theme.space.xs
+                    implicitHeight: implicitWidth
+                    cornerRadius: Theme.radius.full
+                    tipSide: "center"
+                    hovered: root.under(next)
                     glyph: "chevron_right"
                     label: Strings.text("control.calendar.next")
                     glyphColor: Theme.color.fgMuted

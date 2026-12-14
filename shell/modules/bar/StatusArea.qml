@@ -9,6 +9,7 @@ import Quickshell.Services.UPower
 import Ely.Generated
 import qs.state
 import "wheel.mjs" as Wheel
+import qs.components
 
 BarButton {
     id: status
