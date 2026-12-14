@@ -990,11 +990,14 @@
   - 顾问 (b)：第 2 轮 `IconButton` 提示误受 `usable` 限制被 reviewer 打回；按顾问建议把提示改为 `enabled && hovered`，拆分根 `shown` 渐变与内层即时禁灰，`HistoryGroup` 关闭钮设 `dimDisabled: false`，并补正反提示实测（AI 面板无本地提供方时悬停 `send` 显示 `ai.send`、控制中心禁用 `cardPrevious` 悬停无提示）；实测中暴露 AI 小窗内 `area.containsMouse` 收不到指针移动，已将 AI 面板 6 个 `IconButton` 接入 `view.pointer` / `Pointer.under`。
   - 查重结果：`git ls-files shell/modules greeter lock | grep -E '/(Mark|Logo|ModeBadge|Icon|Tooltip|Tip|FocusRing|IconButton|ControlButton|IpcCall)\.qml$'` 无输出；`git grep -n "/proc/self/exe" shell/` 仅剩 `shell/modules/session/Session.qml:22`（调独立锁屏进程）。
   - 验证与评审：`node tools/verify.mjs` 全部 31 项通过（`verify: ok`，退出 0）；reviewer 第 3 轮 PASS。
-- [ ] T37 开机动画：磁盘密码状态
+- [x] T37 开机动画：磁盘密码状态
   - 内容：补齐 design.md 第 3 节“需要磁盘密码”状态缺的 5 项（space.xxxl 的量法、行内间距与对齐、抖动的时长曲线与形状、2 倍缩放素材、圆点上限；只用已有令牌），并在 ely 主题里实现。
   - 完成标准：新测试用带 LUKS 加密盘的虚拟机冷启动：出现提示帧（锁图标与圆点可见）、输入正确密码后进入系统、输错后圆点清空；导出截图；verify 退出 0。
   - 依赖：T17
   - 文件：docs/design.md, boot/plymouth/*, checks/test/boot-luks.nix, docs/screenshots/boot-password*.png
+  - 实现：`docs/design.md` 第 3 节补齐 5 项规范（仅使用已有令牌：`space.xxxl` 自标志底边量到密码行顶边；锁 `size.icon.lg` + `space.md` + 圆点 `space.sm` / 间距 `space.sm` 行内垂直居中、整行水平居中；同一磁盘输错重弹在 `motion.duration.slow` 320 ms 内以 `motion.curve.standard` 按 `0 → +nudge → −nudge → 0` 往返两周；`lock`/`bullet` 各生成 1x 与 `@2x`；圆点上限取 32 与屏宽扣除两侧 `(space.lg + motion.distance.nudge) × S` 后可容纳数的较小值）。`boot/plymouth/{lock.svg,bullet.svg,default.nix,ely.script}` 实现 `DisplayPasswordFunction`、`DisplayNormalFunction`、`submitted[prompt]` 多盘状态与交接帧隐藏。
+  - 顾问 (b) 与阴性对照：第 2 轮因缺窄屏 `@2x` 动态上限回归断言被打回；按顾问建议在 `checks/test/boot-luks.nix` 新增不带桌面的 `narrow` 节点（`1024×1536`、`S=2`），走真实 LUKS 冷启动验证 `@2x` 锁/圆点像素尺寸、按令牌动态计算上限（27 < 32）、静止与抖动每帧边界及两周 `±8 px` 抖动；临时将 `ely.script` 改回固定 32 时 `narrow` 在 `narrow-capped` 变红（锁图标左沿裁切至 `(0, 12)`）。
+  - 验证与评审：`node tools/screenshots.mjs test-boot-luks` 导出 `docs/screenshots/boot-password.png` 与 `docs/screenshots/boot-password-cleared.png` 并目视核查；`node tools/verify.mjs` 全部 32 项通过（`verify: ok`，退出 0）；reviewer 第 3 轮 PASS。
 - [ ] T38 界面规则全面核查（D17）
   - 内容：逐界面（顶栏、天气、启动器、通知、控制中心、AI 面板、OSD、会话菜单、锁屏、登录、开机动画）核对 D17；只做小修（单界面一处以内），超过的另开任务；删去 T25 留下的未引用旧令牌。各界面“次要按钮不可见”的断言由各返工任务写，本条只核对。
   - 完成标准：核对表逐界面写明结论与截图文件名；`rule-strings-used` 通过；design/tokens.json 无未被引用的令牌（给出查的命令与结果）；verify 退出 0。

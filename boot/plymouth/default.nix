@@ -8,6 +8,7 @@ let
   inherit (tokens)
     color
     size
+    space
     opacity
     motion
     ;
@@ -43,6 +44,18 @@ let
         color = color.wallpaper.glowLocal;
       };
     };
+    lock = {
+      size = size.icon.lg;
+      fill = {
+        color = color.fgSubtle;
+      };
+    };
+    bullet = {
+      size = space.sm;
+      fill = {
+        color = color.fg;
+      };
+    };
   };
   substitutions =
     fill:
@@ -76,10 +89,18 @@ pkgs.runCommand "ely-plymouth-theme"
       --replace-fail @ring_size@ ${toString size.mark.boot} \
       --replace-fail @dot_size@ ${toString size.boot.dot} \
       --replace-fail @halo_size@ ${toString size.boot.halo} \
+      --replace-fail @lock_size@ ${toString size.icon.lg} \
+      --replace-fail @bullet_size@ ${toString space.sm} \
+      --replace-fail @row_gap@ ${toString space.xxxl} \
+      --replace-fail @row_margin@ ${toString space.lg} \
+      --replace-fail @lock_gap@ ${toString space.md} \
+      --replace-fail @bullet_gap@ ${toString space.sm} \
       --replace-fail @halo_min@ ${toString opacity.boot.haloMin} \
       --replace-fail @halo_max@ ${toString opacity.boot.haloMax} \
       --replace-fail @entry_frames@ ${frames motion.duration.handoff} \
       --replace-fail @loop_frames@ ${frames motion.duration.bootLoop} \
+      --replace-fail @shake_frames@ ${frames motion.duration.slow} \
+      --replace-fail @shake_nudge@ ${toString motion.distance.nudge} \
       --replace-fail @decelerate@ '${curve motion.curve.decelerate}' \
       --replace-fail @standard@ '${curve motion.curve.standard}' \
       --replace-fail @handoff_message@ ${handoffMessage}

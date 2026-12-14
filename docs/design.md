@@ -627,7 +627,7 @@ caelestia 没有开机动画：shell 与 dots 的 README 都不涉及；对照�
 
 - 整屏背景 `color.wallpaper.base`；内容在屏幕正中。
 - 三个图层：光晕（halo）、圆环（ring，即标志去掉点）、点（dot）。
-- 密码输入（只在 initrd 需要解锁磁盘时出现）：标志下方 `space.xxxl` 处，一个锁图标 + 一行圆点（每输入一个字符多一个），没有文字。
+- 密码输入（只在 initrd 需要解锁磁盘时出现）：标志下方 `space.xxxl` 处（自标志外框底边 `centre_y + size.mark.boot × S / 2` 量到密码行顶边），一个锁图标（`size.icon.lg`、`color.fgSubtle`）+ 一行圆点（直径 `space.sm`、`color.fg`，每输入一个字符多一个，上限取 32 与当前屏宽扣除两侧各 `(space.lg + motion.distance.nudge) × S` 后可容纳圆点数的较小值；超出上限后继续接收输入，画面保持上限，1 倍与 2 倍缩放下均不越出屏幕），没有文字。有圆点时锁图标与首个圆点间距 `space.md`，相邻圆点间距 `space.sm`；锁图标与圆点在行内垂直居中对齐，整行（含锁图标与已显示圆点）在屏幕中心 `centre_x` 水平居中。
 
 **实现方式**：Plymouth `script` 插件（`ModuleName=script`），主题名 `ely`。文件（T17 放在 `boot/plymouth/`）：
 
@@ -638,8 +638,8 @@ caelestia 没有开机动画：shell 与 dots 的 README 都不涉及；对照�
 | `ring.svg` → `ring.png`、`ring@2x.png` | 标志的圆环部分，`size.mark.boot` 与其 2 倍 | 原创 SVG，构建时用 `rsvg-convert` 渲染，颜色从令牌代入 |
 | `dot.svg` → `dot.png`、`dot@2x.png` | 实心圆，直径 `size.boot.dot` | 同上，颜色 `color.ai.local` |
 | `halo.svg` → `halo.png`、`halo@2x.png` | 径向渐变：中心 `color.wallpaper.glowLocal` 不透明到边缘全透明，直径 `size.boot.halo` | 同上 |
-| `lock.svg` → `lock.png` | 原创锁形图标，24 px，`color.fgSubtle` | 同上 |
-| `bullet.svg` → `bullet.png` | 直径 8 的实心圆，`color.fg` | 同上 |
+| `lock.svg` → `lock.png`、`lock@2x.png` | 原创锁形图标，`size.icon.lg`（24 px）与其 2 倍，`color.fgSubtle` | 同上 |
+| `bullet.svg` → `bullet.png`、`bullet@2x.png` | 实心圆，直径 `space.sm`（8 px）与其 2 倍，`color.fg` | 同上 |
 
 脚本按 2.6 第 1 条的 S 选 1x 或 `@2x` 图；S 怎么在脚本里得到见 2.6 第 2 条（不能直接把 `Window.GetHeight()` 当物理高度）。整套没有文字，因此 initrd 里不需要中文字体。
 
@@ -659,7 +659,8 @@ caelestia 没有开机动画：shell 与 dots 的 README 都不涉及；对照�
 
 1. **进场**（0 → `motion.duration.handoff`）：光晕不透明度 0 → `opacity.boot.haloMin`，圆环 0 → 1，曲线 `motion.curve.decelerate`；点在进场末尾出现在 315° 位置（缺口正中）。
 2. **循环**（周期 `motion.duration.bootLoop`）：点从缺口出发沿圆环顺时针绕一圈回到缺口，角度随时间按 `motion.curve.standard` 变化（慢起、快过底部、慢回缺口）；光晕不透明度在 `opacity.boot.haloMin` 与 `opacity.boot.haloMax` 之间按正弦呼吸，同一周期，相位让点经过缺口时光晕最亮。
-3. **交接**：收到 2.6 第 2 条的交接触发后停止循环，不做过渡，三个精灵直接设成交接帧（点回到 315°、光晕 `opacity.boot.haloMin`、圆环不透明度 1），之后画面不再变化，直到保留画面的退出。
+3. **交接**：收到 2.6 第 2 条的交接触发后停止循环，不做过渡，隐藏密码行并把三个精灵直接设成交接帧（点回到 315°、光晕 `opacity.boot.haloMin`、圆环不透明度 1），之后画面不再变化，直到保留画面的退出。
+4. **密码输错抖动**：提交密码后同一磁盘再次弹出空密码提示时（首次提示、退格删空、换盘提示不触发），密码行在 `motion.duration.slow`（320 ms，16 帧）内以 `motion.curve.standard` 曲线按 `0 → +motion.distance.nudge → −motion.distance.nudge → 0` 连续往返两周（6 等段，振幅 `motion.distance.nudge × S`），结束后回到 0。
 
 脚本里的三次贝塞尔用 `motion.curve.standard` 的四个数在构建时代入，按二分法求 t（30 次），写成一个 `fun ease(x)`。
 

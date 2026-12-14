@@ -1,4 +1,4 @@
-# The ElyOS boot splash (docs/design.md section 3): halo, ring and dot over color.wallpaper.base; @name@ values come from the design tokens at build time.
+# The ElyOS boot splash (docs/design.md section 3): halo, ring, dot and disk password row over color.wallpaper.base; @name@ values come from the design tokens at build time.
 
 Window.SetBackgroundTopColor(@bg_r@, @bg_g@, @bg_b@);
 Window.SetBackgroundBottomColor(@bg_r@, @bg_g@, @bg_b@);
@@ -16,12 +16,37 @@ global.centre_x = Window.GetX(0) + Window.GetWidth(0) / 2;
 global.centre_y = Window.GetY(0) + Window.GetHeight(0) / 2;
 global.ring_radius = 40 / 96 * @ring_size@ * global.scale;
 
+# Cap visible bullets at 32 or what fits inside the display with (space.lg + motion.distance.nudge) * scale margin per side.
+avail_w = Window.GetWidth(0) - 2 * (@row_margin@ + @shake_nudge@) * global.scale;
+fit_bullets = Math.Int((avail_w - (@lock_size@ + @lock_gap@ - @bullet_gap@) * global.scale) / ((@bullet_size@ + @bullet_gap@) * global.scale));
+if (fit_bullets > 32) fit_bullets = 32;
+if (fit_bullets < 0) fit_bullets = 0;
+global.max_bullets = fit_bullets;
+
+fun round_int(v) {
+  if (v >= 0) return Math.Int(v + 0.5);
+  return -Math.Int(-v + 0.5);
+}
+
 halo.sprite = Sprite(Image("halo" + suffix + ".png"));
 halo.sprite.SetPosition(Math.Int(global.centre_x - @halo_size@ * global.scale / 2), Math.Int(global.centre_y - @halo_size@ * global.scale / 2), 1);
 ring.sprite = Sprite(Image("ring" + suffix + ".png"));
 ring.sprite.SetPosition(Math.Int(global.centre_x - @ring_size@ * global.scale / 2), Math.Int(global.centre_y - @ring_size@ * global.scale / 2), 2);
 dot.sprite = Sprite(Image("dot" + suffix + ".png"));
 dot.sprite.SetZ(3);
+
+lock.sprite = Sprite(Image("lock" + suffix + ".png"));
+lock.sprite.SetZ(4);
+lock.sprite.SetOpacity(0);
+bullet_image = Image("bullet" + suffix + ".png");
+row_y = round_int(global.centre_y + (@ring_size@ / 2 + @row_gap@) * global.scale);
+bullet_y = round_int(global.row_y + (@lock_size@ - @bullet_size@) * global.scale / 2);
+
+for (i = 0; i < global.max_bullets; i++) {
+  bullet_sprites[i] = Sprite(global.bullet_image);
+  bullet_sprites[i].SetZ(4);
+  bullet_sprites[i].SetOpacity(0);
+}
 
 # x(t) and y(t) of a cubic bezier from (0, 0) to (1, 1) with control points (x1, y1), (x2, y2).
 fun bezier(a, b, t) {
@@ -42,6 +67,18 @@ fun ease(x1, y1, x2, y2, x) {
   return bezier(y1, y2, (low + high) / 2);
 }
 
+# Two cycles of 0 -> +1 -> -1 -> 0 over [0, 1], each segment eased by motion.curve.standard.
+fun shake_unit(progress) {
+  if (progress <= 0 || progress >= 1) return 0;
+  scaled = progress * 6;
+  seg = Math.Int(scaled);
+  e = ease(@standard@, scaled - seg);
+  step = seg % 3;
+  if (step == 0) return e;
+  if (step == 1) return 1 - 2 * e;
+  return -1 + e;
+}
+
 # The dot's centre on the ring at angle degrees, clockwise from 3 o'clock.
 fun place_dot(degrees) {
   radians = degrees * Math.Pi / 180;
@@ -50,8 +87,43 @@ fun place_dot(degrees) {
   global.dot.sprite.SetY(Math.Int(global.centre_y + global.ring_radius * Math.Sin(radians) - size / 2 + 0.5));
 }
 
-# The handoff frame of section 2.6: the dot in the gap, the halo at its least, the ring opaque.
+# Centres the lock icon and up to max_bullets bullets below the mark, offset horizontally by dx px.
+fun place_password(count, dx) {
+  shown = count;
+  if (shown > global.max_bullets) shown = global.max_bullets;
+  if (shown < 0) shown = 0;
+  lock_w = @lock_size@ * global.scale;
+  bullet_w = @bullet_size@ * global.scale;
+  lock_gap = @lock_gap@ * global.scale;
+  bullet_gap = @bullet_gap@ * global.scale;
+  if (shown > 0) row_w = lock_w + lock_gap + shown * bullet_w + (shown - 1) * bullet_gap;
+  else row_w = lock_w;
+  start_x = round_int(global.centre_x - row_w / 2) + dx;
+  global.lock.sprite.SetPosition(start_x, global.row_y, 4);
+  global.lock.sprite.SetOpacity(1);
+  first_x = start_x + lock_w + lock_gap;
+  for (i = 0; i < global.max_bullets; i++) {
+    if (i < shown) {
+      global.bullet_sprites[i].SetPosition(first_x + i * (bullet_w + bullet_gap), global.bullet_y, 4);
+      global.bullet_sprites[i].SetOpacity(1);
+    } else {
+      global.bullet_sprites[i].SetOpacity(0);
+    }
+  }
+}
+
+fun hide_password() {
+  global.lock.sprite.SetOpacity(0);
+  for (i = 0; i < global.max_bullets; i++) {
+    global.bullet_sprites[i].SetOpacity(0);
+  }
+}
+
+# The handoff frame of section 2.6: the dot in the gap, the halo at its least, the ring opaque, no password row.
 fun handoff_frame() {
+  global.in_password = 0;
+  global.shaking = 0;
+  hide_password();
   global.halo.sprite.SetOpacity(@halo_min@);
   global.ring.sprite.SetOpacity(1);
   global.dot.sprite.SetOpacity(1);
@@ -61,6 +133,11 @@ fun handoff_frame() {
 global.mode = Plymouth.GetMode();
 global.frame = 0;
 global.handed_off = 0;
+global.in_password = 0;
+global.password_bullets = 0;
+global.current_prompt = "";
+global.shaking = 0;
+global.shake_frame = 0;
 halo.sprite.SetOpacity(0);
 ring.sprite.SetOpacity(0);
 dot.sprite.SetOpacity(0);
@@ -80,9 +157,55 @@ fun refresh() {
     global.halo.sprite.SetOpacity(@halo_min@ + (@halo_max@ - @halo_min@) * (1 + Math.Cos(2 * Math.Pi * cycle)) / 2);
     if (global.mode != "shutdown" && global.mode != "reboot") place_dot(315 + 360 * ease(@standard@, cycle));
   }
+  if (global.in_password && global.shaking) {
+    global.shake_frame++;
+    if (global.shake_frame >= @shake_frames@) {
+      global.shaking = 0;
+      place_password(global.password_bullets, 0);
+    } else {
+      dx = round_int(shake_unit(global.shake_frame / @shake_frames@) * @shake_nudge@ * global.scale);
+      place_password(global.password_bullets, dx);
+    }
+  }
   global.frame++;
 }
 Plymouth.SetRefreshFunction(refresh);
+
+# Section 3: password prompt shows the lock icon and bullets below the mark; a retry of the same prompt shakes once.
+fun display_password(prompt, bullets) {
+  if (global.handed_off) return;
+  entering = !global.in_password;
+  if (global.in_password && prompt != global.current_prompt) {
+    global.submitted[global.current_prompt] = 1;
+    entering = 1;
+  }
+  if (entering) {
+    if (global.submitted[prompt] && bullets == 0) {
+      global.shaking = 1;
+      global.shake_frame = 0;
+      global.submitted[prompt] = 0;
+    } else {
+      global.shaking = 0;
+    }
+  }
+  global.in_password = 1;
+  global.current_prompt = prompt;
+  global.password_bullets = bullets;
+  dx = 0;
+  if (global.shaking) dx = round_int(shake_unit(global.shake_frame / @shake_frames@) * @shake_nudge@ * global.scale);
+  place_password(bullets, dx);
+}
+Plymouth.SetDisplayPasswordFunction(display_password);
+
+fun display_normal() {
+  if (global.in_password) {
+    global.submitted[global.current_prompt] = 1;
+    global.in_password = 0;
+  }
+  global.shaking = 0;
+  hide_password();
+}
+Plymouth.SetDisplayNormalFunction(display_normal);
 
 # Section 3: messages are never shown; this one switches to the handoff frame, which Plymouth draws before it answers.
 fun display_message(text) {
