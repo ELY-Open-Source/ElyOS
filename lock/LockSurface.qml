@@ -239,8 +239,8 @@ WlSessionLockSurface {
                     width: surface.cardWidth
                     height: surface.cardHeight
 
-                    // The media card in its empty state only: the lock reads no player and offers no control.
-                    Rectangle {
+                    // The media column in its empty state only: no nested card box (D17(3)), no player reading or control.
+                    Item {
                         id: media
 
                         x: Theme.space.lg
@@ -248,8 +248,6 @@ WlSessionLockSurface {
                         width: surface.side
                         height: parent.height - 2 * Theme.space.lg
                         visible: surface.sidesShown
-                        radius: Theme.radius.xxl
-                        color: Theme.color.surface
                         opacity: 0
 
                         Column {
@@ -284,8 +282,8 @@ WlSessionLockSurface {
                         opacity: 0
                     }
 
-                    // The unread count only, never what the notifications say.
-                    Rectangle {
+                    // The unread count only, never what the notifications say; no nested card box (D17(3)).
+                    Item {
                         id: notices
 
                         x: parent.width - Theme.space.lg - width
@@ -293,8 +291,6 @@ WlSessionLockSurface {
                         width: surface.side
                         height: media.height
                         visible: surface.sidesShown
-                        radius: Theme.radius.xxl
-                        color: Theme.color.surface
                         opacity: 0
 
                         Column {

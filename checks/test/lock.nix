@@ -327,8 +327,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           desktop_shot = screenshot("desktop")
           ipc_void("lock", "lock")
           wait_locked(machine, True)
-          lock_state(machine, settled)
+          state = lock_state(machine, settled)
           locked_shot = screenshot("locked")
+          # D17(3): the side columns share the card's color.bg with no nested card boxes.
+          bg = tuple(int(BG[i:i + 2], 16) for i in (1, 3, 5))
+          for rect in (state["card"]["mediaRect"], state["card"]["noticesRect"]):
+              sample = locked_shot.getpixel((round(rect["x"] + rect["width"] / 2), round(rect["y"] + 32)))[:3]
+              assert max(abs(a - b) for a, b in zip(sample, bg)) <= 1, (rect, sample, bg)
           # Pairs down a column between the frame and the card, below the bar; the grain alone sets them apart on the desktop.
           pairs = [((40, y), (70, y)) for y in range(160, 660, 20)]
 

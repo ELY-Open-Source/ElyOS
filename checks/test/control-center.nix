@@ -483,10 +483,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_for_output(machine, "cat /tmp/ely-mpris-ElyTwo.out", lambda output: "ready" in output.splitlines())
           machine.succeed(user_shell("busctl --user call org.mpris.MediaPlayer2.ElyTwo /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player Pause"))
           wait_state(lambda found: found["media"]["chosen"] == "Ely 测试播放器 ElyTwo" and found["media"]["player"] == "Ely 测试播放器" and found["media"]["seekDragging"])
-          pointer_at(track["x"] + track["width"] * 0.75, y)
+          # Dragging the seek slider keeps previous and next shown even while the pointer moves below the media page (D17).
+          pointer_at(track["x"] + track["width"] * 0.75, 600)
           wait_for_output(machine, "cat /tmp/ely-mpris-ElyTest.out", lambda output: "position 135" in output.splitlines())
+          time.sleep(TOKENS["motion"]["duration"]["fast"] / 1000 + 0.15)
+          assert state()["actions"]["page"] == 1, state()["actions"]
           button(False)
-          wait_state(lambda found: found["media"]["player"] == "Ely 测试播放器 ElyTwo")
+          wait_state(lambda found: found["media"]["player"] == "Ely 测试播放器 ElyTwo" and found["actions"]["page"] == 0)
           two = machine.succeed("cat /tmp/ely-mpris-ElyTwo.out")
           assert "position" not in two, two
           # A track change on the held player ends the drag: the slider shows the progress again and no later move seeks the new track.
@@ -579,6 +582,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
           pointer_at(pages["x"] + pages["width"] / 2, pages["y"] + 10)
           wait_state(lambda found: found["actions"]["clearAll"] == [1])
           machine.screenshot("control-center-notifications")
+          # Two 3-row groups swap order under a still pointer without changing list height or scroll: the moved-away row hides its close button and the new top row shows its own (D17).
+          ipc_void("notifications", "toggleDnd")
+          wait_for_output(machine, "true", lambda _: ipc_prop("notifications", "dnd") == "true")
+          for app, summary in [("Ely 页一", "第三条页一"), ("Ely 页二", "第四条"), ("Ely 页二", "第五条")]:
+              machine.succeed(user_shell(shlex.join([NOTIFY_SEND, "--app-name", app, summary])))
+          found = wait_state(lambda found: all(any(group["app"] == app and len(group["closes"]) == 3 for group in found["groups"]) for app in ("Ely 页二", "Ely 页一")))
+          by_app = lambda found: {group["app"]: group for group in found["groups"]}
+          found = wait_state(lambda found: by_app(found)["Ely 页二"]["closes"][0]["rect"]["y"] < by_app(found)["Ely 页一"]["closes"][0]["rect"]["y"])
+          top_close = on_screen(by_app(found)["Ely 页二"]["closes"][0]["rect"])
+          pointer_at(top_close["x"] + top_close["width"] / 2, top_close["y"] + top_close["height"] / 2)
+          wait_state(lambda found: by_app(found)["Ely 页二"]["closes"][0]["opacity"] == 1 and all(close["opacity"] == 0 for close in by_app(found)["Ely 页一"]["closes"]))
+          machine.succeed(user_shell(shlex.join([NOTIFY_SEND, "--app-name", "Ely 页一", "第四条页一"])))
+          wait_state(lambda found: by_app(found)["Ely 页一"]["closes"][0]["rect"]["y"] < by_app(found)["Ely 页二"]["closes"][0]["rect"]["y"] and by_app(found)["Ely 页一"]["closes"][0]["opacity"] == 1 and all(close["opacity"] == 0 for close in by_app(found)["Ely 页二"]["closes"]))
+          ipc_void("notifications", "toggleDnd")
+          wait_for_output(machine, "true", lambda _: ipc_prop("notifications", "dnd") == "false")
           click(on_screen(found["rects"]["overview"]))
           wait_state(lambda found: found["tab"] == "overview" and found["settled"])
           close_gone()

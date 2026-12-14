@@ -141,7 +141,7 @@ Item {
             glyphSize: Theme.size.icon.xl
             name: "page"
             area: root
-            active: root.pointed || root.scrolling
+            active: root.pointed || root.scrolling || seekRow.pressed
         }
 
         Text {

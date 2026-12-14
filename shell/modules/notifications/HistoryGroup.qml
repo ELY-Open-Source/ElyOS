@@ -35,7 +35,7 @@ Item {
     property real collapse: going ? 0 : 1
 
     function under(item: Item): bool {
-        return Pointer.under(item, pointer, shifts);
+        return Pointer.under(item, pointer, shifts + root.y + card.x);
     }
 
     objectName: "group"

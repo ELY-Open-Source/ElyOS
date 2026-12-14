@@ -196,7 +196,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           click()
           before_body = json.loads(ipc("notifications", "bubbles"))
           assert [(bubble["summary"], bubble["leaving"]) for bubble in before_body] == [("旧动作", True)], before_body
-          pointer_to(found["x"] + old["card"]["x"] + SPACE["xxl"], found["y"] + old["card"]["y"] + old["card"]["h"] - SPACE["md"] / 2)
+          pointer_to(found["x"] + old["card"]["x"] + SPACE["xl"], found["y"] + old["card"]["y"] + old["card"]["h"] - SPACE["md"] / 2)
           click()
           after_body = json.loads(ipc("notifications", "bubbles"))
           assert [(bubble["summary"], bubble["leaving"]) for bubble in after_body] == [("旧动作", True)], after_body

@@ -998,13 +998,22 @@
   - 实现：`docs/design.md` 第 3 节补齐 5 项规范（仅使用已有令牌：`space.xxxl` 自标志底边量到密码行顶边；锁 `size.icon.lg` + `space.md` + 圆点 `space.sm` / 间距 `space.sm` 行内垂直居中、整行水平居中；同一磁盘输错重弹在 `motion.duration.slow` 320 ms 内以 `motion.curve.standard` 按 `0 → +nudge → −nudge → 0` 往返两周；`lock`/`bullet` 各生成 1x 与 `@2x`；圆点上限取 32 与屏宽扣除两侧 `(space.lg + motion.distance.nudge) × S` 后可容纳数的较小值）。`boot/plymouth/{lock.svg,bullet.svg,default.nix,ely.script}` 实现 `DisplayPasswordFunction`、`DisplayNormalFunction`、`submitted[prompt]` 多盘状态与交接帧隐藏。
   - 顾问 (b) 与阴性对照：第 2 轮因缺窄屏 `@2x` 动态上限回归断言被打回；按顾问建议在 `checks/test/boot-luks.nix` 新增不带桌面的 `narrow` 节点（`1024×1536`、`S=2`），走真实 LUKS 冷启动验证 `@2x` 锁/圆点像素尺寸、按令牌动态计算上限（27 < 32）、静止与抖动每帧边界及两周 `±8 px` 抖动；临时将 `ely.script` 改回固定 32 时 `narrow` 在 `narrow-capped` 变红（锁图标左沿裁切至 `(0, 12)`）。
   - 验证与评审：`node tools/screenshots.mjs test-boot-luks` 导出 `docs/screenshots/boot-password.png` 与 `docs/screenshots/boot-password-cleared.png` 并目视核查；`node tools/verify.mjs` 全部 32 项通过（`verify: ok`，退出 0）；reviewer 第 3 轮 PASS。
-- [ ] T38 界面规则全面核查（D17）
+- [x] T38 界面规则全面核查（D17）
   - 内容：逐界面（顶栏、天气、启动器、通知、控制中心、AI 面板、OSD、会话菜单、锁屏、登录、开机动画）核对 D17；只做小修（单界面一处以内），超过的另开任务；删去 T25 留下的未引用旧令牌。各界面“次要按钮不可见”的断言由各返工任务写，本条只核对。
   - 完成标准：核对表逐界面写明结论与截图文件名；`rule-strings-used` 通过；design/tokens.json 无未被引用的令牌（给出查的命令与结果）；verify 退出 0。
   - 依赖：T21, T25–T37
   - 文件：docs/design.md, design/tokens.json, 小修涉及的界面文件
+  - 实现：在 `docs/design.md` §2.10 写入 11 界面逐项核对表与截图索引；小修 5 处（每界面 ≤ 1 处）：(1) `shell/modules/bar/TrayMenu.qml` 按键打开子菜单且指针在打开项外时不误置安全三角（`checks/test/lib/bar-tray-close.py` 补用例）；(2) `shell/modules/notifications/HistoryGroup.qml` 命中判定计入 `root.y + card.x` 使组重排移位在静止指针下即时更新行关闭钮与徽章命中（`checks/test/control-center.nix` 补断言，另一处拖离历史区隐藏“清除全部”按单界面限一处拆出 T38b）；(3) `shell/modules/control-center/MediaPage.qml` 拖动进度条期间保持上一首/下一首显出（`checks/test/control-center.nix` 补断言）；(4) `lock/LockSurface.qml` 去除大卡内左右栏 `color.surface` 嵌套卡底（`checks/test/lock.nix` 补像素断言，重导出并目检 `docs/screenshots/lock.png`）；(5) `shell/modules/launcher/{ResultRow,Launcher}.qml` 去除行内 `.desktop` 副文字并重导出目检 `docs/screenshots/launcher.png`。删除 `design/tokens.json` 中 14 个无引用旧令牌（`color.{accent,accentHover,info,successSubtle,warningSubtle,infoSubtle}`、`font.size.{base,display}`、`font.weight.light`、`space.xxl`、`opacity.layer.{bar,panel}`、`size.controlCenter.mediaArt`、`size.auth.avatar`），更新 `checks/test/notifications*.nix` 及 `docs/design.md`。
+  - 顾问 (b) 与负对照：第 2 轮因缺启动器副文字“不再出现”断言及 `docs/design.md` 两处事实疏漏被打回；按顾问建议在 `Launcher.qml` 从 `ResultRow` 委托根递归遍历可见 `Text`（`rowTexts` / `rowIcons`，`ResultRow.qml` 不含 `TextEdit`/`TextInput`），在 `checks/test/launcher.nix` 新增带 `GenericName` 与 `Comment` 的夹具 `ely-test-described.desktop` 断言按 `GenericName` 可搜到且仅显应用名、仅在 `Comment` 中的词搜不到，并查全部已渲染行；负对照临时加回第二行 `Text` 不动 IPC 时 `test-launcher` 报红（`rowTexts: [['Described App', 'subtitle'], ...]`）；同步修正 `docs/design.md` 搜索规则、代码块规格（保留 `color.sunken`/`radius.md`/`space.sm` 并指向 T13 登记）及全部 diff 与 11 行核对表表述。
+  - 令牌扫描：Node 递归扫描 `design/tokens.json` 除去顶层 `meta` 共 173 个设计令牌叶节点，对照 `shell/`、`greeter/`、`lock/`（`Theme.<path>`）与 `modules/`、`boot/`、`design/`（Nix 引用），结果 `{"leaves":173,"qml":160,"nixOnly":13,"unused":[]}`。
+  - 验证与评审：`node tools/verify.mjs` 全部 32 项通过（`verify: ok`，退出 0，含 `rule-strings-used`）；reviewer 第 3 轮 PASS。
+- [ ] T38b 通知历史：拖动组时保持“清除全部”显示（T38 核查拆出）
+  - 内容：焦点不在通知历史区（例如在控制中心标签排）时，按住通知组横向拖离历史区且不松手期间，“清除全部”按钮保持显出，松手并离开后淡出（D17(1) 开始操作该区域）。
+  - 完成标准：新增 VM 断言覆盖“焦点不在历史区 → 按住通知组拖离历史区不松手时 `clearAll` 不透明 → 松手后淡出”（未修前失败）；verify 退出 0。
+  - 依赖：T38
+  - 文件：shell/modules/notifications/HistoryGroup.qml, shell/modules/notifications/NotificationHistory.qml, checks/test/control-center.nix
 - [ ] T20 全流程检查与交付文档
   - 内容：一条 VM 测试用真实键盘鼠标走完：开机动画 → 登录界面输密码 → 桌面 → 点顶栏 AI 入口（AI 弹窗打开）→ 点顶栏状态胶囊（控制中心打开）→ 快捷键开启动器并启动一个应用 → 启动器里用 AI 前缀输入（AI 面板收到该文本）→ 发通知 → 会话菜单点锁定 → 输密码解锁；每步一个行为断言和一张固定文件名的截图。README 补全：做了什么、没做什么（按 D9、D11）。
   - 完成标准：`test-e2e` 通过；`node tools/screenshots.mjs test-e2e` 导出 `docs/screenshots/e2e-01` 至 `e2e-10` 的 png；verify 退出 0；主分支该提交的 CI Linux 任务成功。
-  - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15c, T16b, T17, T18, T19, T21, T22, T23c, T24c, T25–T38
+  - 依赖：T3, T7b, T8, T9b, T10b, T13c, T14d, T15c, T16b, T17, T18, T19, T21, T22, T23c, T24c, T25–T38b
   - 文件：checks/test/e2e.nix, README.md, docs/screenshots/e2e-*.png

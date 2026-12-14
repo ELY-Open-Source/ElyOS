@@ -182,6 +182,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           (app "Alpha" "${sleep} 3101")
           (app "Beta" "${sleep} 3102")
           (app "Broken" "/run/ely-test-missing-program")
+          (entry "described" "Described App" "${sleep} 3103" {
+            icon = "foot";
+            genericName = "ElyGenericTag";
+            comment = "ElyCommentOnlySentence";
+          })
           # A quoted "$" is written "\$" in a desktop file (Desktop Entry spec, "The Exec key").
           (entry "argv" "Argv Probe" ''${recorder} argv "\$HOME" "\''${PATH}" "two words"'' { })
           (entry "terminal" "Terminal Probe" ''${recorder} terminal "\$HOME" "\''${PATH}" "two words"'' {
@@ -648,6 +653,48 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert titles(state) == ["啊", "波", "次", STRINGS["launcher.ai_unavailable"]], titles(state)
           close_with_esc()
 
+      with subtest("App rows show only their name (D17(4)); GenericName is searched while Comment is not"):
+          desktop_file = machine.succeed("cat /run/current-system/sw/share/applications/ely-test-described.desktop")
+          assert "GenericName=ElyGenericTag" in desktop_file and "Comment=ElyCommentOnlySentence" in desktop_file, desktop_file
+
+          def assert_row_texts(state):
+              checked = 0
+              for index, row in enumerate(state["rows"]):
+                  shown = state["rowTexts"][index]
+                  if shown is None:
+                      continue
+                  checked += 1
+                  if row["kind"] == "app":
+                      expected = [row["title"]] if state["rowIcons"][index] else [row["title"][:1], row["title"]]
+                  elif row["kind"] == "ask":
+                      expected = [row["title"], STRINGS["common.ai.mode.none"]]
+                  else:
+                      expected = [row["title"]]
+                  assert shown == expected, (index, row, shown, state["rowIcons"][index])
+              assert checked >= min(len(state["rows"]), LAUNCHER["maxRows"]), (checked, len(state["rows"]))
+
+          open_with_keys()
+          state = type_query("elygenerictag")
+          assert [row["title"] for row in state["rows"] if row["kind"] == "app"] == ["Described App"], state
+          state = wait_state(lambda state: state["settled"] and state["rowIcons"][0])
+          assert state["rowTexts"][0] == ["Described App"], state
+          assert_row_texts(state)
+          close_with_esc()
+
+          open_with_keys()
+          state = type_query("elycommentonlysentence")
+          assert [row["kind"] for row in state["rows"]] == ["notice", "ask"], state
+          assert_row_texts(wait_state(lambda state: state["settled"]))
+          close_with_esc()
+
+          open_with_keys()
+          assert_row_texts(wait_state(lambda state: state["settled"]))
+          state = type_query("foot")
+          state = wait_state(lambda state: state["settled"] and all(state["rowIcons"][i] for i, row in enumerate(state["rows"]) if row["kind"] == "app"))
+          assert all(state["rowTexts"][i] == [row["title"]] for i, row in enumerate(state["rows"]) if row["kind"] == "app"), state
+          assert_row_texts(state)
+          close_with_esc()
+
       with subtest("No match shows launcher.empty and selects the ask-AI row, which reads launcher.ai_unavailable and does nothing"):
           open_with_keys()
           state = type_query("zzqq")
@@ -772,7 +819,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           open_with_keys()
           state = type_query("?<b>x</b>$&")
           assert state["rows"] == [{"kind": "ask", "title": ask_title("<b>x</b>$&"), "enabled": True}], state
-          assert state["plainText"] == {"titles": [True], "details": [True], "error": True}, state
+          assert state["plainText"] == {"titles": [True], "error": True}, state
           machine.send_key("ret")
           wait_layer(False)
           wait_received(["hello world", "你好", "--help", "-x --y", "<b>x</b>$&"])
@@ -781,7 +828,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           open_with_keys()
           state = type_query("ely test")
           assert titles(state) == [*FIXTURES, ask_title("ely test")] and state["rows"][-1]["enabled"], state
-          assert state["plainText"] == {"titles": [True] * 4, "details": [True] * 4, "error": True}, state
+          assert state["plainText"] == {"titles": [True] * 4, "error": True}, state
           machine.send_key("ctrl-ret")
           wait_layer(False)
           wait_received(["hello world", "你好", "--help", "-x --y", "<b>x</b>$&", "ely test"])

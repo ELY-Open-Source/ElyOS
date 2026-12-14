@@ -76,6 +76,19 @@ Scope {
 
     signal opened
 
+    // Test reader helper: the visible texts under item, icons left out.
+    function texts(item: Item): list<string> {
+        let found = [];
+        for (const child of item.children) {
+            if (!child.visible)
+                continue;
+            if (child instanceof Text && child.font.family !== Theme.font.family.icon && child.text !== "")
+                found.push(String(child.text));
+            found = found.concat(texts(child));
+        }
+        return found;
+    }
+
     // Test reader helper: an item's rectangle in the launcher window's coordinates.
     function rect(item: Item): var {
         const origin = item.mapToItem(null, 0, 0);
@@ -376,9 +389,13 @@ Scope {
                     const item = list.itemAtIndex(index);
                     return item ? root.rect(item) : null;
                 }),
+                rowTexts: root.rows.map((_, index) => {
+                    const item = list.itemAtIndex(index);
+                    return item ? root.texts(item) : null;
+                }),
+                rowIcons: root.rows.map((_, index) => (list.itemAtIndex(index) as ResultRow)?.iconReady ?? false),
                 plainText: {
                     titles: root.rows.map((_, index) => (list.itemAtIndex(index) as ResultRow)?.titlePlain ?? null),
-                    details: root.rows.map((_, index) => (list.itemAtIndex(index) as ResultRow)?.detailPlain ?? null),
                     error: errorLabel.textFormat === Text.PlainText
                 },
                 ask: {
@@ -561,7 +578,6 @@ Scope {
                             width: list.width
                             kind: root.kindOf(modelData)
                             title: root.titleOf(modelData)
-                            detail: kind === "app" ? ((modelData as DesktopEntry).genericName || (modelData as DesktopEntry).comment) : ""
                             iconName: kind === "app" ? (modelData as DesktopEntry).icon : ""
                             available: kind !== "ask" || root.askEnabled
                             aiMode: AiState.mode

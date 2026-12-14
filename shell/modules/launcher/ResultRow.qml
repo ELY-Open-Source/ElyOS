@@ -1,4 +1,4 @@
-// One launcher list row (docs/design.md section 8): an app with its name over its description, the "ask AI" row, or a centred notice for no match / no apps.
+// One launcher list row (docs/design.md section 8): an app icon with its name, the "ask AI" row, or a centred notice for no match / no apps.
 import QtQuick
 import Quickshell
 import Ely.Generated
@@ -10,14 +10,13 @@ Item {
     // "app", "ask" or "notice".
     required property string kind
     required property string title
-    property string detail: ""
     property string iconName: ""
     property bool available: true
     property string aiMode: "none"
 
-    // Test readers: whether the title and the description are laid out as plain text.
+    // Test reader: whether the title is laid out as plain text, and whether the theme icon is drawn (hiding the first-character fallback).
     readonly property bool titlePlain: titleLabel.textFormat === Text.PlainText
-    readonly property bool detailPlain: detailLabel.textFormat === Text.PlainText
+    readonly property bool iconReady: icon.status === Image.Ready
 
     signal clicked
 
@@ -88,34 +87,17 @@ Item {
                 }
             }
 
-            Column {
+            Text {
+                id: titleLabel
+
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - Theme.size.icon.xl - 2 * parent.spacing - badge.width
-
-                Text {
-                    id: titleLabel
-
-                    textFormat: Text.PlainText
-                    width: parent.width
-                    text: row.title
-                    elide: Text.ElideRight
-                    color: Theme.color.fg
-                    font.family: Theme.font.family.sans
-                    font.pixelSize: Theme.font.size.md
-                }
-
-                Text {
-                    id: detailLabel
-
-                    textFormat: Text.PlainText
-                    visible: row.kind === "app" && row.detail !== ""
-                    width: parent.width
-                    text: row.detail
-                    elide: Text.ElideRight
-                    color: Theme.color.fgSubtle
-                    font.family: Theme.font.family.sans
-                    font.pixelSize: Theme.font.size.sm
-                }
+                textFormat: Text.PlainText
+                text: row.title
+                elide: Text.ElideRight
+                color: Theme.color.fg
+                font.family: Theme.font.family.sans
+                font.pixelSize: Theme.font.size.md
             }
 
             ModeBadge {

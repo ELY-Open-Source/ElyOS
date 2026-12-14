@@ -101,6 +101,25 @@ def check_tray_closing(screen):
         menu = tray_menu(lambda menu: menu["child"] is not None and menu["child"]["opened"] == -1)
         assert menu["child"]["closedAfter"] >= MENU_CLOSE, menu["child"]
 
+    with subtest("A child menu opened by key while the pointer rests off it does not start menuCloseDelay when the pointer moves away (D17)"):
+        click(entries[0])
+        tray_menu(lambda menu: menu["opened"] == 0)
+        machine.send_key("left")
+        tray_menu(lambda menu: menu["opened"] == -1 and menu["selected"] == 0)
+        point_on((100, 400), screen)
+        tray_menu(lambda menu: menu["opened"] == -1 and menu["selected"] == -1)
+        machine.send_key("down")
+        tray_menu(lambda menu: menu["opened"] == -1 and menu["selected"] == 0)
+        machine.send_key("right")
+        tray_menu(lambda menu: menu["opened"] == 0 and menu["child"] is not None)
+        start = len(shell_log())
+        point_on((20, 400), screen)
+        time.sleep(MENU_CLOSE / 1000 + 0.3)
+        menu = bar_state()["popout"]["menu"]
+        assert menu["opened"] == 0 and "tray menu closing" not in shell_log()[start:], (menu, shell_log()[start:][-2000:])
+        click(entries[5])
+        tray_menu(lambda menu: menu["opened"] == 5 and menu["child"] is not None and len(menu["child"]["entries"]) == 30)
+
     with subtest("With Wide open the screen goes from 1280x800 to 1024x640 logical and back: the drawer stays between the frame's corners and the card keeps to the screen, beside the drawer (T27d2)"):
 
         def capped(width, height):

@@ -237,7 +237,11 @@ Scope {
                 badges: named(notificationsPage, "group", []).map(group => parseInt(group.badgeText)),
                 groups: named(notificationsPage, "group", []).map(group => ({
                             app: group.appText,
-                            summaries: group.entries.map(entry => entry.summary)
+                            summaries: group.entries.map(entry => entry.summary),
+                            closes: named(group, "close", []).map(item => ({
+                                        opacity: item.opacity,
+                                        rect: rect(item)
+                                    }))
                         })),
                 error: root.error,
                 wifiSwitching: wifi.switching,

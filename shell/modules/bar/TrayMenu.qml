@@ -207,7 +207,7 @@ Item {
         openedText = entries[index].text;
         selected = index;
         apex = pointer;
-        safe = true;
+        safe = tracker.hovered && entryAt(pointer) === index;
         within = inside();
         // The card is reused: a new child menu starts at its top, not at the last one's scroll.
         scroller.contentY = 0;

@@ -113,7 +113,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           [resized] = [motion for motion in bubble_motions() if motion[0] == urgent["summary"] and motion[1] == "resize"]
           assert_sprung(resized, folded, bubble["card"]["h"] + SPACE["sm"])
           card = bubble["card"]
-          pointer_to(found["x"] + card["x"] + SPACE["xxl"], found["y"] + card["y"] + card["h"] - SPACE["md"] / 2)
+          pointer_to(found["x"] + card["x"] + SPACE["xl"], found["y"] + card["y"] + card["h"] - SPACE["md"] / 2)
           click()
           wait_layers(lambda found: found == [])
           assert prop("historyCount") == "4"
@@ -127,7 +127,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           [bubble] = wait_bubbles(lambda found: len(found) == 1 and found[0]["settled"] and found[0]["summary"] == summary)
           found = layer("ely-notifications")
           # Inside the card's bottom padding, clear of the expand button and the text.
-          x = found["x"] + bubble["card"]["x"] + SPACE["xxl"]
+          x = found["x"] + bubble["card"]["x"] + SPACE["xl"]
           y = found["y"] + bubble["card"]["y"] + bubble["card"]["h"] - SPACE["md"] / 2
           pointer_to(x, y)
           press(True)

@@ -36,11 +36,11 @@
 | `color.hover` / `color.active` | #383838 / #3f3f3f | 悬停、按下、启动器选中行 | 〔Ely〕 |
 | `color.border` / `color.borderStrong` | #3f3f3f / #555555 | 分隔线、面板描边、非活动窗口边框 / 输入框描边 | 〔Ely〕 |
 | `color.fg` / `color.fgMuted` / `color.fgSubtle` / `color.fgDisabled` | #f3f1f0 / #c4c2c0 / #acaaa8 / #5c5a58 | 正文 / 次要文字 / 说明与时间 / 禁用 | 〔Ely〕 |
-| `color.accent` / `color.accentHover` / `color.onAccent` | #f3f1f0 / #d9d7d5 / #252525 | `color.accent`、`color.accentHover` 只给 GTK/Qt（14 节）；外壳的主按钮跟随 caelestia 用 primary 角色，即 `color.focus` 底、`color.onAccent` 字（1.2 下表） | 〔Ely〕 |
+| `color.onAccent` | #252525 | 外壳与 GTK/Qt 主按钮及选中态上的文字/图标色（底色取 `color.focus`，见下表与第 14 节） | 〔Ely〕 |
 | `color.focus` | #69a1e8 | caelestia 的 primary 角色：当前工作区、开关打开态、滑块已填充段、主按钮、日历今天、当前标签、键盘焦点环、活动窗口边框（1.2 下表） | 〔Ely〕dark.focus |
-| `color.link` | #7eb1f3 | AI 回复里的链接 | 〔Ely〕 |
-| `color.success` / `color.warning` / `color.danger` / `color.info` | #6bbc89 / #e8b45e / #e5756e / #77abec | 状态色；`color.danger` 用于错误文案、紧急通知描边 | 〔Ely〕 |
-| `color.successSubtle` / `color.warningSubtle` / `color.dangerSubtle` / `color.infoSubtle` | 见令牌 | 对应状态的浅底（错误条、警告条） | 〔Ely〕 |
+| `color.link` | #7eb1f3 | AI 回复与 Qt 调色板里的链接 | 〔Ely〕 |
+| `color.success` / `color.warning` / `color.danger` | #6bbc89 / #e8b45e / #e5756e | 状态色；`color.danger` 用于错误文案、紧急通知图标底 | 〔Ely〕 |
+| `color.dangerSubtle` | #3a1d1b | 错误条浅底 | 〔Ely〕 |
 | `color.shadow` / `color.scrim` | #000000 | 阴影色 / 遮罩色 | 〔Ely〕 |
 | `color.tooltipBg` / `color.tooltipFg` | #4a4a4a / #f3f1f0 | 工具提示 | 〔Ely〕 |
 | `color.ai.local` / `color.ai.localSubtle` | #4eb9ad / #173230 | 本地模式标识 / 其浅底 | 〔Ely〕dark.chart[1] Teal；浅底〔ElyOS〕 |
@@ -85,9 +85,9 @@
 | `font.family.mono` | JetBrains Mono | AI 回复里的代码 〔Ely〕 |
 | `font.family.icon` | Material Symbols Rounded | 外壳里的所有图标；可变轴 `FILL` 0/1 区分未选中/选中，`wght` 固定 400 〔ElyOS〕 |
 
-字号阶梯取自 Ely（`font.size.xs` 11 到 `font.size.display` 32），另加外壳专用的 `font.size.hero`（72，锁屏和登录界面的大时钟）。外壳正文用 `font.size.md`（14），因为中文在 13 px 下笔画过密；次要信息用 `font.size.sm`，时间戳用 `font.size.xs`。
+字号阶梯取自 Ely（`font.size.xs` 11 到 `font.size.xxl` 24），另加外壳专用的 `font.size.title`（22）、`font.size.headline`（28）、`font.size.hero`（72）与 `font.size.lockHour`（160，锁屏和登录界面的大时钟）。外壳正文用 `font.size.md`（14），因为中文在 13 px 下笔画过密；次要信息与时间戳用 `font.size.sm`，顶栏 AI 模式标签用 `font.size.xs`。
 
-字重：`font.weight.regular` 正文，`font.weight.medium` 标题与按钮，`font.weight.semibold` 只用于面板标题，`font.weight.light` 只用于 `font.size.hero` 的时钟。行高：单行控件 `font.lineHeight.tight`，多行正文（通知正文、AI 回复）`font.lineHeight.normal`。
+字重：`font.weight.regular` 正文，`font.weight.medium` 标题、大时钟与按钮，`font.weight.semibold` 只用于面板标题与日历周末/今日强调。行高：单行控件 `font.lineHeight.tight`，多行正文（通知正文、AI 回复）`font.lineHeight.normal`。
 
 **caelestia 的字体角色 → ElyOS 令牌**（字族沿用 ElyOS，字号按角色对齐 caelestia）。README 的 `appearance.font` 给出四组文字角色和图标尺寸：headline（GoogleSansFlex，32 / 28 / 24，字重 500）、title（22 / 16 / 14，500）、body（16 / 14 / 12，400）、label（14 / 12 / 11，500 / 500 / 400）、mono（CaskaydiaCove NF）、clock 与 workspaces（Rubik）、icon（Material Symbols Rounded，36 / 24 / 18 / 15）。映射：
 
@@ -97,13 +97,13 @@
 | Rubik（时钟、工作区数字） | `font.family.sans` + `tnum` 等宽数字 |
 | CaskaydiaCove NF（mono） | `font.family.mono` |
 | Material Symbols Rounded | `font.family.icon`（同一字体） |
-| headline 32 / 28 / 24 | `font.size.display` / 新增 `font.size.headline`（28）/ `font.size.xxl` |
+| headline 32 / 28 / 24 | （32 未使用，T38 删除原 `font.size.display`）/ 新增 `font.size.headline`（28）/ `font.size.xxl`（24） |
 | title 22 / 16 / 14 | 新增 `font.size.title`（22）/ `font.size.lg` / `font.size.md`，字重 `font.weight.medium` |
 | body 16 / 14 / 12 | `font.size.lg` / `font.size.md` / `font.size.sm`，`font.weight.regular` |
 | label 14 / 12 / 11 | `font.size.md` / `font.size.sm` / `font.size.xs` |
 | icon 36 / 24 / 18 / 15 | `size.icon.xl` / `size.icon.lg` / `size.icon.md` / `size.icon.sm`，取值改为 36 / 24 / 18 / 15（14 节） |
 
-偏离：字族不用 GoogleSansFlex 与 Rubik，理由是用户要求“颜色与字体沿用 ElyOS 令牌”，且 Inter + Noto Sans CJK SC 已经覆盖中文；锁屏大时钟在 caelestia 上是窄高的字形（`lock/locked`），ElyOS 用 Inter 的 `font.weight.light`，不追求同样的窄高比例。
+偏离：字族不用 GoogleSansFlex 与 Rubik，理由是用户要求“颜色与字体沿用 ElyOS 令牌”，且 Inter + Noto Sans CJK SC 已经覆盖中文；锁屏大时钟在 caelestia 上是窄高的字形（`lock/locked`），ElyOS 用 Inter 的 `font.weight.medium`，不追求同样的窄高比例。
 
 ### 1.5 圆角
 
@@ -113,7 +113,7 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 
 ### 1.6 间距
 
-4 px 网格，取 Ely 控件内边距 8/12/16 与窗口外边距 24 的规律：`space.xxs` 2、`space.xs` 4、`space.sm` 8、`space.md` 12、`space.lg` 16、`space.xl` 24、`space.xxl` 32、`space.xxxl` 48。
+4 px 网格，取 Ely 控件内边距 8/12/16 与窗口外边距 24 的规律：`space.xxs` 2、`space.xs` 4、`space.sm` 8、`space.md` 12、`space.lg` 16、`space.xl` 24、`space.xxxl` 48。
 
 - 抽屉贴着边框，不留距离（2.8）。
 - 组内条目之间：`space.sm`。
@@ -597,6 +597,22 @@ D17 的五条对所有界面生效，T26–T35 的完成标准都含此节。下
 
 T25a 删去了当时没有任何源码引用的 11 个 key（`control.media.*` 7 个、`control.calendar.*` 4 个，原文见提交 882f3a4 的 `shell/strings/zh_CN.json`）；T29b 实现媒体页与月历时按原文加回。此后 `rule-strings-used` 要求 `zh_CN.json` 的每个 key 都被 `shell/`、`greeter/`、`lock/` 的源码引用：完整 key 出现在某个引号里（任何字符串都算，包括与取文案无关的）。源码不用模板字符串拼 key；拼出来的 key 会被判为未引用。
 
+**D17 逐界面核对表（T38）**：
+
+| 界面 | 截图 | 结论 | 核对要点与小修 |
+| --- | --- | --- | --- |
+| 顶栏 | `docs/screenshots/bar.png`、`docs/screenshots/bar-tray-menu.png` | 通过 | D17(1) 无次要操作；D17(2) 托盘多级菜单具开启/关闭延时与安全三角区，小修 `shell/modules/bar/TrayMenu.qml` 使按键打开子菜单且指针在打开项外时不误置安全三角（避免指针离开三角区时误启关闭计时）；D17(3) 与边框一体无多余分割线（菜单分隔线取自 DBusMenu）；D17(4)(5) 无标语/副标题/解释文字，靠排版与间距区分 |
+| 天气 | `docs/screenshots/weather.png` | 通过 | D17(1) 无次要操作；D17(3) 单面呈现当前天气与 5 天预报，无套卡与分割线；D17(4)(5) 仅温度、状况、地名与逐日星期/温度范围（另含未配置/加载/失败状态），层级靠字号、字色与列对齐 |
+| 启动器 | `docs/screenshots/launcher.png` | 通过 | D17(1) 无次要操作（“问 AI”行仅输入后出现）；D17(3) 单抽屉、底部搜索胶囊与选中底块，无套卡与分割线；D17(4)(5) 占位为“搜索应用”，提示行已删，小修 `shell/modules/launcher/{ResultRow,Launcher}.qml` 去掉行内 `.desktop` 副文字（`GenericName` 仍参与搜索匹配，`Comment` 不参与）并重导出截图 |
+| 通知 | `docs/screenshots/notifications.png`、`docs/screenshots/control-center-notifications.png` | 部分通过（已另开 T38b） | D17(1) 气泡展开钮、历史行关闭钮与“清除全部”平时均隐藏，小修 `shell/modules/notifications/HistoryGroup.qml` 使组重排移位在静止指针下即时重算行关闭钮与徽章命中；另检出焦点在标签排时按住通知组拖离历史区“清除全部”会淡出，因单界面已做一处小修，按 T38 规则另开 T38b；D17(3) 抽屉内单层通知/分组卡，无卡套卡与分割线；D17(4)(5) 无标语与解释文字，空态与错误条属 D4 |
+| 控制中心 | `docs/screenshots/control-center.png`、`docs/screenshots/control-center-media.png`、`docs/screenshots/control-center-performance.png`、`docs/screenshots/control-center-notifications.png` | 通过 | D17(1) 概览媒体卡与媒体页上一首/下一首、月历翻月与回到本月平时均隐藏，小修 `shell/modules/control-center/MediaPage.qml` 在拖动进度条指针移出页外时保持显出；D17(3) 单面布局、无卡片网格、标签排下无分割线；D17(4)(5) 磁贴副文字为实时状态，层级靠排版与间距 |
+| AI 面板 | `docs/screenshots/ai-panel.png` | 通过 | D17(1) 头部新对话钮在标题行悬停或获焦点时淡入，回复复制与重试钮在回复悬停、获焦点（选中文字即获焦点）或消息区滚动时淡入；D17(3) 标题行、消息区、输入区同面无套卡与分割线；D17(4)(5) 已删欢迎语与说明，保留 D5 模式标识与 D4 错误/不可用文案 |
+| OSD | `docs/screenshots/osd.png` | 通过 | D17(1) 无次要操作；D17(3) 单抽屉内两根竖向滑条，无套卡与分割线；D17(4)(5) 无可见文字，仅图标与填充长度 |
+| 会话菜单 | `docs/screenshots/session-menu.png` | 通过 | D17(1) 无次要操作；D17(3) 单面四枚圆角图标按钮，无遮罩、无套卡与分割线；D17(4)(5) 已删问候语与提示行，标签仅作屏幕阅读器名称，错误卡属 D4 |
+| 锁屏 | `docs/screenshots/lock.png` | 通过 | D17(1) 无次要操作；D17(3) 小修 `lock/LockSurface.qml` 去掉大卡内左右栏的 `color.surface` 嵌套卡底并重导出截图，保留三栏布局靠对齐与留白区分，无嵌套卡片与分割线；D17(4)(5) 仅时钟、日期、头像首字、未读数、密码占位及 D4 空态/错误提示 |
+| 登录 | `docs/screenshots/greeter.png` | 通过 | D17(1) 右下角电源按钮平时隐藏、悬停或获焦点时淡入；多用户切换箭头在指针入卡、焦点在卡内（密码框或箭头）或切换动画期间显示，指针与焦点离卡后淡出；D17(3) 单居中卡无套卡与分割线；D17(4)(5) 仅标志、时钟、日期、头像、用户名与密码占位，错误条与无用户提示属 D4 |
+| 开机动画 | `docs/screenshots/boot-05.png`、`docs/screenshots/boot-password.png`、`docs/screenshots/boot-password-cleared.png` | 通过 | D17(1)(3)(4)(5) 纯底色上仅光晕、标志及 LUKS 锁图标与圆点，无文字、无框、无分割线 |
+
 ## 3. 开机动画（Plymouth）
 
 ### caelestia 的表现
@@ -823,7 +839,7 @@ T16 必须以测试覆盖的场景：
 ```
 
 - 用 ext-session-lock 协议（Quickshell `WlSessionLock`），每块屏一个表面；每个表面都画壁纸组件，经 `blur.lock` 模糊并叠 `color.scrim` × `opacity.layer.lockScrim`；大卡只在聚焦屏上，其他屏只有模糊壁纸。
-- 大卡：屏幕正中，宽 = 屏宽 × `size.lock.cardWidthRatio`（新增，0.78），高 = 屏高 × `size.lock.cardHeightRatio`（新增，0.7）；`color.bg` 不透明，`radius.lock`（新增，35，观察值），内边距 `space.lg`，`shadow.modal`。三栏：左右栏各宽卡宽 × `size.lock.sideRatio`（新增，0.27，观察值：左栏卡 x 约 158–433），中栏占其余；栏内卡片 `color.surface` 底、`radius.xxl`、卡间距 `space.md`。
+- 大卡：屏幕正中，宽 = 屏宽 × `size.lock.cardWidthRatio`（新增，0.78），高 = 屏高 × `size.lock.cardHeightRatio`（新增，0.7）；`color.bg` 不透明，`radius.lock`（新增，35，观察值），内边距 `space.lg`，`shadow.modal`。三栏：左右栏各宽卡宽 × `size.lock.sideRatio`（新增，0.27，观察值：左栏 x 约 158–433），中栏占其余，栏间距 `space.md`；按 D17(3) 不在大卡内嵌套 `color.surface` 子卡片底，靠对齐与间距分栏。
 - 窄屏、矮屏（最小支持 640 × 400，同 T27f）：左右栏宽取卡宽 × `size.lock.sideRatio` 与 (卡宽 − 2 × `space.lg` − 2 × `space.md` − `size.auth.fieldWidth`) / 2 中的小者，中栏总放得下密码胶囊；左右栏宽小于 2 × `space.md` 加空态图标与空态文字中较宽者时，左右栏隐藏，中栏占卡内全宽。中栏的时钟、日期、胶囊或错误条（实际高度）与两行提示加间距放不下时，卡高增到它们的高 + 2 × `space.lg`，至多屏高 − 2 × `space.lg`；头像只在中栏还放得下它时显示。
 - 中栏，自上而下：
   - 时钟：小时两位用 `font.size.lockHour`（新增，160；观察值：数字高约 120 px，Inter 数字高约 0.73 em）、`font.weight.medium`、`color.focus`；分钟在小时右侧、顶端对齐，`font.size.hero`、`color.focus`。24 小时制，不显示 AM/PM（偏离 1：zh_CN 用 24 小时制，2.7）。小时与分钟的格式串用新增文案 key `common.format.hour`、`common.format.minute`（16 节）。
@@ -831,8 +847,8 @@ T16 必须以测试覆盖的场景：
   - 头像：六边形框（尖角朝左右，宽 `size.lock.avatarWidth` 新增 230，高 `size.lock.avatarHeight` 新增 160，观察值），`color.surface` 底，里面是用户的 `~/.face` 裁成六边形；没有时画用户名首字（`font.size.xxl`、`color.fgMuted`）。
   - 密码胶囊：宽 `size.auth.fieldWidth`、高 `size.auth.fieldHeight`、`radius.full`、`color.sunken` 底；左端 `lock` 图标（`size.icon.sm`、`color.fgSubtle`）；中间是占位 `lock.password.placeholder` 或圆点（每个字符一个直径 `size.control.statusDot` × 2 的实心圆，`color.fg`）；右端圆形提交按钮（`arrow_forward`，空输入时 `color.surface` 底、`color.fgMuted` 图标，有输入时 `color.focus` 底、`color.onAccent` 图标）。
   - 提示行：胶囊下 `space.sm`，`font.size.sm`：错误 `color.danger`；大写锁定 `color.warning` + `keyboard_capslock`。
-- 左栏：媒体卡，只取形态（依据 `lock/locked` 的空媒体态）：`color.surface` 底、`radius.xxl`，`music_note` 图标（`size.icon.xl`、`color.fgSubtle`）+ `control.media.empty`（`font.size.sm`、`color.fgSubtle`），不读当前媒体、不放任何控制。原锁屏（T14c）不提供媒体与资源信息，T23 只改视觉与动效：锁屏上显示实时曲目、艺术家、封面或资源读数，以及媒体控制，都是新的数据读取与交互，须另行确认后由单独的任务加入；在那之前不放资源卡。偏离 2：不放天气卡和系统信息卡。天气在顶栏（第 7 节），锁屏不重复；系统信息卡显示用户名、主机与运行时长，锁屏不对未解锁的人展示这些。
-- 右栏：通知卡，只显示 `NotificationState.unreadCount`（2.1）：大于 0 时 `notifications` 图标 + 该数量（`font.size.headline`、`color.fg`），为 0 时 `notifications_off` 图标 + `notifications.empty`（`color.fgSubtle`）；不显示通知内容。偏离 3：caelestia 默认在锁屏显示通知（README：`lock.hideNotifs = false`），ElyOS 保持“只显示数量”的隐私规则。
+- 左栏：媒体空态（依据 `lock/locked` 的空媒体态，按 D17(3) 不画内层卡片底）：`music_note` 图标（`size.icon.xl`、`color.fgSubtle`）+ `control.media.empty`（`font.size.sm`、`color.fgSubtle`），不读当前媒体、不放任何控制。原锁屏（T14c）不提供媒体与资源信息，T23 只改视觉与动效：锁屏上显示实时曲目、艺术家、封面或资源读数，以及媒体控制，都是新的数据读取与交互，须另行确认后由单独的任务加入；在那之前不放资源信息。偏离 2：不放天气和系统信息。天气在顶栏（第 7 节），锁屏不重复；系统信息显示用户名、主机与运行时长，锁屏不对未解锁的人展示这些。
+- 右栏：通知计数（按 D17(3) 不画内层卡片底），只显示 `NotificationState.unreadCount`（2.1）：大于 0 时 `notifications` 图标 + 该数量（`font.size.headline`、`color.fg`），为 0 时 `notifications_off` 图标 + `notifications.empty`（`color.fgSubtle`）；不显示通知内容。偏离 3：caelestia 默认在锁屏显示通知（README：`lock.hideNotifs = false`），ElyOS 保持“只显示数量”的隐私规则。
 - 不放会话控制（README 的 `lock.enableSessionControls`，本机也没有看到）：避免不知道密码的人结束别人的会话。
 
 #### 状态
@@ -1069,7 +1085,7 @@ T16 必须以测试覆盖的场景：
               ╭──────────────────────────────────────────╮
               │ [◜◝●] 问 AI：“firef”              [本地]  │ ← “问 AI”行，固定最上
               │  [图] Firefox 隐私窗口                     │
-              │ ▌[图] Firefox                网页浏览器    │ ← 选中行：color.active 底
+              │  [图] Firefox                              │ ← 选中行：color.active 底
               │ ( 🔍  firef▏                           )  │ 搜索胶囊，固定最下
               ╰──────────────────────────────────────────╯
 ══════════════════════════ 下边框 ══════════════════════════
@@ -1077,7 +1093,7 @@ T16 必须以测试覆盖的场景：
 
 - 抽屉（2.8）：依附下边框，水平居中，宽 `size.launcher.width`（改为 632，观察值），高随内容；内边距 `space.lg`。不加遮罩（`opacity.layer.dim` 不再用于启动器）。
 - 搜索胶囊：固定在抽屉最下，高 `size.launcher.inputHeight`，`radius.full`、`color.sunken` 底；左端 `search` 图标（`size.icon.md`、`color.fgSubtle`），文字 `font.size.lg`，占位 `launcher.search.placeholder`。
-- 结果列表：在搜索胶囊上方 `space.sm`，从下往上排：匹配度最高的一行紧贴搜索胶囊。行高 `size.launcher.rowHeight`（改为 64，观察值），`radius.xxl`，左内边距 `space.md`；应用图标 `size.icon.xl`；右侧两行：应用名 `font.size.md`、`color.fg`，说明（desktop 文件的 `GenericName` 或 `Comment`）`font.size.sm`、`color.fgSubtle`。选中行 `color.active` 底。原稿左边缘的 `color.focus` 竖条去掉（caelestia 只有底块）。
+- 结果列表：在搜索胶囊上方 `space.sm`，从下往上排：匹配度最高的一行紧贴搜索胶囊。行高 `size.launcher.rowHeight`（改为 64，观察值），`radius.xxl`，左内边距 `space.md`；应用图标 `size.icon.xl`；右侧单行应用名 `font.size.md`、`color.fg`，垂直居中（偏离 caelestia：按 D17(4) 不显示 `.desktop` 的 `GenericName`/`Comment` 副文字，仅 `GenericName` 保留用于搜索匹配，`Comment` 不参与）。选中行 `color.active` 底。原稿左边缘的 `color.focus` 竖条去掉（caelestia 只有底块）。
 - 列表最多 `size.launcher.maxRows`（7）行，含“问 AI”行，超出部分滚动。
 - **“问 AI”行**：输入非空时固定在列表最上（离搜索胶囊最远的一端，对应原稿“固定最后”；前缀模式下是唯一一行）。图标位置画标志（点为当前模式色）；标题 `launcher.ask_ai`（`{query}` 为将发送的文本，超长省略）；右侧一个 `ModeBadge`。
 - 提示行：去掉（caelestia 没有提示行，只在占位文字里提示前缀）。占位文字 `launcher.search.placeholder` 由 writer 改短为控件名称，不提示 `?` 前缀（D17，见 2.10）；`launcher.hint.*` 不再使用。
@@ -1358,7 +1374,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 **消息区**（上下各 `space.lg`，消息间距 `space.lg`，自动滚到底；用户向上滚动后停止自动滚动，底部出现一个 `expand_more` 圆形按钮，点击回到底部并恢复自动滚动）：
 
 - 用户消息：右对齐，最大宽 80%，`color.overlay` 底、`radius.lg`，内边距 `space.sm` × `space.md`，`font.size.md`、`font.lineHeight.normal`。
-- 助手回复：左对齐、全宽、无底色，`font.size.md`、`font.lineHeight.normal`、`color.fg`。支持 Markdown 的段落、列表、粗体、行内代码、代码块和链接：代码用 `font.family.mono`、`font.size.base`，代码块 `color.sunken` 底、`radius.md`、内边距 `space.sm`；链接 `color.link`，点击用默认浏览器打开。
+- 助手回复：左对齐、全宽、无底色，`font.size.md`、`font.lineHeight.normal`、`color.fg`。支持 Markdown 的段落、列表、粗体、行内代码、代码块和链接：代码用 `font.family.mono`，代码块要求 `color.sunken` 底、`radius.md`、内边距 `space.sm`（现状走 `TextEdit.MarkdownText` 系统等宽字族，代码块底框未定制，见 `TASKS.md` T13 登记）；链接 `color.link`，点击用默认浏览器打开。
 - 去向标签：每条助手回复（含等待首段、流式输出、完成、停止、错误块）从发出请求的那一刻起就在回复底部左侧显示小号 `ModeBadge` 风格的标签 `ai.message.via`（`{mode}` 填 `common.ai.mode.local` 或 `common.ai.mode.cloud` 的文案，`{model}` 为模型名），颜色按这次请求实际发往的提供方的 `kind`。它在请求发出时确定，之后不随标题栏的选择变化。
 - 回复结束后，同一行右侧有复制（`content_copy`，工具提示 `ai.copy`）、重试（`refresh`，工具提示 `ai.retry`，只在最后一条回复上）；平时隐藏，指针或键盘焦点在该条回复上、或消息区滚动时淡入（2.10）。
 
@@ -1554,7 +1570,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | --- | --- |
 | QML `Theme` 单例（T5） | 全部令牌，按 JSON 路径生成同名属性（如 `Theme.color.surface`、`Theme.motion.duration.fast`） |
 | Hyprland 0.57.2（T5，Lua：`hl.config`、`hl.curve`、`hl.animation`、`hl.layer_rule`、`hl.bind`） | 按 2.9：`border.width.window` → `general.border_size`；`color.focus` 到 `color.focusSubtle` 的渐变 → `general.col.active_border`；`color.border` → `general.col.inactive_border`；`radius.xl` → `decoration.rounding`；`size.window.gapsIn` / `size.window.gapsOut` → `general.gaps_in` / `general.gaps_out`；`decoration.blur.enabled = false`；`color.focus` 与 `size.window.glow` → `decoration.shadow`（`color`、`range`），`decoration.shadow.color_inactive` 全透明；`motion.duration.*` 与 `motion.curve.*` → 2.9 的动画叶子（`windowsIn`、`windowsOut`、`windowsMove`、`workspaces`、`fade`、`border`、`borderangle`）；1.7 的 `ely-no-anim` 图层规则。`blur.*` 不再使用。选项名核对自锁定版本 `src/config/values/ConfigValues.cpp`（该文件里的选项名是冒号形式，如 `decoration:rounding`、`general:col.active_border`；T5 的 test-theme 用 `hyprctl getoption` 按这个名字读回验证） |
-| Plymouth（T17） | `color.wallpaper.base`、`color.fg`、`color.fgSubtle`、`color.ai.local`、`color.wallpaper.glowLocal`、`size.mark.boot`、`size.boot.dot`、`size.boot.halo`、`opacity.boot.haloMin`、`opacity.boot.haloMax`、`motion.duration.bootLoop`、`motion.duration.handoff`、`motion.curve.standard`、`motion.curve.decelerate`、`motion.distance.nudge`、`space.xxxl` |
+| Plymouth（T17、T37） | `color.wallpaper.base`、`color.fg`、`color.fgSubtle`、`color.ai.local`、`color.wallpaper.glowLocal`、`size.mark.boot`、`size.boot.dot`、`size.boot.halo`、`size.icon.lg`、`space.sm`、`space.md`、`space.lg`、`space.xxxl`、`opacity.boot.haloMin`、`opacity.boot.haloMax`、`motion.duration.bootLoop`、`motion.duration.handoff`、`motion.duration.slow`、`motion.curve.standard`、`motion.curve.decelerate`、`motion.distance.nudge` |
 | GTK3/GTK4/Qt（T18） | `color.bg`（窗口背景）、`color.surface`（视图、卡片）、`color.sunken`（输入框）、`color.fg`、`color.fgMuted`、`color.fgDisabled`、`color.border`、`color.focus`（选中与焦点）、`color.onAccent`、`color.danger`、`color.warning`、`color.success`、`radius.md`（只用于 GTK；Qt 用 Fusion 的固定圆角，D19）、`font.family.sans`、`font.size.md` |
 
 **新增与修改的令牌（T23，只列出，不改 `design/tokens.json`）**：
@@ -1571,7 +1587,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `shadow.frame` | `[{x: 0, y: 0, blur: 12, opacity: 0.3}]` | 新增 | 1.7，观察值 |
 | `blur.lock` | 64 | 新增 | 1.7，观察值 |
 | `blur.size` / `blur.passes` / `blur.ignoreAlpha` | — | 不再使用 | 1.7 |
-| `opacity.layer.bar` / `opacity.layer.panel` / `opacity.layer.dim` | — | 不再使用（抽屉不透明、无遮罩） | 1.7 |
+| `opacity.layer.bar` / `opacity.layer.panel` / `opacity.layer.dim` | — | 删除（抽屉不透明、无遮罩；`dim` 于 T31 删除，`bar`/`panel` 于 T38 删除） | 1.7 |
 | `opacity.layer.scrim` | — | 删除（会话菜单无遮罩，T30） | 1.7 |
 | `motion.duration.drawerIn` / `motion.curve.drawerIn` | 483 / `[0.23, 1.31, 0.36, 0.97]` | 新增 | 1.8，按 1.8 的量选 |
 | `motion.duration.drawerOut` / `motion.curve.drawerOut` | 221 / `[0.45, 0.32, 0.56, 0.92]` | 新增 | 1.8，曲线为拟合值，时长按 1.8 的量选 |
@@ -1598,7 +1614,10 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `size.launcher.topRatio` / `size.launcher.selectionBar` | — | 删除（启动器贴下边框，选中行无竖条） | 第 8 节 |
 | `size.notification.width` / `size.notification.image` | 430 / 42 | 修改（原 360 / 40） | 第 9 节，观察值 |
 | `size.notification.groupPreview` | 3 | 新增 | README：`notifs.groupPreviewNum` |
-| `size.controlCenter.width` / `size.controlCenter.tileHeight` | — | 删除（宽随标签页内容） | 第 10 节 |
+| `size.controlCenter.width` / `size.controlCenter.tileHeight` | 380 / 56 | 保留（概览列与磁贴使用） | 第 10 节 |
+| `size.controlCenter.mediaArt` / `size.auth.avatar` | — | 删除（T38，已由 `mediaCard`/`mediaArtLarge` 与 `size.lock.avatar*` 取代） | 第 5、10 节 |
+| `color.accent` / `color.accentHover` / `color.info` / `color.successSubtle` / `color.warningSubtle` / `color.infoSubtle` | — | 删除（T38，无源码引用） | 1.2 |
+| `font.size.base` / `font.size.display` / `font.weight.light` / `space.xxl` | — | 删除（T38，无源码引用） | 1.4、1.6 |
 | `size.controlCenter.calendarCell` | 32 | 修改（原 28） | 第 10 节，观察值 |
 | `size.controlCenter.resourceRing` / `size.controlCenter.gauge` / `size.controlCenter.mediaArtLarge` | 64 / 160 / 200 | 新增 | 第 10 节 |
 | `size.controlCenter.mediaCard` | 160 | 新增 | 第 10 节，概览页的媒体列宽（T29b） |
