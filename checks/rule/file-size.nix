@@ -15,6 +15,7 @@ let
     "sh"
     "script"
     "pl"
+    "rs"
   ];
   src = lib.fileset.toSource {
     root = ../..;

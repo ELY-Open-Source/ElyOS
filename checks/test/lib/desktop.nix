@@ -274,6 +274,29 @@
     def pixel(picture, x, y):
         scale = monitor()["scale"]
         return picture.getpixel((int(x * scale), int(y * scale)))
+
+    # The screenshot once the logical rectangle (x, y, width, height) differs from baseline and matches the screenshot before it: a window drawn and still.
+    def wait_for_drawn(baseline, rect, timeout=60):
+        from PIL import ImageChops
+        scale = monitor()["scale"]
+        box = tuple(round(value * scale) for value in (rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]))
+        previous, picture, changed, moving = None, None, None, None
+
+        def check(last_try):
+            nonlocal previous, picture, changed, moving
+            picture = screenshot("drawn")
+            region = picture.crop(box)
+            changed = ImageChops.difference(region, baseline.crop(box)).getbbox()
+            moving = None if previous is None else ImageChops.difference(region, previous).getbbox()
+            drawn = changed is not None and previous is not None and moving is None
+            previous = region
+            if last_try and not drawn:
+                raise AssertionError(f"timed out after {timeout}s waiting for {rect} to be drawn: last change from the baseline at {changed}, from the screenshot before at {moving}")
+            return drawn
+
+        with machine.nested(f"waiting for {rect} to be drawn"):
+            retry(check, timeout=dt.timedelta(seconds=timeout))
+        return picture
   '';
 
   # Rule 6 (docs/design.md 1.8) through node (its path is the argument) on frame logs of one travel, [ms, edge] frames that end where the motion stopped, after ipcHelpers with TOKENS loaded: judge by tools/lib/reference.mjs judgeSpring for the liquid motion, judge_curve by judgeMotion for a bezier token against an export of its ranges; each gives the verdict, None when fewer than 5 are usable (D25), and the excluded count.

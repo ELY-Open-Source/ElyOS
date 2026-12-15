@@ -77,6 +77,7 @@
 - D36 事实（2026-12-15 查得）：nixos-26.11 的 rustc 是 1.99.1；ELYTerminal 要求 `rust-version = "1.100"`、edition 2024。Rust 工具链按各仓库的 `rust-toolchain.toml` 由 flake input `oxalica/rust-overlay` 提供，crane 构建；不改 nixpkgs 锁定版本。
 - D37 lead 决定（2026-12-15，advisor 时刻 a 审查后）：采纳其全部判断。(1) D34 改为：缓存推送放独立 workflow，缺令牌时该 workflow 失败并报原因，门禁 job 不受影响。(2) D29 (7) 改为：用户本次明确要求同步 agents.md，新要求优先于 D16；恢复 AGENTS.md 并写入第二期技术栈与 1000 行上限（D16 后的口径）；REVIEW.md 仍按 D16 不恢复。(3) GPUI 能否在测试 VM 出图最先验证（T41）。(4) D31 补充：Kigi 不可作库时，elyd 自带唯一一套工具调用循环（OpenAI 兼容），记为对 PRD 4.4 第 4 条的偏离，“登录与密钥管理复用 Kigi”同时落空。(5) D32 补充：另需一个本地嵌入模型；ISO 内置的真实默认模型及其可分发许可证在 T42 查定；测试对小模型只断言有回复。(6) D35 的工作量与许可证在 T42 查定。(7) CI 超 300 分钟的风险由 T43 按实测拆 job；根本解决依赖 D34 的用户凭据。查证结论从 D38 起记。
 - D38 lead 决定（2026-12-15，T40 第 1、2 轮审查，第 2 轮按 advisor 时刻 b 判断 nfea2nawbrj9kv4euni4fcsc 改口径）：D19 的“每个普通用户登录时链接 qt6ct.conf”改为两句。(1) Qt 跟随系统：`~/.config/qt6ct/qt6ct.conf` 链接到固定路径 `/etc/xdg/qt6ct/qt6ct.conf`，系统换代改变该路径的内容，链接不用重建。(2) 链接被用户换成普通文件时，在下次开机或 home-manager 代变化时恢复，普通文件改名为 `qt6ct.conf.pre-ely`，同名旧备份被替换；不改用户层的系统换代不恢复。原因：PRD 4.2 要求用户层由 home-manager 管理，其激活是 `home-manager-<用户>.service`（WantedBy=multi-user.target，在 systemd-user-sessions 之前），开机时建链，早于登录；第一期是用户管理器启动时建链。`force = true` 的作用（读 home-manager release-26.11 `check-link-targets.sh`、`files.nix`）：跳过冲突检查；不加时 `.pre-ely` 已存在会让整次激活失败。
+- D39 事实（2026-12-15，T41 实测）：GPUI（gpui-pre =0.3.16 + 组件库 98fbb44）在软件渲染的测试 VM 里出图，wgpu 选 Vulkan 后端的 llvmpipe；阶段 J 完成标准不改。gpui-pre 0.3.16 支持 Wayland layer-shell；D1 保留 Quickshell 的依据是 PRD 4.5 允许过渡与第一期已交付的外壳，不是 GPUI 缺 layer-shell。
 
 ## 需要你本人提供
 
@@ -1102,8 +1103,15 @@
     - [阻断] checks/test/apps-theme.nix:301、324：新增的关机重启使末尾 `assert_shell_kept(machine)`（`journalctl -b`）只覆盖第二次开机，第一次开机的 GTK 3/4 子测试里 shell 崩溃并自动重启不会被发现。应在 `machine.shutdown()` 前也调用一次。
     - [待修] modules/home/default.nix:1：文件头称每次系统切换都激活用户层，与 D38 不符；只改系统配色、home-manager 代不变时不重新激活。
     - [待修] checks/test/apps-theme.nix:292–296、318–319 与本条测试改动行：只比对链接链终点，未比对换代前后的整条链；“链接未动”的记录过度，应比对 hops 或把记录限定为“终点仍是固定路径”。
-- [ ] T41 Rust 工具链与 GPUI 出图验证（PRD 4.5 “待验证的前提”、D36）
+- [x] T41 Rust 工具链与 GPUI 出图验证（PRD 4.5 “待验证的前提”、D36）
   - 完成标准：`pkgs/` 下一个 Rust workspace，rust-overlay 按 `rust-toolchain.toml` 供工具链，crane 构建；一个最小 GPUI 窗口（gpui-pre =0.3.16 + 组件库 rev 98fbb44）在测试 VM（软件渲染）里出图，VM 测试截图；记下冷构建时长与产物大小；查 gpui-pre 是否支持 layer-shell 并记结论（D1 的依据）。画不出来时停下改写阶段 J 的完成标准，结论记 D37。
+  - 实现：`pkgs/` 为 Rust workspace（`Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml` 1.100.1，同 ELYTerminal），成员 `ely-gpui-probe`：一个窗口，主题背景加一个图标，启动时把背景色写进日志。flake 加入 `rust-overlay`、`crane`，`pkgs/default.nix` 用 crane 构建，导出 `packages.<x86_64|aarch64>-linux.ely-gpui-probe`，运行时库经 rpath 写入。ely-gpui-pre 的各 crate 目录带 crates.io 发布时的 `Cargo.toml.orig`，`cargo package` 拒收，vendoring 时删去（`overrideVendorGitCheckout`）。新增检查 `lint-rust-fmt`、`lint-rust-clippy`（`--deny warnings`），`rule-file-size` 纳入 `.rs`。
+  - 测试：`test-gpui` 在软件渲染的测试 VM 里先关 Hyprland 窗口动画（`hl.config` animations 关）、暂停壁纸漂移（`background toggle`，等 `pausedScreens` 非空）、把指针停到左下角（窗口外），截基线图，再启动探针；等窗口映射后，用 `desktop.nix` 新增的 `wait_for_drawn`（窗口矩形与基线不同、且与上一张截图相同）作同步点，对这同一张图断言一次：角落为日志里的背景色（#fcfaf7）、中心 17×17 内有非背景像素（图标）。等待条件不含被断言的颜色和图标（advisor 时刻 b，第 2 轮打回后）。实测启动后 2.6 s 映射、3.8 s 判定已上屏（含截图间隔）；首帧即含图标还是晚一帧不可分辨，“停住”判定覆盖两者，后面 GPUI 应用测试沿用 `wait_for_drawn`。对照：探针去掉图标 → 断言失败“the window's centre is all #fcfaf7: no icon”；探针背景改 #ff0000、日志不变 → 断言失败“the window shows (255, 0, 0) near its corner, not #fcfaf7”；两者 3.7 s 判定已上屏，都不是超时。截图（即断言用的那张）导出到 `docs/screenshots/gpui-probe.png`，已看过：窗口平铺，浅色背景，正中一个对勾图标，窗口内无指针；顶栏因探针窗口无标题显示“没有打开的窗口”（第一期外壳行为，不属本条）。VM 日志有一行 `MESA: error: vdrm_device_connect failed`，随后 wgpu 选 llvmpipe 正常出图。
+  - 自进化：测试里用 sleep 顶替状态等待第二次被打回（apps-theme.nix 的 sleep 加重试，bar.nix、ai-panel.nix 的 `time.sleep`，第一期旧账）。另开 T41a，本条不动这些文件。
+  - 验证：`node tools/verify.mjs` 35 项具名检查全过（lint 6、type 1、build 2、test 20 VM + node-test + node-test-wsl、run 1、rule 3；verify: ok，退出 0）。
+  - 结论（D39）：GPUI 在测试 VM 出图，wgpu 选 Vulkan 后端的 llvmpipe（Mesa CPU 渲染），阶段 J 完成标准不改。冷构建：开发机 32 核，crane 依赖编译约 1 分 38 秒，整个派生 190 s（不含首次下载 crate 源码）；二进制 45 MB，闭包 123 MB。4 核 CI 的时长待 T43 实测。gpui-pre 0.3.16 支持 layer-shell（`gpui-pre-linux/src/linux/wayland/layer_shell.rs`、`examples/layer_shell.rs`）。
+- [ ] T41a verify 检查：测试脚本不出现 sleep（AGENTS.md 规则 5，自进化）
+  - 完成标准：verify 加一项检查，`checks/test/` 下的测试脚本出现 `time.sleep(` 或 `machine.sleep(` 即失败；现有出现处（apps-theme.nix、bar.nix、ai-panel.nix 等）改为等可观察的状态（`wait_for_output`、`wait_json`、`wait_for_drawn` 一类）；规则 5 里由检查取代的文字按 AGENTS.md“自进化”删去。
 - [ ] T42 查证并定决定（advisor 时刻 a 列的待查项）
   - 完成标准：逐项查文档或源码并写成决定 D37 起：Kigi 能否作库（D31）；浏览器可嵌入 GPUI 的引擎；OmaPixIcon 图标名与 freedesktop 命名的对应比例；Kvantum 的系统级配置路径与可用主题的许可证（D35）；GitHub ARM 运行器是否有 KVM；lanzaboote 与 systemd-boot 启动计数在 NixOS 26.11 的支持；CPU 上 LoRA 训练的可用工具；ISO 内置模型的大小与许可证、CI 运行器磁盘；日程数据来源；用户 Skills 签名的信任根。查不到的写“不知道”并给假设。
 - [ ] T43 CI 按实测拆分（advisor 时刻 a 第 5 点）

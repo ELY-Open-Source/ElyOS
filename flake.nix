@@ -7,6 +7,11 @@
       url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    crane.url = "github:ipetkov/crane";
   };
 
   outputs =
@@ -14,6 +19,8 @@
       self,
       nixpkgs,
       home-manager,
+      rust-overlay,
+      crane,
     }:
     let
       inherit (nixpkgs) lib;
@@ -43,6 +50,23 @@
           };
         }
       );
+      # The Rust workspace in pkgs/ (D29 (3), D36); Linux only, as its programs run on ElyOS.
+      packages =
+        lib.genAttrs
+          [
+            "x86_64-linux"
+            "aarch64-linux"
+          ]
+          (
+            system:
+            import ./pkgs {
+              pkgs = import nixpkgs {
+                inherit system;
+                overlays = [ rust-overlay.overlays.default ];
+              };
+              inherit crane;
+            }
+          );
       formatter = lib.genAttrs systems (system: nixpkgs.legacyPackages.${system}.nixfmt);
       nixosModules.default = {
         imports = [
