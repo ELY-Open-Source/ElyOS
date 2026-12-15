@@ -44,3 +44,54 @@ def control_centre(name):
 # A real click: the tablet moves the pointer onto the control's centre, then QEMU presses and releases the left button.
 def click(name):
     click_at(*control_centre(name))
+
+def reply_actions(found):
+    return {i: message["actions"] for i, message in enumerate(found["messages"]) if message["actions"] is not None}
+
+# Continuously sends real wheel notches over QMP while reading IPC state, so Flickable stays moving across su+qs IPC latency.
+def scroll_replies(step_s=0.08, max_reads=25):
+    import threading
+    seen: set[int] = set()
+    reads: list[tuple[bool, dict[int, bool]]] = []
+
+    def run_wheel(pattern, done_when, interval_s=step_s):
+        stop = threading.Event()
+        errors: list[BaseException] = []
+
+        def wheel():
+            try:
+                i = 0
+                while not stop.is_set():
+                    machine.send_monitor_command(f"mouse_move 0 0 {pattern[i % len(pattern)]}")
+                    i += 1
+                    stop.wait(interval_s)
+            except BaseException as error:
+                errors.append(error)
+
+        ticker = threading.Thread(target=wheel, daemon=True)
+        ticker.start()
+        try:
+            for _ in range(max_reads):
+                if errors:
+                    break
+                found = state()
+                current = reply_actions(found)
+                reads.append((found["moving"], current))
+                if found["moving"]:
+                    assert all(current.values()), (reads, found)
+                    seen.update(current.keys())
+                if done_when(found, current):
+                    break
+        finally:
+            stop.set()
+            ticker.join(timeout=5)
+            assert not ticker.is_alive(), "wheel thread did not stop"
+        if errors:
+            raise errors[0]
+
+    # Oscillate near the bottom reply, scroll up to the top reply, then oscillate one notch at a time so reply 1 stays in cacheBuffer.
+    run_wheel((1, 1, -1, -1), lambda _, __: len(seen) >= 1)
+    run_wheel((1,), lambda _, current: len(seen) >= 2 or 1 in current)
+    if len(seen) < 2:
+        run_wheel((-1, 1), lambda _, __: len(seen) >= 2, interval_s=0.12)
+    return seen, reads

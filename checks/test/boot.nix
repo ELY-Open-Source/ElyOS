@@ -62,21 +62,35 @@ if pkgs.stdenv.hostPlatform.isLinux then
                             active = line.strip()
                 return fb, owner, active
 
+            ZEROS = {}
+
             def black(card, fb):
                 cmd = bytearray(struct.pack("=17I4x4Q", fb, *[0] * 16, *[0] * 4))
                 fcntl.ioctl(card, GETFB2, cmd)
                 fields = struct.unpack("=17I4x4Q", cmd)
                 width, height, form, handle, pitch, offset = fields[1], fields[2], fields[3], fields[5], fields[9], fields[13]
                 assert handle, f"no handle for fb {fb}"
+                row = width * 4
                 try:
                     assert form in FORMATS, f"fb {fb} has format {form:#x}"
                     dumb = bytearray(struct.pack("=IIQ", handle, 0, 0))
                     fcntl.ioctl(card, MAP_DUMB, dumb)
                     with mmap.mmap(card, offset + pitch * height, mmap.MAP_SHARED, mmap.PROT_READ, offset=struct.unpack("=IIQ", dumb)[2]) as memory:
-                        pixels = b"".join(memory[offset + y * pitch:offset + y * pitch + width * 4] for y in range(height))
+                        if width and height and memory[offset : offset + 3] != b"\0\0\0":
+                            return False
+                        if pitch == row:
+                            buf = bytearray(memory[offset : offset + row * height])
+                        else:
+                            buf = bytearray(b"".join(memory[offset + y * pitch : offset + y * pitch + row] for y in range(height)))
                 finally:
                     fcntl.ioctl(card, GEM_CLOSE, struct.pack("=II", handle, 0))
-                return not any(pixels[i::4].strip(b"\0") for i in range(3))
+                pair = ZEROS.get(width * height)
+                if pair is None:
+                    pair = (bytes(width * height), bytes(row * height))
+                    ZEROS[width * height] = pair
+                alpha, frame = pair
+                buf[3::4] = alpha
+                return buf == frame
 
             def finish(signum, frame):
                 with open("/run/drm-probe", "a") as out:
@@ -102,7 +116,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
                         out.write(f"{last:.3f} {now:.3f} {fb} {owner} {active} {content}\n")
                     previous = (owner, active, content)
                 last = now
-                time.sleep(0.01)
+                time.sleep(0.005)
           '';
         };
         # Plymouth answers while the splash is up, before greetd starts.

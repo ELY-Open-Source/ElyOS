@@ -715,24 +715,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           left, top = panel_origin()
           pointer_at(round(left + x + 10), round(top + y + h / 2))
           wait_opacity("actions", 0)
-          replies = lambda found: {i: message["actions"] for i, message in enumerate(found["messages"]) if message["actions"] is not None}
-          seen: set[int] = set()
-          reads = []
-          # Send two notches per step so the flick outlasts su+qs IPC latency on loaded runners; if scrolling up misses reply 3, scroll back down to catch it while moving.
-          for dz in (1, -1):
-              for _ in range(40):
-                  if len(seen) >= 2:
-                      break
-                  machine.send_monitor_command(f"mouse_move 0 0 {dz}")
-                  machine.send_monitor_command(f"mouse_move 0 0 {dz}")
-                  found = state()
-                  reads.append((found["moving"], replies(found)))
-                  if found["moving"]:
-                      assert all(replies(found).values()), (reads, found)
-                      seen |= replies(found).keys()
+          seen, reads = scroll_replies()
           machine.log(f"replies' actions while scrolling, as (moving, {{reply: shown}}): {reads}")
           assert len(seen) >= 2, (reads, state())
-          found = wait_state(lambda found: not found["moving"] and not any(replies(found).values()))
+          found = wait_state(lambda found: not found["moving"] and not any(reply_actions(found).values()))
           wait_opacity("actions", 0)
           if not found["atEnd"]:
               click("toBottom")
