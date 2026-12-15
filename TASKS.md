@@ -1042,4 +1042,11 @@
   - 依赖：T20c
   - 文件：checks/test/ai-panel.nix, TASKS.md
   - 实现：`checks/test/ai-panel.nix:710–716` 读取 `rect("messages")` 高度 `h`，将指针停放在 `round(top + y + h / 2)`（全程落于 1500 字提问气泡内，滚动至两端时首尾两条回复均不可触及指针，文件保持 999 行）。
+  - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 1 轮 PASS；`5515b90` 的 Linux CI Run #89（`49428735242`）中 `test-ai-panel`、`test-bar`、`test-lock`、`test-theme`、`test-e2e` 等 18/19 项 VM 测试通过，仅 `test-osd-session` 的 O2 停留时长断言因 IPC 轮询争用超 1.3 ms，由 T20e 修复。
+- [x] T20e 修复 test-osd-session 在停留到期点的 IPC 轮询争用
+  - 内容：解决 Run #89 中 `test-osd-session` 的 O2 停留时长断言因 `wait_osd(closed)` 的 `su + qs ipc` 每秒轮询恰在 2000 ms 到期点抢占 `ely-shell` 主事件循环而报 2014.6 ms（±1 帧 = ±13.3 ms）的问题，并同步消除 `errorHold` 同一轮询争用。
+  - 完成标准：`checks/test/osd-session.nix` 在 `osdHold` 与 `errorHold` 等待前于宿主机静默等待对应时长，原有日志时间戳断言（±1 帧与 ±5%）不放宽；本地完整 `node tools/verify.mjs` 全部 33 项通过、退出 0；reviewer 审查通过；推送 `origin/main` 后 GitHub Actions Linux CI 对应提交全部阶段通过（conclusion `success`）。
+  - 依赖：T20d
+  - 文件：checks/test/osd-session.nix, TASKS.md
+  - 实现：`checks/test/osd-session.nix:233–235` 与 `497–500` 在 `wait_osd(closed)` 与 `wait_session(error == "")` 前先 `time.sleep` 对应令牌时长（`osdHold` 2 s、`errorHold` 5 s），避免到期点 `su + qs ipc` 争用；本地实测 `osdHold` 2002.0 ms、`errorHold` 4902 ms。
   - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 1 轮 PASS；推送主分支后核验 GitHub Actions Linux CI。
