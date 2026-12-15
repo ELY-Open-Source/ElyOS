@@ -216,6 +216,7 @@ Item {
 
         Column {
             anchors.horizontalCenter: parent.horizontalCenter
+            width: Theme.size.auth.fieldWidth
             spacing: Theme.space.sm
 
             Rectangle {

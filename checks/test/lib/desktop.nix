@@ -15,6 +15,8 @@
     ely.desktop = {
       enable = true;
       autoLogin.user = user;
+      # Long desktop VM tests run over 300 s without real input on slower CI hosts; idle-lock tests set idleSeconds explicitly.
+      lock.idleSeconds = pkgs.lib.mkDefault null;
     };
     virtualisation = {
       memorySize = 4096;

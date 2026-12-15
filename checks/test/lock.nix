@@ -743,8 +743,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
               assert inside(card["rect"], screen_rect) and inside(card["capsuleRect"], card["rect"]), card
               if sides:
                   assert card["mediaRect"]["x"] + card["mediaRect"]["width"] <= card["capsuleRect"]["x"] and card["capsuleRect"]["x"] + card["capsuleRect"]["width"] <= card["noticesRect"]["x"], card
-              card = submit(machine, WRONG, lambda state: state["phase"] == "ready" and state["card"]["hint"] == STRINGS["lock.error.auth_failed"])["card"]
-              assert inside(card["hintRect"], card["rect"]), card
+              verifying = submit(machine, WRONG, lambda state: state["phase"] == "verifying" and state["card"]["capsule"] < FIELD_WIDTH - 4)["card"]
+              assert inside(verifying["capsuleRect"], verifying["rect"]) and inside(verifying["hintRect"], verifying["rect"]) and abs(centre(verifying["hintRect"])[0] - centre(verifying["capsuleRect"])[0]) <= 1, verifying
+              card = lock_state(machine, lambda state: state["phase"] == "ready" and state["card"]["hint"] == STRINGS["lock.error.auth_failed"] and state["card"]["capsule"] == FIELD_WIDTH)["card"]
+              assert inside(card["hintRect"], card["rect"]) and card["hintRect"]["y"] >= card["capsuleRect"]["y"] + card["capsuleRect"]["height"], card
               for text, lines in [(LONG_DIAGNOSES, 10), (DIAGNOSES, 1)]:
                   pam_replace(text)
                   card = submit(machine, RIGHT, unavailable("pam-error", "\n".join([DIAGNOSTIC] * lines)))["card"]

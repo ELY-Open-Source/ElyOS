@@ -32,6 +32,8 @@ let
   # Holding the Hyprland instance's lock file on fd 9 for the lock screen's whole life makes a second lock of the instance fail at once; the lock screen's exit status goes to the unit's status file ELY_LOCK_STATUS for a shell that took the lock over (shell/modules/lock/adopt-lock.sh).
   run = pkgs.writeShellScript "ely-lock-run" ''
     export QML_IMPORT_PATH=${design.qmlModule}
+    # WlSessionLockSurface swaps unthrottled until Qt's badVSync fallback stalls mid-animation; timer-paced presentation avoids that stall.
+    export QSG_NO_VSYNC=1
     exec 9>"$XDG_RUNTIME_DIR/ely-lock-$HYPRLAND_INSTANCE_SIGNATURE.lock"
     if ! ${flock} -n 9; then
       echo "ely-lock: this Hyprland instance already has a lock screen" >&2

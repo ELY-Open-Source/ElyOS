@@ -1049,4 +1049,11 @@
   - 依赖：T20d
   - 文件：checks/test/osd-session.nix, TASKS.md
   - 实现：`checks/test/osd-session.nix:233–235` 与 `497–500` 在 `wait_osd(closed)` 与 `wait_session(error == "")` 前先 `time.sleep` 对应令牌时长（`osdHold` 2 s、`errorHold` 5 s），避免到期点 `su + qs ipc` 争用；本地实测 `osdHold` 2002.0 ms、`errorHold` 4902 ms。
-  - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 1 轮 PASS；推送主分支后核验 GitHub Actions Linux CI。
+  - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 1 轮 PASS；`8048144` 的 Linux CI Run #90（`49444866586`）中 `test-osd-session`、`test-ai-panel`、`test-bar`、`test-theme`、`test-e2e` 等 17/19 项 VM 测试通过，仅慢速 runner 上 `test-control-center` 触发 300 s 空闲锁屏且 `test-lock` K3/K6 因软件渲染与无节流交换跳帧未过，由 T20f 修复。
+- [x] T20f 修复 test-control-center 空闲锁屏与 test-lock 渲染开销、帧步调跳变及 K1 窄屏提示行越界
+  - 内容：解决 Run #90 中 `test-control-center` 运行至 425 s 触发默认 300 s 空闲锁屏遮挡鼠标拖动、以及 `test-lock` K3/K6 因大卡阴影过绘与 `WlSessionLockSurface` 触发 Qt `badVSync` 中途停顿而 0/30 可用的问题；同步修复锁屏 `AuthCard` 验证期收窄时窄屏提示行水平偏移越界。
+  - 完成标准：桌面测试机默认不触发空闲锁屏（空闲锁屏测试显式设值）；锁屏单次缓存模糊、不透明内区 Early-Z 剔除并按刷新率定时器步调；K1 窄屏验证期与恢复后均校验提示行对齐与边界；本地完整 `node tools/verify.mjs` 全部 33 项通过、退出 0；reviewer 复审通过；推送 `origin/main` 后 GitHub Actions Linux CI 对应提交全部阶段通过（conclusion `success`）。
+  - 依赖：T20e
+  - 文件：checks/test/lib/desktop.nix, checks/test/bar.nix, lock/LockSurface.qml, modules/nixos/ely-desktop/lock.nix, lock/AuthCard.qml, checks/test/lock.nix, TASKS.md
+  - 实现：(1) `checks/test/lib/desktop.nix` 在 `desktop.node` 设 `lock.idleSeconds = pkgs.lib.mkDefault null` 并移除 `checks/test/bar.nix` 重复项（`lock.nix` 与 `delivery.nix` 保持显式与默认 300 s 配置）；(2) `lock/LockSurface.qml` 将模糊与压暗改为静态 `MultiEffect { blur: 1 }` 缓存纹理淡入（同 `Greeter.qml`），并在 `background` 内侧增设两块不透明（`antialiasing: false`）十字内区矩形（四边内缩 1 px 且避开四角圆角区、`scene.opacity === 1 && frame.rotation === 0` 时显示）以 Early-Z 剔除卡片背后模糊壁纸与双层阴影 SDF 着色；(3) `modules/nixos/ely-desktop/lock.nix` 的 `ely-lock-run` 增设 `export QSG_NO_VSYNC=1`，消除 `WlSessionLockSurface` 无节流交换约 25 帧后在 `cardExpand` 中途切换定时器导致的 22–27 ms 单帧停顿；(4) `lock/AuthCard.qml` 内层 `Column` 固定宽 `Theme.size.auth.fieldWidth`，`checks/test/lock.nix`（998 行）K1 窄屏用例在验证期（`capsule < FIELD_WIDTH - 4`）断言 `hintRect` 与 `capsuleRect` 水平中心偏差 `<= 1 px` 且均在卡内，并在恢复后断言位于胶囊下方且在卡内。
+  - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0，`test-lock` 的 `cardExpand` 与 `drawerOut` 均在 batch 1 以 `excluded: 0`、最长帧间隔 17 ms 通过）；reviewer 第 2 轮 PASS；推送主分支后核验 GitHub Actions Linux CI。

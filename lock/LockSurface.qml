@@ -133,13 +133,13 @@ WlSessionLockSurface {
         open();
     }
 
-    // Drawn itself only while the rest fades after the unlock.
+    // Drawn itself while the blurred backdrop fades in at lock and while the scene fades out on unlock.
     Wallpaper {
         id: wallpaper
 
         anchors.fill: parent
         paused: true
-        visible: scene.opacity < 1
+        visible: backdrop.opacity < 1 || scene.opacity < 1
         layer.enabled: true
     }
 
@@ -148,10 +148,21 @@ WlSessionLockSurface {
 
         anchors.fill: parent
 
-        // One texture once the blur and the dimming have settled, so a frame of the card's motion does not blur the screen again.
+        // Static blurred and dimmed wallpaper in one cached texture, faded in over wallpaper so blur runs once.
         Item {
+            id: backdrop
+
             anchors.fill: parent
             layer.enabled: true
+            opacity: surface.entered ? 1 : 0
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Theme.motion.duration.base
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
+                }
+            }
 
             MultiEffect {
                 anchors.fill: parent
@@ -159,29 +170,13 @@ WlSessionLockSurface {
                 autoPaddingEnabled: false
                 blurEnabled: true
                 blurMax: Theme.blur.lock
-                blur: surface.entered ? 1 : 0
-
-                Behavior on blur {
-                    NumberAnimation {
-                        duration: Theme.motion.duration.base
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
-                    }
-                }
+                blur: 1
             }
 
             Rectangle {
                 anchors.fill: parent
                 color: Theme.color.scrim
-                opacity: surface.entered ? Theme.opacity.layer.lockScrim : 0
-
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: Theme.motion.duration.base
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: [...Theme.motion.curve.decelerate, 1, 1]
-                    }
-                }
+                opacity: Theme.opacity.layer.lockScrim
             }
         }
 
@@ -217,6 +212,27 @@ WlSessionLockSurface {
                 anchors.fill: parent
                 radius: Theme.radius.frame + Math.min(1, surface.spread) * (Theme.radius.lock - Theme.radius.frame)
                 color: Theme.color.bg
+            }
+
+            // Opaque interior writes depth first so the scene graph skips blending the blurred wallpaper and shadows behind the card.
+            Rectangle {
+                x: 1
+                y: Math.ceil(background.radius)
+                width: Math.max(0, parent.width - 2)
+                height: Math.max(0, parent.height - 2 * y)
+                color: Theme.color.bg
+                antialiasing: false
+                visible: scene.opacity === 1 && frame.rotation === 0
+            }
+
+            Rectangle {
+                x: Math.ceil(background.radius)
+                y: 1
+                width: Math.max(0, parent.width - 2 * x)
+                height: Math.max(0, parent.height - 2)
+                color: Theme.color.bg
+                antialiasing: false
+                visible: scene.opacity === 1 && frame.rotation === 0
             }
 
             Icon {
