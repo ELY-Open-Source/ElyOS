@@ -20,6 +20,8 @@
   virtualisation = {
     memorySize = 4096;
     cores = 4;
+    # home-manager activation builds into the store; a tmpfs store layer would lose that at reboot while the Nix database on the disk keeps it.
+    writableStoreUseTmpfs = false;
     qemu.options = [
       "-vga none"
       "-device virtio-gpu-pci"

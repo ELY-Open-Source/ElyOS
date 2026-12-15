@@ -288,9 +288,25 @@ if pkgs.stdenv.hostPlatform.isLinux then
             expected = {group: {role: color[token] for role, token in table.items()} for group, table in [("Active", ACTIVE), ("Inactive", ACTIVE), ("Disabled", DISABLED)]}
             assert values["palette"] == expected, f"palette {values['palette']}, expected {expected}"
 
+        # home-manager links the file through store links of its generation to the fixed system path.
+        def assert_qt_linked():
+            hops = [machine.succeed(user_shell("echo ~/.config/qt6ct/qt6ct.conf")).strip()]
+            while hops[-1].startswith("/nix/store/") or len(hops) == 1:
+                hops.append(machine.succeed(f"readlink {shlex.quote(hops[-1])}").strip())
+            assert hops[-1] == "/etc/xdg/qt6ct/qt6ct.conf", f"~/.config/qt6ct/qt6ct.conf links through {hops}"
+
+        with subtest("A file put in place of the Qt link is renamed to .pre-ely at the next boot, replacing an older backup, and the link is back (D38)"):
+            assert_qt_linked()
+            machine.succeed(user_shell("echo older > ~/.config/qt6ct/qt6ct.conf.pre-ely && rm ~/.config/qt6ct/qt6ct.conf && echo replaced > ~/.config/qt6ct/qt6ct.conf"))
+            machine.shutdown()
+            machine.start()
+            wait_for_shell(machine)
+            machine.succeed(f"systemctl is-active home-manager-{USER}.service")
+            assert_qt_linked()
+            backup = machine.succeed(user_shell("cat ~/.config/qt6ct/qt6ct.conf.pre-ely")).strip()
+            assert backup == "replaced", f"qt6ct.conf.pre-ely holds {backup!r}"
+
         with subtest("A Qt window has the token colours, the module's icons and font, and draws the module's cursor"):
-            config = machine.succeed(user_shell("readlink ~/.config/qt6ct/qt6ct.conf")).strip()
-            assert config == "/etc/xdg/qt6ct/qt6ct.conf", f"~/.config/qt6ct/qt6ct.conf links to {config!r}"
             client, values = open_window("qt", "${qtApp} qt")
             assert_qt(values, TOKENS)
             colours("qt", client, values["entry"])
@@ -299,6 +315,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
         with subtest("After a system switch to changed tokens, a new Qt window has the new colours and font"):
             machine.succeed("/run/current-system/specialisation/recoloured/bin/switch-to-configuration test")
+            # The link is not rebuilt: the system file behind its fixed path changed.
+            assert_qt_linked()
             client, values = open_window("qt-recoloured", "${qtApp} qt-recoloured")
             assert_qt(values, RECOLOURED)
             colours("qt-recoloured", client, values["entry"], RECOLOURED["color"])

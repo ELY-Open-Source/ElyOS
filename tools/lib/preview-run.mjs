@@ -28,6 +28,7 @@ import {
   shellQuote,
   syncDir,
   TARGETS,
+  REGISTRATION_ATTR,
   TOPLEVEL_ATTR,
   vmEnv,
   vmLayout,
@@ -235,7 +236,7 @@ export function buildSystem({ run, flake, output, prepare, command = ["nix"] }) 
     return { result, cancel: () => result };
   }
   const name = command.join(" ");
-  const argv = [...command, "build", "--no-link", "--print-out-paths", "--no-update-lock-file", `path:${flake}#${TOPLEVEL_ATTR}`];
+  const argv = [...command, "build", "--no-link", "--print-out-paths", "--no-update-lock-file", `path:${flake}#${TOPLEVEL_ATTR}`, `path:${flake}#${REGISTRATION_ATTR}`];
   const result = run.rebuild({ argv, ...output }).then(({ code, error }) => {
     if (error !== undefined) return { ok: false, lines: [`${name}: ${error}`] };
     let stdout;
@@ -246,8 +247,8 @@ export function buildSystem({ run, flake, output, prepare, command = ["nix"] }) 
     } catch (failure) {
       return { ok: false, lines: [`reading the output of ${name} build, which exited with ${code}: ${failure.message}`] };
     }
-    const built = oneLine(stdout);
-    if (code === 0 && built !== null && built.startsWith("/nix/store/")) return { ok: true, path: built };
+    const built = stdout.endsWith("\n") ? stdout.slice(0, -1).split("\n") : [];
+    if (code === 0 && built.length === 2 && built.every((line) => line.startsWith("/nix/store/"))) return { ok: true, path: built[0], registration: built[1] };
     return { ok: false, lines: [...tail.lines(), `${name} build exited with ${code}${code === 0 ? ` and printed ${JSON.stringify(stdout.slice(0, 200))}` : ""}`] };
   });
   return {
@@ -278,8 +279,8 @@ const SWITCH_TIMEOUT_MS = 300000;
 const SHELL_TIMEOUT_MS = 60000;
 /** The most of a failed guest command's output that is shown. */
 const GUEST_OUTPUT_SHOWN = 4096;
-/** The Hyprland config of the session (ely.desktop.hyprland.configFile), which follows system switches. */
-const HYPRLAND_CONFIG = "/etc/ely/hyprland.lua";
+/** The Hyprland config of the session, which home-manager relinks on system switches (modules/home/hyprland.nix). */
+const HYPRLAND_CONFIG = "/home/ely/.config/hypr/hyprland.lua";
 /** Lua global that names the config Hyprland last loaded on a switch; a reload of any kind clears it. */
 const HYPRLAND_MARKER = "ely_preview_config";
 
@@ -321,13 +322,15 @@ function guestDesktop(agent, signal) {
  * (at first the one the guest booted), is toplevel and /run/current-system is too: an activation with a failed step
  * updates /run/current-system and exits with another code. Returns the steps done.
  */
-async function reachSystem(agent, toplevel, signal, activation) {
+async function reachSystem(agent, { toplevel, registration }, signal, activation) {
   const desktop = guestDesktop(agent, signal);
   const done = [];
   const current = await desktop.system();
   if (activation.last === undefined) activation.last = current;
   if (activation.last !== toplevel || current !== toplevel) {
     activation.last = null;
+    // The host built the closure into the store the guest mounts; activation (home-manager's gcroot) needs it valid in the guest's database too.
+    await desktop.output(guestRoot(`nix-store --load-db < ${shellQuote(`${registration}/registration`)} 2>&1`), `loading the registration of ${toplevel}`);
     await desktop.output(guestRoot(`${shellQuote(`${toplevel}/bin/switch-to-configuration`)} test 2>&1`), `${toplevel}/bin/switch-to-configuration test`, SWITCH_TIMEOUT_MS);
     const now = await desktop.system();
     if (now !== toplevel) throw new Error(`/run/current-system is ${now} after switch-to-configuration test of ${toplevel}`);
@@ -403,8 +406,8 @@ export class SystemSwitch {
     this.#onFatal = onFatal;
   }
 
-  built(toplevel) {
-    this.#pending = toplevel;
+  built(toplevel, registration) {
+    this.#pending = { toplevel, registration };
     this.#run();
   }
 
@@ -426,11 +429,12 @@ export class SystemSwitch {
 
   async #drain() {
     while (this.#pending !== null && !this.#dead) {
-      const toplevel = this.#pending;
+      const system = this.#pending;
+      const { toplevel } = system;
       this.#pending = null;
       const started = performance.now();
       try {
-        const done = await reachSystem(this.#agent, toplevel, this.#signal, this.#activation);
+        const done = await reachSystem(this.#agent, system, this.#signal, this.#activation);
         log(
           done.length
             ? `switched the VM to ${toplevel} in ${Math.round(performance.now() - started)} ms: ${done.join(", ")}`
@@ -548,7 +552,7 @@ export function preview(vm, worktree, changesOnStdin, steps = {}) {
         log(`rebuilding the system from a snapshot of ${worktree} in ${layout.flakeCopy}`);
         return buildSystem({ run, flake: layout.flakeCopy, output: { stdout: layout.rebuildStdout, stderr: layout.rebuildStderr }, prepare: () => copySnapshot(worktree, layout.flakeCopy), ...io.rebuild });
       },
-      (result) => (result.ok ? systems.built(result.path) : reportRebuildFailure(result.lines)),
+      (result) => (result.ok ? systems.built(result.path, result.registration) : reportRebuildFailure(result.lines)),
     );
     let unwatch = () => {};
     // A VM that exits with a failure without being stopped fails the preview.
@@ -786,12 +790,12 @@ export function selftest(vm, worktree, changesOnStdin, steps = {}) {
       const built = await rebuild();
       if (!built.ok) throw new Error(`rebuilding with radius.xl ${rounder} failed:\n${built.lines.join("\n")}`);
       log(`built ${built.path} ${Math.round(performance.now() - written)} ms after writing design/tokens.json (radius.xl: ${initial.rounding} -> ${rounder})`);
-      systems.built(built.path);
+      systems.built(built.path, built.registration);
       await unlessFailed(systems.idle());
       const switched = await desktopState();
       const problems = [
         switched.system !== built.path && `the guest runs ${switched.system}, not the rebuilt ${built.path}`,
-        switched.config === initial.config && `/etc/ely/hyprland.lua is still ${initial.config}`,
+        switched.config === initial.config && `${HYPRLAND_CONFIG} is still ${initial.config}`,
         switched.loaded !== switched.config && `Hyprland names ${switched.loaded} as loaded, not ${switched.config}`,
         !switched.runsSystem && `the main shells are ${JSON.stringify(switched.shells)}, expected one from ${built.path}/sw/bin/ely-shell`,
         switched.shells.some((shell) => initial.shells.some((old) => old.pid === shell.pid)) && "the main shell was not restarted",

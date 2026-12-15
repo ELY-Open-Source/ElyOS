@@ -116,19 +116,6 @@ in
         XCURSOR_THEME = cursorTheme;
       };
     };
-    # qt6ct reads only ~/.config/qt6ct/qt6ct.conf and copies the system file there once; a link makes every user follow the system file.
-    systemd.user.services.ely-qt6ct-config = {
-      description = "Link the user's qt6ct configuration to the system one";
-      wantedBy = [ "default.target" ];
-      unitConfig.ConditionUser = "!@system";
-      serviceConfig.Type = "oneshot";
-      script = ''
-        dir=''${XDG_CONFIG_HOME:-$HOME/.config}/qt6ct
-        mkdir -p "$dir"
-        ln -sfn /etc/xdg/qt6ct/qt6ct.conf "$dir/qt6ct.conf"
-        echo "linked $dir/qt6ct.conf to /etc/xdg/qt6ct/qt6ct.conf"
-      '';
-    };
     programs.dconf.profiles.user.databases = [
       {
         settings."org/gnome/desktop/interface" = {

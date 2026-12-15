@@ -33,6 +33,8 @@ export function parseArgs(argv) {
 export const SNAPSHOT_EXCLUDED = [...KEPT_OUT, ".git"];
 /** Attribute of the system a rebuild builds, in the snapshot. */
 export const TOPLEVEL_ATTR = "nixosConfigurations.preview.config.system.build.toplevel";
+/** The registration of that system's closure (hosts/vm/preview.nix), which the guest's Nix database loads before a switch. */
+export const REGISTRATION_ATTR = "nixosConfigurations.preview.config.system.build.elyPreviewRegistration";
 
 /**
  * What a change at rel, a / path relative to the worktree, means: under shell/ an edit for the guest's copy of it (rel
@@ -121,7 +123,7 @@ export class OutputTail {
 /**
  * Runs build() on changed(), one build at a time: a change during a build outdates it, and another build follows. Only a
  * build that no change outdated reaches onResult. build() returns {result, cancel}; result resolves, never rejects, with
- * {ok: true, path} or {ok: false, lines}, and cancel() resolves once the build has ended. close() takes no more changes,
+ * {ok: true, path, registration} or {ok: false, lines}, and cancel() resolves once the build has ended. close() takes no more changes,
  * cancels a running build and drops its result; it resolves once that build has ended.
  */
 export class Rebuilds {

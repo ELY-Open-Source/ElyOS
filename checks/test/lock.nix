@@ -654,7 +654,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           outer = outer_signature()
           shells = machine.succeed(SHELL).split()
           # A nested Hyprland in a window of this one, with the session's config.
-          dispatch('hl.dsp.exec_cmd("env HYPRLAND_CONFIG=/etc/ely/hyprland.lua Hyprland")')
+          dispatch('hl.dsp.exec_cmd("env HYPRLAND_CONFIG=/home/alice/.config/hypr/hyprland.lua Hyprland")')
           output = wait_for_output(machine, user_shell("hyprctl -j instances"), lambda output: len(json.loads(output)) == 2, timeout=120)
           nested = next(item for item in json.loads(output) if item["instance"] != outer)
           # This VM cannot allocate the nested window's buffers, so its output never starts and hyprland.start never fires: its shell is started through it.

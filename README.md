@@ -45,7 +45,8 @@ node tools/preview.mjs
 - 本 worktree 的 `shell/` 挂载进虚拟机，作为 Quickshell 的配置根。`Ely.Generated` 仍来自系统。
 - 保存 `shell/` 下的 QML 后，改动自动生效，通常约几秒。每次启动后的第一次更慢：Quickshell 首次重载要为重载提示查找图标，虚拟机经共享目录读取 `/nix/store`，每次查找都较慢。
 - 保存 worktree 里 `shell/` 以外的文件后（`.git/`、`.cindy-worktrees/`、`.env/`、`.vm/`、`.cache/` 除外），命令把整个 worktree 除这些目录外复制到 `.vm/preview/flake/`，未提交、未跟踪的文件也在内，从这份快照重建系统，再把同一台虚拟机切换过去。Nix 只读它被指到的文件，但事先不知道是哪些（例如某个模块读仓库根的另一个目录），所以任何文件的改动都会重建；与系统无关的改动建出同一个系统，切换时什么也不做。构建期间又有改动时，这次构建作废，接着再建一次。
-- 切换核对三件事，只做还没达成的：新系统已激活，即本次预览里最后一次以 0 退出的 `switch-to-configuration test` 是它的，且 `/run/current-system` 是它（启动时的系统算已激活；激活有步骤失败时，`/run/current-system` 已更新但退出码非 0，不算达成；未达成就再激活一次）；Hyprland 已加载新系统的 `/etc/ely/hyprland.lua`（未达成就重载）；本 Hyprland 实例只有一个主 shell（配置根 `/etc/ely/shell`），且由新系统的 `ely-shell` 启动（未达成就结束旧的主 shell，再启动新的；shell 从启动它的 `ely-shell` 读取 `Ely.Generated` 的 token）。配置根不同的其他 Quickshell 进程（如锁屏）不受影响。某一步失败时打印错误；下次改动或再次建出同一系统时，从未达成的那一步继续。
+- 切换核对三件事，只做还没达成的：新系统已激活，即本次预览里最后一次以 0 退出的 `switch-to-configuration test` 是它的，且 `/run/current-system` 是它（启动时的系统算已激活；激活有步骤失败时，`/run/current-system` 已更新但退出码非 0，不算达成；未达成就再激活一次）；Hyprland 已加载新系统的 `~/.config/hypr/hyprland.lua`（home-manager 在切换时重建该链接；未达成就重载）；本 Hyprland 实例只有一个主 shell（配置根 `/etc/ely/shell`），且由新系统的 `ely-shell` 启动（未达成就结束旧的主 shell，再启动新的；shell 从启动它的 `ely-shell` 读取 `Ely.Generated` 的 token）。配置根不同的其他 Quickshell 进程（如锁屏）不受影响。某一步失败时打印错误；下次改动或再次建出同一系统时，从未达成的那一步继续。
+- 主机建出的新系统在来宾的 Nix 数据库里无效；切换前来宾先用 `nix-store --load-db` 载入它的闭包登记（`system.build.elyPreviewRegistration`），home-manager 的激活需要这些路径有效。
 - 重建由持锁的监管进程在自己的进程组里运行，nix 的输出写到 `.vm/preview/rebuild.stdout` 和 `rebuild.stderr`。重建失败时，终端（stderr）打印 nix 输出的最后至多 60 行、16 KiB，虚拟机保持原来的配置。
 - 以下改动在切换后不生效，要关掉预览再启动：
   - `virtualisation.*`（内存、CPU、QEMU 参数、共享目录、磁盘）：它们属于启动虚拟机的脚本，不属于运行中的系统。

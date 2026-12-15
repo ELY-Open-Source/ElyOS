@@ -204,7 +204,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("The brightness keys are bound, locked and repeating (no backlight in the VM, D11)"):
           binds = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j binds")))
           # hyprctl shows a Lua bind's command only as a reference, so the command is read from the config Hyprland loaded.
-          config = machine.succeed("cat /etc/ely/hyprland.lua")
+          config = machine.succeed("cat /home/alice/.config/hypr/hyprland.lua")
           for key, step in [("XF86MonBrightnessUp", "5%+"), ("XF86MonBrightnessDown", "5%-")]:
               found = [bind for bind in binds if bind["key"] == key]
               machine.log(f"{key}: {found}")

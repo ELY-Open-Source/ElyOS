@@ -550,15 +550,16 @@ async function rebuilder(t, name, timeouts = {}) {
 
 test("a rebuild reports the store path the build printed, and asks for the preview's system of the flake copy", linuxOnly, async (t) => {
   const args = path.join(work, "nix-args");
-  const command = fakeNix("ok", `${String.raw`printf '%s\n' "$@"`} > ${JSON.stringify(args)}; echo "building..." >&2; echo /nix/store/abc-nixos-system`);
+  const command = fakeNix("ok", `${String.raw`printf '%s\n' "$@"`} > ${JSON.stringify(args)}; echo "building..." >&2; echo /nix/store/abc-nixos-system; echo /nix/store/abc-closure-info`);
   const { result } = buildSystem({ ...(await rebuilder(t, "ok")), flake: "/w/.vm/preview/flake", prepare: () => {}, command: [command] });
-  assert.deepEqual(await result, { ok: true, path: "/nix/store/abc-nixos-system" });
+  assert.deepEqual(await result, { ok: true, path: "/nix/store/abc-nixos-system", registration: "/nix/store/abc-closure-info" });
   assert.deepEqual(readFileSync(args, "utf8").split("\n").filter(Boolean), [
     "build",
     "--no-link",
     "--print-out-paths",
     "--no-update-lock-file",
     "path:/w/.vm/preview/flake#nixosConfigurations.preview.config.system.build.toplevel",
+    "path:/w/.vm/preview/flake#nixosConfigurations.preview.config.system.build.elyPreviewRegistration",
   ]);
 });
 
@@ -575,11 +576,14 @@ test("a failed rebuild keeps only a bounded tail of nix's output, however much i
   assert.match(failed.lines[0], /^line \d+ of a long build log/);
 });
 
-test("a rebuild that exits 0 without printing one store path is a failure; so is one whose preparation fails, which then runs nothing", linuxOnly, async (t) => {
+test("a rebuild that exits 0 without printing the system and its registration as two store paths is a failure; so is one whose preparation fails, which then runs nothing", linuxOnly, async (t) => {
   const quiet = fakeNix("quiet", "echo not a path");
   const rebuilds = await rebuilder(t, "quiet");
   const odd = await buildSystem({ ...rebuilds, flake: "/w/flake", prepare: () => {}, command: [quiet] }).result;
   assert.deepEqual(odd, { ok: false, lines: [`${quiet} build exited with 0 and printed ${JSON.stringify("not a path\n")}`] });
+  const single = fakeNix("single", "echo /nix/store/abc-nixos-system");
+  const one = await buildSystem({ ...(await rebuilder(t, "single")), flake: "/w/flake", prepare: () => {}, command: [single] }).result;
+  assert.deepEqual(one, { ok: false, lines: [`${single} build exited with 0 and printed ${JSON.stringify("/nix/store/abc-nixos-system\n")}`] });
   const ran = path.join(work, "ran");
   const never = fakeNix("never", `touch ${JSON.stringify(ran)}`);
   const unprepared = await buildSystem({
@@ -608,9 +612,9 @@ test("cancelling a rebuild ends its whole process group, with SIGKILL for what i
 
 test("a rebuild's result waits until no process of its group is left, also those its nix left behind", linuxOnly, async (t) => {
   const pidFile = path.join(work, "leaving-nix.pid");
-  const command = fakeNix("leaves-helper", `sleep 1000 </dev/null >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}; echo /nix/store/abc-nixos-system`);
+  const command = fakeNix("leaves-helper", `sleep 1000 </dev/null >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}; echo /nix/store/abc-nixos-system; echo /nix/store/abc-closure-info`);
   const result = await buildSystem({ ...(await rebuilder(t, "leaves", { termTimeoutMs: 2000, killTimeoutMs: 10000 })), flake: "/w/flake", prepare: () => {}, command: [command] }).result;
-  assert.deepEqual(result, { ok: true, path: "/nix/store/abc-nixos-system" });
+  assert.deepEqual(result, { ok: true, path: "/nix/store/abc-nixos-system", registration: "/nix/store/abc-closure-info" });
   assert.throws(() => process.kill(Number(readFileSync(pidFile, "utf8")), 0), { code: "ESRCH" });
 });
 
@@ -632,7 +636,7 @@ const shellProcess = (pid, toplevel, args, signature = "sig-0") => ({
  * fails the commands named in failOnce once each.
  */
 function fakeGuest(current, failOnce = []) {
-  const guest = { broken: null, ran: [], current, loaded: systemOf(current).config, failOnce: [...failOnce], nextPid: 200 };
+  const guest = { broken: null, ran: [], registered: [], current, loaded: systemOf(current).config, failOnce: [...failOnce], nextPid: 200 };
   guest.processes = [
     shellProcess(100, current, []),
     // The lock screen of T14c: a Quickshell of the same user and session with its own config root.
@@ -655,6 +659,11 @@ function fakeGuest(current, failOnce = []) {
       return ok(guest.processes.map((p) => `${p.pid}\t/nix/store/q/bin/.quickshell-wrapped\t${b64(`${p.argv.join("\0")}\0`)}\t${b64(Object.entries(p.env).map(([k, v]) => `${k}=${v}\0`).join(""))}\n`).join(""));
     }
     if (command.includes("readlink -f /run/current-system")) return ok(`${guest.current}\n`);
+    const loading = /nix-store --load-db < '(\/nix\/store\/[^']+)\/registration'/.exec(command);
+    if (loading) {
+      guest.registered.push(loading[1]);
+      return ok();
+    }
     const switching = /'(\/nix\/store\/[^']+)\/bin\/switch-to-configuration' test/.exec(command);
     if (switching) {
       if (fails("switch")) return { code: 4, stdout: "activation script failed\n", stderr: "" };
@@ -666,7 +675,7 @@ function fakeGuest(current, failOnce = []) {
       guest.current = switching[1];
       return ok();
     }
-    if (command.includes("readlink -f /etc/ely/hyprland.lua")) return ok(`${systemOf(guest.current).config}\n`);
+    if (command.includes("readlink -f /home/ely/.config/hypr/hyprland.lua")) return ok(`${systemOf(guest.current).config}\n`);
     if (command.includes(" repl ")) return ok(`${guest.loaded ?? "nil"}\n`);
     if (command.includes(" reload")) {
       if (fails("reload")) return { code: 1, stdout: "couldn't connect to the Hyprland socket\n", stderr: "" };
@@ -700,8 +709,8 @@ function fakeGuest(current, failOnce = []) {
   return guest;
 }
 
-/** Commands that change the guest: activating a system, reloading Hyprland, marking what it loaded, and ending or starting a shell. */
-const changes = (guest) => guest.ran.filter((command) => /switch-to-configuration| reload|ely_preview_config = |kill -TERM|dispatch/.test(command));
+/** Commands that change the guest: registering and activating a system, reloading Hyprland, marking what it loaded, and ending or starting a shell. */
+const changes = (guest) => guest.ran.filter((command) => /load-db|switch-to-configuration| reload|ely_preview_config = |kill -TERM|dispatch/.test(command));
 
 /** Whether the stand-in guest is where a switch to toplevel ends: on toplevel, Hyprland on its config, and one main shell of this instance from it. */
 function reached(guest, toplevel) {
@@ -712,8 +721,8 @@ function reached(guest, toplevel) {
 test("a switch activates the system, reloads Hyprland and restarts this instance's main shell only, leaving the lock screen and other Quickshell processes running", async () => {
   const errors = [];
   const systems = new SystemSwitch(new AbortController().signal, (error) => errors.push(error.message), (error) => errors.push(`fatal: ${error.message}`));
-  systems.built("/nix/store/a-system");
-  systems.built("/nix/store/b-system");
+  systems.built("/nix/store/a-system", "/nix/store/a-system-registration");
+  systems.built("/nix/store/b-system", "/nix/store/b-system-registration");
   const guest = fakeGuest("/nix/store/old-system");
   systems.attach(guest);
   await systems.idle();
@@ -724,14 +733,15 @@ test("a switch activates the system, reloads Hyprland and restarts this instance
     [101, 102, 103, 104, 200],
   );
   const done = changes(guest);
-  assert.equal(done.length, 5, done.join("\n"));
-  for (const [index, part] of ["'/nix/store/b-system/bin/switch-to-configuration' test", " reload", 'ely_preview_config = "/nix/store/b-system-hyprland.lua"', "kill -TERM 100", "dispatch"].entries()) {
+  assert.equal(done.length, 6, done.join("\n"));
+  for (const [index, part] of ["nix-store --load-db < '/nix/store/b-system-registration/registration'", "'/nix/store/b-system/bin/switch-to-configuration' test", " reload", 'ely_preview_config = "/nix/store/b-system-hyprland.lua"', "kill -TERM 100", "dispatch"].entries()) {
     assert.ok(done[index].includes(part), `${part} in ${done[index]}`);
   }
-  assert.match(done[3], /kill -TERM 100(?! *\d)/);
+  assert.match(done[4], /kill -TERM 100(?! *\d)/);
+  assert.deepEqual(guest.registered, ["/nix/store/b-system-registration"]);
 
   guest.ran.length = 0;
-  systems.built("/nix/store/b-system");
+  systems.built("/nix/store/b-system", "/nix/store/b-system-registration");
   await systems.idle();
   assert.deepEqual(changes(guest), [], "the guest is already there");
   assert.deepEqual(errors, []);
@@ -742,7 +752,7 @@ test("a switch that failed part way, after activating the system, finishes the r
   const systems = new SystemSwitch(new AbortController().signal, (error) => errors.push(error.message), (error) => errors.push(`fatal: ${error.message}`));
   const guest = fakeGuest("/nix/store/old-system", ["reload"]);
   systems.attach(guest);
-  systems.built("/nix/store/new-system");
+  systems.built("/nix/store/new-system", "/nix/store/new-system-registration");
   await systems.idle();
   assert.equal(errors.length, 1);
   assert.match(errors[0], /^switching the VM to \/nix\/store\/new-system failed: hyprctl reload exited with 1 in the guest: couldn't connect/);
@@ -750,7 +760,7 @@ test("a switch that failed part way, after activating the system, finishes the r
   assert.equal(reached(guest, "/nix/store/new-system"), false);
 
   guest.ran.length = 0;
-  systems.built("/nix/store/new-system");
+  systems.built("/nix/store/new-system", "/nix/store/new-system-registration");
   await systems.idle();
   assert.equal(errors.length, 1, errors.join("\n"));
   assert.equal(reached(guest, "/nix/store/new-system"), true, JSON.stringify(guest, null, 1));
@@ -769,7 +779,7 @@ test("an activation that updated /run/current-system but failed is not taken as 
   const systems = new SystemSwitch(new AbortController().signal, (error) => errors.push(error.message), (error) => errors.push(`fatal: ${error.message}`));
   const guest = fakeGuest("/nix/store/old-system", ["activation"]);
   systems.attach(guest);
-  systems.built("/nix/store/new-system");
+  systems.built("/nix/store/new-system", "/nix/store/new-system-registration");
   await systems.idle();
   assert.equal(errors.length, 1);
   assert.match(errors[0], /^switching the VM to \/nix\/store\/new-system failed: .*switch-to-configuration test exited with 4 in the guest: warning: the following units failed/);
@@ -777,7 +787,7 @@ test("an activation that updated /run/current-system but failed is not taken as 
 
   guest.ran.length = 0;
   logged.length = 0;
-  systems.built("/nix/store/new-system");
+  systems.built("/nix/store/new-system", "/nix/store/new-system-registration");
   await systems.idle();
   t.mock.restoreAll();
   assert.deepEqual(errors.slice(1), []);
@@ -795,20 +805,20 @@ test("a failed switch is reported and the next system is still switched to; one 
   const systems = new SystemSwitch(new AbortController().signal, (error) => errors.push(error.message), (error) => fatal.push(error.message));
   const guest = fakeGuest("/nix/store/old-system", ["switch"]);
   systems.attach(guest);
-  systems.built("/nix/store/bad-system");
+  systems.built("/nix/store/bad-system", "/nix/store/bad-system-registration");
   await systems.idle();
   assert.equal(errors.length, 1);
   assert.match(errors[0], /^switching the VM to \/nix\/store\/bad-system failed: .*switch-to-configuration test exited with 4 in the guest: activation script failed/);
-  systems.built("/nix/store/good-system");
+  systems.built("/nix/store/good-system", "/nix/store/good-system-registration");
   await systems.idle();
   assert.equal(reached(guest, "/nix/store/good-system"), true);
 
   guest.broken = new Error("guest agent did not answer");
   guest.exec = async () => Promise.reject(guest.broken);
-  systems.built("/nix/store/next-system");
+  systems.built("/nix/store/next-system", "/nix/store/next-system-registration");
   await systems.idle();
   assert.equal(fatal.length, 1);
-  systems.built("/nix/store/later-system");
+  systems.built("/nix/store/later-system", "/nix/store/later-system-registration");
   await systems.idle();
   assert.equal(fatal.length, 1, "no switch after a fatal one");
 });

@@ -8,9 +8,9 @@
 let
   cfg = config.ely.desktop;
   hyprland = config.programs.hyprland.package;
-  # HYPRLAND_CONFIG, unlike --config, is not resolved to its store file at start, so `hyprctl reload` follows a system switch; ~/.config/hypr is not used.
+  # HYPRLAND_CONFIG, unlike --config, is not resolved to its store file at start, so `hyprctl reload` follows the link home-manager renews on a system switch (modules/home/hyprland.nix).
   session = pkgs.writeShellScript "ely-session" ''
-    export HYPRLAND_CONFIG=${config.ely.desktop.hyprland.configFile}
+    export HYPRLAND_CONFIG="$HOME/.config/hypr/hyprland.lua"
     exec ${lib.getExe' hyprland "start-hyprland"}
   '';
 in
@@ -23,6 +23,7 @@ in
     ./boot.nix
     ./apps-theme.nix
     ./hyprland.nix
+    ./home.nix
     ./fonts.nix
     ./services.nix
   ];

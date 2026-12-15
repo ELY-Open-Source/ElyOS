@@ -63,7 +63,7 @@
 - D29 用户要求（2026-12-15，原话摘要）：“PRD 里内容要全部做完”，点名 AI 核心 7 项（内核定制、`/ely` 加密分区、elyd、D-Bus/MCP 接口、Skills 三层、自进化、本地推理）、发行版 5 项（ISO、二进制缓存、预装 Terminal 和 Office、图标、nix-ld/Flatpak）、自研应用 9 项（安装器、设置中心、文件浏览器、应用商店等）；图标复用用户仓库 `Raiden-MeixElysia/OmaPixIcon`。lead 的决定（取推荐选项）：
   - (1) D9 的“延期，不做”全部撤销，第二期任务（T40–T104）按 PRD 章节顺序覆盖 PRD 第 1–4、6 节的全部可交付项。D1 保留：Shell 仍用 Quickshell、NixOS 仍锁 26.11 稳定版（PRD 4.5 允许“暂时用 Quickshell 过渡”；用户的稳定版要求未撤回）。
   - (2) 新写的系统程序与自研应用用 Rust；有界面的用 GPUI + `ELY-Open-Source/Ely-GPUI-Components`（MIT），按 PRD 4.7 先复用该库的 crate（ely-settings、ely-files、ely-editor、ely-onboarding、ely-media、ely-dashboard、ely-charts、ely-agent、ely-chat、ely-account）。GPUI 依赖版本跟 ELYTerminal 一致（`gpui-pre =0.3.16`、组件库同一 rev），全仓只用一套，回应 PRD 4.4 第 2 条“统一 GPUI 版本”在本仓内的部分。
-  - (3) 一方代码按 PRD 4.1 放 `pkgs/<名>/`（Rust workspace 一个，成员各自一目录），NixOS 选项放 `modules/nixos/<ely.* 分组>`，内置 Skills 放 `skills/`，安装器放 `installer/`，ISO 主机放 `hosts/iso`。
+  - (3) 一方代码按 PRD 4.1 放 `pkgs/<名>/`（各目录由首个放入内容的任务建立，git 不存空目录，不放占位文件）（Rust workspace 一个，成员各自一目录），NixOS 选项放 `modules/nixos/<ely.* 分组>`，内置 Skills 放 `skills/`，安装器放 `installer/`，ISO 主机放 `hosts/iso`。
   - (4) 只在本仓库目录内工作。对 ELYTerminal、ElyOffice、组件库等外部仓库的必要改动（如终端接入 elyd）以本仓 `pkgs/<名>/patches/*.patch` 在构建时打上，不改外部仓库。
   - (5) 每个新组件有 NixOS VM 测试（`checks/test/<名>.nix`），有界面的组件导出截图到 `docs/screenshots/`（PRD 4.7“每个应用都要有 VM 测试和截图回归”）；verify 入口与环节不变（D3）。
   - (6) 无法在虚拟机里验证的（NPU、真机 GPU、Secure Boot 实际签名启动、Apple Silicon、真机安装、PRD 4.6 的 3–5 名真人可用性验收）只做配置与可在 VM 中验证的部分，逐条记入交付核对表“未验证”。
@@ -76,6 +76,7 @@
 - D35 lead 决定（2026-12-15，假设，取推荐选项）：Qt 主题按 PRD 4.5 改为 Kvantum（取代 D19 的 qt6ct Fusion）；D19 的“用户不能单独改 Qt 外观”保留到设置中心（T87）接管外观设置为止。
 - D36 事实（2026-12-15 查得）：nixos-26.11 的 rustc 是 1.99.1；ELYTerminal 要求 `rust-version = "1.100"`、edition 2024。Rust 工具链按各仓库的 `rust-toolchain.toml` 由 flake input `oxalica/rust-overlay` 提供，crane 构建；不改 nixpkgs 锁定版本。
 - D37 lead 决定（2026-12-15，advisor 时刻 a 审查后）：采纳其全部判断。(1) D34 改为：缓存推送放独立 workflow，缺令牌时该 workflow 失败并报原因，门禁 job 不受影响。(2) D29 (7) 改为：用户本次明确要求同步 agents.md，新要求优先于 D16；恢复 AGENTS.md 并写入第二期技术栈与 1000 行上限（D16 后的口径）；REVIEW.md 仍按 D16 不恢复。(3) GPUI 能否在测试 VM 出图最先验证（T41）。(4) D31 补充：Kigi 不可作库时，elyd 自带唯一一套工具调用循环（OpenAI 兼容），记为对 PRD 4.4 第 4 条的偏离，“登录与密钥管理复用 Kigi”同时落空。(5) D32 补充：另需一个本地嵌入模型；ISO 内置的真实默认模型及其可分发许可证在 T42 查定；测试对小模型只断言有回复。(6) D35 的工作量与许可证在 T42 查定。(7) CI 超 300 分钟的风险由 T43 按实测拆 job；根本解决依赖 D34 的用户凭据。查证结论从 D38 起记。
+- D38 lead 决定（2026-12-15，T40 第 1、2 轮审查，第 2 轮按 advisor 时刻 b 判断 nfea2nawbrj9kv4euni4fcsc 改口径）：D19 的“每个普通用户登录时链接 qt6ct.conf”改为两句。(1) Qt 跟随系统：`~/.config/qt6ct/qt6ct.conf` 链接到固定路径 `/etc/xdg/qt6ct/qt6ct.conf`，系统换代改变该路径的内容，链接不用重建。(2) 链接被用户换成普通文件时，在下次开机或 home-manager 代变化时恢复，普通文件改名为 `qt6ct.conf.pre-ely`，同名旧备份被替换；不改用户层的系统换代不恢复。原因：PRD 4.2 要求用户层由 home-manager 管理，其激活是 `home-manager-<用户>.service`（WantedBy=multi-user.target，在 systemd-user-sessions 之前），开机时建链，早于登录；第一期是用户管理器启动时建链。`force = true` 的作用（读 home-manager release-26.11 `check-link-targets.sh`、`files.nix`）：跳过冲突检查；不加时 `.pre-ely` 已存在会让整次激活失败。
 
 ## 需要你本人提供
 
@@ -1090,8 +1091,17 @@
 
 ### 阶段 F 基座与查证
 
-- [ ] T40 仓库结构与 home-manager（PRD 4.1、4.2）
-  - 完成标准：按 D29 (3) 建 `pkgs/`、`skills/`、`installer/`、`modules/home/`；home-manager 作为 flake input，用户层 Hyprland 配置、主题、快捷键移到 `modules/home`；第一期 19 项 VM 测试照旧通过。
+- [!] T40 仓库结构与 home-manager（PRD 4.1、4.2）
+  - 完成标准：按 D29 (3) 建 `modules/home/`（`pkgs/`、`skills/`、`installer/` 由 T41、T57、T89 建立）；home-manager 作为 flake input，用户层 Hyprland 配置、主题、快捷键移到 `modules/home`；第一期 19 项 VM 测试照旧通过。
+  - 实现：home-manager release-26.11 作为 flake input，`nixosModules.default` 一并导入其 NixOS 模块；`modules/nixos/ely-desktop/home.nix` 给每个普通用户套 `modules/home`（useGlobalPkgs，被替换的已有文件留作 `.pre-ely`）。home-manager 激活用 nix-env 往 store 里建 user-environment；第 3 轮的重启测试发现，qemu-vm 默认把可写 store 层放在 tmpfs，重启后该路径消失而磁盘上的 Nix 数据库仍登记，激活失败。交付虚拟机（hosts/vm）与测试节点（checks/test/lib/desktop.nix）改为 `virtualisation.writableStoreUseTmpfs = false`。未用 useUserPackages：home.nix 按 `users.users` 选用户，它又要写 `users.users`，求值无限递归。`modules/home/hyprland.nix` 生成原 `/etc/ely/hyprland.lua` 的内容（令牌外观、全部快捷键、启动 shell）到 `~/.config/hypr/hyprland.lua`，会话改为 `HYPRLAND_CONFIG=$HOME/.config/hypr/hyprland.lua`；`modules/home/qt.nix` 取代 `ely-qt6ct-config` 用户单元，链接指向固定系统路径，开机与 home-manager 代变化时恢复（D38；T18 遗留“重新登录不重跑”仍在，登录本身不重建）。
+  - 假设：`hyprland.lua` 未设 `force`；用户第二次放回自己的 `hyprland.lua`（`.pre-ely` 已存在）时，home-manager 激活失败并在 `home-manager-<用户>.service` 报冲突，会话起不来。这是全局 `backupFileExtension` 的行为，本条不改。
+  - 预览：主机构建的新系统在来宾 Nix 数据库里无效，home-manager 激活的 `nix-store --realise --add-root` 静默失败；预览同时构建 `system.build.elyPreviewRegistration`（closureInfo），切换前在来宾 `nix-store --load-db`。
+  - 测试改动：test-session 改为断言用户原有配置被留作 `.pre-ely`、会话配置是 store 链接；test-apps-theme 沿链接链断言最终指向 `/etc/xdg/qt6ct/qt6ct.conf`；把链接换成普通文件并预置旧 `.pre-ely`，关机再开机后断言 home-manager 单元成功、链接恢复、`.pre-ely` 为新放入的内容；切换到 recoloured 后断言链接未动、新 Qt 窗口为新配色；test-lock、test-theme 与预览改读用户目录下的配置。
+  - 验证：`node tools/verify.mjs` 32 项具名检查全过（lint 4、type 1、build 2、test 19 VM + node-test + node-test-wsl、run 1、rule 3；verify: ok，退出 0）；预览热重载第二次 2419 ms（目标值 3 仍未达到，与第一期同）。第 1 轮审查修复后首跑 test-control-center 失败 1 次（D26 子测试 20 次打开均未碰到“表面已到固定尺寸、帧未到”的时序，本条未改该路径），重跑通过；同类再现即按 AGENTS.md 自进化另开任务。
+  - 审查：第 1 轮 FAIL（5 项，已修）；第 2 轮 FAIL（D38 承诺过头、force 与备份口径、检查计数，按 advisor 时刻 b nfea2nawbrj9kv4euni4fcsc 改口径并改为重启测试，已修）；第 3 轮 FAIL，以下 3 项未解决：
+    - [阻断] checks/test/apps-theme.nix:301、324：新增的关机重启使末尾 `assert_shell_kept(machine)`（`journalctl -b`）只覆盖第二次开机，第一次开机的 GTK 3/4 子测试里 shell 崩溃并自动重启不会被发现。应在 `machine.shutdown()` 前也调用一次。
+    - [待修] modules/home/default.nix:1：文件头称每次系统切换都激活用户层，与 D38 不符；只改系统配色、home-manager 代不变时不重新激活。
+    - [待修] checks/test/apps-theme.nix:292–296、318–319 与本条测试改动行：只比对链接链终点，未比对换代前后的整条链；“链接未动”的记录过度，应比对 hops 或把记录限定为“终点仍是固定路径”。
 - [ ] T41 Rust 工具链与 GPUI 出图验证（PRD 4.5 “待验证的前提”、D36）
   - 完成标准：`pkgs/` 下一个 Rust workspace，rust-overlay 按 `rust-toolchain.toml` 供工具链，crane 构建；一个最小 GPUI 窗口（gpui-pre =0.3.16 + 组件库 rev 98fbb44）在测试 VM（软件渲染）里出图，VM 测试截图；记下冷构建时长与产物大小；查 gpui-pre 是否支持 layer-shell 并记结论（D1 的依据）。画不出来时停下改写阶段 J 的完成标准，结论记 D37。
 - [ ] T42 查证并定决定（advisor 时刻 a 列的待查项）

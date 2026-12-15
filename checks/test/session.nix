@@ -1,5 +1,4 @@
-# Cold-boots ely.desktop: auto-login despite the user's own Hyprland config, then logout to the login screen and a login through it;
-# with the login screen off, logout to agreety and a login that survives agreety giving up, with and without auto-login.
+# Cold-boots ely.desktop (auto-login, the user's own Hyprland config set aside by home-manager), logs out and in through the login screen, and through agreety with and without auto-login.
 {
   pkgs,
   lib,
@@ -48,12 +47,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       machine.start()
       machine.wait_for_unit("greetd.service")
-      machine.log(machine.succeed("cat /home/alice/.config/hypr/hyprland.lua"))
+      machine.wait_for_unit("home-manager-alice.service")
 
-      with subtest("Hyprland and Quickshell run as the auto-login user, despite the user's own Hyprland config"):
+      with subtest("Hyprland and Quickshell run as the auto-login user"):
           wait_for_shell(machine)
 
-      with subtest("Hyprland runs the module's config without errors and ignores the user's"):
+      with subtest("home-manager kept the user's own config aside and linked the module's in its place"):
+          kept = machine.succeed("cat /home/alice/.config/hypr/hyprland.lua.pre-ely")
+          assert "ELY_TEST_USER_CONFIG" in kept, kept
+          target = machine.succeed("readlink -f /home/alice/.config/hypr/hyprland.lua").strip()
+          assert target.startswith("/nix/store/") and target.endswith("-hyprland.lua"), target
+
+      with subtest("Hyprland runs the module's config without errors and not the user's own"):
           errors = machine.succeed(user_shell("hyprctl -i 0 configerrors")).strip()
           assert errors == "", f"Hyprland config errors: {errors}"
           pid = machine.succeed(QUICKSHELL).strip()
