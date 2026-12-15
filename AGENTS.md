@@ -6,7 +6,14 @@ verify 在开发机（Windows + WSL）和 Linux 上是同一条命令：用项�
 
 verify 的完整形态依次跑：格式和 lint、类型检查、构建、测试、一次真实运行（启动应用或示例，走通主流程后关掉，只连本地或测试资源）、本仓库的机械规则；不适用的环节跳过。退出码非 0 就是没完成。它要能在多个 worktree 里同时跑：端口和数据目录不写死，不扫描 `.cindy-worktrees/`。
 
-机械规则用现成的 lint、工具和测试来查，不自己写解析器；这样查不了的，留在下面当文字规则。由 verify 检查的有：手写的源码单文件不超过 3000 行；没有未使用的代码。
+机械规则用现成的 lint、工具和测试来查，不自己写解析器；这样查不了的，留在下面当文字规则。由 verify 检查的有：手写的源码单文件不超过 1000 行；没有未使用的代码。
+
+## 技术栈
+
+- 系统：NixOS 26.11 flake，Hyprland 0.57.2；一方包在 `pkgs/`，NixOS 选项在 `modules/nixos/`（`ely.*`），用户层在 `modules/home/`（home-manager）。
+- 桌面外壳：Quickshell（QML），见 `shell/`。
+- 系统程序与自研应用：Rust（rust-overlay 按 `rust-toolchain.toml`，crane 构建）；有界面的用 GPUI + Ely-GPUI-Components。
+- AI 层：elyd 系统服务独占 `/ely`，接口为 D-Bus 与 MCP（`docs/elyd.md`）。
 
 ## 规则
 
@@ -20,7 +27,7 @@ verify 的完整形态依次跑：格式和 lint、类型检查、构建、测�
 6. 不在项目目录外写任何东西，工具链自己的缓存除外。
 7. 用户可见文案用任务说明里的原文；缺了就回报 BLOCKED，不自己写。
 8. 注释最多 1 行，非必要不写；文档注释除外。
-9. 开发者只改自己 worktree 里的文件，只在它自带的分支上提交，不新建分支；不动主分支，不改 TASKS.md。
+9. 主 agent 在主分支上逐条实现（TASKS.md D16）；Worker 只读，不改文件。
 
 ## 自进化
 

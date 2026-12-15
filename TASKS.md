@@ -2,7 +2,7 @@
 
 ## 目标
 
-按 PRD.md 完成 ElyOS 桌面 Shell：最新稳定版 NixOS + flake，合成器 Hyprland，Shell 用 Quickshell，作为 NixOS module 提供，开机直接进入。含开机动画、登录界面、锁屏、顶栏、启动器、通知、控制中心、AI 面板、OSD、会话菜单。一条命令启动虚拟机实时预览。代码 MIT，视觉交互参考 caelestia-dots/shell（GPL-3.0），不抄其代码。
+按 PRD.md 完成 ElyOS 桌面 Shell：最新稳定版 NixOS + flake，合成器 Hyprland，Shell 用 Quickshell，作为 NixOS module 提供，开机直接进入。含开机动画、登录界面、锁屏、顶栏、启动器、通知、控制中心、AI 面板、OSD、会话菜单。一条命令启动虚拟机实时预览。代码 MIT，视觉交互参考 caelestia-dots/shell（GPL-3.0），不抄其代码。第二期（D29，2026-12-15）：PRD 第 1–4、6 节全部可交付项，任务见文末“第二期任务”。
 
 ## 度量
 
@@ -60,10 +60,27 @@
 - D26 用户方向（2026-12-11）：“顶栏鼠标悬停不要有预览，会和点击的弹出重合。” 顶栏各项悬停只显示悬停底色，不打开任何小窗；小窗只由点击（或快捷键）打开并钉住，`Esc`、点面外或再点该项收回。取代 D22 (2) 的“悬停 AI 入口是预览小窗，点击就地长成 AI 弹窗”与 D22 (8) 的“悬停打开的面随指针离开收回”。天气项改为点击打开天气小窗；只靠悬停出现的提示（AI 入口、会话按钮、状态胶囊各图标）删去，屏幕阅读器名称保留。托盘菜单里的子菜单开合延时与安全三角区不变。
 - D27 lead 决定（2026-12-13，T35，advisor 时刻 c 的判断）：W1 改按 shell 的帧日志判定。首次出现每帧记 [距首帧 ms, 光团不透明度, 整层缩放]；每帧落在 `motion.curve.standard` 上（缩放 = 1.02 − 0.02 × 不透明度），首帧为 [0, 0, 1.02]，第一帧到达或越过 `motion.duration.wallpaperFade` 时结束于 [≥ 450, 1, 1]；规则 6 的排除（日志帧间隔大于 20 ms）与至少 5 次可用（D25，上限 30 次）照旧。录屏只做交叉核对，且只核对可用日志对应的那次：第一处变化与最后一处变化之间至少 2 帧变化，最后一处变化距第一处不晚于日志结束后两帧（2 × 20 ms，规则 6 的帧间隔上限）：屏幕显示日志首帧和末帧各可能晚一帧，实测一次首帧后停 71 ms、末帧晚约 21 ms；录屏里最后一处可见变化与按颗粒算出的推算值（约 358 ms）只记日志，不断言。不做 caelestia 区间（408.3–463.7 ms）比较。原因：(1) 录屏条带只有颗粒，颗粒按像素取值，缩放剩余位移小于半像素后不再变化：按颗粒推算最后可见变化约 358 ms，墙钟淡入后实测 368–408 ms（5 次），“包含 450”对正确实现不成立；光团区域一直漂移，没有“最后一处变化”。(2) 录屏的帧间隔由 Hyprland 的软件渲染（llvmpipe）决定：把淡入推迟到 shell 启动 1.5 s 后再录 30 次，淡入期间仍几乎每次有 20–78 ms 的间隔，shell 自己的帧日志同期约 13 ms 一帧，期间 shell 没有其他窗口映射或加载；所以录屏的平滑度在这台 VM 上无法证明。限度：W1 的屏幕平滑度没有在 VM 中验证。
 - D28 lead 决定（2026-12-14，T20b，4 核 Linux CI 实测）：顶栏开合（B13，`BarWindow.qml`）的规则 6 计时改用 `BarWindow.qml` 自身 `FrameAnimation` 帧日志（取代原 D20 的 `wf-recorder` 录屏计时与逐次停稳豁免），`judgeMotion(..., rests: true)` 逐次校验含 `token settle` 在内的全部项；每方向另做 1 次 `wf-recorder` 录屏交叉核对（`bar_drawn_as_logged`：绘制外沿与日志逐帧 ±1 px、顺序一致、至少 2 个中间位置），与第 1.8 节“液态动效”和锁屏/登录大卡同一口径。原因：GitHub Actions `ubuntu-24.04` 4 核 runner 上 70 次 `wf-recorder` 软渲染录屏帧间隔均超过 20 ms（约 20.2–36.6 ms），可用次数恒为 0/70（Run #83/#84/#86）；改用帧日志后 5/5 零排除且 `token settle` 一并实测。已知界限：单次录屏只核对像素位置序列，合成器整体慢放但外沿位置序列不变不会被该录屏检出（与第 1.8 节所有弹簧面、锁屏与登录大卡同一已知界限）。同时 W1（`test-theme`）去掉 `virtualisation.cores = 16`（在 4 核 runner 上造成 4 倍超卖与万级 steal ticks），恢复 4 核并将 5 次可用帧日志与 1 次“自身帧日志亦可用（≤ 20 ms）”的录屏交叉核对分开执行（符合 D27“只核对可用日志对应的那次”）。
+- D29 用户要求（2026-12-15，原话摘要）：“PRD 里内容要全部做完”，点名 AI 核心 7 项（内核定制、`/ely` 加密分区、elyd、D-Bus/MCP 接口、Skills 三层、自进化、本地推理）、发行版 5 项（ISO、二进制缓存、预装 Terminal 和 Office、图标、nix-ld/Flatpak）、自研应用 9 项（安装器、设置中心、文件浏览器、应用商店等）；图标复用用户仓库 `Raiden-MeixElysia/OmaPixIcon`。lead 的决定（取推荐选项）：
+  - (1) D9 的“延期，不做”全部撤销，第二期任务（T40–T104）按 PRD 章节顺序覆盖 PRD 第 1–4、6 节的全部可交付项。D1 保留：Shell 仍用 Quickshell、NixOS 仍锁 26.11 稳定版（PRD 4.5 允许“暂时用 Quickshell 过渡”；用户的稳定版要求未撤回）。
+  - (2) 新写的系统程序与自研应用用 Rust；有界面的用 GPUI + `ELY-Open-Source/Ely-GPUI-Components`（MIT），按 PRD 4.7 先复用该库的 crate（ely-settings、ely-files、ely-editor、ely-onboarding、ely-media、ely-dashboard、ely-charts、ely-agent、ely-chat、ely-account）。GPUI 依赖版本跟 ELYTerminal 一致（`gpui-pre =0.3.16`、组件库同一 rev），全仓只用一套，回应 PRD 4.4 第 2 条“统一 GPUI 版本”在本仓内的部分。
+  - (3) 一方代码按 PRD 4.1 放 `pkgs/<名>/`（Rust workspace 一个，成员各自一目录），NixOS 选项放 `modules/nixos/<ely.* 分组>`，内置 Skills 放 `skills/`，安装器放 `installer/`，ISO 主机放 `hosts/iso`。
+  - (4) 只在本仓库目录内工作。对 ELYTerminal、ElyOffice、组件库等外部仓库的必要改动（如终端接入 elyd）以本仓 `pkgs/<名>/patches/*.patch` 在构建时打上，不改外部仓库。
+  - (5) 每个新组件有 NixOS VM 测试（`checks/test/<名>.nix`），有界面的组件导出截图到 `docs/screenshots/`（PRD 4.7“每个应用都要有 VM 测试和截图回归”）；verify 入口与环节不变（D3）。
+  - (6) 无法在虚拟机里验证的（NPU、真机 GPU、Secure Boot 实际签名启动、Apple Silicon、真机安装、PRD 4.6 的 3–5 名真人可用性验收）只做配置与可在 VM 中验证的部分，逐条记入交付核对表“未验证”。
+  - (7) AGENTS.md 仍按 D16 不恢复；技术栈变更（新增 Rust/GPUI、elyd）记在本条与 `docs/`，不改 AGENTS.md（已由 D37 (2) 改为恢复并更新）。
+- D30 lead 决定（2026-12-15，假设，取推荐选项）：`/ely` 存储按 PRD 2.1 自写（SQLite WAL + sqlite-vec，rusqlite），不嵌入 `ELY-Open-Source/Elysian`。原因：Elysian 是 Python 服务，依赖本地 9B 模型做描述与重排，与“elyd 用 Rust、独占 `/ely`”（PRD 2.2）冲突。其“按持有者限定检索”的做法作为 Memory 按应用授权的参照。若 T51 开工时查到 Elysian 提供可嵌入的 Rust 或 SQLite 格式库，改为复用并记在 T44。
+- D31 lead 决定（2026-12-15，假设，取推荐选项）：elyd 的 Agent 推理循环按 PRD 2.2/4.4 第 4 条优先以依赖嵌入 Kigi（`ELY-Open-Source/Kigi-CLI`，Apache-2.0，与 MIT 兼容）。T47 开工先查 Kigi 的 crate 是否可作为库调用（提供商、模型配置、会话存储）；不可调用时 elyd 直接走 OpenAI 兼容接口（与现有 AI 面板同一协议），结论写进 T42 与 `docs/elyd.md`，不另写第二套推理循环。
+- D32 lead 决定（2026-12-15，假设，取推荐选项）：本地推理用 nixpkgs 的 llama.cpp 服务（`services.llama-cpp`，OpenAI 兼容端点）；`services.ollama` 作为 `ely.ai.local.backend = "ollama"` 的另一取值。VM 测试用固定输出派生取一个公开小模型（GGUF，< 100 MB，哈希锁定），不在测试里联网下载。默认模型名与大小写进 `docs/elyd.md`。
+- D33 lead 决定（2026-12-15）：图标主题 `ely-icons` 由 OmaPixIcon（MIT，用户仓库）构建：作为 flake input 锁 commit，用其 `build.py` 以 ElyOS 令牌生成调色板后产出 freedesktop 主题，`Inherits=Adwaita`；不手画新图标。
+- D34 lead 决定（2026-12-15，假设，取推荐选项）：二进制缓存用 Cachix。缓存名、公钥与 CI 推送令牌需要用户的 Cachix 账号，记入“需要你本人提供”；仓库内完成模块配置（substituters、公钥选项）与 CI 推送（推送 workflow 的位置见 D37 (1)）。
+- D35 lead 决定（2026-12-15，假设，取推荐选项）：Qt 主题按 PRD 4.5 改为 Kvantum（取代 D19 的 qt6ct Fusion）；D19 的“用户不能单独改 Qt 外观”保留到设置中心（T87）接管外观设置为止。
+- D36 事实（2026-12-15 查得）：nixos-26.11 的 rustc 是 1.99.1；ELYTerminal 要求 `rust-version = "1.100"`、edition 2024。Rust 工具链按各仓库的 `rust-toolchain.toml` 由 flake input `oxalica/rust-overlay` 提供，crane 构建；不改 nixpkgs 锁定版本。
+- D37 lead 决定（2026-12-15，advisor 时刻 a 审查后）：采纳其全部判断。(1) D34 改为：缓存推送放独立 workflow，缺令牌时该 workflow 失败并报原因，门禁 job 不受影响。(2) D29 (7) 改为：用户本次明确要求同步 agents.md，新要求优先于 D16；恢复 AGENTS.md 并写入第二期技术栈与 1000 行上限（D16 后的口径）；REVIEW.md 仍按 D16 不恢复。(3) GPUI 能否在测试 VM 出图最先验证（T41）。(4) D31 补充：Kigi 不可作库时，elyd 自带唯一一套工具调用循环（OpenAI 兼容），记为对 PRD 4.4 第 4 条的偏离，“登录与密钥管理复用 Kigi”同时落空。(5) D32 补充：另需一个本地嵌入模型；ISO 内置的真实默认模型及其可分发许可证在 T42 查定；测试对小模型只断言有回复。(6) D35 的工作量与许可证在 T42 查定。(7) CI 超 300 分钟的风险由 T43 按实测拆 job；根本解决依赖 D34 的用户凭据。查证结论从 D38 起记。
 
 ## 需要你本人提供
 
-- 无。远端已由用户授权建立。
+- 远端已由用户授权建立。
+- T83（D34）：Cachix 缓存名、公钥与 CI 推送令牌（仓库 secret `CACHIX_AUTH_TOKEN`）。未提供前独立的推送 workflow 失败并报原因，门禁不受影响；CI 时长的根本解决依赖它（D37 (7)）。
 
 ## 开工时对 AGENTS.md 的改动
 
@@ -1064,3 +1081,119 @@
   - 文件：checks/test/boot.nix, checks/test/ai-panel.nix, checks/test/lib/ai-panel-popout.py, TASKS.md
   - 实现：(1) `checks/test/boot.nix` 的 `drm-probe` `black()` 对 `XR24`/`AR24` 先查首像素 BGR 短路非黑帧，首像素全零时在 `pitch == width * 4` 下整块拷贝并以缓存全零缓冲清零第 4 字节后比较 `buf == frame`，轮询间隔 5 ms；实测 `slack` 降至 0.043–0.046 s。(2) `checks/test/lib/ai-panel-popout.py` 提取 `reply_actions()` 与 `scroll_replies()`（`checks/test/ai-panel.nix` 985 行），独立线程经 QMP 持续发真实滚轮事件并在首尾回复附近往复（顶部单格 `(-1, 1)` 120 ms 保回复 1 留在 `cacheBuffer` 内），`finally` 停线程 `join` 并断言退出、主线程重抛异常；实测 9 次采样全部 `moving == True` 并命中回复 3 与回复 1。
   - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 1 轮 PASS；推送主分支后核验 GitHub Actions Linux CI。
+
+## 第二期任务（PRD 全量，D29 起）
+
+- 目标：PRD 第 1–4、6 节全部可交付项。度量沿用目标值 1、4、5；新增：每个新组件的 VM 测试进 verify 并通过；ISO 在 VM 中可启动并完成一次安装；交付核对表逐条对照 PRD 第 1–4 节表格行。
+- 顺序按依赖与 PRD 章节（advisor 时刻 a，2026-12-15）。每条：取文案（如有）→ 实现 → reviewer → 勾选 → commit 并 push。每条完成时把本条的“未验证”与假设写在条目下，不留到交付时汇总。
+- 第二期 GPUI 应用适用 D17 与 docs/design.md 的界面规则，reviewer 每条核查，T103 统一复核。
+
+### 阶段 F 基座与查证
+
+- [ ] T40 仓库结构与 home-manager（PRD 4.1、4.2）
+  - 完成标准：按 D29 (3) 建 `pkgs/`、`skills/`、`installer/`、`modules/home/`；home-manager 作为 flake input，用户层 Hyprland 配置、主题、快捷键移到 `modules/home`；第一期 19 项 VM 测试照旧通过。
+- [ ] T41 Rust 工具链与 GPUI 出图验证（PRD 4.5 “待验证的前提”、D36）
+  - 完成标准：`pkgs/` 下一个 Rust workspace，rust-overlay 按 `rust-toolchain.toml` 供工具链，crane 构建；一个最小 GPUI 窗口（gpui-pre =0.3.16 + 组件库 rev 98fbb44）在测试 VM（软件渲染）里出图，VM 测试截图；记下冷构建时长与产物大小；查 gpui-pre 是否支持 layer-shell 并记结论（D1 的依据）。画不出来时停下改写阶段 J 的完成标准，结论记 D37。
+- [ ] T42 查证并定决定（advisor 时刻 a 列的待查项）
+  - 完成标准：逐项查文档或源码并写成决定 D37 起：Kigi 能否作库（D31）；浏览器可嵌入 GPUI 的引擎；OmaPixIcon 图标名与 freedesktop 命名的对应比例；Kvantum 的系统级配置路径与可用主题的许可证（D35）；GitHub ARM 运行器是否有 KVM；lanzaboote 与 systemd-boot 启动计数在 NixOS 26.11 的支持；CPU 上 LoRA 训练的可用工具；ISO 内置模型的大小与许可证、CI 运行器磁盘；日程数据来源；用户 Skills 签名的信任根。查不到的写“不知道”并给假设。
+- [ ] T43 CI 按实测拆分（advisor 时刻 a 第 5 点）
+  - 完成标准：按 T41 实测把门禁拆成多个并行 job，任一 job 失败则门禁失败；单 job 不超过 300 分钟；记下各 job 实测时长与磁盘占用。
+
+### 阶段 G 内核（PRD 1）
+
+- [ ] T44 `ely.kernel`（PRD 1 逐项判断表）
+  - 完成标准：`linuxPackages_latest`；先查默认配置，只断言已开的选项（DRM accel amdxdna、ivpu，sched_ext，Landlock，seccomp，fs-verity，PSI），缺的才改配置并记原因；nixpkgs 已有的 scx 调度器作“前台交互优先”（不满足才写，记结论）；`ely-inference.slice` 配额；透明大页 madvise、zram。VM 测试 `test-kernel` 断言上述各项。未验证：NPU 与真机 GPU 驱动加载。
+
+### 阶段 H AI 层（PRD 2、3、4.4、6 三份规范）
+
+- [ ] T45 三份规范与系统配置通道（PRD 2、3、4.3、6）
+  - 完成标准：`docs/ely-data.md`（`/ely` 六目录、表结构、版本号、迁移）、`docs/elyd.md`（D-Bus 接口、MCP 工具清单、审计）、`docs/skills.md`（`SKILL.md` + ElyOS 权限字段、三层、签名）；另写一节“系统配置变更”：图形开关与 AI 代写的配置写到哪里、谁以什么权限构建与切换、失败回滚（T61、T69、T85、T86 共用）。
+- [ ] T46 `/ely` 加密分区（PRD 2.1）
+  - 完成标准：disko 布局含 LUKS2 + Btrfs 子卷 `/ely`（与 `/`、`/home` 分开，可单独快照）；impermanence 启用，`/ely` 为保留项；六个目录属主 `elyd`、0700；`/ely/models` 以哈希命名。VM 测试 `test-ely-partition`：解锁、子卷、普通用户不可读、快照、重启后根目录重置而 `/ely` 保留。
+- [ ] T47 elyd 骨架与审计（PRD 2.2、2.3）
+  - 完成标准：`pkgs/elyd`（Rust）systemd 系统服务，独占 `/ely`；系统 D-Bus 名按 T45；按调用方应用身份授权；Audit 记录每次读取与执行并可查询；`ely.ai.enable`。VM 测试 `test-elyd`：响应、未授权被拒并入审计。
+- [ ] T48 本地推理服务与模型存放（PRD 1、2.1、D32）
+  - 完成标准：llama.cpp 服务（ollama 为另一取值）进 `ely-inference.slice`；对话模型与嵌入模型各一，存 `/ely/models`；PSI 内存压力下主动卸载模型。VM 测试用固定输出小模型：有回复（不断言内容）、嵌入维度正确、模拟内存压力后卸载。
+- [ ] T49 模型路由、密钥环、云端审计（PRD 2.2、4.6）
+  - 完成标准：按敏感度与难度路由，敏感数据强制本地；“只用本地”；云端密钥在系统密钥环、不进 `/ely`；审计记录发往云端的内容；Kigi 按 T42 结论。VM 测试：云端桩收到内容与审计一致；只用本地时零请求。
+- [ ] T50 AI 面板改经 elyd（PRD 2.2 “应用只能通过它的接口”）
+  - 完成标准：AI 面板经 elyd 对话，提供方配置合到 elyd 一处，界面仍标明本地或云端；`test-ai-panel` 改为经 elyd，原断言保留。
+- [ ] T51 Memory 服务与 Journal（PRD 2.1、2.2、3 边界）
+  - 完成标准：journal 只追加、按日分片；memory 用 sqlite-vec 与 T48 的嵌入模型，写入、检索、遗忘、编辑，每条带来源和时间；按应用授权；网页与文件内容只作数据、不直接成为记忆；一键清除。属性测试覆盖授权与遗忘；VM 测试 D-Bus 往返。
+- [ ] T52 ELY Terminal 源码构建（PRD 4.4 第 1 条）
+  - 完成标准：`pkgs/ely-terminal` crane 源码构建（锁 commit），设为默认终端；VM 出图截图。
+- [ ] T53 终端接入 elyd（PRD 4.4 第 3、7 条）
+  - 完成标准：shell integration 的目录、命令、退出码转发给 elyd；ctl 加 Unix socket 入口由 elyd 授权（D29 (4) 补丁）；没有 elyd 时终端照常运行。VM 测试三种情形。
+- [ ] T54 系统事件采集与全量本地索引（PRD 1、4.4 第 5 条、4.6）
+  - 完成标准：eBPF 或 fanotify 采集进程启动、文件打开；后台索引邮件、文档、终端历史等本地数据，索引与向量化只在本地；默认开启，`ely.ai.collect.enable` 可关（设置页由 T86 做），关闭后不再采集。VM 测试开与关。
+- [ ] T55 Intent 服务与桌面订阅（PRD 2.2、4.2）
+  - 完成标准：从对话、终端命令（T53）及 T42 定的日程来源抽取意图，`/ely/intents` 结构化存储与任务图；“当前意图”信号由 shell 订阅显示。VM 测试用桩模型。
+- [ ] T56 Hyprland 插件：AI 快捷入口与意图感知工作区（PRD 4.2）
+  - 完成标准：按 Hyprland 0.57.2 插件 API 实现；VM 测试快捷入口打开 AI 面板、意图变化时工作区行为按规范。
+- [ ] T57 系统 Skills（PRD 2.4、1 Skills 完整性）
+  - 完成标准：`ely.skills.enable = [ ... ]` 从 `/nix/store` 启用，fs-verity 保护，随 generation 回滚；内置 `skills/git-workflow`、`skills/office-report`。VM 测试：哈希不符拒载。
+- [ ] T58 Skill 沙箱运行时（PRD 1、2.2）
+  - 完成标准：每个 Skill 独立 UID，bubblewrap + Landlock + seccomp，按权限清单授权。VM 测试越权被拦。
+- [ ] T59 用户 Skills 安装与签名（PRD 2.4）
+  - 完成标准：`/ely/skills/user`，按 T42 定的信任根验签与权限清单。VM 测试签名错误拒装。
+- [ ] T60 越权确认弹窗（PRD 2.2、3 边界）
+  - 完成标准：超出权限时 shell 弹窗确认（文案 writer），拒绝则不执行。VM 测试 + 截图。
+- [ ] T61 进化的“代”（PRD 3 核心机制与边界）
+  - 完成标准：观察、提议、评估（个人评测集）、提交为 `/ely/evolution` 新代、一键回滚；开机菜单与设置可见（设置页 T86）；进化只改 `/ely`，改系统只生成 T45 的“配置变更提议”；四层各自开关。VM 测试：变差提议被丢弃、回滚恢复。
+- [ ] T62 L1 记忆与 L2 画像（PRD 3）
+  - 完成标准：对话后抽取记忆、夜间合并去重，均以 T61 的代提交；采纳、修改、拒绝信号形成画像与路由偏好。查看编辑删除界面在 T86。
+- [ ] T63 L3 技能合成（PRD 3）
+  - 完成标准：同一流程重复 3 次以上起草 Skill 进 `/ely/skills/evolved` 试用区，最小权限，首次执行人工确认，测试与确认后转正。
+- [ ] T64 L4 模型微调（PRD 3）
+  - 完成标准：按 T42 结论的工具，插电空闲且数据达标时训练 LoRA，过评估才作为新一代上线。VM 测试用极小模型走通并验证门禁；做不到的部分如实记录。
+- [ ] T65 MCP 服务与系统 MCP 注册表（PRD 2.3）
+  - 完成标准：elyd 以 MCP 暴露记忆、意图、Skills；`ely.mcp.servers.<名>` 声明应用 MCP 能力，注册表随系统构建生成。VM 测试 MCP 客户端列工具并调用。
+- [ ] T66 SDK（PRD 2.3）
+  - 完成标准：Rust、TypeScript、Python 客户端库覆盖 T45 接口，各有对 VM 内 elyd 的集成测试。
+
+### 阶段 I 发行版（PRD 4.2–4.6）
+
+- [ ] T67 Secure Boot（PRD 1、4.2）：lanzaboote 作为 `ely.boot.secureBoot`；按 T42 结论在 VM 中测。
+- [ ] T68 开机失败自动回滚（PRD 4.6）：启动计数，坏的一代启动失败后回到上一代。VM 测试。
+- [ ] T69 后台自动更新（PRD 4.6）：`system.autoUpgrade` 指向 ElyOS flake，走 T45 的配置通道；界面入口在 T88。VM 测试用本地 flake。
+- [ ] T70 非 Nix 二进制（PRD 4.3）：默认 `programs.nix-ld`、Flatpak（Flathub 远端）、Distrobox。VM 测试 nix-ld 运行非 Nix 程序、远端已配置。
+- [ ] T71 ElyOffice 纳入（PRD 4.4 第 1、4、5、6 条）：flake input，设为默认文档应用；ElyAgent 作 elyd 图形前端的接线（查不到接口写“不知道”）。VM 打开 odt 截图。
+- [ ] T72 ElyOffice 源码构建与 aarch64（PRD 4.4 第 1、2 条，4.6）：本仓 crane 构建，链接 nixpkgs 的 libreoffice，GPUI 统一到 D29 (2) 的版本；做不到的部分如实记录。
+- [ ] T73 ELY 应用跟随系统主题（PRD 4.4 第 6 条、4.5）：令牌生成 `follow_omarchy` 能读的主题文件，不改组件库源码。VM 截图核对背景色等于 `color.bg`。
+- [ ] T74 图标 `ely-icons`（PRD 4.5、D33）：按 D33 构建并设为系统图标主题；命名与尺寸由脚本检查；按 T42 的对应比例写明回退范围。VM 截图。
+- [ ] T75 光标（PRD 4.5）：Hyprcursor 主题由令牌生成。VM 截图。
+- [ ] T76 声音主题（PRD 4.5）：freedesktop 声音主题，系统提示音接入。VM 测试播放事件。
+- [ ] T77 引导菜单（PRD 4.5）：systemd-boot/lanzaboote 能控制的项，查文档记明程度。VM 截图。
+- [ ] T78 Qt 改 Kvantum（PRD 4.5、D35，替换 T18 的 Qt 部分）：按 T42 结论；`test-apps-theme` 改为 Kvantum 断言。
+- [ ] T79 aarch64 构建与 CI（PRD 4.6）：系统、一方包、VM 测试（按 T42 的 KVM 结论）在 ARM Linux 任务上跑。
+- [ ] T80 NVIDIA 专有驱动检测（PRD 4.6）：检测程序与一键启用选项，供安装器用。VM 测试用模拟 PCI 信息。
+- [ ] T81 Apple Silicon 入口（PRD 4.6）：nixos-apple-silicon 的配置入口能求值构建。未验证：实机。
+- [ ] T82 ISO（PRD 4.2、6 第 4 周）：`nixosConfigurations.iso` 开机进 Hyprland、内置本地模型（T42 定大小）。VM 从 ISO 启动截图。
+- [ ] T83 二进制缓存（PRD 4.2、4.6，D34）：`ely.cache` 配置 substituter 与公钥；推送放独立 workflow，缺令牌时它失败并报原因，不影响门禁。
+
+### 阶段 J 自研应用（PRD 4.3、4.6、4.7）
+
+- [ ] T84 设置中心（一）：`ely.*` 选项开关，走 T45 配置通道。VM 测试 + 截图。
+- [ ] T85 设置中心（二）：AI 代写配置——一句话 → 配置差异 → 构建 → 展示差异 → 确认后切换 → 失败回滚。VM 测试用桩模型。
+- [ ] T86 设置中心（三）：AI 各页——审计“AI 做过什么”、记忆查看编辑删除、进化代与回滚、采集开关、只用本地、一键清除。VM 测试 + 截图。
+- [ ] T87 设置中心（四）：外观（接管 D19、D35 的 Qt 外观设置）。VM 测试 + 截图。
+- [ ] T88 应用商店与系统更新（PRD 4.6、4.7）：ElyOS 应用 + Flathub 统一商店；更新与回滚入口（后台由 T69）。VM 测试（预置包，不联网）+ 截图。
+- [ ] T89 安装器（一）无界面安装路径（PRD 4.2、4.7）：disko 分区含 `/ely`、加密、nixos-install；重装时保留已有 `/ely`。VM 测试装到空盘与重装两种情形。
+- [ ] T90 安装器（二）图形界面，ISO 自动启动安装器。VM 测试从 ISO 图形安装后重启进系统 + 截图。
+- [ ] T91 安装器（三）硬件检测与显卡驱动一键启用（用 T80）。VM 测试。
+- [ ] T92 首次开机向导（PRD 4.6、4.7）：语言、网络、账户、AI 选择（云端登录或下载本地模型）、引导任务。VM 测试 + 截图。
+- [ ] T93 文件浏览器（ely-files，GIO/udisks 挂载与回收站）。VM 测试 + 截图。
+- [ ] T94 文本/代码编辑器（ely-editor、ElyMark，tree-sitter、LSP）。VM 测试 + 截图。
+- [ ] T95 系统监视器（ely-dashboard、ely-charts）。VM 测试 + 截图。
+- [ ] T96 截图与录屏（xdg-desktop-portal、PipeWire）。VM 测试 + 截图。
+- [ ] T97 计算器。VM 测试 + 截图。
+- [ ] T98 字体管理。VM 测试 + 截图。
+- [ ] T99 电源管理。VM 测试 + 截图。
+- [ ] T100 图片查看器（ely-media）。VM 测试 + 截图。
+- [ ] T101 音视频播放器（ely-media + GStreamer 或 FFmpeg）。VM 测试 + 截图。
+- [ ] T102 浏览器（Ely 组件界面 + T42 定的引擎）。VM 打开本地页面 + 截图；做不成的部分如实记录。
+
+### 阶段 K 集成与交付
+
+- [ ] T103 第二期界面规则核查（D17，同 T38 的做法）。
+- [ ] T104 全流程与交付：e2e 覆盖安装 → 向导 → 对 AI 说一句话装软件（桩模型、预置包、不联网）→ 回滚；README 与核对表；本地 verify 与同一提交 CI 全绿。
