@@ -707,13 +707,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("tab")
           wait_state(lambda found: found["inputFocused"])
           wait_opacity("actions", 0)
-          # While the list scrolls every reply shows its actions: wheel notches up with the pointer beside a question taller than the list, away from the last reply; each state read while the list moves holds every reply built, until two replies are seen.
+          # While the list scrolls every reply shows its actions: wheel notches with the pointer at the middle of the list, where the tall question stays and neither reply can reach; each state read while the list moves holds every reply built, until two replies are seen.
           answer_next("local", "full")
           ai_void("ask", "问" * 1500)
           wait_state(lambda found: last(found)["phase"] == "done" and found["atEnd"] and found["settled"])
-          x, y, _, _ = (float(value) for value in ipc("ai-panel", "rect", "messages").split())
+          x, y, _, h = (float(value) for value in ipc("ai-panel", "rect", "messages").split())
           left, top = panel_origin()
-          pointer_at(round(left + x + 10), round(top + y + 20))
+          pointer_at(round(left + x + 10), round(top + y + h / 2))
           wait_opacity("actions", 0)
           replies = lambda found: {i: message["actions"] for i, message in enumerate(found["messages"]) if message["actions"] is not None}
           seen: set[int] = set()

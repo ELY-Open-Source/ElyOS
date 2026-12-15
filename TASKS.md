@@ -1035,4 +1035,11 @@
   - 依赖：T20b
   - 文件：checks/test/lib/bar-state.py, checks/test/lib/bar-motion.py, checks/test/bar.nix, checks/test/lib/bar-tray-close.py, TASKS.md
   - 实现：`bar-state.py` 新增 `log_cursor()`、`log_since_cmd()`、`log_since()` 读取游标后的增量 `ely-shell` 日志，全量 `shell_log()` 改为 `journalctl -b -t ely-shell -o cat` 经 `copy_from_machine` 传输并清理临时文件；`bar-motion.py`、`bar.nix`、`bar-tray-close.py` 全部去除按全量日志长度切片，并在 `drawn_as_logged` 与托盘菜单关闭断言中等待目标日志行到达。
+  - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 1 轮 PASS；`a74dd44` 的 Linux CI Run #88（`49408783434`）中 `test-bar` 及另外 17 项 VM 测试全部通过（18/19 通过），仅余 `test-ai-panel` 滚动显隐指针误落首条回复问题，由 T20d 修复。
+- [x] T20d 修复 test-ai-panel 滚动显隐子测试的指针悬停冲突
+  - 内容：解决 Run #88 中 `test-ai-panel` 滚动显隐子测试因指针停在消息列表顶部 `y + 20`，向上滚至第 1 条回复时触发悬停保显导致停滚后等待隐藏超时的问题。
+  - 完成标准：`checks/test/ai-panel.nix` 改用消息列表垂直中点 `top + y + h / 2`（保持 ≤ 1000 行）；本地完整 `node tools/verify.mjs` 全部 33 项通过、退出 0；reviewer 审查通过；推送 `origin/main` 后 GitHub Actions Linux CI 对应提交全部阶段通过（conclusion `success`）。
+  - 依赖：T20c
+  - 文件：checks/test/ai-panel.nix, TASKS.md
+  - 实现：`checks/test/ai-panel.nix:710–716` 读取 `rect("messages")` 高度 `h`，将指针停放在 `round(top + y + h / 2)`（全程落于 1500 字提问气泡内，滚动至两端时首尾两条回复均不可触及指针，文件保持 999 行）。
   - 验证与评审：`node tools/verify.mjs` 全部 33 项通过（`verify: ok`，退出 0）；reviewer 第 1 轮 PASS；推送主分支后核验 GitHub Actions Linux CI。
