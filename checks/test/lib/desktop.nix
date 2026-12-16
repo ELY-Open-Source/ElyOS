@@ -77,6 +77,7 @@
     import datetime as dt
     import os
     import shlex
+    import time
     from typing import Any
 
     USER = "${user}"
@@ -84,6 +85,8 @@
     HYPRLAND = "pgrep -f '^([^ ]*/)?Hyprland( |$)'"
     QUICKSHELL = "pgrep -f '^[^ ]*/bin/quickshell( |$)'"
     QS = "${pkgs.lib.getExe' pkgs.quickshell "qs"}"
+
+    ${builtins.readFile ./elapse.py}
 
     def user_shell(command):
         env = "export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-1; "
@@ -275,7 +278,7 @@
         scale = monitor()["scale"]
         return picture.getpixel((int(x * scale), int(y * scale)))
 
-    # The screenshot once the logical rectangle (x, y, width, height) differs from baseline and matches the screenshot before it: a window drawn and still.
+    # The screenshot once the logical rectangle (x, y, width, height) matches the screenshot before it and, with a baseline, differs from that: drawn and still.
     def wait_for_drawn(baseline, rect, timeout=60):
         from PIL import ImageChops
         scale = monitor()["scale"]
@@ -286,7 +289,7 @@
             nonlocal previous, picture, changed, moving
             picture = screenshot("drawn")
             region = picture.crop(box)
-            changed = ImageChops.difference(region, baseline.crop(box)).getbbox()
+            changed = box if baseline is None else ImageChops.difference(region, baseline.crop(box)).getbbox()
             moving = None if previous is None else ImageChops.difference(region, previous).getbbox()
             drawn = changed is not None and previous is not None and moving is None
             previous = region

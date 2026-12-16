@@ -120,7 +120,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
         ${desktop.greeterHelpers}
 
         import subprocess
-        import time
 
         TOKENS = json.load(open("${../../design/tokens.json}"))
         RING_SIZE = TOKENS["size"]["mark"]["boot"]
@@ -195,18 +194,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
             return True
 
         def wait_prompt(node, expected_size, scale, bullets, tag, timeout=180):
-            deadline = time.monotonic() + timeout
-            last_spans = []
-            last_size = (0, 0)
-            while time.monotonic() < deadline:
+            found: list[Any] = []
+
+            def check(last_try):
                 path, width, height, pixels = dump(node, tag)
-                last_size = (width, height)
-                last_spans = row_spans(width, height, pixels, expected_size, scale)
-                if is_prompt(last_spans, bullets, scale):
-                    return path, width, height, pixels, last_spans
+                spans = row_spans(width, height, pixels, expected_size, scale)
+                if is_prompt(spans, bullets, scale):
+                    found[:] = [path, width, height, pixels, spans]
+                    return True
                 os.remove(path)
-                time.sleep(0.1)
-            raise AssertionError(f"timed out waiting for prompt with {bullets} bullets at {expected_size} (scale={scale}); last size {last_size}, spans ({len(last_spans)}): {last_spans[:6]}")
+                if last_try:
+                    raise AssertionError(f"timed out waiting for prompt with {bullets} bullets at {expected_size} (scale={scale}); last size {(width, height)}, spans ({len(spans)}): {spans[:6]}")
+                return False
+
+            retry(check, timeout=dt.timedelta(seconds=timeout))
+            return tuple(found)
 
         def save_png(ppm_path, name):
             out = os.path.join(machine.out_dir, f"{name}.png")
@@ -228,7 +230,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
                     all_spans.append(found)
                 os.remove(path)
                 tick += 1
-                time.sleep(0.02)
+                elapse(0.02)
             return offsets, all_spans
 
         def sign_runs(offsets, threshold=2):
@@ -261,9 +263,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         assert abs(lock_centre - CENTRE_X) <= 1.5, (spans, CENTRE_X)
         os.remove(ppm)
         # Wait for the 600 ms entry fade-in to finish so both the mark ring and its orbiting dot are visible while the prompt waits.
-        deadline = time.monotonic() + 10
-        ring_lit = dot_lit = 0
-        while time.monotonic() < deadline:
+        def lit(last_try):
             ppm, width, height, pixels = dump(machine, "ring")
             ring_lit = dot_lit = 0
             for y in range(CENTRE_Y - RING_SIZE // 2 - 8, CENTRE_Y + RING_SIZE // 2 + 8):
@@ -275,10 +275,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
                     elif g > 140 and g - r > 40:
                         dot_lit += 1
             os.remove(ppm)
-            if ring_lit > 200 and dot_lit > 40:
-                break
-            time.sleep(0.1)
-        assert ring_lit > 200 and dot_lit > 40, (ring_lit, dot_lit)
+            if last_try:
+                assert ring_lit > 200 and dot_lit > 40, (ring_lit, dot_lit)
+            return ring_lit > 200 and dot_lit > 40
+
+        retry(lit, timeout=dt.timedelta(seconds=10))
 
         # Typing 5 characters shows the lock icon and 5 centred bullets.
         machine.send_chars("wrong")

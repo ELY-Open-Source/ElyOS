@@ -94,7 +94,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${controlCenter.pythonHelpers}
 
       import re
-      import time
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
@@ -162,7 +161,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_bar(lambda found: found["weather"] == {"glyph": "location_off", "text": ""})
           assert log_lines("weather: no location is set, nothing is asked"), log_lines("weather:")
           pointer_at(*centre(found["rects"]["weather"]))
-          time.sleep((TOKENS["motion"]["duration"]["tooltipDelay"] + 500) / 1000)
+          elapse((TOKENS["motion"]["duration"]["tooltipDelay"] + 500) / 1000)
           popout = bar_state()["popout"]
           assert (popout["shown"], popout["engaged"], popout["item"]) == (False, False, ""), popout
           pinned_open()

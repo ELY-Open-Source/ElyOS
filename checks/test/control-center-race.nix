@@ -112,15 +112,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
           set_scale(1)
           park_pointer()
 
-      # The state once the overview's scroll has stayed put for half a second.
+      # The state once the overview's scroll has stayed put between two reads.
       def wait_scroll_rests(found):
-          import time
-          while True:
-              time.sleep(0.5)
+          rested = [found]
+
+          def check(last_try):
               later = state()
-              if later["scroll"]["y"] == found["scroll"]["y"]:
-                  return later
-              found = later
+              still = later["scroll"]["y"] == rested[-1]["scroll"]["y"]
+              rested.append(later)
+              if last_try and not still:
+                  raise AssertionError(f"the overview's scroll did not rest: {[s['scroll']['y'] for s in rested[-5:]]}")
+              return still
+
+          retry(check, timeout=dt.timedelta(seconds=60))
+          return rested[-1]
 
       with subtest("On a 640 by 400 screen a tile's hover follows the overview scrolling under a still pointer: the wheel scrolls the DND tile from under the pointer and back (2.10)"):
           set_scale(2)

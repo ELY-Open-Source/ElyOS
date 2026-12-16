@@ -17,7 +17,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
       import re
-      import time
 
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}

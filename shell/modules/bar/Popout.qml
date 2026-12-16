@@ -122,6 +122,7 @@ PanelWindow {
         return {
             engaged: engaged,
             shown: open,
+            resting: resting,
             focus: trayMenu.activeFocus,
             menu: trayMenu.snapshot(),
             item: current,

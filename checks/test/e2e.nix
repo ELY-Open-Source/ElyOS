@@ -112,7 +112,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${desktop.greeterHelpers}
 
       import threading
-      import time
       from PIL import Image, ImageChops
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
@@ -135,7 +134,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               tick = 0
               while not (stop_capture and boot_frames and boot_frames[-1][0] > stop_capture[0]):
                   due = boot_start + tick * 0.1
-                  time.sleep(max(0.0, due - time.monotonic()))
+                  elapse(max(0.0, due - time.monotonic()))
                   path = os.path.join(os.environ["TMPDIR"], f"boot-{tick:05d}.ppm")
                   machine.send_monitor_command(f"screendump {path}")
                   boot_frames.append((time.monotonic() - boot_start, path))

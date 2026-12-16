@@ -15,7 +15,6 @@ def closings(log, text):
 def check_tray_closing(screen):
     with subtest("A child menu that grows under the still pointer cancels menuCloseDelay, closes menuCloseDelay after it shrinks off it, and does so when it grows and shrinks inside one delay (T27d2)"):
         pointer_to(bar_state()["tray"][0], screen)
-        time.sleep(0.05)
         press("right")
         state = wait_bar(lambda state: state["popout"]["shown"] is True and state["popout"]["item"] == "tray" and len(state["popout"]["menu"]["entries"]) == 6 and state["popout"]["rect"]["width"] == state["popout"]["menu"]["entries"][0]["width"] + 2 * TOKENS["space"]["lg"])
         drawer, entries = state["popout"]["rect"], state["popout"]["menu"]["entries"]
@@ -32,7 +31,7 @@ def check_tray_closing(screen):
         machine.succeed("pkill -HUP -f ely-tray-test")
         point_on(below, screen)
         tray_printed(before, "alpha entries 8")
-        time.sleep(MENU_CLOSE / 1000 + 0.3)
+        elapse(MENU_CLOSE / 1000 + 0.3)
         menu = bar_state()["popout"]["menu"]
         log = log_since(cursor)
         machine.log(f"tray menu after Alpha grew: {json.dumps(menu)}")
@@ -73,7 +72,7 @@ def check_tray_closing(screen):
         machine.succeed("pkill -HUP -f ely-tray-test")
         tray_printed(before, "alpha entries 4")
         tray_menu(lambda menu: menu["child"] is not None and menu["child"]["child"] is not None and len(menu["child"]["child"]["entries"]) == 2)
-        time.sleep(MENU_CLOSE / 1000 + 0.3)
+        elapse(MENU_CLOSE / 1000 + 0.3)
         menu = bar_state()["popout"]["menu"]
         assert menu["opened"] == 0 and menu["child"]["opened"] == 3, menu
         assert "tray menu closing" not in log_since(cursor)
@@ -82,7 +81,7 @@ def check_tray_closing(screen):
         tray_printed(before, "alpha entries 8")
         menu = tray_menu(lambda menu: menu["child"] is not None and menu["child"]["child"] is not None and len(menu["child"]["child"]["entries"]) == 6)
         pointer_to(menu["child"]["child"]["entries"][5], screen)
-        time.sleep(0.2)
+        tray_menu(lambda menu: menu["child"]["child"]["selected"] == 5)
         cursor, before = log_cursor(), tray_lines()
         machine.succeed("pkill -HUP -f ely-tray-test")
         tray_printed(before, "alpha entries 4")
@@ -115,7 +114,7 @@ def check_tray_closing(screen):
         tray_menu(lambda menu: menu["opened"] == 0 and menu["child"] is not None)
         cursor = log_cursor()
         point_on((20, 400), screen)
-        time.sleep(MENU_CLOSE / 1000 + 0.3)
+        elapse(MENU_CLOSE / 1000 + 0.3)
         menu = bar_state()["popout"]["menu"]
         log = log_since(cursor)
         assert menu["opened"] == 0 and "tray menu closing" not in log, (menu, log[-2000:])

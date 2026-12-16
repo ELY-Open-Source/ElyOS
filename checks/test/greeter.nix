@@ -92,7 +92,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       ${builtins.readFile ./lib/recording.py}
 
-      import time
 
       from PIL import Image
 

@@ -86,7 +86,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${desktop.ipcHelpers}
       ${desktop.pointerHelpers}
       ${controlCenter.pythonHelpers}
-      import time
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       ${desktop.motionHelpers (lib.getExe pkgs.nodejs)}
@@ -453,7 +452,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           pointer_at(*centre(on_screen(found["rects"]["cardPlay"])))
           wait_state(lambda found: found["media"]["playTooltip"] == STRINGS["control.media.pause"])
           pointer_at(*centre(on_screen(found["rects"]["cardPrevious"])))
-          time.sleep((TOKENS["motion"]["duration"]["tooltipDelay"] + 300) / 1000)
+          elapse((TOKENS["motion"]["duration"]["tooltipDelay"] + 300) / 1000)
           assert state()["media"]["previousTooltip"] == "", state()["media"]
           click(on_screen(found["rects"]["cardPlay"]))
           wait_for_output(machine, "true", lambda _: playback() == 's "Paused"')
@@ -486,7 +485,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # Dragging the seek slider keeps previous and next shown even while the pointer moves below the media page (D17).
           pointer_at(track["x"] + track["width"] * 0.75, 600)
           wait_for_output(machine, "cat /tmp/ely-mpris-ElyTest.out", lambda output: "position 135" in output.splitlines())
-          time.sleep(TOKENS["motion"]["duration"]["fast"] / 1000 + 0.15)
+          elapse(TOKENS["motion"]["duration"]["fast"] / 1000 + 0.15)
           assert state()["actions"]["page"] == 1, state()["actions"]
           button(False)
           wait_state(lambda found: found["media"]["player"] == "Ely 测试播放器 ElyTwo" and found["actions"]["page"] == 0)
@@ -500,7 +499,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: found["media"]["title"] == "Ely 测试曲二" and found["media"]["seekPressed"] and not found["media"]["seekDragging"] and found["media"]["player"] == "Ely 测试播放器 ElyTwo")
           pointer_at(track["x"] + track["width"] * 0.75, y)
           pointer_at(track["x"] + track["width"] * 0.6, y)
-          time.sleep(1)
+          elapse(1)
           button(False)
           wait_state(lambda found: not found["media"]["seekPressed"])
           lines = machine.succeed("cat /tmp/ely-mpris-ElyTwo.out").splitlines()
@@ -544,7 +543,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_state(lambda found: all(found["resources"][name] is not None for name in ("cpu", "memory", "storage")))
           assert all(0 <= found["resources"][name] <= 100 for name in ("cpu", "memory", "storage")) and found["resources"]["battery"] is None, found["resources"]
           first, started = found["resources"]["polls"], time.monotonic()
-          time.sleep(3 * TOKENS["motion"]["duration"]["resourcePoll"] / 1000)
+          elapse(3 * TOKENS["motion"]["duration"]["resourcePoll"] / 1000)
           polls, elapsed = state()["resources"]["polls"] - first, time.monotonic() - started
           expected = elapsed * 1000 / TOKENS["motion"]["duration"]["resourcePoll"]
           assert abs(polls - expected) <= 1.5, (polls, elapsed)
@@ -560,7 +559,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.screenshot("control-center-performance")
           close_gone()
           polls = state()["resources"]["polls"]
-          time.sleep(2 * TOKENS["motion"]["duration"]["resourcePoll"] / 1000)
+          elapse(2 * TOKENS["motion"]["duration"]["resourcePoll"] / 1000)
           assert state()["resources"]["polls"] == polls, "the resources were read while the control center was closed"
           park_pointer()
 
@@ -627,7 +626,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           pointer_at(drag_start_x + 50, pages["y"] + pages["height"] + 50)
           machine.succeed(user_shell(shlex.join(["busctl", "--user", "call", "--", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", "Ely 页一", merge_id, "", "已合并", "", "0", "0", "-1"])))
           wait_state(lambda found: "Ely 临时" not in by_app(found) and found["rects"]["pages"]["height"] < pages["height"])
-          time.sleep(TOKENS["motion"]["duration"]["fast"] / 1000 + 0.15)
+          elapse(TOKENS["motion"]["duration"]["fast"] / 1000 + 0.15)
           assert state()["focused"] == "tabs" and state()["actions"]["clearAll"] == [1], state()["actions"]
           button(False)
           wait_state(lambda found: by_app(found)["Ely Test"]["offset"] == 0 and found["actions"]["clearAll"] == [0])
@@ -638,7 +637,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           button(True)
           pointer_at(drag_out_x, top_close["y"] + top_close["height"] / 2)
           wait_state(lambda found: by_app(found)["Ely 页一"]["offset"] > 0)
-          time.sleep(TOKENS["motion"]["duration"]["fast"] / 1000 + 0.15)
+          elapse(TOKENS["motion"]["duration"]["fast"] / 1000 + 0.15)
           assert state()["focused"] == "tabs" and state()["actions"]["clearAll"] == [1], state()["actions"]
           button(False)
           wait_state(lambda found: "Ely 页一" not in by_app(found) and "Ely 页二" in by_app(found) and found["actions"]["clearAll"] == [0])

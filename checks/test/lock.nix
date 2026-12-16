@@ -213,7 +213,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       ${builtins.readFile ./lib/recording.py}
 
-      import time
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
       TOKENS = json.load(open("${../../design/tokens.json}"))
@@ -486,7 +485,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           lock_state(machine, shown)
 
       with subtest("With no input for 15 s the card stays (K5)"):
-          time.sleep(15)
+          elapse(15)
           state = lock_state(machine, settled)
           assert state["card"]["opacity"] == 1, state["card"]
 

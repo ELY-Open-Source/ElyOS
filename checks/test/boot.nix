@@ -141,7 +141,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       import subprocess
       import threading
-      import time
 
       TOKENS = json.load(open("${../../design/tokens.json}"))
       HANDOFF_TOLERANCE = 2
@@ -159,7 +158,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               tick = 0
               while not (stop_after and frames and frames[-1][0] > stop_after[0]):
                   due = start + tick * interval
-                  time.sleep(max(0.0, due - time.monotonic()))
+                  elapse(max(0.0, due - time.monotonic()))
                   path = os.path.join(machine.out_dir, f"raw-{tick:05d}.ppm")
                   began[path] = time.monotonic() - start
                   machine.send_monitor_command(f"screendump {path}")

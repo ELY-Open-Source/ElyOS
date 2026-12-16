@@ -42,7 +42,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
       import re
-      import time
       from PIL import Image, ImageChops, ImageStat
 
       ${desktop.pythonHelpers}
@@ -311,6 +310,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert len(screens) == 1, screens
           screen = screens[0]
           wait_ipc(lambda paused: paused == "", "background", "pausedScreens")
+          before = screenshot("before-foot")
           dispatch(f'hl.dsp.exec_cmd("{FOOT}")')
           wait_json("hyprctl -i 0 -j clients", lambda clients: [client["class"] for client in clients] == ["foot"])
           # One tiled window's border sits size.window.gapsOut inside the area the shell's layers leave free; `at` is inside the border.
@@ -318,9 +318,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
           gaps = TOKENS["size"]["window"]["gapsOut"] + TOKENS["border"]["width"]["window"]
           window = wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("class") == "foot")
           assert window["at"] == [left + gaps, top + gaps], (window["at"], left, top)
-          # After the opening animations (windowsIn, then borderangle), for docs/screenshots.
-          machine.sleep((TOKENS["motion"]["duration"]["base"] + TOKENS["motion"]["duration"]["slow"]) / 1000)
-          machine.screenshot(os.path.join(machine.out_dir, "window.png"))
+          # After the opening animations (windowsIn, then borderangle), for docs/screenshots: the window and its border drawn and still; the shadow lies over the drifting wallpaper.
+          border = TOKENS["border"]["width"]["window"]
+          (x, y), (width, height) = window["at"], window["size"]
+          wait_for_drawn(before, (x - border, y - border, width + 2 * border, height + 2 * border)).save(os.path.join(machine.out_dir, "window.png"))
           dispatch('hl.dsp.window.fullscreen({ action = "set" })')
           wait_ipc(lambda paused: paused == screen, "background", "pausedScreens")
           machine.log(f"paused screens with a fullscreen window: {screen}")

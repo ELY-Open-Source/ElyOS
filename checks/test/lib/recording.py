@@ -5,9 +5,9 @@ import math
 def record(geometry, action, seconds, column=False, shell=user_shell):
     machine.succeed(shell(f"rm -f {RECORDING}; setsid -f wf-recorder -D -y -c rawvideo -g '{geometry}' -f {RECORDING} >{RECORDING}.log 2>&1 </dev/null"))
     stolen = int(machine.succeed("head -1 /proc/stat").split()[8])
-    time.sleep(0.3)
+    elapse(0.3)
     action()
-    time.sleep(seconds)
+    elapse(seconds)
     # A recording's timing depends on the host: its load and the VM's CPU time taken by it (steal, in ticks of 10 ms) while it ran.
     machine.log(f"recording: host load {os.getloadavg()}, VM steal {int(machine.succeed('head -1 /proc/stat').split()[8]) - stolen} ticks")
     md5 = machine.succeed(shell(f"pkill -INT -x wf-recorder; while pgrep -x wf-recorder >/dev/null; do sleep 0.05; done; cat {RECORDING}.log >&2; ffmpeg -v error -i {RECORDING} -fps_mode passthrough -f framemd5 -"))

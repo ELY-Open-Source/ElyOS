@@ -272,7 +272,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
     };
     extraPythonPackages = python: [ python.pillow ];
     testScript = ''
-      import time
 
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
@@ -397,7 +396,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_bar(lambda found: found["popout"]["item"] == "")
           entry = bar_state()["rects"]["ai"]
           pointer_at(round(entry["x"] + entry["width"] / 2), round(entry["y"] + entry["height"] / 2))
-          time.sleep((TOKENS["motion"]["duration"]["tooltipDelay"] + 500) / 1000)
+          elapse((TOKENS["motion"]["duration"]["tooltipDelay"] + 500) / 1000)
           popout = bar_state()["popout"]
           assert (popout["shown"], popout["engaged"], popout["item"]) == (False, False, ""), popout
           start = len(shell_log())

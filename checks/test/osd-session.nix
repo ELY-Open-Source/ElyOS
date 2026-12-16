@@ -85,7 +85,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
       import datetime
       import re
-      import time
 
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
@@ -231,7 +230,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # Opened once: the second change did not draw the drawer again.
           assert (state["entrances"], state["volume"]["glyph"], state["volume"]["fill"], state["volume"]["fillColor"]) == (entrances + 1, "volume_up", 1, TOKENS["color"]["focus"]), state
           # Let the hold expire with no su+qs IPC polling contending on the shell's main loop across the ±1 frame deadline.
-          time.sleep(TOKENS["motion"]["duration"]["osdHold"] / 1000)
+          elapse(TOKENS["motion"]["duration"]["osdHold"] / 1000)
           state = wait_osd(closed)
           assert state["entrances"] == entrances + 1, state
           received = shell_journal("osd: volume changed")[changes:]
@@ -497,7 +496,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert card["x"] + card["width"] + TOKENS["space"]["lg"] == first["x"] and card["y"] == first["y"], (card, first)
           machine.succeed("systemctl stop ely-test-inhibit")
           # Let errorHold expire without su+qs polling contending on the shell across the deadline.
-          time.sleep(TOKENS["motion"]["duration"]["errorHold"] / 1000)
+          elapse(TOKENS["motion"]["duration"]["errorHold"] / 1000)
           wait_session(lambda state: state["error"] == "" and state["errorRect"] is None)
           # On the guest's clock from the failure to the hold's end; Qt may run a timer this long 5% off.
           failed_at = shell_journal("session: reboot failed: ")[-1][0]

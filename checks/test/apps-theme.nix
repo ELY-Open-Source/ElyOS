@@ -142,12 +142,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
       testScript = ''
         import configparser
         import struct
-        import time
         from typing import cast
         from PIL import Image
 
         ${desktop.pythonHelpers}
         ${desktop.ipcHelpers}
+        ${desktop.pointerHelpers}
+        ${desktop.imageHelpers}
 
         TOKENS = json.load(open("${../../design/tokens.json}"))
         SETTINGS = {}
@@ -169,11 +170,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
         # Inset from an entry's right end: inside its border, past its short text.
         ENTRY_INSET = 6
         TOLERANCE = 2
-        WINDOW_ANIMATION = max(TOKENS["motion"]["duration"][name] for name in ["base", "drawerIn"]) / 1000
         CURSOR_SIZE = 24
         CURSOR_TOLERANCE = 8
 
-        def rgb(token, color=COLOR):
+        def token_rgb(token, color=COLOR):
             return tuple(int(color[token][i:i + 2], 16) for i in (1, 3, 5))
 
         def xcursor(path, size):
@@ -188,38 +188,36 @@ if pkgs.stdenv.hostPlatform.isLinux then
                     return width, height, xhot, yhot, struct.unpack_from(f"<{width * height}I", data, position + 36)
             raise AssertionError(f"{path}: no {size} px image")
 
+        # A window then shows in one change of the screen; a reboot brings back both the animations and the drift.
+        def hold_screen():
+            machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote('hl.config({ animations = { enabled = false } })')}"))
+            ipc_void("background", "toggle")
+            wait_ipc(lambda paused: paused != "", "background", "pausedScreens")
+
+        # The window, the values it reported and the screen before it opened.
         def open_window(name, command):
             report = f"/tmp/{name}.json"
+            before = screenshot(f"{name}-before")
             dispatch(f'hl.dsp.exec_cmd("{command} {report}")')
             clients = wait_json("hyprctl -i 0 -j clients", lambda clients: any(c["class"] == name and c["mapped"] for c in clients))
             client = next(c for c in clients if c["class"] == name)
             values = json.loads(wait_for_output(machine, f"cat {report}", lambda output: output != ""))
-            # Hyprland's window animations (windowsIn, and windowsMove when others retile) end before any sampling.
-            machine.sleep(WINDOW_ANIMATION)
             machine.log(f"{name}: {client} {values}")
-            return client, values
+            return client, values, before
 
         def matches(name, what, picture, point, token, color):
             sample = cast(tuple[int, int, int], picture.getpixel(point))
-            machine.log(f"{name}: {what} {sample} at {point}, {token} {rgb(token, color)}")
-            return all(abs(a - b) <= TOLERANCE for a, b in zip(sample, rgb(token, color)))
+            machine.log(f"{name}: {what} {sample} at {point}, {token} {token_rgb(token, color)}")
+            return all(abs(a - b) <= TOLERANCE for a, b in zip(sample, token_rgb(token, color)))
 
-        # A window's first frames can reach the screen after the sleep in open_window when the host is loaded, so the samples are retried like the pointer's.
-        def colours(name, client, entry, color=COLOR):
-            path = os.path.join(machine.out_dir, f"apps-{name}.png")
+        # Samples the window once it is drawn and still, changed from `before`.
+        def colours(name, client, entry, before, color=COLOR):
             (x, y), (w, h) = client["at"], client["size"]
             ex, ey, ew, eh = entry
-
-            def drawn(last_try):
-                machine.screenshot(path)
-                picture = Image.open(path).convert("RGB").crop((x, y, x + w, y + h))
-                picture.save(path)
-                samples = [matches(name, "background", picture, (w - 1 - INSET, h - 1 - INSET), "bg", color), matches(name, "entry", picture, (round(ex + ew) - ENTRY_INSET, round(ey + eh / 2)), "sunken", color)]
-                if last_try and not all(samples):
-                    raise AssertionError(f"{name}: background or entry is not the token colour, see the log above")
-                return all(samples)
-
-            retry(drawn, timeout=dt.timedelta(seconds=10))
+            picture = wait_for_drawn(before, (x, y, w, h)).crop((x, y, x + w, y + h))
+            picture.save(os.path.join(machine.out_dir, f"apps-{name}.png"))
+            samples = [matches(name, "background", picture, (w - 1 - INSET, h - 1 - INSET), "bg", color), matches(name, "entry", picture, (round(ex + ew) - ENTRY_INSET, round(ey + eh / 2)), "sunken", color)]
+            assert all(samples), f"{name}: background or entry is not the token colour, see the log above"
 
         def cursor(name, client):
             """Puts the pointer over the window's bare background and compares the drawn pointer with the theme's own image over that background."""
@@ -227,7 +225,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             px, py = x + w // 2, y + h * 3 // 4
             dispatch(f"hl.dsp.cursor.move({{ x = {px}, y = {py} }})")
             width, height, xhot, yhot, pixels = CURSOR_IMAGE
-            background = rgb("bg")
+            background = token_rgb("bg")
             expected = [tuple((p >> shift & 0xFF) + b * (255 - (p >> 24)) // 255 for shift, b in zip((16, 8, 0), background)) for p in pixels]
             path = os.path.join(machine.out_dir, f"cursor-{name}.png")
 
@@ -253,6 +251,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
         machine.start()
         wait_for_shell(machine)
+        hold_screen()
         monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
         assert len(monitors) == 1 and monitors[0]["scale"] == 1, monitors
 
@@ -264,19 +263,17 @@ if pkgs.stdenv.hostPlatform.isLinux then
         for version, command in [("3", "${gtk3App}/bin/ely-test-gtk3"), ("4", "${gtk4App}/bin/ely-test-gtk4")]:
             with subtest(f"A GTK {version} window has the token colours, the module's theme, icons and font, and draws the module's cursor"):
                 name = f"gtk{version}"
-                client, values = open_window(name, f"{command} {name}")
+                client, values, before = open_window(name, f"{command} {name}")
                 expected = SETTINGS[f"gtk-{version}.0"]
                 for key in ["gtk-theme-name", "gtk-icon-theme-name", "gtk-cursor-theme-name", "gtk-font-name"]:
                     assert values[key] == expected[key], f"{name}: {key} is {values[key]!r}, the module sets {expected[key]!r}"
-                colours(name, client, values["entry"])
+                colours(name, client, values["entry"], before)
                 cursor(name, client)
                 # A second window takes the focus; the first one's entry keeps the token colour in the backdrop state.
-                other, _ = open_window(f"{name}-other", f"{command} {name}-other")
+                other, _, before = open_window(f"{name}-other", f"{command} {name}-other")
                 wait_json("hyprctl -i 0 -j activewindow", lambda active: active.get("pid") == other["pid"])
-                # GTK 3's 200 ms entry transition.
-                time.sleep(0.2)
                 client = next(c for c in json.loads(machine.succeed(user_shell("hyprctl -i 0 -j clients"))) if c["pid"] == client["pid"])
-                colours(f"{name}-backdrop", client, values["entry"])
+                colours(f"{name}-backdrop", client, values["entry"], before)
                 close(other)
                 close(client)
 
@@ -301,15 +298,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.shutdown()
             machine.start()
             wait_for_shell(machine)
+            hold_screen()
             machine.succeed(f"systemctl is-active home-manager-{USER}.service")
             assert_qt_linked()
             backup = machine.succeed(user_shell("cat ~/.config/qt6ct/qt6ct.conf.pre-ely")).strip()
             assert backup == "replaced", f"qt6ct.conf.pre-ely holds {backup!r}"
 
         with subtest("A Qt window has the token colours, the module's icons and font, and draws the module's cursor"):
-            client, values = open_window("qt", "${qtApp} qt")
+            client, values, before = open_window("qt", "${qtApp} qt")
             assert_qt(values, TOKENS)
-            colours("qt", client, values["entry"])
+            colours("qt", client, values["entry"], before)
             cursor("qt", client)
             close(client)
 
@@ -317,9 +315,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.succeed("/run/current-system/specialisation/recoloured/bin/switch-to-configuration test")
             # The link is not rebuilt: the system file behind its fixed path changed.
             assert_qt_linked()
-            client, values = open_window("qt-recoloured", "${qtApp} qt-recoloured")
+            client, values, before = open_window("qt-recoloured", "${qtApp} qt-recoloured")
             assert_qt(values, RECOLOURED)
-            colours("qt-recoloured", client, values["entry"], RECOLOURED["color"])
+            colours("qt-recoloured", client, values["entry"], before, RECOLOURED["color"])
             close(client)
         assert_shell_kept(machine)
       '';
