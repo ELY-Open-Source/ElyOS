@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 3。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 4。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -8,11 +8,12 @@
 | --- | --- | --- |
 | `elyd` | 系统服务，用户与组 `elyd`（`ely.ai.enable`，T47） | 独占 `/ely`；授权、审计、模型路由；系统 D-Bus 名 `org.elyos.Ely`，对象 `/org/elyos/Ely` |
 | `ely-agent` | 主人（第 2 节）的 systemd 用户服务 | 替 elyd 读主人的文件（全量索引 T54、日程 D48），在沙箱里运行 Skill（T58）；elyd 读不到用户文件 |
-| 推理服务 | 系统服务，用户 `ely-inference`，在 D50 的推理 slice 里（T48） | llama.cpp（或 ollama），只监听本机回环 |
+| 推理服务 | 系统服务 `llama-cpp`，用户与组 `ely-inference`，在 D50 的推理 slice 里（T48） | llama.cpp 的路由模式，一份预设载入对话与嵌入两个模型；按需加载，内存压力下由 systemd-oomd 连同已载入的模型一起结束 |
 | `ely-configd` | 系统服务，root | 系统配置通道，第 6 节；elyd 不能构建或切换系统（PRD 3 边界） |
 
 - Rust，D-Bus 用 zbus。总线策略只允许 `elyd` 用户占用 `org.elyos.Ely`，只允许 root 占用 `org.elyos.Config`；授权由两个服务自己做。
-- 推理服务只接受 elyd 的连接，只读模型目录、读不到 `/ely` 的其余部分（权限见 `docs/ely-data.md` 第 1 节）；做法由 T48 定稿并回写本节。
+- 推理服务对外只有 Unix 套接字 `/run/ely-inference/llama.sock`（`ely.ai.socket`），目录 0750、属组 `ely-inference`；这个组是 `ely-inference` 的主组，附加成员只有 `elyd`。服务在自己的网络命名空间里（`PrivateNetwork`），路由进程与各模型子进程之间的本机回环 TCP 只在其中，外面连不到。它只读模型目录、读不到 `/ely` 的其余部分（权限见 `docs/ely-data.md` 第 1 节）。请求的 `model` 是模型的 sha256。
+- elyd 启动时按 `/etc/ely/models.json`（`ely.ai.models`）把对话与嵌入模型复制进 `/ely/models`，以内容摘要命名并核对声明的摘要，写进 `models.sqlite` 并设为 `active`；嵌入模型的摘要或维度变了，就重建 `memories_vec` 与 `chunks_vec`（`docs/ely-data.md` 第 5 节）。
 - 给单个调用方的信号（回复片段、确认请求、运行请求）都是单播（指定 destination），不广播。
 
 ## 2. 调用方身份与授权
@@ -127,7 +128,7 @@
 - 路由：请求带的 `provider` 优先；没有时用本地。云端只在请求指定了 `kind = "cloud"` 的提供方、带了凭据且 `LocalOnly` 为假时使用。
 - 敏感数据强制本地：一轮对话里放进上下文的记忆、索引片段、终端记录、意图都算敏感；含任何一项时只走本地，指定了云端提供方则返回 `Denied` 并审计（PRD 2.2、4.6）。按难度选云端由 L2 的路由偏好（`profile`）给出建议，最终仍受这一条约束。
 - 注入边界：索引片段、网页与文件内容放进上下文时包在标明“数据”的段里，模型输出不能直接写成记忆或 Skill；记忆只从对话、终端与用户输入抽取（PRD 3 边界）。
-- 默认模型：对话模型见 D47；嵌入模型由 T48 选定并补进本节；VM 测试用的模型见 D32。
+- 默认模型：对话模型见 D47；嵌入模型 Qwen3-Embedding-0.6B Q8_0（639,150,592 字节，Apache-2.0，1024 维，T48）；VM 测试用的模型见 D32。
 - Kigi：按 D40。凭据只按第 3 节 `credential` 传入，不写 Kigi 的 `auth.json`。
 
 ## 6. 系统配置变更通道
@@ -183,3 +184,4 @@
 | 1 | 初版。 |
 | 2 | 第 2 节定下应用 ID 的取法（T47）；第 3 节写明 `Audit.Query` 的范围与顺序。 |
 | 3 | 第 2 节的随机数定为 8 位小写十六进制，写明单元名长度上限（T47）。版本 2 的 1 到 8 位写法未发布，无需迁移。 |
+| 4 | 第 1 节定下推理服务只经套接字接受 elyd、模型的安装与卸载；第 5 节补默认嵌入模型；去掉 ollama（T48）。 |

@@ -2,6 +2,7 @@
 
 mod bus;
 mod identity;
+mod models;
 mod store;
 
 use log::{error, info};
@@ -13,6 +14,7 @@ use std::sync::Arc;
 
 const ROOT: &str = "/ely";
 const APPS: &str = "/etc/ely/apps.json";
+const MODELS: &str = "/etc/ely/models.json";
 
 fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -33,9 +35,16 @@ fn run() -> Result<Infallible, String> {
     let apps: HashMap<String, Vec<String>> =
         serde_json::from_str(&std::fs::read_to_string(APPS).map_err(|e| format!("{APPS}: {e}"))?)
             .map_err(|e| format!("{APPS}: {e}"))?;
+    let models: models::Models = serde_json::from_str(
+        &std::fs::read_to_string(MODELS).map_err(|e| format!("{MODELS}: {e}"))?,
+    )
+    .map_err(|e| format!("{MODELS}: {e}"))?;
     let root = PathBuf::from(ROOT);
     store::check_layout(&root)?;
-    store::open_all(&root, bus::now_ms())?;
+    store::register_vec()?;
+    let now = bus::now_ms();
+    store::open_all(&root, now)?;
+    models::setup(&root, &models, now)?;
     let lookups = zbus::blocking::Connection::system()
         .and_then(|bus| zbus::blocking::fdo::DBusProxy::new(&bus))
         .map_err(|e| format!("connecting to the system bus: {e}"))?;

@@ -1,4 +1,4 @@
-# ely.kernel (TASKS.md T44): the machine boots the latest kernel with the NPU accel modules, Landlock, seccomp, fs-verity and PSI, runs scx_flash under sched_ext, gives CPU burners in ely_inference.slice their weight's share against system.slice, has transparent huge pages on madvise, zram swap and the slice's memory limits.
+# ely.kernel (TASKS.md T44): the machine boots the latest kernel with the NPU accel modules, Landlock, seccomp, fs-verity and PSI, runs scx_flash under sched_ext, gives CPU burners in the inference slice their weight's share against system.slice, has transparent huge pages on madvise, zram swap and the slice's memory limits.
 {
   pkgs,
   self,
@@ -64,21 +64,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.wait_for_unit("systemd-zram-setup@zram0.service")
             assert "/dev/zram0" in machine.succeed("swapon --show=NAME --noheadings")
 
-        with subtest("ely_inference.slice sits at the top level with its CPU, IO and memory limits"):
-            machine.succeed("systemctl start ely_inference.slice")
-            values = dict(line.split("=", 1) for line in machine.succeed("systemctl show ely_inference.slice -p ControlGroup -p CPUWeight -p IOWeight -p MemoryHigh -p MemoryMax").split())
-            assert values["ControlGroup"] == "/ely_inference.slice", values
+        SLICE = "${nodes.machine.ely.kernel.inferenceSlice}.slice"
+
+        with subtest(f"{SLICE} sits at the top level with its CPU, IO and memory limits"):
+            machine.succeed(f"systemctl start {SLICE}")
+            values = dict(line.split("=", 1) for line in machine.succeed(f"systemctl show {SLICE} -p ControlGroup -p CPUWeight -p IOWeight -p MemoryHigh -p MemoryMax").split())
+            assert values["ControlGroup"] == f"/{SLICE}", values
             assert values["CPUWeight"] == "20" and values["IOWeight"] == "20", values
             total = int(machine.succeed("awk '/MemTotal/ {print $2 * 1024}' /proc/meminfo"))
             for key, share in (("MemoryHigh", 0.60), ("MemoryMax", 0.75)):
                 assert abs(int(values[key]) - total * share) < 4096 * 1024, (key, values[key], total)
 
-        with subtest("Under scx_flash, burners in ely_inference.slice get about 20/120 of the CPUs against system.slice"):
+        with subtest(f"Under scx_flash, burners in {SLICE} get about 20/120 of the CPUs against system.slice"):
             cpus = int(machine.succeed("nproc --all"))
             burn = f"sh -c 'for i in $(seq {cpus}); do (while :; do :; done) & done; wait'"
-            machine.succeed(f"systemd-run -E PATH --slice=ely_inference.slice --unit=burn-inference {burn}")
+            machine.succeed(f"systemd-run -E PATH --slice={SLICE} --unit=burn-inference {burn}")
             machine.succeed(f"systemd-run -E PATH --unit=burn-system {burn}")
-            cgroups = ("ely_inference.slice/burn-inference.service", "system.slice/burn-system.service")
+            cgroups = (f"{SLICE}/burn-inference.service", "system.slice/burn-system.service")
             for cgroup in cgroups:
                 machine.wait_until_succeeds(f"test $(grep -c . /sys/fs/cgroup/{cgroup}/cgroup.procs) -gt {cpus}")
             usage = lambda cgroup: int(machine.succeed(f"awk '/^usage_usec/ {{print $2}}' /sys/fs/cgroup/{cgroup}/cpu.stat"))
@@ -88,7 +90,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             inference, system = (usage(c) - b for c, b in zip(cgroups, before))
             machine.succeed("systemctl stop burn-inference.service burn-system.service")
             share = inference / (inference + system)
-            assert 0.05 < share < 0.30, f"ely_inference.slice got {share:.2f} of the burners' CPU time, its weight gives 0.17"
+            assert 0.05 < share < 0.30, f"{SLICE} got {share:.2f} of the burners' CPU time, its weight gives 0.17"
       '';
   }
 else

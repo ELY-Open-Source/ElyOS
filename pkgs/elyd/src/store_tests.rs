@@ -1,38 +1,10 @@
 use super::*;
 use proptest::collection::vec;
 use proptest::prelude::*;
-use std::sync::Once;
 use tempfile::TempDir;
 
-const VEC: [(&str, &str, &str); 2] = [
-    (
-        "memory/memory.sqlite",
-        "memories_vec",
-        include_str!("../schema/memory/vec.sql"),
-    ),
-    (
-        "memory/index.sqlite",
-        "chunks_vec",
-        include_str!("../schema/index/vec.sql"),
-    ),
-];
 const APPS: [&str; 3] = ["ely-shell", "ely-agent", "unknown"];
 const ACTIONS: [&str; 3] = ["Audit.Query", "Memory.Search", "Skills.Run"];
-
-fn register_sqlite_vec() {
-    static ONCE: Once = Once::new();
-    type Init = unsafe extern "C" fn(
-        *mut rusqlite::ffi::sqlite3,
-        *mut *mut std::ffi::c_char,
-        *const rusqlite::ffi::sqlite3_api_routines,
-    ) -> std::ffi::c_int;
-    // SAFETY: sqlite3_vec_init is an SQLite extension entry point with exactly this signature.
-    ONCE.call_once(|| unsafe {
-        rusqlite::ffi::sqlite3_auto_extension(Some(std::mem::transmute::<*const (), Init>(
-            sqlite_vec::sqlite3_vec_init as *const (),
-        )));
-    });
-}
 
 fn ely() -> TempDir {
     let root = tempfile::tempdir().unwrap();
@@ -80,7 +52,7 @@ fn creates(count: usize) -> Vec<String> {
 
 #[test]
 fn every_schema_runs_with_its_mode_and_a_second_open_keeps_it() {
-    register_sqlite_vec();
+    register_vec().unwrap();
     let root = ely();
     open_all(root.path(), 0).unwrap();
     for store in &STORES {
@@ -95,13 +67,16 @@ fn every_schema_runs_with_its_mode_and_a_second_open_keeps_it() {
         let conn = store.open(&path).unwrap();
         assert_eq!(user_version(&conn).unwrap(), store.migrations.len());
         assert_eq!(schema(&conn), before);
-        for (file, table, sql) in VEC.iter().filter(|(file, ..)| path.ends_with(file)) {
+        for (_, table, sql) in VEC
+            .iter()
+            .filter(|(vec_store, ..)| vec_store.path(root.path(), 0).unwrap() == path)
+        {
             conn.execute_batch(&sql.replace("{dim}", "4")).unwrap();
             conn.execute(
                 &format!("INSERT INTO {table} (rowid, embedding) VALUES (1, '[1, 0, 0, 0]')"),
                 [],
             )
-            .unwrap_or_else(|e| panic!("{file}: {e}"));
+            .unwrap_or_else(|e| panic!("{table}: {e}"));
         }
     }
     assert!(

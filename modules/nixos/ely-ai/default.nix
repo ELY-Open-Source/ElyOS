@@ -1,4 +1,4 @@
-# ely.ai (PRD 2.2, T47): elyd, the system service that alone writes /ely and serves org.elyos.Ely on the system bus (docs/elyd.md); /ely's owners and modes come from ely.storage.
+# ely.ai (PRD 2.2, T47, T48): elyd, the system service that alone writes /ely and serves org.elyos.Ely on the system bus, and the llama.cpp inference service only elyd reaches (docs/elyd.md); /ely's owners and modes come from ely.storage.
 {
   config,
   lib,
@@ -9,6 +9,47 @@
 let
   cfg = config.ely.ai;
   busName = "org.elyos.Ely";
+  slice = "${config.ely.kernel.inferenceSlice}.slice";
+  sha256 =
+    model:
+    builtins.convertHash {
+      hash = model.file.outputHash;
+      hashAlgo = "sha256";
+      toHashFormat = "base16";
+    };
+  # docs/ely-data.md section 7 names a model file by its digest.
+  modelPath = model: "/ely/models/${sha256 model}.gguf";
+  declared = model: {
+    inherit (model) name license;
+    file = "${model.file}";
+    sha256 = sha256 model;
+  };
+  modelOptions = {
+    name = lib.mkOption {
+      type = lib.types.str;
+      description = "The model's name, as models.sqlite records it.";
+    };
+    license = lib.mkOption {
+      type = lib.types.str;
+      description = "The model's license, as models.sqlite records it.";
+    };
+    file = lib.mkOption {
+      type = lib.types.package;
+      description = "A fixed-output GGUF file, such as pkgs.fetchurl gives; its hash names the file in /ely/models.";
+    };
+  };
+  preset = pkgs.writeText "ely-models.ini" (
+    lib.generators.toINIWithGlobalSection { } {
+      globalSection.version = 1;
+      sections = {
+        ${sha256 cfg.models.chat}.model = modelPath cfg.models.chat;
+        ${sha256 cfg.models.embedding} = {
+          model = modelPath cfg.models.embedding;
+          embeddings = true;
+        };
+      };
+    }
+  );
 in
 {
   options.ely.ai = {
@@ -30,41 +71,121 @@ in
       default = { };
       description = "Application IDs and their scopes, handed to elyd as /etc/ely/apps.json.";
     };
+    models = {
+      chat = lib.mkOption {
+        type = lib.types.submodule { options = modelOptions; };
+        description = "The local chat model.";
+      };
+      embedding = lib.mkOption {
+        type = lib.types.submodule {
+          options = modelOptions // {
+            dim = lib.mkOption {
+              type = lib.types.ints.positive;
+              description = "The length of the model's embedding vectors.";
+            };
+          };
+        };
+        description = "The local embedding model; the vector tables take its dimensions.";
+      };
+    };
+    socket = lib.mkOption {
+      type = lib.types.str;
+      default = "/run/ely-inference/llama.sock";
+      readOnly = true;
+      description = "The inference service's socket; only the group ely-inference, which holds elyd, may connect.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
-    environment.etc."ely/apps.json".text = builtins.toJSON (lib.mapAttrs (_: app: app.scopes) cfg.apps);
-    services.dbus.packages = [
-      (pkgs.writeTextDir "share/dbus-1/system.d/${busName}.conf" ''
-        <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-        <busconfig>
-          <policy user="elyd">
-            <allow own="${busName}"/>
-          </policy>
-          <policy context="default">
-            <allow send_destination="${busName}"/>
-          </policy>
-        </busconfig>
-      '')
-    ];
-    systemd.services.elyd = {
-      description = "ElyOS AI service";
-      wantedBy = [ "multi-user.target" ];
-      restartTriggers = [ config.environment.etc."ely/apps.json".source ];
-      unitConfig.RequiresMountsFor = "/ely";
-      serviceConfig = {
-        Type = "dbus";
-        BusName = busName;
-        ExecStart = "${lib.getExe elyPackages.elyd} ${cfg.owner}";
-        User = "elyd";
-        Group = "elyd";
-        UMask = "0077";
-        ProtectSystem = "strict";
-        ReadWritePaths = [ "/ely" ];
-        ProtectHome = true;
-        PrivateTmp = true;
-        NoNewPrivileges = true;
+    assertions = [
+      {
+        assertion = config.ely.kernel.enable;
+        message = "ely.ai runs the inference service in ely.kernel's slice; enable ely.kernel.";
+      }
+    ]
+    ++
+      map
+        (model: {
+          assertion = lib.hasSuffix ".gguf" model.file.name;
+          message = "ely.ai.models: llama.cpp reads GGUF files only, ${model.file.name} is not one.";
+        })
+        [
+          cfg.models.chat
+          cfg.models.embedding
+        ];
+    environment.etc = {
+      "ely/apps.json".text = builtins.toJSON (lib.mapAttrs (_: app: app.scopes) cfg.apps);
+      "ely/models.json".text = builtins.toJSON {
+        chat = declared cfg.models.chat;
+        embedding = declared cfg.models.embedding // {
+          inherit (cfg.models.embedding) dim;
+        };
       };
+    };
+    services = {
+      llama-cpp = {
+        enable = true;
+        settings = {
+          host = cfg.socket;
+          models-preset = preset;
+        };
+      };
+      dbus.packages = [
+        (pkgs.writeTextDir "share/dbus-1/system.d/${busName}.conf" ''
+          <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+          <busconfig>
+            <policy user="elyd">
+              <allow own="${busName}"/>
+            </policy>
+            <policy context="default">
+              <allow send_destination="${busName}"/>
+            </policy>
+          </busconfig>
+        '')
+      ];
+    };
+    systemd = {
+      services = {
+        elyd = {
+          description = "ElyOS AI service";
+          wantedBy = [ "multi-user.target" ];
+          restartTriggers = [
+            config.environment.etc."ely/apps.json".source
+            config.environment.etc."ely/models.json".source
+          ];
+          unitConfig.RequiresMountsFor = "/ely";
+          serviceConfig = {
+            Type = "dbus";
+            BusName = busName;
+            ExecStart = "${lib.getExe elyPackages.elyd} ${cfg.owner}";
+            User = "elyd";
+            Group = "elyd";
+            UMask = "0077";
+            ProtectSystem = "strict";
+            ReadWritePaths = [ "/ely" ];
+            ProtectHome = true;
+            PrivateTmp = true;
+            NoNewPrivileges = true;
+          };
+        };
+        llama-cpp = {
+          requires = [ "elyd.service" ];
+          after = [ "elyd.service" ];
+          unitConfig.RequiresMountsFor = "/ely";
+          serviceConfig = {
+            DynamicUser = lib.mkForce false;
+            User = "ely-inference";
+            Group = "ely-inference";
+            Slice = slice;
+            PrivateNetwork = true;
+            RuntimeDirectory = baseNameOf (dirOf cfg.socket);
+            RuntimeDirectoryMode = "0750";
+            UMask = "0007";
+          };
+        };
+      };
+      # systemd-oomd kills the inference service, and with it the loaded models, while the slice stays under memory pressure.
+      slices.${config.ely.kernel.inferenceSlice}.sliceConfig.ManagedOOMMemoryPressure = "kill";
     };
   };
 }

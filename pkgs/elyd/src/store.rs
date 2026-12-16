@@ -54,19 +54,35 @@ pub const JOURNAL: Store = Store {
     migrations: &[include_str!("../schema/journal/1.sql")],
 };
 
+pub const MEMORY: Store = Store {
+    place: Place::File("memory/memory.sqlite"),
+    mode: 0o600,
+    migrations: &[include_str!("../schema/memory/1.sql")],
+};
+
+pub const INDEX: Store = Store {
+    place: Place::File("memory/index.sqlite"),
+    mode: 0o600,
+    migrations: &[include_str!("../schema/index/1.sql")],
+};
+
+pub const MODELS: Store = Store {
+    place: Place::File("models/models.sqlite"),
+    mode: 0o640,
+    migrations: &[include_str!("../schema/models/1.sql")],
+};
+
+pub const EVOLUTION: Store = Store {
+    place: Place::File("evolution/evolution.sqlite"),
+    mode: 0o600,
+    migrations: &[include_str!("../schema/evolution/1.sql")],
+};
+
 /// Every store elyd opens; tests iterate this same list.
 pub const STORES: [Store; 7] = [
     JOURNAL,
-    Store {
-        place: Place::File("memory/memory.sqlite"),
-        mode: 0o600,
-        migrations: &[include_str!("../schema/memory/1.sql")],
-    },
-    Store {
-        place: Place::File("memory/index.sqlite"),
-        mode: 0o600,
-        migrations: &[include_str!("../schema/index/1.sql")],
-    },
+    MEMORY,
+    INDEX,
     Store {
         place: Place::File("intents/intents.sqlite"),
         mode: 0o600,
@@ -77,17 +93,45 @@ pub const STORES: [Store; 7] = [
         mode: 0o600,
         migrations: &[include_str!("../schema/skills/1.sql")],
     },
-    Store {
-        place: Place::File("models/models.sqlite"),
-        mode: 0o640,
-        migrations: &[include_str!("../schema/models/1.sql")],
-    },
-    Store {
-        place: Place::File("evolution/evolution.sqlite"),
-        mode: 0o600,
-        migrations: &[include_str!("../schema/evolution/1.sql")],
-    },
+    MODELS,
+    EVOLUTION,
 ];
+
+/// The `vec0` tables sized for the embedding model: their store, name and statement (docs/ely-data.md sections 5 and 6).
+pub const VEC: [(&Store, &str, &str); 2] = [
+    (
+        &MEMORY,
+        "memories_vec",
+        include_str!("../schema/memory/vec.sql"),
+    ),
+    (
+        &INDEX,
+        "chunks_vec",
+        include_str!("../schema/index/vec.sql"),
+    ),
+];
+
+/// Loads sqlite-vec into every connection opened after this call; SQLite ignores a second registration.
+pub fn register_vec() -> Result<(), String> {
+    type Init = unsafe extern "C" fn(
+        *mut rusqlite::ffi::sqlite3,
+        *mut *mut std::ffi::c_char,
+        *const rusqlite::ffi::sqlite3_api_routines,
+    ) -> std::ffi::c_int;
+    // SAFETY: sqlite3_vec_init is an SQLite extension entry point with exactly this signature.
+    let code = unsafe {
+        rusqlite::ffi::sqlite3_auto_extension(Some(std::mem::transmute::<*const (), Init>(
+            sqlite_vec::sqlite3_vec_init as *const (),
+        )))
+    };
+    if code != rusqlite::ffi::SQLITE_OK {
+        return Err(format!(
+            "registering sqlite-vec: {}",
+            rusqlite::ffi::Error::new(code)
+        ));
+    }
+    Ok(())
+}
 
 const DAY_MS: i64 = 86_400_000;
 const SHARD_DATE: &[BorrowedFormatItem<'static>] = format_description!("[year]-[month]-[day]");

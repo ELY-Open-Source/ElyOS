@@ -68,9 +68,16 @@ in
       };
     })
     (lib.mkIf (cfg.enable || config.ely.ai.enable) {
-      users.users.elyd = {
-        isSystemUser = true;
-        group = "elyd";
+      users.users = {
+        elyd = {
+          isSystemUser = true;
+          group = "elyd";
+          extraGroups = [ "ely-inference" ];
+        };
+        ely-inference = {
+          isSystemUser = true;
+          group = "ely-inference";
+        };
       };
       users.groups = {
         elyd = { };
