@@ -1,6 +1,6 @@
 # `/ely` 数据格式规范
 
-规范版本 5。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
+规范版本 6。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
 
 ## 1. 布局
 
@@ -37,7 +37,7 @@
 
 ## 3. 版本与迁移
 
-- 每个库的结构版本写在 `PRAGMA user_version`。本规范版本 1 到 3 的各库都是 1。
+- 每个库的结构版本写在 `PRAGMA user_version`。本规范版本 1 到 6 的各库都是 1。
 - elyd 内嵌按序编号的迁移 SQL：`pkgs/elyd/schema/<库>/<编号>.sql`，第 n 个把 `user_version` 从 n − 1 升到 n；journal 分片共用 `journal/`。启动时对每个库：`user_version` 等于当前版本，直接打开；小于，在一个事务里依次执行缺的迁移并写新版本，失败则回滚事务、拒绝启动、日志写库名与失败的迁移号；大于（库由更新的 elyd 写过），拒绝启动并写日志，不降级。
 - journal 分片按各自的 `user_version` 迁移，旧分片在首次读到时迁移。
 - 改结构只加迁移，不改已发布的迁移；规范版本随之加一，并在本文件第 10 节记一行。
@@ -49,7 +49,7 @@
 
 建表语句：`pkgs/elyd/schema/journal/1.sql`。
 
-- `entries.body`：`user`、`assistant` 是消息文本（`Chat.Start` 收到时写 `user`，`route`、`model` 为 NULL；回复完整结束时写 `assistant`，带 `route` 与 `model`，`docs/elyd.md` 第 3 节）；`tool_call`、`tool_result`、`skill_run` 是 JSON；`terminal` 是 T53 转发的 `{"cwd", "command", "exit"}`；`signal` 是 PRD 3 的结果信号 `{"entry", "signal": "adopted" | "edited" | "rejected" | "retried" | "succeeded" | "failed"}`，`entry` 是 `<日期>/<entries.id>`，来自 `Chat.Feedback`、Skill 运行结果与 `Chat.Start` 的 `retry`（与这一轮的 `user` 条目在一个事务里写）。一轮对话发出的历史是本 `session` 的 `user`、`assistant` 条目，去掉 `retried` 信号指向的 `user` 条目及其后到下一条 `user` 之前的 `assistant` 条目。
+- `entries.body`：`user`、`assistant` 是消息文本（`Chat.Start` 收到时写 `user`，`route`、`model` 为 NULL，回忆记忆的一轮记这一轮的 `route` 与 `model`，`docs/elyd.md` 第 5 节；回复完整结束时写 `assistant`，带 `route` 与 `model`，`docs/elyd.md` 第 3 节）；`tool_call`、`tool_result`、`skill_run` 是 JSON；`terminal` 是 T53 转发的 `{"cwd", "command", "exit"}`；`signal` 是 PRD 3 的结果信号 `{"entry", "signal": "adopted" | "edited" | "rejected" | "retried" | "succeeded" | "failed"}`，`entry` 是 `<日期>/<entries.id>`，来自 `Chat.Feedback`、Skill 运行结果与 `Chat.Start` 的 `retry`（与这一轮的 `user` 条目在一个事务里写）。一轮对话发出的历史是本 `session` 的 `user`、`assistant` 条目，去掉 `retried` 信号指向的 `user` 条目及其后到下一条 `user` 之前的 `assistant` 条目。
 - `audit.action`、`target`、`detail` 的取值见 `docs/elyd.md` 第 4 节；- 只追加：已写的行不改不删。唯一的删除是第 9 节的一键清除，它删整个分片文件。
 
 ## 5. memory
@@ -114,7 +114,7 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 
 ## 9. 一键清除
 
-用户确认后 elyd 停止接受请求，删除六个目录下的全部文件（本机签名密钥一并删除，下次启动重新生成），重建空库，在新的 journal 分片的 `audit` 写一行 `action = 'Evolution.Wipe'`。
+用户确认后 elyd 停止接受请求，删除六个目录下的全部文件（本机签名密钥一并删除，下次启动重新生成），重建空库，在新的 journal 分片的 `audit` 写一行 `action = 'Evolution.Wipe'`。唯一保留的是 `evolution.sqlite` 的 `meta` 的 `local_only`：清除前的值写回重建的库（D55）。
 
 ## 10. 版本记录
 
@@ -125,3 +125,4 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 | 3 | 建表语句移到 `pkgs/elyd/schema/`，每个库的 `meta` 写进其中；两张 `vec0` 表移出迁移；TEXT 主键加 `NOT NULL`；evolution 建根代并加 `generations_one_current`（T47）。各库结构版本仍是 1。 |
 | 4 | 第 4 节写明对话写入 `entries` 的时机；第 8 节加 `meta` 的 `local_only`（T49）。各库结构版本仍是 1。 |
 | 5 | 第 4 节：`signal` 的 `entry` 格式，`Chat.Start` 的 `retry` 写 `retried`，历史去掉被重问的轮次（T50）。各库结构版本仍是 1。 |
+| 6 | 第 4 节：回忆记忆的一轮，`user` 条目记 `route` 与 `model`；第 9 节：清除保留 `local_only`（T51）。各库结构版本仍是 1。 |

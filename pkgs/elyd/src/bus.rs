@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::RwLock;
 use zbus::message::Header;
 use zbus::names::BusName;
 use zbus::{blocking, interface};
@@ -29,22 +30,24 @@ impl Error {
     }
 }
 
-/// What every interface shares: `/ely`, its owner's UID, each application's scopes from `/etc/ely/apps.json`, and a bus connection of its own for credential lookups.
+/// What every interface shares: `/ely`, its owner's UID, each application's scopes from `/etc/ely/apps.json`, a bus connection of its own for credential lookups, and the gate `Evolution.Wipe` closes.
 pub struct Elyd {
     pub root: PathBuf,
     pub owner: u32,
     pub apps: HashMap<String, Vec<String>>,
     pub lookups: blocking::fdo::DBusProxy<'static>,
+    /// Held for reading by every call and by a turn writing its reply, for writing by `Evolution.Wipe` while it empties `/ely`.
+    pub gate: RwLock<()>,
 }
 
 /// A caller as far as the bus and `/proc` tell: a failed lookup leaves the UID unknown or the application `unknown`, and is denied and audited like any refusal.
 pub struct Caller {
-    uid: Option<u32>,
+    pub uid: Option<u32>,
     pub app: String,
 }
 
 /// Why `uid` running `app` may not use `scope`, or `None` when it may.
-fn refusal(
+pub fn refusal(
     owner: u32,
     apps: &HashMap<String, Vec<String>>,
     uid: Option<u32>,
@@ -126,31 +129,64 @@ impl Elyd {
         action: &str,
         target: &str,
     ) -> Result<(), Error> {
-        let refusal = refusal(self.owner, &self.apps, caller.uid, &caller.app, scope);
-        let decision = if refusal.is_some() {
-            "denied"
-        } else {
-            "allowed"
-        };
+        self.check(caller, scope, action, target)?;
+        self.audit(caller, action, target, "")
+    }
+
+    /// Decides the call by the owner's UID and `scope`; a refusal is audited and fails the call, an allowed call writes its own row with `audit` once it knows its target.
+    pub fn check(
+        &self,
+        caller: &Caller,
+        scope: &str,
+        action: &str,
+        target: &str,
+    ) -> Result<(), Error> {
+        refusal(self.owner, &self.apps, caller.uid, &caller.app, scope).map_or(Ok(()), |reason| {
+            Err(self.deny(caller, action, target, reason))
+        })
+    }
+
+    /// Audits a refusal for `reason` and returns the error that fails the call.
+    pub fn deny(&self, caller: &Caller, action: &str, target: &str, reason: String) -> Error {
+        if let Err(e) = self.append(caller, action, target, "denied", "") {
+            return e;
+        }
+        info!(
+            "elyd: denied {action} to {} (UID {:?}): {reason}",
+            caller.app, caller.uid
+        );
+        Error::Denied(reason)
+    }
+
+    /// Writes the audit row of an allowed call.
+    pub fn audit(
+        &self,
+        caller: &Caller,
+        action: &str,
+        target: &str,
+        detail: &str,
+    ) -> Result<(), Error> {
+        self.append(caller, action, target, "allowed", detail)
+    }
+
+    /// Writes an audit row with any decision.
+    pub fn append(
+        &self,
+        caller: &Caller,
+        action: &str,
+        target: &str,
+        decision: &str,
+        detail: &str,
+    ) -> Result<(), Error> {
         let row: AuditRow = (
             now_ms(),
             caller.app.clone(),
             action.to_owned(),
             target.to_owned(),
             decision.to_owned(),
-            String::new(),
+            detail.to_owned(),
         );
-        store::append_audit(&self.root.join("journal"), &row).map_err(Error::failed)?;
-        match refusal {
-            Some(reason) => {
-                info!(
-                    "elyd: denied {action} to {} (UID {:?}): {reason}",
-                    caller.app, caller.uid
-                );
-                Err(Error::Denied(reason))
-            }
-            None => Ok(()),
-        }
+        store::append_audit(&self.root.join("journal"), &row).map_err(Error::failed)
     }
 }
 
@@ -158,7 +194,7 @@ pub struct Audit(pub Arc<Elyd>);
 
 #[interface(name = "org.elyos.Ely.Audit")]
 impl Audit {
-    fn query(
+    async fn query(
         &self,
         since: i64,
         until: i64,
@@ -167,6 +203,7 @@ impl Audit {
         limit: u32,
         #[zbus(header)] header: Header<'_>,
     ) -> Result<Vec<AuditRow>, Error> {
+        let _gate = self.0.gate.read().await;
         let caller = self.0.caller(&header);
         self.0.authorize(&caller, "audit.read", "Audit.Query", "")?;
         store::query_audit(

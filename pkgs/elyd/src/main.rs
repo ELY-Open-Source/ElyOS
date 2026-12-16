@@ -2,7 +2,9 @@
 
 mod bus;
 mod chat;
+mod evolution;
 mod identity;
+mod memory;
 mod models;
 mod store;
 
@@ -64,12 +66,26 @@ fn run() -> Result<Infallible, String> {
         owner,
         apps,
         lookups,
+        gate: tokio::sync::RwLock::new(()),
     });
-    let chat = chat::Chat::new(Arc::clone(&elyd), providers, models.chat.sha256.clone())?;
+    let chat = chat::Chat::new(
+        Arc::clone(&elyd),
+        providers,
+        models.chat.sha256.clone(),
+        models.embedding.model.sha256.clone(),
+    )?;
+    let memory = memory::Memory(chat.recall());
+    let evolution = evolution::Evolution {
+        elyd: Arc::clone(&elyd),
+        turns: chat.turns(),
+        models,
+    };
     let _connection = zbus::blocking::connection::Builder::system()
         .and_then(|builder| builder.name("org.elyos.Ely"))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", bus::Audit(elyd)))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", chat))
+        .and_then(|builder| builder.serve_at("/org/elyos/Ely", memory))
+        .and_then(|builder| builder.serve_at("/org/elyos/Ely", evolution))
         .and_then(|builder| builder.build())
         .map_err(|e| format!("serving org.elyos.Ely: {e}"))?;
     info!("elyd: serving org.elyos.Ely for {owner_name} (UID {owner})");

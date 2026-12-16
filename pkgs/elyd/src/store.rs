@@ -185,6 +185,26 @@ pub fn open_all(root: &Path, now: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// Deletes everything inside the six directories of `/ely`, keeping the directories themselves (docs/ely-data.md section 9).
+pub fn wipe(root: &Path) -> Result<(), String> {
+    for dir in DIRS {
+        let dir = root.join(dir);
+        for entry in fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+            let meta =
+                fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if meta.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            }
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    info!("elyd: wiped {}", root.display());
+    Ok(())
+}
+
 /// Opens `path` with the connection settings of docs/ely-data.md section 2, creating it with `mode` and migrating it.
 pub fn open(path: &Path, mode: u32, migrations: &[&str]) -> Result<Connection, String> {
     let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
@@ -392,6 +412,7 @@ pub fn append_entries(journal: &Path, entries: &[Entry]) -> Result<(), String> {
 pub struct SessionEntry {
     pub reference: String,
     pub kind: String,
+    pub route: Option<String>,
     pub body: String,
 }
 
@@ -412,7 +433,7 @@ pub fn session_entries(
         let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
         let mut statement = conn
             .prepare(
-                "SELECT id, kind, body FROM entries \
+                "SELECT id, kind, route, body FROM entries \
                  WHERE app = ?1 AND session = ?2 AND kind IN ('user', 'assistant', 'signal') ORDER BY ts, id",
             )
             .map_err(context)?;
@@ -421,7 +442,8 @@ pub fn session_entries(
                 Ok(SessionEntry {
                     reference: format!("{date}/{}", row.get::<_, i64>(0)?),
                     kind: row.get(1)?,
-                    body: row.get(2)?,
+                    route: row.get(2)?,
+                    body: row.get(3)?,
                 })
             })
             .map_err(context)?
@@ -430,6 +452,19 @@ pub fn session_entries(
         }
     }
     Ok(found)
+}
+
+/// The current AI generation, which every memory written now records (docs/ely-data.md sections 5 and 8).
+pub fn current_generation(root: &Path, now: i64) -> Result<i64, String> {
+    let path = EVOLUTION.path(root, now)?;
+    EVOLUTION
+        .open(&path)?
+        .query_row(
+            "SELECT id FROM generations WHERE state = 'current'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("{}: the current generation: {e}", path.display()))
 }
 
 /// Whether "local only" is on: `local_only` in evolution's `meta`, off until first set (docs/ely-data.md section 8).

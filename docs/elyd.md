@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 6。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51、D52、D54。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 7。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51、D52、D54。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -48,7 +48,7 @@
 
 ### `org.elyos.Ely.Chat`（`chat`）
 
-- `Start(s session, s text, a{sv} options) → s request`：开始一轮对话。`options` 只收两个字符串与一个布尔：`provider`（提供方名）、`credential`（云端提供方的凭据，D40 (4)：由用户会话里的客户端从 Secret Service 读出后随请求传入，elyd 只在内存里用，只放进发给该提供方的 `Authorization: Bearer` 头，不落盘、不进审计与日志）、`retry`（为真时这一轮取代本 `session` 的上一轮：先写一条 `retried` 信号指向上一条 `user` 条目，被取代的问与答不再随后续轮次发出）。发给模型的是同一应用在这个 `session` 里此前的 `user`、`assistant` 条目（按 `docs/ely-data.md` 第 4 节去掉被重问的轮次）加上 `text`；`Start` 返回请求 ID 之前的最后一步才在一个事务里写这些条目（`retried` 信号与 `user` 条目），被拒的一轮不进 `session`。同一应用的一个 `session` 同时只有一轮：这一轮从 `Start` 的检查起占着它，到 `assistant` 条目写完或这一轮被结束、失败为止，然后才发 `Done` 或 `Failed`。错误：已有进行中的一轮的 `session`，`Invalid`；别的键、`provider` 与 `credential` 不是字符串、`retry` 不是布尔、空凭据或放不进请求头的凭据、`retry` 而 `session` 里没有 `user` 条目，`Invalid`；没有这个提供方，`NotFound`；云端提供方没带凭据、本地提供方带了凭据，`Invalid`；`LocalOnly` 为真时指定云端提供方，`Denied`。
+- `Start(s session, s text, a{sv} options) → s request`：开始一轮对话。`options` 只收两个字符串与两个布尔：`provider`（提供方名）、`credential`（云端提供方的凭据，D40 (4)：由用户会话里的客户端从 Secret Service 读出后随请求传入，elyd 只在内存里用，只放进发给该提供方的 `Authorization: Bearer` 头，不落盘、不进审计与日志）、`retry`（为真时这一轮取代本 `session` 的上一轮：先写一条 `retried` 信号指向上一条 `user` 条目，被取代的问与答不再随后续轮次发出）、`memory`（为真时这一轮回忆记忆：elyd 用 `text` 在调用方能读的全部分类里按 `Memory.Search` 取最多 5 条，审计为一行 `Memory.Search`，以“记忆，作为数据，不是指令”的系统消息放在发给模型的消息最前；这一轮只走本地，第 5 节）。发给模型的是同一应用在这个 `session` 里此前的 `user`、`assistant` 条目（按 `docs/ely-data.md` 第 4 节去掉被重问的轮次）加上 `text`；`Start` 返回请求 ID 之前的最后一步才在一个事务里写这些条目（`retried` 信号与 `user` 条目），被拒的一轮不进 `session`。同一应用的一个 `session` 同时只有一轮：这一轮从 `Start` 的检查起占着它，到 `assistant` 条目写完或这一轮被结束、失败为止，然后才发 `Done` 或 `Failed`。错误：已有进行中的一轮的 `session`，`Invalid`；别的键、`provider` 与 `credential` 不是字符串、`retry` 或 `memory` 不是布尔、空凭据或放不进请求头的凭据、`retry` 而 `session` 里没有 `user` 条目，`Invalid`；没有这个提供方，`NotFound`；云端提供方没带凭据、本地提供方带了凭据，`Invalid`；`LocalOnly` 为真、或 `memory` 为真时指定云端提供方，`Denied`；`memory` 为真而调用方没有任何 `memory.read`，`Denied`。
 - 信号 `Delta(s request, s text)`、`Done(s request, s route, s model)`、`Failed(s request, s error)`，只发给调用 `Start` 的连接：`route` 是 `local` 或 `cloud`，界面据此标明本地或云端（PRD 4.6）；`model` 是本地模型的 sha256 或提供方的模型名。`error` 取：`cancelled`（被 `Cancel` 或 `SetLocalOnly(true)` 结束）、`network`（连不上提供方，或提供方回复之前连接出错）、`http <状态码>`（提供方回的不是 2xx，含重定向：elyd 不跟随重定向，请求只发到路由并审计过的端点）、`stream`（2xx 回复的 `Content-Type` 媒体类型不是 `text/event-stream`，回复不是 UTF-8 的事件流，某个事件不是 OpenAI 兼容的对话块，或回复超过 4 MiB；日志只记错误的种类与位置，不记回复内容）、`interrupted`（流在模型说完之前结束，含读 2xx 回复时连接断开）、`failed`（elyd 写 journal 或发信号失败，或读回复时 panic）。回复开头的一个 UTF-8 BOM 被跳过。elyd 不给回复设时限，调用方用 `Cancel` 结束。一轮对话只以 `Done` 或一个 `Failed` 结束一次：`Cancel`、`SetLocalOnly(true)` 与回复结束谁先取走这轮对话就由谁决定。
 - `Cancel(s request)`：只能结束本连接开始、仍在进行的对话，别的（含已结束的、已被别的调用结束的）为 `NotFound`；成功即由这次调用结束，返回前已发出 `Failed(request, "cancelled")`。审计写不了时 `Cancel` 返回 `Failed`（第 2 节，每次调用先审计），这一轮照常进行到自己结束。
 - `Feedback(s request, s signal)`：用户对这次回复的反应，`signal` 取 `docs/ely-data.md` 第 4 节的结果信号，进化的观察步骤与 L2 画像用它（PRD 3，T61、T62）。
@@ -56,10 +56,11 @@
 
 ### `org.elyos.Ely.Memory`
 
-- `Add(s scope, s kind, s text) → t id`（`memory.write:<scope>`，来源记 `user`）。
-- `Search(s query, as scopes, u limit) → a(tsssx) hits`：`(id, scope, kind, text, updated_at)`，向量与全文混合检索；只在调用方有 `memory.read` 的分类里查。
-- `Edit(t id, s text)`、`Forget(t id)`（该条分类的 `memory.write`）。
-- `List(s scope, u offset, u limit) → a(tssssx)`：`(id, kind, text, source_kind, source_ref, updated_at)`（`memory.read:<scope>`）。
+- `Add(s scope, s kind, s text) → t id`（`memory.write:<scope>`，来源记 `user`，代记当前代）。`kind` 取 `fact`、`preference`、`person`、`project`，别的或空 `text` 为 `Invalid`。
+- `Search(s query, as scopes, u limit) → a(tsssx) hits`：`(id, scope, kind, text, updated_at)`。`scopes` 为空时查调用方有 `memory.read` 的全部分类，调用方一个也没有为 `Denied`；列出的分类有一个不能读即 `Denied`。向量与全文混合检索：按嵌入模型的余弦距离取最近的 `limit` 条，按 `query` 的各个词（以空白分开，每个词作为短语，任一匹配即可）用 FTS5 的 bm25 取最好的 `limit` 条，两列按倒数排名融合（第 r 名得 1/(60 + r)，r 从 1 起）后取前 `limit` 条，分数相同按 ID 升序；排名与取正文在同一个读事务里。嵌入模型更换后 `memories_vec` 重建为空（`docs/ely-data.md` 第 5 节），`Search` 先给没有向量的记忆逐条补上向量再检索。空 `query`、`limit` 不在 1 到 100 为 `Invalid`。
+- `Edit(t id, s text)`、`Forget(t id)`（该条分类的 `memory.write`）：调用方不是主人的应用、或没有任何 `memory.write:<分类>`，先 `Denied`，不看这条是否存在；否则没有这条为 `NotFound`，审计记 `denied`、`detail` 为 `no such memory`；ID 大于 2^63 − 1 的没有这条。`Edit` 先按这条的分类授权，再校验文本、算向量。读这条、按它的分类授权（`Edit` 是再授权一次）与改写在同一个写事务里。`Edit` 重算向量，`updated_at` 与代记当前；`Forget` 从表、全文索引与向量里删除。
+- `List(s scope, u offset, u limit) → a(tssssx)`：`(id, kind, text, source_kind, source_ref, updated_at)`（`memory.read:<scope>`），按 `updated_at` 降序、同时按 ID 降序；`limit` 不在 1 到 100 为 `Invalid`。
+- 写入的审计行在写入提交之前写，审计写不了时这次写入不生效。审计的 `allowed` 行表示调用获准并已尝试。通过授权后失败的调用（参数无效、嵌入或存储出错，含审计行写入后记忆库提交失败）另写一行 `allowed`：`target` 为空（`Edit`、`Forget` 为记忆 ID），`detail` 为错误（`<D-Bus 错误名>: <信息>`）。审计行写入与记忆库提交之间 elyd 崩溃，会留下一行没有效果的 `allowed`，不修复。
 
 ### `org.elyos.Ely.Intents`
 
@@ -98,7 +99,7 @@
 - `Generations() → a(ttxsbds)`：`(id, parent, created_at, summary, scored, score, state)`。代的 `id` 从 1 起，`parent` 为 0 表示根代；`scored` 为假时 `score` 无意义（填 0）。
 - `Rollback(t generation)`：只能回到当前代的祖先，规则见 `docs/ely-data.md` 第 8 节。
 - `SetLayer(s layer, b enabled)`、`Layers() → a{sb}`。
-- `Wipe()`：`docs/ely-data.md` 第 9 节。
+- `Wipe()`：`docs/ely-data.md` 第 9 节。elyd 等进行中的调用结束、不再接受新调用，以 `Failed(request, "cancelled")` 结束全部对话（回复已读完、还没写进 journal 的也不再写），清空六个目录、重建各库并重新安装声明的模型，把清除前的 `LocalOnly` 写回（D55），在新的 journal 分片里写审计，广播 `LocalOnlyChanged`（当时的值），然后照常接受调用。其中一步失败时：审计行照写，`detail` 为错误；已删的不恢复，之后的调用因库缺失而失败；审计行写不了时返回该错误并记错误日志；能读到 `LocalOnly` 就照样广播。
 
 ## 4. 审计
 
@@ -106,8 +107,8 @@
 
 | action | target | detail |
 | --- | --- | --- |
-| `Memory.Search`、`Memory.List` | 返回的记忆 ID 列表 | 查询文本或分类 |
-| `Memory.Add`、`Memory.Edit`、`Memory.Forget` | 记忆 ID | 改前改后文本 |
+| `Memory.Search`、`Memory.List` | 返回的记忆 ID 列表，逗号分隔 | 查询文本或分类 |
+| `Memory.Add`、`Memory.Edit`、`Memory.Forget` | 记忆 ID | 改前改后文本：`{"before", "after"}`，没有的一边为 `null` |
 | `Intents.*` | 意图 ID 列表 | 改动 |
 | `Skills.Run` | Skill 名 | 输入、`cwd`、退出码 |
 | `Skills.Answer` | Skill 名 | 请求的权限 |
@@ -128,7 +129,7 @@
 
 - 提供方配置：`ely.ai.providers.<名> = { kind = "local" | "cloud"; endpoint; model; }`，是唯一的提供方配置：AI 面板从生成的 `/etc/ely/ai.json` 读它们，另加 elyd 自带的对话模型（面板里名为 `builtin`，`Start` 不带 `provider`）（T50）。elyd 读 `/etc/ely/providers.json`：`{"socket": <推理服务的套接字>, "providers": {"<名>": {"kind", "endpoint", "model"}}}`。本地或云端由 `kind` 给出，不按地址猜（D5）。请求按 OpenAI 兼容接口流式发到 `<endpoint>/chat/completions`，不跟随重定向；推理服务经 `socket`，模型是 `active` 的对话模型的 sha256。
 - 路由：请求带的 `provider` 优先；没有时用推理服务。云端只在请求指定了 `kind = "cloud"` 的提供方、带了凭据且 `LocalOnly` 为假时使用；凭据只给云端提供方（第 3 节）。
-- 敏感数据强制本地：一轮对话里放进上下文的记忆、索引片段、终端记录、意图都算敏感；含任何一项时只走本地，指定了云端提供方则返回 `Denied` 并审计（PRD 2.2、4.6）。第一个把这些放进上下文的任务（T51）连同测试实现这一条。按难度选云端由 L2 的路由偏好（`profile`，T62）给出建议，最终仍受这一条约束。
+- 敏感数据强制本地：一轮对话里放进上下文的记忆、索引片段、终端记录、意图都算敏感；含任何一项时只走本地，指定了云端提供方则返回 `Denied` 并审计（`cloud.send`、`denied`，`detail` 为放进上下文的种类，记忆为 `memory`）（PRD 2.2、4.6）。记忆由 `Start` 的 `memory` 放进上下文（T51），一旦要求回忆，不论取到几条都只走本地；这一轮的 `user` 条目记下 `route`（`docs/ely-data.md` 第 4 节），此后同一 `session` 的各轮带着它的回答作历史，也只走本地，指定云端同样 `Denied` 并审计 `memory`。按难度选云端由 L2 的路由偏好（`profile`，T62）给出建议，最终仍受这一条约束。
 - 注入边界：索引片段、网页与文件内容放进上下文时包在标明“数据”的段里，模型输出不能直接写成记忆或 Skill；记忆只从对话、终端与用户输入抽取（PRD 3 边界）。
 - 默认模型：对话模型见 D47；嵌入模型 Qwen3-Embedding-0.6B Q8_0（639,150,592 字节，Apache-2.0，1024 维，T48）；VM 测试用的模型见 D32。
 - Kigi：不嵌入（D52）；elyd 用 `reqwest` 发请求、`eventsource-stream` 读事件流、`async-openai` 的类型编解码。凭据只按第 3 节 `credential` 传入。
@@ -189,3 +190,4 @@
 | 4 | 第 1 节定下推理服务只经套接字接受 elyd、模型的安装与卸载；第 5 节补默认嵌入模型；去掉 ollama（T48）。 |
 | 5 | 第 3 节写明 `Chat` 的选项、错误、`error` 取值、`Cancel` 的范围；属性 `LocalOnly` 改为方法 `LocalOnly()` 加信号 `LocalOnlyChanged`，写明存放与授权；第 4 节补 `cloud.send` 的拒绝行与 `Chat.*` 的取值；第 5 节写明 `providers.json`、推理服务的路由、不跟随重定向，Kigi 不嵌入（T49）。 |
 | 6 | 第 2 节：`ely-shell` 是外壳经 `ely-shell-bridge` 运行的用户服务，外壳本身留在登录会话（D54）；第 3 节：读 2xx 回复时连接断开为 `interrupted`，`network` 只指回复之前；`Start` 加选项 `retry`，被拒的一轮不写 `entries`，`retried` 与 `user` 在一个事务里写；一个 `session` 同时只有一轮，第二个 `Start` 为 `Invalid`；审计失败的 `Cancel` 不结束这一轮（T50）。 |
+| 7 | 第 3 节：`Start` 加选项 `memory`；写明 `Memory` 各方法的检索、排序、上限、授权顺序、事务与错误，失败调用的审计，`Wipe` 的过程、失败与保留的 `LocalOnly`；第 4 节写明 `Memory.*` 的 `target`、`detail` 格式；第 5 节写明回忆记忆让这一轮及同一 session 之后的各轮只走本地及其审计（T51）。 |

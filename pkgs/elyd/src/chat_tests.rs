@@ -15,24 +15,26 @@ fn providers() -> HashMap<String, Provider> {
 
 proptest! {
     #[test]
-    fn a_turn_goes_to_the_cloud_only_to_a_cloud_provider_with_a_credential_while_local_only_is_off(
+    fn a_turn_goes_to_the_cloud_only_to_a_cloud_provider_with_a_credential_while_local_only_is_off_and_it_recalls_no_memory(
         provider in prop::option::of(prop::sample::select(vec!["near", "far", "missing"])),
         credential: bool,
         local_only: bool,
+        sensitive: bool,
     ) {
         let providers = providers();
-        let routed = route(&providers, provider, credential, local_only);
+        let routed = route(&providers, provider, credential, local_only, sensitive);
         if let Ok(Route::Provider(_, found)) = &routed
             && found.kind == Kind::Cloud
         {
-            prop_assert!(credential && !local_only, "{provider:?} {credential} {local_only}");
+            prop_assert!(credential && !local_only && !sensitive, "{provider:?} {credential} {local_only} {sensitive}");
         }
-        let expected = match (provider, credential, local_only) {
+        let expected = match (provider, credential, local_only || sensitive) {
             (None, false, _) => Ok(Route::Inference),
             (None, true, _) => Err(Refusal::CredentialForLocal("the inference service".to_owned())),
             (Some("missing"), _, _) => Err(Refusal::NoProvider("missing".to_owned())),
             (Some("near"), false, _) => Ok(Route::Provider("near", &providers["near"])),
             (Some("near"), true, _) => Err(Refusal::CredentialForLocal("near".to_owned())),
+            (Some(name), _, true) if sensitive => Err(Refusal::Sensitive(name.to_owned())),
             (Some(name), _, true) => Err(Refusal::LocalOnly(name.to_owned())),
             (Some(name), false, false) => Err(Refusal::NoCredential(name.to_owned())),
             (Some(name), true, false) => Ok(Route::Provider(name, &providers[name])),
@@ -49,7 +51,7 @@ proptest! {
 }
 
 #[test]
-fn start_takes_two_strings_and_retry_only() {
+fn start_takes_two_strings_and_two_booleans_only() {
     let value = |v: zbus::zvariant::Value<'_>| OwnedValue::try_from(v).unwrap();
     let only = |key: &str, v| HashMap::from([(key.to_owned(), value(v))]);
     assert!(matches!(
@@ -60,19 +62,40 @@ fn start_takes_two_strings_and_retry_only() {
         options(only("provider", 1u32.into())),
         Err(Error::Invalid(_))
     ));
-    assert!(matches!(
-        options(only("retry", "yes".into())),
-        Err(Error::Invalid(_))
-    ));
+    for flag in ["retry", "memory"] {
+        assert!(matches!(
+            options(only(flag, "yes".into())),
+            Err(Error::Invalid(_))
+        ));
+    }
+    let none = || Options {
+        provider: None,
+        credential: None,
+        retry: false,
+        memory: false,
+    };
     assert_eq!(
         options(only("provider", "far".into())).ok(),
-        Some((Some("far".to_owned()), None, false))
+        Some(Options {
+            provider: Some("far".to_owned()),
+            ..none()
+        })
     );
     assert_eq!(
         options(only("retry", true.into())).ok(),
-        Some((None, None, true))
+        Some(Options {
+            retry: true,
+            ..none()
+        })
     );
-    assert_eq!(options(HashMap::new()).ok(), Some((None, None, false)));
+    assert_eq!(
+        options(only("memory", true.into())).ok(),
+        Some(Options {
+            memory: true,
+            ..none()
+        })
+    );
+    assert_eq!(options(HashMap::new()).ok(), Some(none()));
 }
 
 /// A session of `turns` as the journal holds it: each turn a `user` entry and, when answered, an `assistant` one; a retried turn is followed by the `retried` signal naming its `user` entry.
@@ -84,6 +107,7 @@ fn session(turns: &[(bool, bool)]) -> (Vec<store::SessionEntry>, Vec<(String, St
         entries.push(store::SessionEntry {
             reference: reference.clone(),
             kind: kind.to_owned(),
+            route: None,
             body,
         });
         reference
@@ -144,12 +168,14 @@ fn a_signal_other_than_retried_changes_no_history_and_one_that_is_not_json_is_an
     entries.push(store::SessionEntry {
         reference: "2026-12-16/9".to_owned(),
         kind: "signal".to_owned(),
+        route: None,
         body: r#"{"entry":"2026-12-16/1","signal":"adopted"}"#.to_owned(),
     });
     assert_eq!(history(&entries), Ok(kept));
     entries.push(store::SessionEntry {
         reference: "2026-12-16/10".to_owned(),
         kind: "signal".to_owned(),
+        route: None,
         body: "retried".to_owned(),
     });
     assert!(history(&entries).is_err());
@@ -361,32 +387,67 @@ fn only_an_event_stream_media_type_is_an_event_stream() {
 }
 
 #[test]
+fn a_session_that_recalled_memories_once_stays_recalled() {
+    let entry = |kind: &str, route: Option<&str>| store::SessionEntry {
+        reference: String::new(),
+        kind: kind.to_owned(),
+        route: route.map(str::to_owned),
+        body: String::new(),
+    };
+    let mut entries = vec![entry("user", None), entry("assistant", Some("local"))];
+    assert!(!recalled(&entries));
+    entries.push(entry("user", Some("local")));
+    entries.push(entry("user", None));
+    assert!(recalled(&entries));
+}
+
+#[test]
 fn a_reply_that_panics_ends_its_turn_as_failed() {
     let turns = Mutex::new(HashMap::from([("r".to_owned(), ())]));
+    let gate = RwLock::new(());
     let (_stop, stopped) = oneshot::channel();
-    let ended = futures::executor::block_on(finish(&turns, "r", stopped, async {
+    let ended = futures::executor::block_on(finish(&turns, &gate, "r", stopped, async {
         panic!("a provider's bytes")
     }));
-    assert_eq!(ended, Some(Err(Ended::Failed)));
+    assert_eq!(ended.map(|(ended, _)| ended), Some(Err(Ended::Failed)));
     assert!(turns.lock().unwrap().is_empty());
 }
 
 #[test]
 fn a_turn_a_canceller_took_or_stopped_sends_nothing() {
+    let gate = RwLock::new(());
     let taken: Mutex<HashMap<String, ()>> = Mutex::new(HashMap::new());
     let (_stop, stopped) = oneshot::channel();
-    let ended =
-        futures::executor::block_on(finish(&taken, "r", stopped, async { Ok("Hi".to_owned()) }));
-    assert_eq!(ended, None);
+    let ended = futures::executor::block_on(finish(&taken, &gate, "r", stopped, async {
+        Ok("Hi".to_owned())
+    }));
+    assert!(ended.is_none());
     let turns = Mutex::new(HashMap::from([("r".to_owned(), ())]));
     let (stop, stopped) = oneshot::channel();
     stop.send(()).unwrap();
     let ended = futures::executor::block_on(finish(
         &turns,
+        &gate,
         "r",
         stopped,
         std::future::pending::<Result<String, Ended>>(),
     ));
-    assert_eq!(ended, None);
+    assert!(ended.is_none());
     assert_eq!(turns.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_finished_reply_leaves_its_turn_to_a_wipe_holding_the_gate() {
+    let turns = Mutex::new(HashMap::from([("r".to_owned(), ())]));
+    let gate = RwLock::new(());
+    let wipe = gate.try_write().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let mut ended = Box::pin(finish(&turns, &gate, "r", stopped, async {
+        Ok("Hi".to_owned())
+    }));
+    assert!((&mut ended).now_or_never().is_none());
+    assert_eq!(turns.lock().unwrap().len(), 1);
+    stop.send(()).unwrap();
+    assert!(futures::executor::block_on(ended).is_none());
+    drop(wipe);
 }
