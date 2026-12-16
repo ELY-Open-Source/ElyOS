@@ -16,6 +16,7 @@
     initialPassword = "ely";
   };
   ely.desktop.enable = true;
+  ely.kernel.enable = true;
 
   virtualisation = {
     memorySize = 4096;

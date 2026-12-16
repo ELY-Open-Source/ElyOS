@@ -409,7 +409,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           for key in ["right", "s", "t", "u", "b", "minus", "r", "i", "g", "h", "t", "ret"]:
               for down in [True, False]:
                   send_events([{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}], stub)
-          state = greeter_state(stub, lambda state: state["ui"] != "submit")
+          # The failed start returns to submit within one poll interval, so wait on the trail, not on a passing state.
+          greeter_state(stub, lambda state: len(state["trail"]) > 1)
           journal = wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter", lambda journal: "greeter: the old user slid out" in journal)
           order = [journal.find(line) for line in ["greeter: next user", "greeter: submit -> verifying on submit", "greeter: the old user slid out"]]
           assert -1 not in order and order == sorted(order), journal

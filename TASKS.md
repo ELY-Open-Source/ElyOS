@@ -88,6 +88,7 @@
 - D47 决定（2026-12-15，T42 查得，假设取推荐选项）：ISO 内置模型 Qwen2.5-1.5B-Instruct 官方 GGUF Q4_K_M（1,117,320,736 字节，Apache-2.0，支持中文）。GitHub 托管运行器 SSD 14 GB（x64 与 arm 相同），可用空间文档未写（不知道）；NixOS 25.11 图形 ISO 3,747,086,336 字节，估 ElyOS ISO 3～5 GB。T43/T82 实测构建占用，放不下改用 Qwen2.5-0.5B-Instruct Q4_K_M（491,400,032 字节）。VM 测试仍按 D32 用 < 100 MB 的模型。
 - D48 决定（2026-12-15，T42 查得，假设取推荐选项）：日程数据来源 PRD 没写（只在 2.2 Intent 服务列出“日程”），不知道。假设：本地 vdir（每个日历一个目录，每个事件一个 `.ics`），Rust 端用 `icalendar` crate 读，远端同步交给 nixpkgs 的 vdirsyncer；elyd 经用户授权读。不起本地 CalDAV 服务器，不接 evolution-data-server：crates.io 上未查到它的绑定，alarma 仓库的 `alarma-eds`（未发布）有 libedataserver/libecal 的 FFI，只能以 git 引用。PRD 4.7 应用表无日历应用，不新增任务。
 - D49 决定（2026-12-15，T42 查得，假设取推荐选项，T59 定稿）：用户 Skills 用 minisign（Ed25519；nixpkgs `minisign`，Rust 校验 `minisign-verify`，MIT）签 Skill 目录的 NAR 流，签名注释含名字、版本、权限清单 sha256，安装与加载时验签。信任根：官方公钥由 `ely.skills.trustedKeys` 写到 `/etc/ely/skills/trusted/`，随系统代回滚；elyd 首次启动生成本机密钥 `/ely/keys/local-skills.key`（0600，只有 elyd 能读），用于签经测试且用户确认的 AI 生成 Skills；第三方公钥放 `/ely/keys/trusted/`，用户确认后加入。吊销：官方删选项随下一代生效，本机与第三方删文件。系统 Skills 在 Nix 存储，经二进制缓存时由 Nix 签名校验。Nix 路径签名不用于 `/ely/skills/user`：它要求存储路径，Rust 实现 nix-compat 是 GPL-3.0 预发布版。
+- D50 lead 决定（2026-12-15，T44，假设，取推荐选项）：PRD 1 “前台交互优先、后台推理让路”的调度器用 nixpkgs `services.scx-loader`（scx-loader 1.1.3，`scx.rustscheds` 1.1.4）的 `scx_flash`：按任务提前让出 CPU 的程度提高其延迟权重（README：适合延迟敏感负载，Production Ready: Yes），并实现 `cgroup_set_weight`，把 cpu.weight 乘进任务权重（main.bpf.c:313–327、955）。`scx_bpfland`、`scx_lavd` 未实现 `cgroup_set_weight`，cpu.weight 在其下不生效（Linux cgroup-v2.rst）；lavd 只有实验性的 `--enable-cpu-bw`（cpu.max）。推理 slice 名 `ely_inference.slice`：systemd 以连字符分层，`ely-inference.slice` 会落在 `ely.slice` 下，权重只在同级间分配。配额 CPUWeight=20、IOWeight=20（默认 100 的五分之一）、MemoryHigh=60%、MemoryMax=75%，PRD 未给数值，按“推理让路且不拖垮系统”取值，T48 的推理服务放进该 slice。
 
 ## 需要你本人提供
 
@@ -1137,8 +1138,10 @@
 
 ### 阶段 G 内核（PRD 1）
 
-- [ ] T44 `ely.kernel`（PRD 1 逐项判断表）
-  - 完成标准：`linuxPackages_latest`；先查默认配置，只断言已开的选项（DRM accel amdxdna、ivpu，sched_ext，Landlock，seccomp，fs-verity，PSI），缺的才改配置并记原因；nixpkgs 已有的 scx 调度器作“前台交互优先”（不满足才写，记结论）；`ely-inference.slice` 配额；透明大页 madvise、zram。VM 测试 `test-kernel` 断言上述各项。未验证：NPU 与真机 GPU 驱动加载。
+- [x] T44 `ely.kernel`（PRD 1 逐项判断表）
+  - 完成标准：`linuxPackages_latest`；先查默认配置，只断言已开的选项（DRM accel amdxdna、ivpu，sched_ext，Landlock，seccomp，fs-verity，PSI），缺的才改配置并记原因；nixpkgs 已有的 scx 调度器作“前台交互优先”（不满足才写，记结论）；推理 slice（名见 D50）配额；透明大页 madvise、zram。VM 测试 `test-kernel` 断言上述各项。未验证：NPU 与真机 GPU 驱动加载。
+  - 实现：nixpkgs dd3cfca 的 `linuxPackages_latest` 是 7.3.7（交付主机原为默认 6.18.66），其 `linux-config-7.3.7` 已开：`DRM_ACCEL=y`、`DRM_ACCEL_AMDXDNA=m`、`DRM_ACCEL_IVPU=m`、`SCHED_CLASS_EXT=y`、`SECURITY_LANDLOCK=y`（`CONFIG_LSM` 含 landlock）、`SECCOMP_FILTER=y`、`FS_VERITY=y`、`PSI=y`（`PSI_DEFAULT_DISABLED` 未设）、`TRANSPARENT_HUGEPAGE_MADVISE=y`、`ZRAM=m`、`BPF_SYSCALL=y`、`DEBUG_INFO_BTF=y`；不改配置。新模块 `modules/nixos/ely-kernel`（`ely.kernel.enable`）：`boot.kernelPackages = pkgs.linuxPackages_latest`、`services.scx-loader` 默认 `scx_flash`（D50）、D50 的推理 slice、`zramSwap.enable`；进 `nixosModules.default`，交付主机 `hosts/vm` 开启，所有用交付主机的 VM 测试随之跑 7.3.7。
+  - 测试：`test-kernel` 断言 `uname -r` 是 `linuxPackages_latest` 的版本；x86_64 上 `modinfo amdxdna`、`modinfo intel_vpu`（两驱动在 7.3 依赖 X86_64，aarch64 不查）；`/sys/kernel/security/lsm` 含 landlock；seccomp 动作含 `kill_process`；4 KiB 块、`-O verity` 的 ext4 镜像上 `fsverity enable` 后 `measure` 得 sha256、追加写失败；`/proc/pressure/memory`；`/sys/kernel/sched_ext/state` 为 enabled、`root/ops` 以 `flash_` 开头（实测带版本与目标三元组后缀）；透明大页 `[madvise]`；swap 为 `/dev/zram0`；slice 的 ControlGroup 在根下，CPUWeight、IOWeight、MemoryHigh、MemoryMax 取值；2 核 VM 上该 slice 与 `system.slice` 各跑每核一个忙循环，10 s 内前者 CPU 时间占比在 0.05–0.30（权重比给 0.17）。第 1 次 fs-verity 失败：64 MB 镜像默认 1 KiB 块（假设 ext4 的 verity 要求块大小等于页大小），改 `-b 4096`。reviewer 第 1 轮：bpfland 不应用 cpu.weight、连字符 slice 嵌套、aarch64 无 NPU 驱动 → 改 scx_flash、slice 改名（D50）、按平台断言；首版忙循环在 `systemd-run` 单元里找不到 `seq` 立即退出，加 `-E PATH` 并等进程数到位。第 2 轮：T44、T48 完成标准仍写旧名 → 顾问 (b) 判根因为同一名字在文字里抄了三处，改为只在 D50 写名字，T48 经 Nix 取模块里的值并测实际 cgroup。全量 verify 第 1 次 `test-greeter` 超时：7.3.7 + scx_flash 下“会话启动失败”一圈（verifying → fading → launching → returning → submit）在 0.9 s 内走完，短于 `wait_for_output` 的 1 s 轮询间隔，等 `ui != "submit"` 的瞬时态永远等不到；改为等 `trail` 变长（测试的缺陷，不是界面的），单独重跑通过。
 
 ### 阶段 H AI 层（PRD 2、3、4.4、6 三份规范）
 
@@ -1149,7 +1152,7 @@
 - [ ] T47 elyd 骨架与审计（PRD 2.2、2.3）
   - 完成标准：`pkgs/elyd`（Rust）systemd 系统服务，独占 `/ely`；系统 D-Bus 名按 T45；按调用方应用身份授权；Audit 记录每次读取与执行并可查询；`ely.ai.enable`。VM 测试 `test-elyd`：响应、未授权被拒并入审计。
 - [ ] T48 本地推理服务与模型存放（PRD 1、2.1、D32）
-  - 完成标准：llama.cpp 服务（ollama 为另一取值）进 `ely-inference.slice`；对话模型与嵌入模型各一，存 `/ely/models`；PSI 内存压力下主动卸载模型。VM 测试用固定输出小模型：有回复（不断言内容）、嵌入维度正确、模拟内存压力后卸载。
+  - 完成标准：llama.cpp 服务（ollama 为另一取值）进 D50 的推理 slice，slice 名经 Nix 取自 `ely.kernel` 模块的定义，不另写字面量，VM 测试断言服务的 cgroup 是 T44 设了配额的那个；对话模型与嵌入模型各一，存 `/ely/models`；PSI 内存压力下主动卸载模型。VM 测试用固定输出小模型：有回复（不断言内容）、嵌入维度正确、模拟内存压力后卸载。
 - [ ] T49 模型路由、密钥环、云端审计（PRD 2.2、4.6）
   - 完成标准：按敏感度与难度路由，敏感数据强制本地；“只用本地”；云端密钥在系统密钥环、不进 `/ely`；审计记录发往云端的内容；Kigi 按 T42 结论。VM 测试：云端桩收到内容与审计一致；只用本地时零请求。
 - [ ] T50 AI 面板改经 elyd（PRD 2.2 “应用只能通过它的接口”）

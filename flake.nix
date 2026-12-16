@@ -72,6 +72,7 @@
         imports = [
           home-manager.nixosModules.home-manager
           ./modules/nixos/ely-desktop
+          ./modules/nixos/ely-kernel
         ];
       };
       nixosConfigurations = {
