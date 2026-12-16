@@ -1,4 +1,4 @@
-# ely.ai (PRD 2.2, T47, T48): elyd, the system service that alone writes /ely and serves org.elyos.Ely on the system bus, and the llama.cpp inference service only elyd reaches (docs/elyd.md); /ely's owners and modes come from ely.storage.
+# ely.ai (PRD 2.2, T47, T48, T49): elyd, the system service that alone writes /ely and serves org.elyos.Ely on the system bus, and the llama.cpp inference service only elyd reaches (docs/elyd.md); /ely's owners and modes come from ely.storage.
 {
   config,
   lib,
@@ -88,6 +88,35 @@ in
         description = "The local embedding model; the vector tables take its dimensions.";
       };
     };
+    providers = lib.mkOption {
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            kind = lib.mkOption {
+              type = lib.types.enum [
+                "local"
+                "cloud"
+              ];
+              description = ''
+                Where this provider computes (docs/elyd.md section 5): "local" on this machine, "cloud" away from it.
+                elyd sends to a cloud provider only a turn that names it and brings its credential, and none while "local only" is on.
+              '';
+            };
+            endpoint = lib.mkOption {
+              type = lib.types.strMatching "https?://.+";
+              example = "https://api.example.com/v1";
+              description = "Base URL of the OpenAI-compatible API; requests go to <endpoint>/chat/completions.";
+            };
+            model = lib.mkOption {
+              type = lib.types.nonEmptyStr;
+              description = "The model name sent with every request.";
+            };
+          };
+        }
+      );
+      default = { };
+      description = "Chat providers by name, handed to elyd as /etc/ely/providers.json; a turn naming none goes to the local inference service.";
+    };
     socket = lib.mkOption {
       type = lib.types.str;
       default = "/run/ely-inference/llama.sock";
@@ -121,6 +150,9 @@ in
           inherit (cfg.models.embedding) dim;
         };
       };
+      "ely/providers.json".text = builtins.toJSON {
+        inherit (cfg) socket providers;
+      };
     };
     services = {
       llama-cpp = {
@@ -152,6 +184,7 @@ in
           restartTriggers = [
             config.environment.etc."ely/apps.json".source
             config.environment.etc."ely/models.json".source
+            config.environment.etc."ely/providers.json".source
           ];
           unitConfig.RequiresMountsFor = "/ely";
           serviceConfig = {

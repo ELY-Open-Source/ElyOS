@@ -1,7 +1,7 @@
 //! The SQLite stores under `/ely`: layout, connections, migrations and the journal's audit (docs/ely-data.md sections 1 to 4).
 
 use log::info;
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::fs::{self, OpenOptions, Permissions};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -284,15 +284,8 @@ pub fn append_audit(journal: &Path, row: &AuditRow) -> Result<(), String> {
     Ok(())
 }
 
-/// Fails on a journal entry that is neither a shard nor its WAL or shared-memory file. Audit rows with `since <= ts <= until`, of `app` and `action` unless empty, in `ts` order, at most `limit`.
-pub fn query_audit(
-    journal: &Path,
-    since: i64,
-    until: i64,
-    app: &str,
-    action: &str,
-    limit: u32,
-) -> Result<Vec<AuditRow>, String> {
+/// The journal's shards with their first millisecond, in date order; fails on an entry that is neither a shard nor its WAL or shared-memory file.
+fn shards(journal: &Path) -> Result<Vec<(i64, PathBuf)>, String> {
     let mut shards = Vec::new();
     for entry in fs::read_dir(journal).map_err(|e| format!("{}: {e}", journal.display()))? {
         let path = entry
@@ -309,8 +302,20 @@ pub fn query_audit(
         }
     }
     shards.sort();
+    Ok(shards)
+}
+
+/// Audit rows with `since <= ts <= until`, of `app` and `action` unless empty, in `ts` order, at most `limit`.
+pub fn query_audit(
+    journal: &Path,
+    since: i64,
+    until: i64,
+    app: &str,
+    action: &str,
+    limit: u32,
+) -> Result<Vec<AuditRow>, String> {
     let mut rows = Vec::new();
-    for (start, path) in shards {
+    for (start, path) in shards(journal)? {
         if start > until || start.saturating_add(DAY_MS) <= since || rows.len() >= limit as usize {
             continue;
         }
@@ -349,6 +354,87 @@ pub fn query_audit(
         }
     }
     Ok(rows)
+}
+
+/// One row of the journal's `entries` table.
+pub struct Entry {
+    pub ts: i64,
+    pub session: String,
+    pub app: String,
+    pub kind: String,
+    pub route: Option<String>,
+    pub model: Option<String>,
+    pub body: String,
+}
+
+/// Appends one entry to the shard of its `ts`.
+pub fn append_entry(journal: &Path, entry: &Entry) -> Result<(), String> {
+    let path = shard_path(journal, entry.ts)?;
+    JOURNAL
+        .open(&path)?
+        .execute(
+            "INSERT INTO entries (ts, session, app, kind, route, model, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![entry.ts, entry.session, entry.app, entry.kind, entry.route, entry.model, entry.body],
+        )
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(())
+}
+
+/// The `user` and `assistant` entries `app` wrote in `session`, as `(kind, body)` in the order written.
+pub fn session_entries(
+    journal: &Path,
+    app: &str,
+    session: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let mut found = Vec::new();
+    for (_, path) in shards(journal)? {
+        let conn = JOURNAL.open(&path)?;
+        let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
+        let mut statement = conn
+            .prepare(
+                "SELECT kind, body FROM entries \
+                 WHERE app = ?1 AND session = ?2 AND kind IN ('user', 'assistant') ORDER BY ts, id",
+            )
+            .map_err(context)?;
+        for row in statement
+            .query_map(params![app, session], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(context)?
+        {
+            found.push(row.map_err(context)?);
+        }
+    }
+    Ok(found)
+}
+
+/// Whether "local only" is on: `local_only` in evolution's `meta`, off until first set (docs/ely-data.md section 8).
+pub fn local_only(root: &Path, now: i64) -> Result<bool, String> {
+    let path = EVOLUTION.path(root, now)?;
+    let value: Option<String> = EVOLUTION
+        .open(&path)?
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'local_only'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    match value.as_deref() {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(other) => Err(format!("{}: local_only is {other:?}", path.display())),
+    }
+}
+
+pub fn set_local_only(root: &Path, now: i64, enabled: bool) -> Result<(), String> {
+    let path = EVOLUTION.path(root, now)?;
+    EVOLUTION
+        .open(&path)?
+        .execute(
+            "INSERT INTO meta (key, value) VALUES ('local_only', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![if enabled { "true" } else { "false" }],
+        )
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(())
 }
 
 #[cfg(test)]

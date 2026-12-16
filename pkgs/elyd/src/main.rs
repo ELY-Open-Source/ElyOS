@@ -1,6 +1,7 @@
 //! elyd: the ElyOS AI service. It alone writes `/ely` and serves `org.elyos.Ely` on the system bus (docs/elyd.md).
 
 mod bus;
+mod chat;
 mod identity;
 mod models;
 mod store;
@@ -15,9 +16,15 @@ use std::sync::Arc;
 const ROOT: &str = "/ely";
 const APPS: &str = "/etc/ely/apps.json";
 const MODELS: &str = "/etc/ely/models.json";
+const PROVIDERS: &str = "/etc/ely/providers.json";
 
 fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // A panic's message can quote what a provider sent; the log gets its place only (D53).
+    std::panic::set_hook(Box::new(|info| match info.location() {
+        Some(at) => error!("elyd: panicked at {at}"),
+        None => error!("elyd: panicked"),
+    }));
     let Err(message) = run();
     error!("elyd: {message}");
     ExitCode::FAILURE
@@ -39,6 +46,10 @@ fn run() -> Result<Infallible, String> {
         &std::fs::read_to_string(MODELS).map_err(|e| format!("{MODELS}: {e}"))?,
     )
     .map_err(|e| format!("{MODELS}: {e}"))?;
+    let providers: chat::Providers = serde_json::from_str(
+        &std::fs::read_to_string(PROVIDERS).map_err(|e| format!("{PROVIDERS}: {e}"))?,
+    )
+    .map_err(|e| format!("{PROVIDERS}: {e}"))?;
     let root = PathBuf::from(ROOT);
     store::check_layout(&root)?;
     store::register_vec()?;
@@ -54,9 +65,11 @@ fn run() -> Result<Infallible, String> {
         apps,
         lookups,
     });
+    let chat = chat::Chat::new(Arc::clone(&elyd), providers, models.chat.sha256.clone())?;
     let _connection = zbus::blocking::connection::Builder::system()
         .and_then(|builder| builder.name("org.elyos.Ely"))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", bus::Audit(elyd)))
+        .and_then(|builder| builder.serve_at("/org/elyos/Ely", chat))
         .and_then(|builder| builder.build())
         .map_err(|e| format!("serving org.elyos.Ely: {e}"))?;
     info!("elyd: serving org.elyos.Ely for {owner_name} (UID {owner})");

@@ -1,5 +1,118 @@
-# elyd (PRD 2.2, T47, T48): it runs as elyd and alone may own org.elyos.Ely, answers the owner's applications that hold the scope, denies other applications, the unknown one and other users, writes every call to the audit and serves it back, and refuses to start beside a stray entry in /ely; it keeps the local models under their digests, and the inference service in the capped slice answers only elyd and is killed with its models under memory pressure.
+# elyd (PRD 2.2, 4.6, T47, T48, T49): it runs as elyd and alone may own org.elyos.Ely, answers the owner's applications that hold the scope, denies other applications, the unknown one and other users, writes every call to the audit and serves it back, and refuses to start beside a stray entry in /ely; it keeps the local models under their digests, and the inference service in the capped slice answers only elyd and is killed with its models under memory pressure; chat turns go local unless they name a cloud provider and bring its credential, every cloud request is audited as sent, and "local only" stops them.
 { pkgs, self, ... }:
+let
+  # A cloud provider stand-in on port 8090: it records each request's Authorization header and body and replies "Hello cloud"; to "slow" it sends one chunk and holds the connection, recording when it closes; to "leak" it ends with an unknown finish reason; to "unauthorized" it answers 401 in plain text; to "json" it answers 200 with a JSON error object; to "bom" it starts its event stream with a byte order mark. Port 8091 redirects every request to it.
+  cloud = pkgs.writers.writePython3 "ely-test-cloud" { flakeIgnore = [ "E501" ]; } ''
+    import json
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    LOG = "/var/lib/ely-test-cloud/requests.jsonl"
+
+
+    def record(entry):
+        with open(LOG, "a") as log:
+            log.write(json.dumps(entry) + "\n")
+
+
+    def chunk(content, finish):
+        return {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "stub-model", "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": finish}]}
+
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            record({"path": self.path, "authorization": self.headers.get("Authorization"), "body": body})
+            last = json.loads(body)["messages"][-1]["content"]
+            if last in ("unauthorized", "json"):
+                answer = b"nope" if last == "unauthorized" else b'{"error": {"message": "no"}}'
+                self.send_response(401 if last == "unauthorized" else 200)
+                self.send_header("Content-Type", "text/plain" if last == "unauthorized" else "application/json")
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            slow = last == "slow"
+            if last == "bom":
+                self.wfile.write(b"\xef\xbb\xbf")
+            events = {"slow": [chunk("Hello", None)], "leak": [chunk("Hello", "sk-echoed-7c2e")]}.get(last, [chunk("Hello", None), chunk(" cloud", "stop")])
+            for event in events:
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                self.wfile.flush()
+            if last == "leak":
+                record({"sent": "sk-echoed-7c2e"})
+            if not slow:
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
+            try:
+                while True:
+                    time.sleep(0.2)
+                    self.wfile.write(b": waiting\n\n")
+                    self.wfile.flush()
+            except OSError:
+                record({"closed": True})
+
+
+    class Redirect(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(307)
+            self.send_header("Location", f"http://127.0.0.1:8090{self.path}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+
+    open(LOG, "a").close()
+    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 8091), Redirect).serve_forever, daemon=True).start()
+    ThreadingHTTPServer(("127.0.0.1", 8090), Handler).serve_forever()
+  '';
+  # One chat turn over the system bus, its options read as JSON from stdin so a credential stays off command lines: prints the request ID, then each of its signals, as JSON lines; with --cancel it cancels the turn after its first Delta. A refused Start prints the error and exits 3.
+  client =
+    pkgs.writers.writePython3Bin "ely-test-chat"
+      {
+        libraries = [ pkgs.python3Packages.jeepney ];
+        flakeIgnore = [ "E501" ];
+      }
+      ''
+        import json
+        import sys
+
+        from jeepney import DBusAddress, HeaderFields, MatchRule, MessageType, new_method_call
+        from jeepney.io.blocking import open_dbus_connection
+
+        session, text, options = sys.argv[1], sys.argv[2], json.load(sys.stdin)
+        cancel = "--cancel" in sys.argv[3:]
+        chat = DBusAddress("/org/elyos/Ely", bus_name="org.elyos.Ely", interface="org.elyos.Ely.Chat")
+        connection = open_dbus_connection(bus="SYSTEM")
+        with connection.filter(MatchRule(type="signal", interface="org.elyos.Ely.Chat")) as signals:
+            reply = connection.send_and_get_reply(new_method_call(chat, "Start", "ssa{sv}", (session, text, {key: ("s", value) for key, value in options.items()})))
+            if reply.header.message_type == MessageType.error:
+                print(json.dumps({"error": reply.header.fields[HeaderFields.error_name], "message": reply.body[0]}), flush=True)
+                sys.exit(3)
+            request = reply.body[0]
+            print(json.dumps({"request": request}), flush=True)
+            while True:
+                signal = connection.recv_until_filtered(signals)
+                if signal.body[0] != request:
+                    continue
+                name = signal.header.fields[HeaderFields.member]
+                print(json.dumps({"signal": name, "args": list(signal.body[1:])}), flush=True)
+                if name in ("Done", "Failed"):
+                    break
+                if cancel:
+                    cancel = False
+                    answer = connection.send_and_get_reply(new_method_call(chat, "Cancel", "s", (request,)))
+                    assert answer.header.message_type == MessageType.method_return, answer.body
+      '';
+in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
     name = "elyd";
@@ -33,18 +146,43 @@ if pkgs.stdenv.hostPlatform.isLinux then
               dim = 384;
             };
           };
+          providers = {
+            stub = {
+              kind = "cloud";
+              endpoint = "http://127.0.0.1:8090/v1";
+              model = "stub-model";
+            };
+            # A local provider whose answer redirects to the cloud stand-in.
+            relay = {
+              kind = "local";
+              endpoint = "http://127.0.0.1:8091/v1";
+              model = "relay-model";
+            };
+          };
           apps = {
             "org.example.Audit-viewer".scopes = [ "audit.read" ];
+            "org.example.Chat".scopes = [ "chat" ];
+            "org.example.Settings".scopes = [ "evolution.manage" ];
             ely-shell.scopes = [ "audit.read" ];
             "org.example.Other".scopes = [ "chat" ];
             # Granted here so the test shows unknown gets nothing anyway.
             unknown.scopes = [ "audit.read" ];
           };
         };
+        # The tiny chat model would otherwise write until its context is full.
+        services.llama-cpp.settings.n-predict = 16;
+        systemd.services.ely-test-cloud = {
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            ExecStart = cloud;
+            StateDirectory = "ely-test-cloud";
+          };
+        };
         environment.systemPackages = [
           pkgs.dbus
           pkgs.sqlite
           pkgs.curl
+          client
         ];
         users.users = {
           ely = {
@@ -170,6 +308,116 @@ if pkgs.stdenv.hostPlatform.isLinux then
                 machine.succeed(f"test -e {path}")
                 status, output = machine.execute(f"runuser -u ely-inference -- ls {path} 2>&1")
                 assert status != 0 and "Permission denied" in output, (path, status, output)
+
+        CHAT = "app-ely-org.example.Chat-00000c4a.service"
+        # The same application in another unit: another connection, which may not cancel the first one's turn.
+        CHAT_AGAIN = "app-ely-org.example.Chat-00000c4c.service"
+        SETTINGS = "app-ely-org.example.Settings-00000c4b.service"
+        CREDENTIAL = "sk-ely-test-5f1d0c"
+
+        def chat_command(session, text, options, *flags):
+            return f"echo {shlex.quote(json.dumps(options))} | " + as_unit("ely", CHAT, f"ely-test-chat {shlex.quote(session)} {shlex.quote(text)} {' '.join(flags)}")
+
+        def turn(session, text, options, *flags):
+            status, output = machine.execute(chat_command(session, text, options, *flags))
+            return status, [json.loads(line) for line in output.splitlines()]
+
+        def requests():
+            return [json.loads(line) for line in machine.succeed("cat /var/lib/ely-test-cloud/requests.jsonl").splitlines()]
+
+        def local_only(enabled):
+            machine.succeed(as_unit("ely", SETTINGS, f"busctl --system call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Chat SetLocalOnly b {str(enabled).lower()}"))
+
+        def read_local_only():
+            return machine.succeed(as_unit("ely", CHAT, "busctl --system call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Chat LocalOnly")).strip()
+
+        with subtest("A turn naming no provider goes to the local inference service, streams to its caller, ends local with the chat model and is journaled"):
+            wait_for_inference()
+            status, lines = turn("s-local", "Hi", {})
+            assert status == 0, lines
+            deltas = "".join(line["args"][0] for line in lines if line.get("signal") == "Delta")
+            assert lines[-1] == {"signal": "Done", "args": ["local", DECLARED["chat"]["sha256"]]}, lines
+            journal = machine.succeed(f"sqlite3 -json /ely/journal/{day}.sqlite \"SELECT app, kind, route, model, body FROM entries WHERE session = 's-local' ORDER BY id\"")
+            assert json.loads(journal) == [
+                {"app": "org.example.Chat", "kind": "user", "route": None, "model": None, "body": "Hi"},
+                {"app": "org.example.Chat", "kind": "assistant", "route": "local", "model": DECLARED["chat"]["sha256"], "body": deltas},
+            ], journal
+            assert requests() == []
+
+        with subtest("A cloud turn needs the provider's credential, sends exactly what the audit records and carries the credential only in its header"):
+            status, lines = turn("s-cloud", "Hello", {"provider": "stub"})
+            assert status == 3 and lines[0]["error"] == "org.elyos.Ely.Error.Invalid", lines
+            status, lines = turn("s-cloud", "Hello", {"provider": "stub", "credential": CREDENTIAL})
+            assert status == 0 and lines[1:] == [
+                {"signal": "Delta", "args": ["Hello"]},
+                {"signal": "Delta", "args": [" cloud"]},
+                {"signal": "Done", "args": ["cloud", "stub-model"]},
+            ], lines
+            status, lines = turn("s-cloud", "Again", {"provider": "stub", "credential": CREDENTIAL})
+            assert status == 0 and lines[-1]["signal"] == "Done", lines
+            sent = requests()
+            assert [entry["authorization"] for entry in sent] == [f"Bearer {CREDENTIAL}"] * 2, sent
+            assert [message["content"] for message in json.loads(sent[1]["body"])["messages"]] == ["Hello", "Hello cloud", "Again"], sent[1]
+            audited = [row for row in query("ely", VIEWER, action="cloud.send")]
+            assert [(row[1], row[3], row[4]) for row in audited] == [("org.example.Chat", "stub", "allowed")] * 2, audited
+            assert [json.loads(row[5]) for row in audited] == [json.loads(entry["body"]) for entry in sent], (audited, sent)
+            machine.succeed(f"grep -rqF {CREDENTIAL} /var/lib/ely-test-cloud")
+            status, output = machine.execute(f"grep -rlF {CREDENTIAL} /ely")
+            assert status == 1, (status, output)
+            assert CREDENTIAL not in machine.succeed("journalctl --no-pager")
+
+        with subtest("A provider's HTTP error ends the turn with its status, a reply that is no event stream or holds an event that is no chat completion chunk ends it as stream without reaching the log, and a leading byte order mark is read past"):
+            status, lines = turn("s-errors", "unauthorized", {"provider": "stub", "credential": CREDENTIAL})
+            assert status == 0 and lines[-1] == {"signal": "Failed", "args": ["http 401"]}, lines
+            status, lines = turn("s-errors", "json", {"provider": "stub", "credential": CREDENTIAL})
+            assert status == 0 and lines[-1] == {"signal": "Failed", "args": ["stream"]}, lines
+            status, lines = turn("s-bom", "bom", {"provider": "stub", "credential": CREDENTIAL})
+            assert status == 0 and lines[1:] == [
+                {"signal": "Delta", "args": ["Hello"]},
+                {"signal": "Delta", "args": [" cloud"]},
+                {"signal": "Done", "args": ["cloud", "stub-model"]},
+            ], lines
+            status, lines = turn("s-errors", "leak", {"provider": "stub", "credential": CREDENTIAL})
+            assert status == 0 and lines[-1] == {"signal": "Failed", "args": ["stream"]}, lines
+            assert {"sent": "sk-echoed-7c2e"} in requests()
+            assert "sk-echoed-7c2e" not in machine.succeed("journalctl --no-pager")
+
+        with subtest("With local only on, a cloud turn is denied and audited and nothing reaches the provider, through a restart; a local provider's redirect is not followed; local turns go on"):
+            assert read_local_only() == "b false"
+            machine.succeed("dbus-monitor --system \"type='signal',interface='org.elyos.Ely.Chat',member='LocalOnlyChanged'\" > /tmp/changed.txt 2>&1 &")
+            machine.wait_until_succeeds("grep -qF NameAcquired /tmp/changed.txt")
+            local_only(True)
+            machine.wait_until_succeeds("grep -A1 LocalOnlyChanged /tmp/changed.txt | grep -qF 'boolean true'")
+            machine.succeed("systemctl restart elyd.service")
+            assert read_local_only() == "b true"
+            count = len(requests())
+            status, lines = turn("s-cloud", "Hello", {"provider": "stub", "credential": CREDENTIAL})
+            assert status == 3 and lines[0]["error"] == "org.elyos.Ely.Error.Denied", lines
+            assert len(requests()) == count
+            assert query("ely", VIEWER, action="cloud.send")[-1][1:] == ("org.example.Chat", "cloud.send", "stub", "denied", "local only")
+            status, lines = turn("s-relay", "Hello", {"provider": "relay"})
+            assert status == 0 and lines[-1] == {"signal": "Failed", "args": ["http 307"]}, lines
+            assert len(requests()) == count
+            wait_for_inference()
+            status, lines = turn("s-local", "Hi", {})
+            assert status == 0 and lines[-1]["signal"] == "Done", lines
+            local_only(False)
+
+        with subtest("Cancel ends only the caller's own turn, and turning local only on ends a cloud turn in progress and closes its connection"):
+            status, lines = turn("s-slow", "slow", {"provider": "stub", "credential": CREDENTIAL}, "--cancel")
+            assert status == 0 and lines[1:] == [{"signal": "Delta", "args": ["Hello"]}, {"signal": "Failed", "args": ["cancelled"]}], lines
+            machine.wait_until_succeeds("grep -qF closed /var/lib/ely-test-cloud/requests.jsonl")
+            machine.succeed(": > /var/lib/ely-test-cloud/requests.jsonl")
+            machine.succeed(f"({chat_command('s-slow', 'slow', {'provider': 'stub', 'credential': CREDENTIAL})}) > /tmp/slow.jsonl &")
+            machine.wait_until_succeeds("grep -qF Delta /tmp/slow.jsonl")
+            request = json.loads(machine.succeed("head -n 1 /tmp/slow.jsonl"))["request"]
+            status, output = machine.execute(as_unit("ely", CHAT_AGAIN, f"busctl --system call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Chat Cancel s {request} 2>&1"))
+            assert status != 0 and "no turn" in output, (status, output)
+            local_only(True)
+            machine.wait_until_succeeds("grep -qF Failed /tmp/slow.jsonl")
+            assert json.loads(machine.succeed("tail -n 1 /tmp/slow.jsonl")) == {"signal": "Failed", "args": ["cancelled"]}
+            machine.wait_until_succeeds("grep -qF closed /var/lib/ely-test-cloud/requests.jsonl")
+            local_only(False)
 
         with subtest("The owner's application with audit.read gets an answer that holds its own call"):
             rows = query("ely", VIEWER)

@@ -17,11 +17,13 @@ pub enum Error {
     #[zbus(error)]
     ZBus(zbus::Error),
     Denied(String),
+    NotFound(String),
+    Invalid(String),
     Failed(String),
 }
 
 impl Error {
-    fn failed(message: String) -> Self {
+    pub fn failed(message: String) -> Self {
         error!("elyd: {message}");
         Error::Failed(message)
     }
@@ -36,9 +38,9 @@ pub struct Elyd {
 }
 
 /// A caller as far as the bus and `/proc` tell: a failed lookup leaves the UID unknown or the application `unknown`, and is denied and audited like any refusal.
-struct Caller {
+pub struct Caller {
     uid: Option<u32>,
-    app: String,
+    pub app: String,
 }
 
 /// Why `uid` running `app` may not use `scope`, or `None` when it may.
@@ -72,7 +74,7 @@ pub fn now_ms() -> i64 {
 }
 
 impl Elyd {
-    fn caller(&self, header: &Header<'_>) -> Caller {
+    pub fn caller(&self, header: &Header<'_>) -> Caller {
         let Some(sender) = header.sender() else {
             warn!("elyd: a call came without a sender");
             return Caller {
@@ -117,7 +119,7 @@ impl Elyd {
     }
 
     /// Decides the call by the owner's UID and `scope`, writes its audit row, and fails it when denied.
-    fn authorize(
+    pub fn authorize(
         &self,
         caller: &Caller,
         scope: &str,

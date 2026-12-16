@@ -1,0 +1,696 @@
+//! `org.elyos.Ely.Chat`: one turn of a conversation, routed to the local inference service or a provider and streamed back to its caller alone (docs/elyd.md sections 3 to 5).
+
+use crate::bus::{Elyd, Error, now_ms};
+use crate::store::{self, AuditRow, Entry};
+use async_openai::types::chat::{
+    ChatCompletionRequestAssistantMessage, ChatCompletionRequestMessage,
+    ChatCompletionRequestUserMessage, CreateChatCompletionRequest,
+    CreateChatCompletionStreamResponse,
+};
+use bytes::Bytes;
+use eventsource_stream::{EventStreamError, Eventsource};
+use futures::{FutureExt, Stream, StreamExt};
+use log::{error, info, warn};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use reqwest::redirect::Policy;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fmt::Display;
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{RwLock, oneshot};
+use tokio::task::JoinHandle;
+use zbus::message::Header;
+use zbus::names::UniqueName;
+use zbus::object_server::SignalEmitter;
+use zbus::zvariant::OwnedValue;
+use zbus::{Connection, interface};
+
+const PATH: &str = "/org/elyos/Ely";
+const BOM: &[u8] = b"\xEF\xBB\xBF";
+/// The most bytes elyd reads of one reply (docs/elyd.md section 3).
+pub const REPLY_LIMIT: usize = 4 * 1024 * 1024;
+
+/// Where a provider computes: on this machine or away from it.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Local,
+    Cloud,
+}
+
+/// One of `ely.ai.providers`.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct Provider {
+    pub kind: Kind,
+    pub endpoint: String,
+    pub model: String,
+}
+
+/// The contents of `/etc/ely/providers.json`: the inference service's socket and the named providers.
+#[derive(Deserialize)]
+pub struct Providers {
+    pub socket: PathBuf,
+    pub providers: HashMap<String, Provider>,
+}
+
+/// Where one turn goes: the inference service, or a named provider.
+#[derive(Debug, PartialEq)]
+pub enum Route<'a> {
+    Inference,
+    Provider(&'a str, &'a Provider),
+}
+
+/// Why a turn may not go where it asked.
+#[derive(Debug, PartialEq)]
+pub enum Refusal {
+    NoProvider(String),
+    LocalOnly(String),
+    NoCredential(String),
+    CredentialForLocal(String),
+}
+
+/// The route for a turn that asked for `provider` and holds a credential or not, while "local only" is `local_only` (docs/elyd.md section 5).
+pub fn route<'a>(
+    providers: &'a HashMap<String, Provider>,
+    provider: Option<&'a str>,
+    credential: bool,
+    local_only: bool,
+) -> Result<Route<'a>, Refusal> {
+    let Some(name) = provider else {
+        return if credential {
+            Err(Refusal::CredentialForLocal(
+                "the inference service".to_owned(),
+            ))
+        } else {
+            Ok(Route::Inference)
+        };
+    };
+    let found = providers
+        .get(name)
+        .ok_or_else(|| Refusal::NoProvider(name.to_owned()))?;
+    match (found.kind, credential) {
+        (Kind::Local, false) => Ok(Route::Provider(name, found)),
+        (Kind::Local, true) => Err(Refusal::CredentialForLocal(name.to_owned())),
+        (Kind::Cloud, _) if local_only => Err(Refusal::LocalOnly(name.to_owned())),
+        (Kind::Cloud, false) => Err(Refusal::NoCredential(name.to_owned())),
+        (Kind::Cloud, true) => Ok(Route::Provider(name, found)),
+    }
+}
+
+/// The `provider` and `credential` options of `Start`; any other option, or a credential that cannot go in a header, is invalid.
+pub fn options(
+    mut options: HashMap<String, OwnedValue>,
+) -> Result<(Option<String>, Option<String>), Error> {
+    let mut take = |key: &str| -> Result<Option<String>, Error> {
+        options
+            .remove(key)
+            .map(|value| {
+                String::try_from(value)
+                    .map_err(|_| Error::Invalid(format!("the option {key} is not a string")))
+            })
+            .transpose()
+    };
+    let provider = take("provider")?;
+    let credential = take("credential")?;
+    if let Some(key) = options.keys().next() {
+        return Err(Error::Invalid(format!("no option {key}")));
+    }
+    if credential
+        .as_deref()
+        .is_some_and(|c| c.is_empty() || HeaderValue::from_str(&format!("Bearer {c}")).is_err())
+    {
+        return Err(Error::Invalid(
+            "the credential is empty or cannot go in a header".to_owned(),
+        ));
+    }
+    Ok((provider, credential))
+}
+
+/// How a request to a provider ended short of a finished reply: the `error` of `Failed` (docs/elyd.md section 3).
+#[derive(Debug, PartialEq)]
+pub enum Ended {
+    Network,
+    Http(u16),
+    Stream,
+    Interrupted,
+    Failed,
+}
+
+impl Ended {
+    pub fn error(&self) -> String {
+        match self {
+            Ended::Network => "network".to_owned(),
+            Ended::Http(status) => format!("http {status}"),
+            Ended::Stream => "stream".to_owned(),
+            Ended::Interrupted => "interrupted".to_owned(),
+            Ended::Failed => "failed".to_owned(),
+        }
+    }
+}
+
+/// What one server-sent event's data adds to a reply: its text, and whether the provider says it finished; `[DONE]` finishes it too. Never logs the data, which can echo the conversation or the credential.
+pub fn read_event(request_id: &str, data: &str) -> Result<(String, bool), Ended> {
+    if data == "[DONE]" {
+        return Ok((String::new(), true));
+    }
+    let chunk: CreateChatCompletionStreamResponse = serde_json::from_str(data).map_err(|e| {
+        warn!(
+            "elyd: chat turn {request_id}: an event that is no chat completion chunk ({:?} at line {} column {})",
+            e.classify(),
+            e.line(),
+            e.column()
+        );
+        Ended::Stream
+    })?;
+    Ok(match chunk.choices.into_iter().next() {
+        None => (String::new(), false),
+        Some(choice) => (
+            choice.delta.content.unwrap_or_default(),
+            choice.finish_reason.is_some(),
+        ),
+    })
+}
+
+/// Whether a `Content-Type` value names an event stream: its media type, without parameters and in any case; a missing header does not.
+pub fn is_event_stream(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|value| {
+        value
+            .split(';')
+            .next()
+            .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/event-stream"))
+    })
+}
+
+/// `bytes` without one leading byte order mark (eventsource-stream 0.2.3 slices inside it and panics), ending with `Stream` past `REPLY_LIMIT` bytes and `Network` on a transport error.
+pub fn prepare<S, E>(request_id: String, bytes: S) -> impl Stream<Item = Result<Bytes, Ended>>
+where
+    S: Stream<Item = Result<Bytes, E>> + Unpin,
+    E: Display,
+{
+    let state = (bytes, Some(Vec::new()), 0usize, false, request_id);
+    futures::stream::unfold(
+        state,
+        |(mut bytes, mut head, mut total, ended, request_id)| async move {
+            if ended {
+                return None;
+            }
+            loop {
+                match bytes.next().await {
+                    None => {
+                        let rest = head.take().filter(|rest| !rest.is_empty())?;
+                        return Some((
+                            Ok(Bytes::from(rest)),
+                            (bytes, None, total, true, request_id),
+                        ));
+                    }
+                    Some(Err(e)) => {
+                        warn!("elyd: chat turn {request_id}: {e}");
+                        return Some((Err(Ended::Network), (bytes, None, total, true, request_id)));
+                    }
+                    Some(Ok(chunk)) => {
+                        total += chunk.len();
+                        if total > REPLY_LIMIT {
+                            warn!(
+                                "elyd: chat turn {request_id}: the reply passed {REPLY_LIMIT} bytes"
+                            );
+                            return Some((
+                                Err(Ended::Stream),
+                                (bytes, None, total, true, request_id),
+                            ));
+                        }
+                        let chunk = match head.take() {
+                            None => chunk,
+                            Some(mut start) => {
+                                start.extend_from_slice(&chunk);
+                                if start.len() < BOM.len() && BOM.starts_with(&start) {
+                                    head = Some(start);
+                                    continue;
+                                }
+                                match start.strip_prefix(BOM) {
+                                    Some(rest) => Bytes::copy_from_slice(rest),
+                                    None => Bytes::from(start),
+                                }
+                            }
+                        };
+                        if !chunk.is_empty() {
+                            return Some((Ok(chunk), (bytes, head, total, false, request_id)));
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+/// Reads a reply's event stream, handing each piece of text to `delta`; its whole text once the provider says it finished.
+pub async fn read_reply<S, F, Fut>(
+    request_id: &str,
+    bytes: S,
+    mut delta: F,
+) -> Result<String, Ended>
+where
+    S: Stream<Item = Result<Bytes, Ended>>,
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = Result<(), Ended>>,
+{
+    let mut events = std::pin::pin!(bytes.eventsource());
+    let mut text = String::new();
+    while let Some(event) = events.next().await {
+        let event = event.map_err(|e| match e {
+            EventStreamError::Transport(ended) => ended,
+            EventStreamError::Utf8(_) => {
+                warn!("elyd: chat turn {request_id}: the reply is not UTF-8");
+                Ended::Stream
+            }
+            EventStreamError::Parser(_) => {
+                warn!("elyd: chat turn {request_id}: the reply is no event stream");
+                Ended::Stream
+            }
+        })?;
+        let (piece, finished) = read_event(request_id, &event.data)?;
+        if !piece.is_empty() {
+            text.push_str(&piece);
+            delta(piece).await?;
+        }
+        if finished {
+            return Ok(text);
+        }
+    }
+    Err(Ended::Interrupted)
+}
+
+/// Waits for `reply` unless stopped first, a panic in it ending as `Failed`; the turn's end if this task then takes the turn out of `turns`, `None` when a canceller took it.
+pub async fn finish<V>(
+    turns: &Mutex<HashMap<String, V>>,
+    request_id: &str,
+    stopped: oneshot::Receiver<()>,
+    reply: impl Future<Output = Result<String, Ended>>,
+) -> Option<Result<String, Ended>> {
+    let ended = tokio::select! {
+        biased;
+        _ = stopped => return None,
+        ended = AssertUnwindSafe(reply).catch_unwind() => ended.unwrap_or_else(|_| {
+            error!("elyd: chat turn {request_id}: reading the reply panicked");
+            Err(Ended::Failed)
+        }),
+    };
+    turns
+        .lock()
+        .expect("no thread panics holding the turns")
+        .remove(request_id)?;
+    Some(ended)
+}
+
+/// A turn in progress: whose it is, whether it goes to the cloud, where its signals go, and how to stop it.
+struct Running {
+    owner: UniqueName<'static>,
+    cloud: bool,
+    emitter: SignalEmitter<'static>,
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+type Turns = Arc<Mutex<HashMap<String, Running>>>;
+
+fn lock(turns: &Turns) -> std::sync::MutexGuard<'_, HashMap<String, Running>> {
+    turns.lock().expect("no thread panics holding the turns")
+}
+
+/// Ends `running`, a turn its caller took out of the turns and so decided: it stops the reply, waits for its task, then sends `Failed(request, "cancelled")`.
+async fn cancel(request: &str, running: Running) {
+    if running.stop.send(()).is_err() {
+        info!("elyd: chat turn {request} had stopped on its own");
+    }
+    if let Err(e) = running.task.await {
+        warn!("elyd: chat turn {request} ended abnormally: {e}");
+    }
+    if let Err(e) = Chat::failed(&running.emitter, request, "cancelled").await {
+        warn!("elyd: chat turn {request}: telling its caller: {e}");
+    }
+}
+
+pub struct Chat {
+    elyd: Arc<Elyd>,
+    /// Held for reading from reading "local only" to entering the turn by whatever routes a turn, for writing by `SetLocalOnly` from storing the value to announcing it.
+    routing: RwLock<()>,
+    providers: Providers,
+    chat_model: String,
+    inference: reqwest::Client,
+    remote: reqwest::Client,
+    runtime: tokio::runtime::Runtime,
+    turns: Turns,
+    next: AtomicU64,
+}
+
+impl Chat {
+    /// Neither client follows redirects: a turn goes only to the endpoint it was routed and audited to.
+    pub fn new(elyd: Arc<Elyd>, providers: Providers, chat_model: String) -> Result<Self, String> {
+        let inference = reqwest::Client::builder()
+            .unix_socket(providers.socket.clone())
+            .redirect(Policy::none())
+            .build()
+            .map_err(|e| format!("the inference service's client: {e}"))?;
+        let remote = reqwest::Client::builder()
+            .redirect(Policy::none())
+            .build()
+            .map_err(|e| format!("the providers' client: {e}"))?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("the chat runtime: {e}"))?;
+        Ok(Chat {
+            elyd,
+            routing: RwLock::new(()),
+            providers,
+            chat_model,
+            inference,
+            remote,
+            runtime,
+            turns: Arc::new(Mutex::new(HashMap::new())),
+            next: AtomicU64::new(0),
+        })
+    }
+}
+
+#[interface(name = "org.elyos.Ely.Chat")]
+impl Chat {
+    /// Starts one turn of `session` and returns its request ID; the reply comes as `Delta`, then `Done` or `Failed`, sent to the caller alone.
+    async fn start(
+        &self,
+        session: String,
+        text: String,
+        options: HashMap<String, OwnedValue>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<String, Error> {
+        let caller = self.elyd.caller(&header);
+        self.elyd
+            .authorize(&caller, "chat", "Chat.Start", &session)?;
+        let (provider, credential) = crate::chat::options(options)?;
+        // No await follows until the turn is entered, so this guard spans exactly that.
+        let _routing = self.routing.read().await;
+        let local_only = store::local_only(&self.elyd.root, now_ms()).map_err(Error::failed)?;
+        let journal = self.elyd.root.join("journal");
+        let audit = |target: &str, decision: &str, detail: String| -> Result<(), Error> {
+            let row: AuditRow = (
+                now_ms(),
+                caller.app.clone(),
+                "cloud.send".to_owned(),
+                target.to_owned(),
+                decision.to_owned(),
+                detail,
+            );
+            store::append_audit(&journal, &row).map_err(Error::failed)
+        };
+        let (endpoint, client, model, cloud) = match route(
+            &self.providers.providers,
+            provider.as_deref(),
+            credential.is_some(),
+            local_only,
+        ) {
+            Ok(Route::Inference) => (
+                "http://localhost/v1".to_owned(),
+                self.inference.clone(),
+                self.chat_model.clone(),
+                false,
+            ),
+            Ok(Route::Provider(_, found)) => (
+                found.endpoint.clone(),
+                self.remote.clone(),
+                found.model.clone(),
+                found.kind == Kind::Cloud,
+            ),
+            Err(Refusal::LocalOnly(name)) => {
+                audit(&name, "denied", "local only".to_owned())?;
+                info!("elyd: refused {name} to {}: local only is on", caller.app);
+                return Err(Error::Denied(format!(
+                    "local only is on and {name} is a cloud provider"
+                )));
+            }
+            Err(Refusal::NoProvider(name)) => {
+                return Err(Error::NotFound(format!("no provider {name}")));
+            }
+            Err(Refusal::NoCredential(name)) => {
+                return Err(Error::Invalid(format!(
+                    "{name} is a cloud provider and needs a credential"
+                )));
+            }
+            Err(Refusal::CredentialForLocal(name)) => {
+                return Err(Error::Invalid(format!(
+                    "{name} computes locally and takes no credential"
+                )));
+            }
+        };
+        let label = if cloud { "cloud" } else { "local" };
+        let mut messages: Vec<ChatCompletionRequestMessage> =
+            store::session_entries(&journal, &caller.app, &session)
+                .map_err(Error::failed)?
+                .into_iter()
+                .map(|(kind, body)| match kind.as_str() {
+                    "user" => ChatCompletionRequestUserMessage::from(body).into(),
+                    _ => ChatCompletionRequestAssistantMessage::from(body.as_str()).into(),
+                })
+                .collect();
+        messages.push(ChatCompletionRequestUserMessage::from(text.as_str()).into());
+        let body = serde_json::to_string(&CreateChatCompletionRequest {
+            model: model.clone(),
+            messages,
+            stream: Some(true),
+            ..Default::default()
+        })
+        .map_err(|e| Error::failed(format!("serializing a chat request: {e}")))?;
+        let entry = |kind: &str, body: String, route: Option<&str>| Entry {
+            ts: now_ms(),
+            session: session.clone(),
+            app: caller.app.clone(),
+            kind: kind.to_owned(),
+            route: route.map(str::to_owned),
+            model: route.map(|_| model.clone()),
+            body,
+        };
+        store::append_entry(&journal, &entry("user", text, None)).map_err(Error::failed)?;
+        if cloud {
+            audit(
+                provider.as_deref().unwrap_or_default(),
+                "allowed",
+                body.clone(),
+            )?;
+        }
+        let mut request = client
+            .post(format!(
+                "{}/chat/completions",
+                endpoint.trim_end_matches('/')
+            ))
+            .header(CONTENT_TYPE, "application/json")
+            .header(ACCEPT, "text/event-stream")
+            .body(body);
+        if let Some(credential) = credential {
+            let mut value = HeaderValue::from_str(&format!("Bearer {credential}"))
+                .map_err(|_| Error::Invalid("the credential cannot go in a header".to_owned()))?;
+            value.set_sensitive(true);
+            request = request.header(AUTHORIZATION, value);
+        }
+        let owner = header
+            .sender()
+            .ok_or_else(|| Error::failed("a call came without a sender".to_owned()))?
+            .to_owned();
+        let emitter = SignalEmitter::new(connection, PATH)
+            .map_err(|e| Error::failed(format!("the chat signals: {e}")))?
+            .set_destination(owner.clone().into())
+            .into_owned();
+        let id = format!("{}-{}", now_ms(), self.next.fetch_add(1, Ordering::Relaxed));
+        let assistant = entry("assistant", String::new(), Some(label));
+        let (stop, stopped) = oneshot::channel();
+        let turns = Arc::clone(&self.turns);
+        let request_id = id.clone();
+        let task_emitter = emitter.clone();
+        // The task decides its own end only if it can take itself out of the turns; Cancel and SetLocalOnly take it out first to decide it as cancelled. It is entered before it can run.
+        {
+            let mut entered = lock(&self.turns);
+            let task = self.runtime.spawn(async move {
+                let Some(ended) = finish(
+                    &turns,
+                    &request_id,
+                    stopped,
+                    reply(&task_emitter, &request_id, request),
+                )
+                .await
+                else {
+                    return;
+                };
+                let sent = match ended.and_then(|text| {
+                    store::append_entry(
+                        &journal,
+                        &Entry {
+                            ts: now_ms(),
+                            body: text,
+                            ..assistant
+                        },
+                    )
+                    .map_err(|e| {
+                        warn!("elyd: chat turn {request_id}: {e}");
+                        Ended::Failed
+                    })
+                }) {
+                    Ok(()) => Chat::done(&task_emitter, &request_id, label, &model).await,
+                    Err(ended) => {
+                        info!("elyd: chat turn {request_id} via {label} ended: {ended:?}");
+                        Chat::failed(&task_emitter, &request_id, &ended.error()).await
+                    }
+                };
+                if let Err(e) = sent {
+                    warn!("elyd: chat turn {request_id}: telling its caller: {e}");
+                }
+            });
+            entered.insert(
+                id.clone(),
+                Running {
+                    owner,
+                    cloud,
+                    emitter,
+                    stop,
+                    task,
+                },
+            );
+        }
+        info!("elyd: chat turn {id} of {} goes {label}", caller.app);
+        Ok(id)
+    }
+
+    /// Ends the caller's turn `request` if it is still in progress; a call that ends it returns after its `Failed` saying `cancelled` was sent, any other gets `NotFound`.
+    async fn cancel(
+        &self,
+        request: String,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<(), Error> {
+        let caller = self.elyd.caller(&header);
+        self.elyd
+            .authorize(&caller, "chat", "Chat.Cancel", &request)?;
+        let taken = {
+            let mut turns = lock(&self.turns);
+            let mine = turns.get(&request).is_some_and(|running| {
+                header
+                    .sender()
+                    .is_some_and(|sender| *sender == running.owner)
+            });
+            if mine { turns.remove(&request) } else { None }
+        };
+        let Some(running) = taken else {
+            return Err(Error::NotFound(format!(
+                "no turn {request} of this connection in progress"
+            )));
+        };
+        cancel(&request, running).await;
+        Ok(())
+    }
+
+    /// Whether nothing goes to a cloud provider.
+    async fn local_only(&self, #[zbus(header)] header: Header<'_>) -> Result<bool, Error> {
+        let caller = self.elyd.caller(&header);
+        self.elyd.authorize(&caller, "chat", "Chat.LocalOnly", "")?;
+        store::local_only(&self.elyd.root, now_ms()).map_err(Error::failed)
+    }
+
+    /// Turns "local only" on or off; turning it on ends every cloud turn in progress, each with `Failed` saying `cancelled`, before it returns. A failed announcement is `Failed` with the value already changed.
+    async fn set_local_only(
+        &self,
+        enabled: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let caller = self.elyd.caller(&header);
+        self.elyd.authorize(
+            &caller,
+            "evolution.manage",
+            "Chat.SetLocalOnly",
+            if enabled { "true" } else { "false" },
+        )?;
+        let _routing = self.routing.write().await;
+        store::set_local_only(&self.elyd.root, now_ms(), enabled).map_err(Error::failed)?;
+        if enabled {
+            let cloud: Vec<(String, Running)> = {
+                let mut turns = lock(&self.turns);
+                let ids: Vec<String> = turns
+                    .iter()
+                    .filter(|(_, running)| running.cloud)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                ids.into_iter()
+                    .filter_map(|id| turns.remove(&id).map(|running| (id, running)))
+                    .collect()
+            };
+            for (request, running) in cloud {
+                cancel(&request, running).await;
+            }
+        }
+        info!(
+            "elyd: {} turned local only {}",
+            caller.app,
+            if enabled { "on" } else { "off" }
+        );
+        Chat::local_only_changed(&emitter, enabled)
+            .await
+            .map_err(|e| {
+                Error::failed(format!(
+                    "local only is now {enabled}, but announcing it failed: {e}"
+                ))
+            })
+    }
+
+    #[zbus(signal)]
+    async fn delta(emitter: &SignalEmitter<'_>, request: &str, text: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn done(
+        emitter: &SignalEmitter<'_>,
+        request: &str,
+        route: &str,
+        model: &str,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn failed(emitter: &SignalEmitter<'_>, request: &str, error: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn local_only_changed(emitter: &SignalEmitter<'_>, enabled: bool) -> zbus::Result<()>;
+}
+
+/// Sends `request` and streams the reply to `request_id` as `Delta` signals; its whole text once the provider says it finished.
+async fn reply(
+    emitter: &SignalEmitter<'_>,
+    request_id: &str,
+    request: reqwest::RequestBuilder,
+) -> Result<String, Ended> {
+    let response = request.send().await.map_err(|e| {
+        warn!("elyd: chat turn {request_id}: {e}");
+        Ended::Network
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        warn!("elyd: chat turn {request_id}: status {status}");
+        return Err(Ended::Http(status.as_u16()));
+    }
+    let content_type = response.headers().get(CONTENT_TYPE);
+    if !is_event_stream(content_type.and_then(|value| value.to_str().ok())) {
+        warn!(
+            "elyd: chat turn {request_id}: the reply's Content-Type is {content_type:?}, not an event stream"
+        );
+        return Err(Ended::Stream);
+    }
+    let bytes = prepare(request_id.to_owned(), response.bytes_stream());
+    read_reply(request_id, bytes, |piece| async move {
+        Chat::delta(emitter, request_id, &piece).await.map_err(|e| {
+            warn!("elyd: chat turn {request_id}: telling its caller: {e}");
+            Ended::Failed
+        })
+    })
+    .await
+}
+
+#[cfg(test)]
+#[path = "chat_tests.rs"]
+mod tests;
