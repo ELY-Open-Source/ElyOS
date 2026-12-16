@@ -1,5 +1,4 @@
-# Boots ely.desktop with two local providers and a cloud one served by loopback stubs and checks the ai-panel: streaming, destination labels, the keyring key,
-# errors and retry, "local only" on every path, `ask`, scrolling, no exclusive zone, and that neither the key nor the conversation reaches a log.
+# Boots ely.desktop and elyd with loopback provider stubs and checks the ai-panel through elyd (T50): streaming, labels, the built-in model, keys, errors, retry, "local only", `ask`, scrolling, no leaks.
 {
   pkgs,
   lib,
@@ -16,203 +15,24 @@ let
   };
   key = "ely-test-key-5c1e9a7d";
   keyFile = pkgs.writeText "ai-panel-test-key" key;
-  # An OpenAI-compatible chat completions stub. POST /control/mode sets how the next request is answered:
-  # full; hold (first chunk, then wait for /control/release or the client hanging up); hold-drop (as hold, then reset the connection);
-  # drop (first chunk, then reset); linger (everything and [DONE], then keep the connection open until the client hangs up);
-  # multiline (the first event's JSON over one data line per JSON line); long-hold (sixty paragraphs, then as hold, then sixty more);
-  # 401, leak-error and leak-bad (an HTTP 401 body, an error event, a data line that is not JSON, each echoing the Authorization header and the last user message);
-  # crlf-hold (as hold, every line ending in CRLF); auth-sse (HTTP 401 with an event-stream body: an error event, then [DONE]); http-done (HTTP 500 whose body is [DONE]);
-  # cut-done (first chunk, then "data: [DONE]" with no line end, then reset); null (an event whose data is null, then wait for the client to hang up);
-  # bom-hold (as hold, the body starting with a byte order mark); pings (fifty thousand ": ping" comment lines, then as linger);
-  # wide-pings (as pings, with 560000 ": 保活" lines: 5040000 bytes, 2800000 characters);
-  # latin1-long (a header value with the ISO-8859-1 byte E9, the first chunk, then a data value of 1048577 bytes that never ends, until the client hangs up);
-  # bad-line (the first chunk, then a data line whose value is the byte FF, with no blank line after it, until the client hangs up).
-  stub = pkgs.writers.writePython3 "ai-stub" { flakeIgnore = [ "E501" ]; } ''
-    import json
-    import os
-    import select
-    import socket
-    import struct
-    import sys
-    import threading
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-    FIRST = "第一段"
-    REST = ["第二段", "。"]
-    LONG = [f"第{i}行\n\n" for i in range(1, 61)]
-    LONG_REST = [f"后{i}行\n\n" for i in range(1, 61)]
-
-
-    class State:
-        def __init__(self):
-            self.lock = threading.Lock()
-            self.mode = "full"
-            self.requests = 0
-            self.authorization = []
-            self.curlrc = []
-            self.messages = []
-            self.disconnects = 0
-            self.release_read, self.release_write = os.pipe()
-
-
-    STATE = State()
-
-
-    class Handler(BaseHTTPRequestHandler):
-        def reply(self, status, body):
-            data = body.encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def do_GET(self):
-            if self.path != "/control/state":
-                self.reply(404, "{}")
-                return
-            with STATE.lock:
-                body = json.dumps({"requests": STATE.requests, "authorization": STATE.authorization, "curlrc": STATE.curlrc, "messages": STATE.messages, "disconnects": STATE.disconnects})
-            self.reply(200, body)
-
-        def do_POST(self):
-            data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-            if self.path == "/control/mode":
-                with STATE.lock:
-                    STATE.mode = data.decode()
-                self.reply(200, "{}")
-            elif self.path == "/control/release":
-                os.write(STATE.release_write, b"r")
-                self.reply(200, "{}")
-            elif self.path == "/v1/chat/completions":
-                self.chat(json.loads(data))
-            else:
-                self.reply(404, "{}")
-
-        def chat(self, request):
-            authorization = self.headers.get("Authorization")
-            with STATE.lock:
-                STATE.requests += 1
-                STATE.authorization.append(authorization)
-                STATE.curlrc.append(self.headers.get("X-Ely-Curlrc"))
-                STATE.messages.append(request["messages"])
-                mode, STATE.mode = STATE.mode, "full"
-            print(f"chat completion #{STATE.requests}: mode {mode}, model {request['model']}, stream {request['stream']}", flush=True)
-            echo = f"{authorization} {request['messages'][-1]['content']}"
-            if mode == "401":
-                self.reply(401, json.dumps({"error": {"message": echo}}))
-                return
-            self.eol = "\r\n" if mode == "crlf-hold" else "\n"
-            self.send_response({"auth-sse": 401, "http-done": 500}.get(mode, 200))
-            self.send_header("Content-Type", "text/event-stream")
-            if mode == "latin1-long":
-                self.send_header("X-Server", "caf\u00e9")
-            self.end_headers()
-            if mode == "bad-line":
-                self.event(FIRST)
-                self.wfile.write(b"data: \xff\n")
-                self.wfile.flush()
-                self.wait_for_hangup()
-                return
-            if mode == "latin1-long":
-                self.event(FIRST)
-                self.send("data: " + "a" * 1048577)
-                self.wait_for_hangup()
-                return
-            if mode == "auth-sse":
-                self.send(f"data: {json.dumps({'error': {'message': 'invalid key'}})}\n\ndata: [DONE]\n\n")
-                return
-            if mode == "http-done":
-                self.send("data: [DONE]\n\n")
-                return
-            if mode == "null":
-                self.send("data: null\n\n")
-                self.wait_for_hangup()
-                return
-            if mode == "leak-error":
-                self.send(f"data: {json.dumps({'error': {'message': echo}})}\n\n")
-                self.wait_for_hangup()
-                return
-            if mode == "leak-bad":
-                self.send(f"data: {echo}\n\n")
-                self.wait_for_hangup()
-                return
-            if mode == "pings":
-                self.send(": ping\n" * 50000)
-            if mode == "wide-pings":
-                self.send(": 保活\n" * 560000)
-            if mode == "bom-hold":
-                self.send("\ufeff")
-            if mode == "multiline":
-                lines = json.dumps(self.chunk(FIRST), ensure_ascii=False, indent=1).split("\n")
-                self.send("".join(f"data: {line}\n" for line in lines) + "\n")
-            elif mode == "long-hold":
-                self.event("".join(LONG))
-            else:
-                self.event(FIRST)
-            if mode in ("drop", "cut-done"):
-                if mode == "cut-done":
-                    self.send("data: [DONE]")
-                self.reset()
-                return
-            if mode in ("hold", "hold-drop", "long-hold", "crlf-hold", "bom-hold"):
-                if not self.wait_for_release():
-                    return
-                if mode == "hold-drop":
-                    self.reset()
-                    return
-            for part in LONG_REST if mode == "long-hold" else REST:
-                self.event(part)
-            self.send(f"data: [DONE]{self.eol}{self.eol}")
-            if mode in ("linger", "pings", "wide-pings"):
-                self.wait_for_hangup()
-
-        def chunk(self, text):
-            return {"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}]}
-
-        def event(self, text):
-            self.send(f"data: {json.dumps(self.chunk(text), ensure_ascii=False)}{self.eol}{self.eol}")
-
-        def send(self, text):
-            self.wfile.write(text.encode())
-            self.wfile.flush()
-
-        # Waits for /control/release (True) or for the client to hang up (False, counted as a disconnect).
-        def wait_for_release(self, release=True):
-            sources = [self.connection] + ([STATE.release_read] if release else [])
-            while True:
-                ready, _, _ = select.select(sources, [], [])
-                if STATE.release_read in ready:
-                    os.read(STATE.release_read, 1)
-                    return True
-                if self.connection.recv(1, socket.MSG_PEEK) == b"":
-                    with STATE.lock:
-                        STATE.disconnects += 1
-                    print("client hung up", flush=True)
-                    return False
-
-        def wait_for_hangup(self):
-            self.wait_for_release(release=False)
-
-        def reset(self):
-            # Closing with a zero linger time sends RST: the stream breaks off mid-reply.
-            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-            self.close_connection = True
-
-
-    ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
-  '';
-  # A user curlrc that would change every request it reaches: an extra header, and a trace of the whole exchange including the Authorization header.
-  curlrc = pkgs.writeText "curlrc" ''
-    header = "X-Ely-Curlrc: loaded"
-    trace-ascii = "/tmp/ely-curl-trace"
-  '';
-  # A curl that is slow to exit: on SIGTERM it stops the real curl, then holds its own exit until a line is written to /tmp/ely-curl-gate.
-  gatedCurl = "${pkgs.writeShellScript "curl-gated" ''
-    trap 'kill -TERM "$pid"; wait "$pid"; read -r _ < /tmp/ely-curl-gate; exit 143' TERM
-    ${lib.getExe pkgs.curl} "$@" 0<&0 &
-    pid=$!
-    wait "$pid"
+  # The provider stand-in; its modes are in its docstring.
+  stub = pkgs.writers.writePython3 "ai-stub" { flakeIgnore = [ "E501" ]; } (
+    builtins.readFile ./lib/ai-stub.py
+  );
+  # The bridge holding each done or failed line (marking /tmp/ely-bridge-held) until a line is written to /tmp/ely-bridge-gate.
+  gatedBridge = "${pkgs.writeShellScript "bridge-gated" ''
+    ${
+      lib.getExe' self.packages.${pkgs.stdenv.hostPlatform.system}.elyd "ely-shell-bridge"
+    } | while IFS= read -r line; do
+      case $line in
+        '{"done":'* | '{"failed":'*)
+          : > /tmp/ely-bridge-held
+          read -r _ < /tmp/ely-bridge-gate
+          rm /tmp/ely-bridge-held
+          ;;
+      esac
+      printf '%s\n' "$line"
+    done
   ''}";
 in
 if pkgs.stdenv.hostPlatform.isLinux then
@@ -220,40 +40,25 @@ if pkgs.stdenv.hostPlatform.isLinux then
     name = "ai-panel";
     nodes.machine = {
       imports = [ desktop.node ];
-      ely.desktop.ai = {
-        enable = true;
+      ely = {
+        kernel.enable = true;
         # llama comes first in name order, ollama is the default: "local only" must select the first local provider, not the default.
-        defaultProvider = "ollama";
-        providers = {
-          llama = {
-            kind = "local";
-            endpoint = "http://127.0.0.1:${toString ports.local}/v1";
-            model = "llama3";
-          };
-          ollama = {
-            kind = "local";
-            endpoint = "http://127.0.0.1:${toString ports.local}/v1";
-            model = "qwen2.5";
-          };
-          remote = {
-            kind = "cloud";
-            endpoint = "http://127.0.0.1:${toString ports.remote}/v1/";
-            model = "cloud-large";
-          };
-        };
-      };
-      specialisation = {
-        keyringHangs.configuration.ely.desktop.ai.secretTool =
-          "${pkgs.writeShellScript "secret-tool-hangs" "exec sleep 600"}";
-        keyringMissing.configuration.ely.desktop.ai.secretTool = "/nonexistent/secret-tool";
-        # The gated curl, with a small receive limit: replies here are a few hundred characters, the pings mode is far more.
-        curlGated.configuration.ely.desktop.ai.receiveLimit = 4096;
-        curlGated.configuration.ely.desktop.ai.curl = gatedCurl;
-        # The gated curl with the cloud provider alone, so "local only" leaves no provider to send to.
-        cloudOnlyGated.configuration.ely.desktop.ai = {
-          curl = gatedCurl;
-          defaultProvider = lib.mkForce "remote";
-          providers = lib.mkForce {
+        desktop.ai.defaultProvider = "ollama";
+        ai = {
+          enable = true;
+          owner = "alice";
+          models = import ./lib/models.nix { inherit pkgs; };
+          providers = {
+            llama = {
+              kind = "local";
+              endpoint = "http://127.0.0.1:${toString ports.local}/v1";
+              model = "llama3";
+            };
+            ollama = {
+              kind = "local";
+              endpoint = "http://127.0.0.1:${toString ports.local}/v1";
+              model = "qwen2.5";
+            };
             remote = {
               kind = "cloud";
               endpoint = "http://127.0.0.1:${toString ports.remote}/v1/";
@@ -261,6 +66,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
             };
           };
         };
+      };
+      # elyd's own chat model would otherwise write until its context is full.
+      services.llama-cpp.settings.n-predict = 16;
+      specialisation = {
+        keyringHangs.configuration.ely.desktop.ai.secretTool =
+          "${pkgs.writeShellScript "secret-tool-hangs" "exec sleep 600"}";
+        keyringMissing.configuration.ely.desktop.ai.secretTool = "/nonexistent/secret-tool";
+        bridgeGated.configuration.ely.desktop.ai.bridge = gatedBridge;
+        localOnlyDenied.configuration.ely.ai.apps.ely-shell.scopes = lib.mkForce [ "chat" ];
       };
       systemd.services = lib.mapAttrs' (
         name: port:
@@ -285,9 +99,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       RADIUS = TOKENS["radius"]["frame"]
       BAR_HEIGHT = TOKENS["size"]["bar"]["height"]
       CURL = "${lib.getExe pkgs.curl}"
+      CHAT_MODEL = "${(import ./lib/models.nix { inherit pkgs; }).chat.name}"
       KEY = "${key}"
       KEY_FILE = "${keyFile}"
-      CURLRC = "${curlrc}"
       PORTS = {"local": ${toString ports.local}, "remote": ${toString ports.remote}}
       FIRST = "第一段"
       FULL = "第一段第二段。"
@@ -367,17 +181,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed(f"{BASE}/specialisation/{specialisation}/bin/switch-to-configuration test")
           machine.succeed(user_shell("pkill -f '^[^ ]*/bin/quickshell( |$)'"))
           machine.wait_until_fails(QUICKSHELL, timeout=60)
+          # The bridge ends once the shell's end closes its stdin; the next shell's bridge takes the same unit name.
+          machine.wait_until_fails(user_shell("systemctl --user is-active --quiet ely-shell"), timeout=60)
           reply = hypr(f"dispatch {shlex.quote('hl.dsp.exec_cmd(\"/run/current-system/sw/bin/ely-shell\")')}").strip()
           assert reply == "ok", reply
-          wait_state(lambda found: found["selected"] == selected)
+          wait_state(lambda found: found["selected"] == selected and found["unavailable"] == "")
 
       start_all()
       for name in PORTS:
           machine.wait_for_unit(f"ai-stub-{name}.service")
           machine.wait_until_succeeds(f"{CURL} -sSf http://127.0.0.1:{PORTS[name]}/control/state", timeout=60)
+      machine.wait_for_unit("elyd.service")
       wait_for_shell(machine)
       BASE = machine.succeed("readlink -f /run/current-system").strip()
-      machine.succeed(f"install -o alice -m 600 {CURLRC} /home/alice/.curlrc")
+      wait_state(lambda found: found["unavailable"] == "")
 
       with subtest("Opening through IPC sets PanelState.aiPanelOpen and shows the ai-panel in the bar's popout under the AI entry, pinned, reserving no screen space (T34)"):
           before = reserved()
@@ -424,7 +241,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ai_void("open")
           wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
 
-      with subtest("A local reply streams: the first chunk shows with the local label while the stub holds, then the whole text; the user's curlrc is not read"):
+      with subtest("A local reply streams through elyd: the first chunk shows with the local label while the stub holds, then the whole text; the bridge runs as ely-shell.service"):
           answer_next("local", "hold")
           type_line("hello")
           found = wait_state(lambda found: len(found["messages"]) == 2 and last(found)["body"] == FIRST)
@@ -436,9 +253,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_state(lambda found: last(found)["phase"] == "done")
           assert last(found)["body"] == FULL and last(found)["via"] == via(LOCAL, "qwen2.5") and found["busy"] is False, found
           seen = stub_state("local")
-          assert seen["requests"] == 1 and seen["authorization"] == [None] and seen["curlrc"] == [None], seen
+          assert seen["requests"] == 1 and seen["authorization"] == [None], seen
           assert seen["messages"][-1] == [{"role": "user", "content": "hello"}], seen
-          machine.fail("test -e /tmp/ely-curl-trace")
+          machine.succeed(user_shell("systemctl --user is-active --quiet ely-shell"))
 
       with subtest("The reply ends at [DONE] even when the server keeps the connection open"):
           answer_next("local", "linger")
@@ -483,7 +300,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_state(lambda found: not found["busy"] and last(found)["phase"] in ("done", "error"))
           assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"] and last(found)["body"] == "", last(found)
 
-      with subtest("A header that is not UTF-8, then an unfinished data value one byte past the event limit, ends in ai.error.interrupted"):
+      with subtest("A header that is not UTF-8, then an unfinished data value past elyd's 4 MiB reply limit, ends in ai.error.interrupted"):
           answer_next("local", "latin1-long")
           ai_void("ask", "latin1 header")
           found = wait_state(lambda found: not found["busy"] and last(found)["phase"] in ("done", "error"))
@@ -534,8 +351,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Without a key in the keyring a cloud request ends in ai.error.no_key"):
           machine.succeed(user_shell("printf %s ely-test | gnome-keyring-daemon --unlock > /dev/null"))
           machine.succeed(user_shell("gnome-keyring-daemon --start --components=secrets > /dev/null"))
-          ai_void("ask", "no key")
+          # The local reply to "long" is retried on the cloud provider, which never gets as far as elyd.
+          click("retry")
           found = wait_state(lambda found: last(found)["phase"] == "error")
+          assert found["messages"][-2]["body"] == "long", found
           reply = last(found)
           assert reply["error"] == fill("ai.error.no_key", provider="remote"), reply
           assert reply["via"] == via(CLOUD, "cloud-large") and reply["body"] == "", reply
@@ -543,15 +362,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("With the key stored, the cloud request carries it as the bearer token and the reply is labelled cloud"):
           machine.succeed(user_shell(f"secret-tool store --label='ElyOS AI remote' ely-ai-provider remote < {KEY_FILE}"))
-          ai_void("ask", "cloud question")
+          click("errorRetry")
           found = wait_state(lambda found: last(found)["phase"] == "done")
           reply = last(found)
           assert reply["body"] == FULL and reply["mode"] == "cloud" and reply["via"] == via(CLOUD, "cloud-large"), reply
           seen = stub_state("remote")
-          assert seen["requests"] == 1 and seen["authorization"] == [f"Bearer {KEY}"] and seen["curlrc"] == [None], seen
-          # The no_key error block is not conversation: the model sees the earlier exchanges and the new question only.
-          assert seen["messages"][-1][-2:] == [{"role": "user", "content": "no key"}, {"role": "user", "content": "cloud question"}], seen
-          machine.fail("test -e /tmp/ely-curl-trace")
+          assert seen["requests"] == 1 and seen["authorization"] == [f"Bearer {KEY}"], seen
+          # elyd had the local turn of "long", so this retry replaces it there: "long" goes out once, without the local reply the panel dropped.
+          assert seen["messages"][-1][-1] == {"role": "user", "content": "long"}, seen
+          assert [message for message in seen["messages"][-1] if message["content"] in ("long", LONG_FULL)] == [{"role": "user", "content": "long"}], seen
+          ai_void("ask", "cloud question")
+          found = wait_state(lambda found: last(found)["phase"] == "done" and not found["busy"])
+          seen = stub_state("remote")
+          assert seen["requests"] == 2 and seen["messages"][-1][-1] == {"role": "user", "content": "cloud question"}, seen
+          assert seen["messages"][-1][-3:-1] == [{"role": "user", "content": "long"}, {"role": "assistant", "content": FULL}], seen
 
       with subtest("Errors that echo the key and the question reach the panel as error blocks, and neither reaches the shell's log"):
           for mode, error in [("401", fill("ai.error.auth", provider="remote")), ("leak-error", STRINGS["ai.error.interrupted"]), ("leak-bad", STRINGS["ai.error.interrupted"])]:
@@ -564,17 +388,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert KEY not in log, "the key is in the shell's log"
           assert SECRET_TOPIC not in log and FIRST not in log, "conversation text is in the shell's log"
 
-      with subtest("Turning on local only during a cloud stream: the cloud request is closed before the selection moves to the first local provider"):
+      with subtest("Turning on local only during a cloud stream: elyd closes the cloud request before the selection moves to the first local provider"):
           answer_next("remote", "hold")
           ai_void("ask", "long cloud answer")
           found = wait_state(lambda found: last(found)["body"] == FIRST)
           assert last(found)["mode"] == "cloud" and found["mode"] == "cloud", found
           held = stub_state("remote")
           traced = len(found["trace"])
-          for pid in machine.succeed("pgrep -u alice -x curl").split():
-              line = cmdline(pid)
-              machine.log(f"curl {pid}: {line}")
-              assert KEY not in line, line
+          # The session holds the SECRET_TOPIC asks, so the shell and the bridge carry the conversation now; none of alice's command lines shows it or the key.
+          lines = [cmdline(pid) for pid in machine.succeed("pgrep -u alice").split()]
+          assert any("ely-shell-bridge" in line for line in lines), lines
+          for line in lines:
+              assert KEY not in line and SECRET_TOPIC not in line and FIRST not in line, line
           click("localOnly")
           found = wait_state(lambda found: found["localOnly"])
           assert not (found["busy"] and found["mode"] == "local"), found
@@ -593,6 +418,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           click("retry")
           found = wait_state(lambda found: last(found)["phase"] == "done")
           assert last(found)["mode"] == "local" and last(found)["via"] == via(LOCAL, "llama3"), last(found)
+          # The stopped cloud turn is replaced: the local retry sends what it sent, not its question twice.
+          assert stub_state("local")["messages"][-1] == stub_state("remote")["messages"][-1], (stub_state("local")["messages"][-1], stub_state("remote")["messages"][-1])
           assert stub_state("local")["messages"][-1][-1] == {"role": "user", "content": "long cloud answer"}
           type_line("typed")
           found = wait_state(lambda found: last(found)["phase"] == "done" and found["messages"][-2]["body"] == "typed")
@@ -614,6 +441,25 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert stub_state("local")["requests"] == local_requests + 4
           assert stub_state("remote")["requests"] == cloud_requests
 
+      with subtest("elyd's own chat model is the last local entry, named ai.provider.builtin; a turn to it is answered locally by that model"):
+          click("provider")
+          wait_state(lambda found: found["menuOpen"])
+          rows = {name: control(f"provider:{name}")["y"] for name in ["llama", "ollama", "builtin", "remote"]}
+          assert rows["llama"] < rows["ollama"] < rows["builtin"] < rows["remote"], rows
+          assert ipc("ai-panel", "text", "providerLabel:builtin") == STRINGS["ai.provider.builtin"]
+          click("provider:builtin")
+          found = wait_state(lambda found: found["selected"] == "builtin" and not found["menuOpen"])
+          assert found["mode"] == "local" and ipc("ai-panel", "text", "providerLabel") == STRINGS["ai.provider.builtin"], found
+          requests = stub_state("local")["requests"] + stub_state("remote")["requests"]
+          ai_void("ask", "to the built-in model")
+          found = wait_state(lambda found: last(found)["phase"] in ("done", "error") and not found["busy"], timeout=180)
+          assert last(found)["phase"] == "done" and last(found)["mode"] == "local" and last(found)["via"] == via(LOCAL, CHAT_MODEL), last(found)
+          assert stub_state("local")["requests"] + stub_state("remote")["requests"] == requests
+          click("provider")
+          wait_state(lambda found: found["menuOpen"])
+          click("provider:llama")
+          wait_state(lambda found: found["selected"] == "llama" and not found["menuOpen"])
+
       with subtest("A stream that breaks off reads as ai.error.interrupted; clicking retry asks again and succeeds"):
           answer_next("local", "drop")
           ai_void("ask", "fragile")
@@ -627,6 +473,36 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert len(found["messages"]) == count and last(found)["body"] == FULL, found
           seen = stub_state("local")
           assert seen["requests"] == requests + 1 and seen["messages"][-1][-1] == {"role": "user", "content": "fragile"}, seen
+          # The retried turn and its question go out once: a retry sends what the turn it replaces sent.
+          assert seen["messages"][-1] == seen["messages"][-2], seen["messages"][-2:]
+          click("retry")
+          wait_stub("local", lambda seen: seen["requests"] == requests + 2)
+          found = wait_state(lambda found: last(found)["phase"] == "done" and not found["busy"])
+          assert len(found["messages"]) == count and last(found)["body"] == FULL, found
+          seen = stub_state("local")
+          assert seen["messages"][-1] == seen["messages"][-2], seen["messages"][-2:]
+
+      with subtest("A stop elyd refuses keeps the panel busy until elyd ends the turn; a question asked meanwhile follows the whole turn"):
+          answer_next("local", "hold")
+          ai_void("ask", "held turn")
+          wait_state(lambda found: last(found)["body"] == FIRST)
+          # elyd audits every call, so a journal it cannot open makes it refuse the Cancel; 0400 would leave SQLite a read-only connection that fails writes after the mode is back.
+          shards = machine.succeed("find /ely/journal -name '*.sqlite'").split()
+          refusals = shell_log().count("ai-panel: elyd did not cancel")
+          machine.succeed(f"chmod 0000 {' '.join(shards)}")
+          click("send")
+          ai_void("ask", "after the failed stop")
+          wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: log.count("ai-panel: elyd did not cancel") == refusals + 2)
+          found = state()
+          assert found["busy"] and found["queued"] == ["send"] and last(found)["body"] == FIRST, found
+          machine.succeed(f"chmod 0600 {' '.join(shards)}")
+          requests = stub_state("local")["requests"]
+          stub("local", "POST", "/control/release")
+          found = wait_state(lambda found: found["messages"][-2]["body"] == "after the failed stop" and last(found)["phase"] == "done" and not found["busy"])
+          assert found["messages"][-3]["phase"] == "stopped" and found["messages"][-3]["body"] == FIRST and last(found)["body"] == FULL, found
+          # elyd wrote the held turn's whole reply before it took the next question.
+          seen = stub_state("local")
+          assert seen["requests"] == requests + 1 and seen["messages"][-1][-3:] == [{"role": "user", "content": "held turn"}, {"role": "assistant", "content": FULL}, {"role": "user", "content": "after the failed stop"}], seen
 
       with subtest("An error while the panel is closed sets AiState.unseenError until the panel opens"):
           answer_next("local", "hold-drop")
@@ -768,17 +644,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: found["selected"] == "remote" and not found["menuOpen"])
 
       def open_gate():
-          machine.succeed("echo go > /tmp/ely-curl-gate")
+          machine.succeed("echo go > /tmp/ely-bridge-gate")
 
-      with subtest("A cloud reply that has ended stays in progress until curl has exited; local only switches after that"):
-          machine.succeed("mkfifo -m 666 /tmp/ely-curl-gate")
-          restart_shell("curlGated")
+      def wait_held():
+          machine.wait_until_succeeds("test -e /tmp/ely-bridge-held", timeout=60)
+
+      with subtest("A cloud reply elyd has ended stays in progress until the bridge passes its end on; local only switches after that"):
+          machine.succeed("mkfifo -m 666 /tmp/ely-bridge-gate")
+          restart_shell("bridgeGated")
           ai_void("open")
           choose_remote()
           answer_next("remote", "linger")
           ai_void("ask", "gated end")
           wait_state(lambda found: last(found)["body"] == FULL)
-          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          wait_held()
           found = state()
           assert found["busy"] is True and last(found)["phase"] == "streaming", found
           traced = len(found["trace"])
@@ -801,14 +680,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
           local_requests = stub_state("local")["requests"]
           answer_next("local", "linger")
           ai_void("ask", "after the switch")
-          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          wait_held()
           found = state()
           assert found["busy"] is True and found["messages"][-2]["body"] == "gated cloud", found
           click("localOnly")
           found = wait_state(lambda found: found["localOnly"])
           assert found["selected"] == "remote" and found["busy"] is True, found
           open_gate()
-          # The local reply lingers after [DONE] and goes through the same gated curl, so it too ends only once the gate opens.
+          # The local reply's end goes through the same gated bridge, so it too ends only once the gate opens.
           wait_state(lambda found: found["messages"][-2]["body"] == "after the switch" and last(found)["body"] == FULL)
           open_gate()
           found = wait_state(lambda found: not found["busy"] and found["messages"][-2]["body"] == "after the switch" and last(found)["phase"] in ("done", "error"))
@@ -825,7 +704,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: last(found)["body"] == FIRST)
           requests = stub_state("local")["requests"]
           ai_void("ask", "queued ask")
-          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          wait_held()
           click("newChat")
           found = wait_state(lambda found: found["queued"][-1:] == ["clear"])
           assert found["busy"] is True and len(found["messages"]) > 0, found
@@ -844,9 +723,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ai_void("ask", "first")
           ai_void("ask", "second")
           wait_state(lambda found: found["queued"] == ["send", "send"])
-          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          wait_held()
           open_gate()
-          # Each reply lingers after [DONE] and goes through the same gated curl, so it ends only once the gate opens.
+          # Each reply's end goes through the same gated bridge, so it ends only once the gate opens.
           wait_state(lambda found: found["messages"][-2]["body"] == "first" and last(found)["body"] == FULL and found["queued"] == ["send"])
           answer_next("local", "linger")
           open_gate()
@@ -867,9 +746,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ai_void("ask", "  ")
           ai_void("ask", "valid")
           wait_state(lambda found: found["queued"] == ["send"])
-          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          wait_held()
           open_gate()
-          # The reply lingers after [DONE] and goes through the same gated curl, so it ends only once the gate opens.
+          # The reply's end goes through the same gated bridge, so it ends only once the gate opens.
           wait_state(lambda found: found["messages"][-2]["body"] == "valid" and last(found)["body"] == FULL)
           open_gate()
           found = wait_state(lambda found: not found["busy"])
@@ -886,11 +765,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           answer_next("local", "linger")
           click("newChat")
           wait_state(lambda found: found["queued"] == ["clear"])
-          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          wait_held()
           ai_void("ask", "fresh question")
           wait_state(lambda found: found["queued"] == ["clear", "send"])
           open_gate()
-          # The new reply lingers after [DONE] and goes through the same gated curl, so it too ends only once the gate opens.
+          # The new reply's end goes through the same gated bridge, so it too ends only once the gate opens.
           wait_state(lambda found: len(found["messages"]) == 2 and last(found)["body"] == FULL)
           open_gate()
           found = wait_state(lambda found: not found["busy"])
@@ -898,52 +777,48 @@ if pkgs.stdenv.hostPlatform.isLinux then
           seen = stub_state("local")
           assert seen["requests"] == requests + 1 and seen["messages"][-1] == [{"role": "user", "content": "fresh question"}], seen
 
-      with subtest("A reply past the receive limit ends in ai.error.interrupted and the panel is no longer busy"):
-          answer_next("local", "pings")
-          ai_void("ask", "too much")
-          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
-          open_gate()
-          found = wait_state(lambda found: not found["busy"])
-          assert last(found)["phase"] == "error" and last(found)["error"] == STRINGS["ai.error.interrupted"], last(found)
-
-      def asks_refused_after_local_only(draft):
-          restart_shell("cloudOnlyGated", "remote")
+      def asks_refused_while_elyd_is_gone(draft):
           ai_void("open")
-          answer_next("remote", "hold")
-          ai_void("ask", "in progress")
-          wait_state(lambda found: last(found)["body"] == FIRST)
-          cloud_requests = stub_state("remote")["requests"]
-          ai_void("ask", "first")
-          ai_void("ask", "second")
-          wait_state(lambda found: found["queued"] == ["send", "send"])
-          machine.wait_until_fails("pgrep -u alice -x curl", timeout=60)
+          wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
+          # The input is disabled while elyd is gone, so a draft is typed before.
           if draft != "":
               click("input")
               wait_state(lambda found: found["inputFocused"])
               machine.send_chars(draft)
               wait_state(lambda found: found["input"] == draft)
-          click("localOnly")
-          wait_state(lambda found: found["localOnly"])
-          open_gate()
-          found = wait_state(lambda found: not found["busy"])
-          assert found["queued"] == [] and found["selected"] == "", found
-          assert stub_state("remote")["requests"] == cloud_requests
-          machine.fail("pgrep -u alice -x curl")
+          machine.succeed("systemctl stop elyd.service")
+          found = wait_state(lambda found: found["unavailable"] == STRINGS["ai.error.unavailable"])
+          assert found["busy"] is False, found
+          ai_void("ask", "first")
+          ai_void("ask", "second")
+          found = wait_state(lambda found: found["input"].startswith("first\nsecond"))
+          assert found["queued"] == [] and not found["busy"], found
           return found
 
-      with subtest("Asks refused once local only leaves no provider all wait in the input, in the order asked; the inactive send button keeps its tooltip"):
-          found = asks_refused_after_local_only("")
-          assert found["input"] == "first\nsecond" and found["unavailable"] == STRINGS["ai.error.no_local_provider"], found
+      with subtest("Asks refused while elyd is gone all wait in the input, in the order asked; the inactive send button keeps its tooltip"):
+          requests = stub_state("local")["requests"] + stub_state("remote")["requests"]
+          found = asks_refused_while_elyd_is_gone("")
+          assert found["input"] == "first\nsecond" and found["unavailable"] == STRINGS["ai.error.unavailable"], found
           pointer_at(*control_centre("send"))
           wait_state(lambda found: found["sendTooltip"] == STRINGS["ai.send"])
+          assert stub_state("local")["requests"] + stub_state("remote")["requests"] == requests
+          machine.succeed("systemctl start elyd.service")
+          wait_state(lambda found: found["unavailable"] == "")
+          restart_shell("bridgeGated")
 
       with subtest("Asks refused while the input holds a draft come before the draft"):
-          found = asks_refused_after_local_only("draft")
+          found = asks_refused_while_elyd_is_gone("draft")
           assert found["input"] == "first\nsecond\ndraft", found
+          machine.succeed("systemctl start elyd.service")
+          wait_state(lambda found: found["unavailable"] == "")
 
       with subtest("A keyring that never answers ends the wait with ai.error.timeout and secret-tool is stopped"):
           restart_shell("keyringHangs")
           ai_void("open")
+          wait_state(lambda found: found["aiPanelOpen"] and found["settled"])
+          # "Local only", left on above, is elyd's and outlives the shell.
+          click("localOnly")
+          wait_state(lambda found: not found["localOnly"])
           click("provider")
           wait_state(lambda found: found["menuOpen"])
           click("provider:remote")
@@ -955,6 +830,17 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_state(lambda found: last(found)["phase"] == "error", timeout=120)
           assert last(found)["error"] == STRINGS["ai.error.timeout"] and found["busy"] is False, found
           machine.wait_until_fails("pgrep -u alice -x sleep", timeout=60)
+          assert stub_state("remote")["requests"] == requests
+          # Local only turned on while the key is read stops the request there, before elyd has it, and moves to a local provider.
+          ai_void("ask", "hanging keyring again")
+          wait_state(lambda found: last(found)["phase"] == "waiting")
+          machine.succeed("pgrep -u alice -x sleep")
+          click("localOnly")
+          found = wait_state(lambda found: found["localOnly"] and not found["busy"])
+          assert last(found)["phase"] == "stopped" and last(found)["mode"] == "cloud" and found["selected"] == "llama", found
+          machine.wait_until_fails("pgrep -u alice -x sleep", timeout=60)
+          click("localOnly")
+          wait_state(lambda found: not found["localOnly"])
           assert stub_state("remote")["requests"] == requests
 
       with subtest("A secret-tool that cannot start ends the wait with ai.error.no_key"):
@@ -968,15 +854,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
           found = wait_state(lambda found: last(found)["phase"] == "error")
           assert last(found)["error"] == fill("ai.error.no_key", provider="remote") and found["busy"] is False, found
 
-      with subtest("Neither the key nor the conversation is in the journal or on the shell's command line"):
+      with subtest("When elyd refuses to turn local only on, the switch goes back to the value elyd holds"):
+          restart_shell("localOnlyDenied")
+          ai_void("open")
+          refusals = shell_log().count("ai-panel: elyd refused to change local only")
+          click("localOnly")
+          wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: log.count("ai-panel: elyd refused to change local only") == refusals + 1)
+          found = state()
+          assert found["localOnly"] is False and found["unavailable"] == "", found
+
+      with subtest("Neither the key nor the conversation is in the journal"):
           journal = machine.succeed("journalctl --no-pager -o cat")
           assert KEY not in journal, "the key is in the journal"
           assert SECRET_TOPIC not in journal and FIRST not in journal, "conversation text is in the journal"
-          for pid in machine.succeed(QUICKSHELL).split():
-              line = cmdline(pid)
-              machine.log(f"quickshell {pid}: {line}")
-              assert KEY not in line, line
-          machine.fail("test -e /tmp/ely-curl-trace")
       assert_shell_kept(machine)
     '';
   }

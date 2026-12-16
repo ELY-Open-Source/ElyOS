@@ -1,7 +1,4 @@
-// One streamed chat completion: reads a cloud provider's key from the Secret Service keyring, then runs curl with the whole request on its stdin.
-// Every end (reply complete, bad data, error, timeout, no key, a process that fails to start, stop) goes one way: the first result is kept, secret-tool and curl are stopped,
-// and only once neither runs does finished(result) go out, once.
-// Logs name the provider, the error category, exit codes and the HTTP status only: never the key, the conversation or what the server sent.
+// One chat turn through elyd, a cloud key read from the keyring first; finished(result) goes out once, after secret-tool and elyd's turn have both ended (logs never hold a key or a text).
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -11,21 +8,30 @@ Scope {
     id: request
 
     required property var provider
-    required property var messages
+    required property string session
+    required property string text
+    // The turn replaces the session's last turn in elyd (docs/elyd.md section 3).
+    required property bool retry
     required property var config
+    required property Bridge bridge
     // The assistant row this request fills.
     required property int row
 
-    // The first result, or null: { done: true }, { stopped: true } or { error: <strings key>, args }.
+    // The first result, or null: { done: true, route }, { stopped: true } or { error: <strings key>, args }.
     property var result: null
     property bool sent: false
     property bool lookupExited: false
-    property bool transferExited: false
-    property var stream: Chat.newStream(config.receiveLimit, config.eventLimit)
-    property string detail: ""
+    property int tag: -1
+    // Between start and started or refused.
+    property bool starting: false
+    // elyd's request, and whether elyd still runs it: between started and its done or failed.
+    property string requestId: ""
+    property bool inElyd: false
 
     signal chunk(string text)
-    // The request's only end: neither secret-tool nor curl runs any more, so nothing more is sent or received.
+    // elyd took the turn: it is in the session's history from here on.
+    signal started
+    // The request's only end: neither secret-tool nor elyd's turn runs any more, so nothing more is sent or received.
     signal finished(var result)
 
     function begin(): void {
@@ -34,15 +40,37 @@ Scope {
         if (provider.kind === "cloud")
             lookup.running = true;
         else
-            transfer.send("");
+            startTurn(null);
     }
 
+    function startTurn(key: var): void {
+        starting = true;
+        tag = bridge.start(session, text, provider.name === config.builtin ? null : provider.name, key, retry);
+    }
+
+    // A stop after the first asks elyd again to cancel a turn it still runs.
     function stop(): void {
-        if (result === null)
-            console.info(`ai-panel: request to provider "${provider.name}" stopped`);
+        if (result !== null) {
+            if (inElyd) {
+                console.info(`ai-panel: asking elyd again to cancel ${requestId}`);
+                bridge.cancel(requestId);
+            }
+            return;
+        }
+        console.info(`ai-panel: request to provider "${provider.name}" stopped`);
         finish({
             stopped: true
         });
+    }
+
+    // "Local only" turned on: a cloud request still reading its key stops there; elyd itself ends one it already runs.
+    function stopLookup(): void {
+        if (lookup.running && result === null) {
+            console.info(`ai-panel: request to provider "${provider.name}" stopped before elyd had it: local only is on`);
+            finish({
+                stopped: true
+            });
+        }
     }
 
     function finish(outcome: var): void {
@@ -51,54 +79,98 @@ Scope {
         result = outcome;
         firstChunk.stop();
         lookup.running = false;
-        transfer.running = false;
+        if (inElyd)
+            bridge.cancel(requestId);
         if (outcome.error)
             console.warn(`ai-panel: request to provider "${provider.name}" failed: ${outcome.error}`);
         else if (outcome.done)
-            console.info(`ai-panel: request to provider "${provider.name}" done`);
+            console.info(`ai-panel: request to provider "${provider.name}" done via ${outcome.route}`);
         checkFinished();
     }
 
     function checkFinished(): void {
-        if (result === null || sent || lookup.running || transfer.running)
+        if (result === null || sent || lookup.running || starting || inElyd)
             return;
         sent = true;
         console.info(`ai-panel: request to provider "${provider.name}" finished`);
         finished(result);
     }
 
-    function onReceived(received: var): void {
-        if (result !== null)
-            return;
-        for (const event of Chat.readStream(stream, received)) {
-            if (result !== null)
+    Connections {
+        target: request.bridge
+
+        function onStarted(tag: int, id: string): void {
+            if (tag !== request.tag)
                 return;
-            const end = Chat.ending(event);
-            if (event.status !== undefined) {
-                console.info(`ai-panel: provider "${provider.name}" answered HTTP ${event.status}`);
-            } else if ((end === null || end === "finished") && event.content !== "") {
-                firstChunk.stop();
-                chunk(event.content);
+            request.starting = false;
+            request.requestId = id;
+            request.inElyd = true;
+            console.info(`ai-panel: request to provider "${request.provider.name}" is elyd's ${id}`);
+            request.started();
+            if (request.result !== null)
+                request.bridge.cancel(id);
+        }
+
+        function onRefused(tag: int, error: string): void {
+            if (tag !== request.tag)
+                return;
+            request.starting = false;
+            console.warn(`ai-panel: elyd refused the request to provider "${request.provider.name}": ${error}`);
+            request.finish(Chat.refusal(error));
+            request.checkFinished();
+        }
+
+        function onDelta(id: string, text: string): void {
+            if (id !== request.requestId || request.result !== null)
+                return;
+            firstChunk.stop();
+            request.chunk(text);
+        }
+
+        function onDone(id: string, route: string): void {
+            if (id !== request.requestId)
+                return;
+            request.inElyd = false;
+            request.finish({
+                done: true,
+                route
+            });
+            request.checkFinished();
+        }
+
+        function onFailed(id: string, error: string): void {
+            if (id !== request.requestId)
+                return;
+            request.inElyd = false;
+            const end = Chat.outcome(error, request.provider.name);
+            if (end === null)
+                console.error(`ai-panel: elyd ended ${id} with an error it does not name: ${error}`);
+            request.finish(end ?? {
+                error: "ai.error.failed",
+                args: {}
+            });
+            request.checkFinished();
+        }
+
+        function onCancelRefused(id: string, error: string): void {
+            if (id !== request.requestId)
+                return;
+            if (error === "NotFound") {
+                console.info(`ai-panel: ${id} had already ended when it was cancelled; its end follows`);
+                return;
             }
-            if (end === "status") {
-                finish(Chat.outcome(event.status, "", provider.name));
-            } else if (end === "done" || end === "finished") {
-                finish({
-                    done: true
-                });
-            } else if (end !== null) {
-                const sent = {
-                    overflow: "more than the receive or event limit",
-                    invalid: "data that is not UTF-8",
-                    malformed: "data that is not a chat completion chunk",
-                    error: "an error event"
-                };
-                console.warn(`ai-panel: provider "${provider.name}" sent ${sent[end]}`);
-                finish({
-                    error: "ai.error.interrupted",
-                    args: {}
-                });
-            }
+            console.error(`ai-panel: elyd did not cancel ${id} of provider "${request.provider.name}": ${error}; the turn runs until elyd ends it`);
+        }
+
+        function onLost(): void {
+            const inTurn = request.starting || request.inElyd;
+            request.starting = false;
+            request.inElyd = false;
+            request.finish(inTurn ? {
+                error: "ai.error.failed",
+                args: {}
+            } : Chat.refusal("unavailable"));
+            request.checkFinished();
         }
     }
 
@@ -125,7 +197,7 @@ Scope {
                 });
                 return;
             }
-            transfer.send(key);
+            request.startTurn(key);
         }
         // Quickshell reports a command that fails to start only by running turning false, without exited.
         onRunningChanged: {
@@ -135,51 +207,6 @@ Scope {
                     error: "ai.error.no_key",
                     args: {
                         provider: request.provider.name
-                    }
-                });
-            }
-            request.checkFinished();
-        }
-    }
-
-    Process {
-        id: transfer
-
-        function send(key: string): void {
-            running = true;
-            write(Chat.curlConfig(request.provider, key, request.messages));
-            stdinEnabled = false;
-        }
-
-        // --disable must come first: curl then skips ~/.curlrc and every other default config, so only this request's config applies.
-        command: [request.config.curl, "--disable", "--config", "-"]
-        stdinEnabled: true
-        // All of stdout so far on each read, as bytes: chat.mjs frames it into lines itself, as SplitParser misses a marker right after another and knows no CR line ends.
-        stdout: StdioCollector {
-            id: received
-
-            waitForEnd: false
-            onDataChanged: request.onReceived(received.data)
-        }
-        stderr: SplitParser {
-            onRead: line => {
-                if (line.trim() !== "")
-                    request.detail = line.trim();
-            }
-        }
-
-        onExited: (exitCode, exitStatus) => {
-            request.transferExited = true;
-            console.info(`ai-panel: curl for provider "${request.provider.name}" exited ${exitCode} (status ${exitStatus}), HTTP ${request.stream.status}`);
-            request.finish(Chat.outcome(request.stream.status, request.detail, request.provider.name));
-        }
-        onRunningChanged: {
-            if (!running && !request.transferExited && request.result === null) {
-                console.error(`ai-panel: curl ${request.config.curl} failed to start`);
-                request.finish({
-                    error: "ai.error.network",
-                    args: {
-                        detail: ""
                     }
                 });
             }

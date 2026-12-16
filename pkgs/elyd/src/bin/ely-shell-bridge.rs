@@ -1,0 +1,241 @@
+//! The desktop shell's connection to elyd (docs/elyd.md section 2): the shell runs it as the user unit `ely-shell.service`, writes one JSON command per line to its stdin and reads elyd's replies and signals as JSON lines on its stdout, in the order elyd sent them. It ends when stdin closes. It never logs a conversation's text or a credential.
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::process::ExitCode;
+
+use futures::StreamExt;
+use log::{error, info, warn};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use zbus::message::Message;
+use zbus::zvariant;
+
+#[zbus::proxy(
+    interface = "org.elyos.Ely.Chat",
+    default_service = "org.elyos.Ely",
+    default_path = "/org/elyos/Ely"
+)]
+trait Chat {
+    fn start(
+        &self,
+        session: &str,
+        text: &str,
+        options: HashMap<&str, zvariant::Value<'_>>,
+    ) -> zbus::Result<String>;
+    fn cancel(&self, request: &str) -> zbus::Result<()>;
+    fn local_only(&self) -> zbus::Result<bool>;
+    fn set_local_only(&self, enabled: bool) -> zbus::Result<()>;
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum Command {
+    /// Answered by `started` with elyd's request ID, or `refused` with the error's name.
+    Start {
+        tag: u64,
+        session: String,
+        text: String,
+        provider: Option<String>,
+        credential: Option<String>,
+        #[serde(default)]
+        retry: bool,
+    },
+    /// The turn's end comes as its `failed` or `done`; `cancelRefused` with the error's name when elyd ends nothing.
+    Cancel { request: String },
+    /// The value comes as `localOnly` once elyd broadcasts it; when elyd refuses, `localOnlyRefused` with the error's name and the value elyd now holds.
+    SetLocalOnly { enabled: bool },
+}
+
+type Failure = Box<dyn std::error::Error>;
+
+fn main() -> ExitCode {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let runtime = match tokio::runtime::Builder::new_current_thread().build() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            error!("ely-shell-bridge: no runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            error!("ely-shell-bridge: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Failure> {
+    let connection = zbus::Connection::system().await?;
+    let chat = ChatProxy::builder(&connection)
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
+    let mut signals = chat.inner().receive_all_signals().await?;
+    let mut owners = chat.inner().receive_owner_changed().await?;
+    print(&json!({ "localOnly": local_only(&chat).await }))?;
+    let (sender, mut lines) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            match line {
+                Ok(line) => {
+                    if sender.send(line).is_err() {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    error!("ely-shell-bridge: reading stdin: {e}");
+                    return;
+                }
+            }
+        }
+    });
+    loop {
+        tokio::select! {
+            line = lines.recv() => match line {
+                Some(line) => command(&chat, &line).await?,
+                None => {
+                    info!("ely-shell-bridge: stdin closed");
+                    return Ok(());
+                }
+            },
+            Some(message) = signals.next() => signal(&message)?,
+            Some(owner) = owners.next() => match owner {
+                Some(owner) => {
+                    info!("ely-shell-bridge: org.elyos.Ely is now {owner}");
+                    print(&json!({ "localOnly": local_only(&chat).await }))?;
+                }
+                None => {
+                    warn!("ely-shell-bridge: org.elyos.Ely left the bus");
+                    print(&json!({ "lost": true }))?;
+                }
+            },
+        }
+    }
+}
+
+/// elyd's "local only", or null when elyd cannot say.
+async fn local_only(chat: &ChatProxy<'_>) -> Option<bool> {
+    chat.local_only()
+        .await
+        .inspect_err(|e| warn!("ely-shell-bridge: LocalOnly: {e}"))
+        .ok()
+}
+
+async fn command(chat: &ChatProxy<'_>, line: &str) -> Result<(), Failure> {
+    let command: Command = serde_json::from_str(line).map_err(|e| {
+        format!(
+            "a command that is none ({:?} at line {} column {})",
+            e.classify(),
+            e.line(),
+            e.column()
+        )
+    })?;
+    match command {
+        Command::Start {
+            tag,
+            session,
+            text,
+            provider,
+            credential,
+            retry,
+        } => {
+            let mut options = HashMap::new();
+            if retry {
+                options.insert("retry", zvariant::Value::from(true));
+            }
+            if let Some(provider) = &provider {
+                options.insert("provider", zvariant::Value::from(provider.as_str()));
+            }
+            if let Some(credential) = &credential {
+                options.insert("credential", zvariant::Value::from(credential.as_str()));
+            }
+            match chat.start(&session, &text, options).await {
+                Ok(request) => {
+                    info!("ely-shell-bridge: start {tag} is request {request}");
+                    print(&json!({ "started": { "tag": tag, "request": request } }))
+                }
+                Err(e) => {
+                    warn!("ely-shell-bridge: start {tag}: {e}");
+                    print(&json!({ "refused": { "tag": tag, "error": error_name(&e) } }))
+                }
+            }
+        }
+        Command::Cancel { request } => match chat.cancel(&request).await {
+            Ok(()) => {
+                info!("ely-shell-bridge: cancelled {request}");
+                Ok(())
+            }
+            Err(e) => {
+                warn!("ely-shell-bridge: cancel {request}: {e}");
+                print(&json!({ "cancelRefused": { "request": request, "error": error_name(&e) } }))
+            }
+        },
+        Command::SetLocalOnly { enabled } => match chat.set_local_only(enabled).await {
+            Ok(()) => {
+                info!("ely-shell-bridge: local only set to {enabled}");
+                Ok(())
+            }
+            Err(e) => {
+                warn!("ely-shell-bridge: SetLocalOnly({enabled}): {e}");
+                let held = local_only(chat).await;
+                print(
+                    &json!({ "localOnlyRefused": { "error": error_name(&e), "localOnly": held } }),
+                )
+            }
+        },
+    }
+}
+
+/// The last part of an `org.elyos.Ely.Error.*` name; `unavailable` for any other failure, such as elyd not being on the bus.
+fn error_name(e: &zbus::Error) -> String {
+    match e {
+        zbus::Error::MethodError(name, _, _) => name
+            .as_str()
+            .strip_prefix("org.elyos.Ely.Error.")
+            .unwrap_or("unavailable")
+            .to_owned(),
+        _ => "unavailable".to_owned(),
+    }
+}
+
+fn signal(message: &Message) -> Result<(), Failure> {
+    let header = message.header();
+    let member = header.member().map(|member| member.as_str()).unwrap_or("");
+    let body = message.body();
+    let line = match member {
+        "Delta" => {
+            let (request, text): (String, String) = body.deserialize()?;
+            json!({ "delta": { "request": request, "text": text } })
+        }
+        "Done" => {
+            let (request, route, model): (String, String, String) = body.deserialize()?;
+            info!("ely-shell-bridge: {request} done via {route}");
+            json!({ "done": { "request": request, "route": route, "model": model } })
+        }
+        "Failed" => {
+            let (request, error): (String, String) = body.deserialize()?;
+            info!("ely-shell-bridge: {request} failed: {error}");
+            json!({ "failed": { "request": request, "error": error } })
+        }
+        "LocalOnlyChanged" => {
+            let enabled: bool = body.deserialize()?;
+            info!("ely-shell-bridge: local only is now {enabled}");
+            json!({ "localOnly": enabled })
+        }
+        other => {
+            warn!("ely-shell-bridge: an unknown signal {other} from elyd");
+            return Ok(());
+        }
+    };
+    print(&line)
+}
+
+fn print(line: &Value) -> Result<(), Failure> {
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer(&mut out, line)?;
+    out.write_all(b"\n")?;
+    out.flush()?;
+    Ok(())
+}

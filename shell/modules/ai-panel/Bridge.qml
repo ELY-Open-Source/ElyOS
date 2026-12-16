@@ -1,0 +1,126 @@
+// The panel's line to elyd: ely-shell-bridge as the user unit ely-shell.service (docs/elyd.md section 2), JSON lines both ways; logs never hold a text or a key.
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+Scope {
+    id: bridge
+
+    required property var config
+    // elyd's "local only", or null while elyd has not said: before its first answer, after it left the bus, or with the bridge not running.
+    property var localOnly: null
+    property int nextTag: 0
+
+    signal started(int tag, string request)
+    signal refused(int tag, string error)
+    signal delta(string request, string text)
+    signal done(string request, string route)
+    signal failed(string request, string error)
+    // elyd ended nothing on cancel: error is its name, NotFound for a turn that had already ended.
+    signal cancelRefused(string request, string error)
+    // elyd left the bus or the bridge ended: no turn in progress will end with a signal.
+    signal lost
+    // elyd did not change local only: error is its name, held the value elyd now holds or null when it cannot say.
+    signal localOnlyRefused(string error, var held)
+
+    // Starts a turn; started or refused follows with the returned tag. provider null is elyd's own chat model; credential null for a local provider; retry replaces the session's last turn.
+    function start(session: string, text: string, provider: var, credential: var, retry: bool): int {
+        const tag = nextTag++;
+        if (!process.running) {
+            console.warn(`ai-panel: start ${tag} refused, the bridge is not running`);
+            Qt.callLater(() => bridge.refused(tag, "unavailable"));
+            return tag;
+        }
+        const command = {
+            tag,
+            session,
+            text
+        };
+        if (provider !== null)
+            command.provider = provider;
+        if (credential !== null)
+            command.credential = credential;
+        if (retry)
+            command.retry = true;
+        send({
+            start: command
+        });
+        return tag;
+    }
+
+    function cancel(request: string): void {
+        send({
+            cancel: {
+                request
+            }
+        });
+    }
+
+    function setLocalOnly(enabled: bool): void {
+        if (!process.running) {
+            console.warn("ai-panel: local only not set, the bridge is not running");
+            Qt.callLater(() => bridge.localOnlyRefused("unavailable", null));
+            return;
+        }
+        send({
+            setLocalOnly: {
+                enabled
+            }
+        });
+    }
+
+    function send(command: var): void {
+        if (process.running)
+            process.write(`${JSON.stringify(command)}\n`);
+    }
+
+    function read(line: string): void {
+        const message = JSON.parse(line);
+        if (message.started)
+            started(message.started.tag, message.started.request);
+        else if (message.refused)
+            refused(message.refused.tag, message.refused.error);
+        else if (message.delta)
+            delta(message.delta.request, message.delta.text);
+        else if (message.done)
+            done(message.done.request, message.done.route);
+        else if (message.failed)
+            failed(message.failed.request, message.failed.error);
+        else if (message.cancelRefused)
+            cancelRefused(message.cancelRefused.request, message.cancelRefused.error);
+        else if ("localOnly" in message)
+            localOnly = message.localOnly;
+        else if (message.lost) {
+            localOnly = null;
+            lost();
+        } else if (message.localOnlyRefused) {
+            localOnly = message.localOnlyRefused.localOnly;
+            localOnlyRefused(message.localOnlyRefused.error, localOnly);
+        } else
+            console.error(`ai-panel: the bridge wrote a line of none of its kinds: ${Object.keys(message).join(",")}`);
+    }
+
+    Process {
+        id: process
+
+        command: [bridge.config.systemdRun, "--user", "--unit=ely-shell", "--pipe", "--quiet", "--collect", "--", bridge.config.bridge]
+        running: bridge.config.providers.length > 0
+        stdinEnabled: true
+        stdout: SplitParser {
+            onRead: line => bridge.read(line)
+        }
+        stderr: SplitParser {
+            onRead: line => console.info(`ai-panel: ${line}`)
+        }
+
+        onExited: (exitCode, exitStatus) => console.error(`ai-panel: the bridge to elyd exited ${exitCode} (status ${exitStatus})`)
+        // Quickshell reports a command that fails to start only by running turning false, without exited.
+        onRunningChanged: {
+            if (running)
+                return;
+            console.error("ai-panel: the bridge to elyd is not running");
+            bridge.localOnly = null;
+            bridge.lost();
+        }
+    }
+}

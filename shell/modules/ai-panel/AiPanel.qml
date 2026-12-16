@@ -11,6 +11,8 @@ Scope {
     id: root
 
     readonly property bool open: PanelState.aiPanelOpen
+    // The refused texts last put at the start of the input.
+    property string refused: ""
 
     function find(item: Item, name: string): Item {
         if (item.objectName === name && item.visible)
@@ -28,10 +30,14 @@ Scope {
 
         onFailed: if (!root.open)
             AiState.unseenError = true
-        // Refused texts wait in the input in the order asked, ahead of whatever is already typed there.
+        // Refused texts wait in the input in the order asked: after the texts refused before them while those are still there unchanged, ahead of whatever is typed.
         onRefused: texts => {
             console.warn(`ai-panel: ask could not send ${texts.length} text(s) (${conversation.unavailable === "" ? "no usable provider" : conversation.unavailable}); they wait in the input`);
-            view.input.text = texts.concat(view.input.text === "" ? [] : [view.input.text]).join("\n");
+            const typed = view.input.text;
+            const earlier = root.refused !== "" && (typed === root.refused || typed.startsWith(`${root.refused}\n`)) ? root.refused : "";
+            const rest = typed.slice(earlier === "" ? 0 : earlier.length + 1);
+            root.refused = (earlier === "" ? [] : [earlier]).concat(texts).join("\n");
+            view.input.text = [root.refused].concat(rest === "" ? [] : [rest]).join("\n");
         }
     }
 
@@ -155,6 +161,14 @@ Scope {
                 throw new Error(`ai-panel: no visible control named "${name}"`);
             const origin = item.mapToItem(null, 0, 0);
             return `${origin.x} ${origin.y} ${item.width} ${item.height}`;
+        }
+
+        // Test reader: the text the visible Text with this objectName shows.
+        function text(name: string): string {
+            const item = root.find(view, name) as Text;
+            if (item === null)
+                throw new Error(`ai-panel: no visible Text named "${name}"`);
+            return item.text;
         }
 
         // Test reader: the opacity of the visible control with this objectName, faded in or out (docs/design.md 2.10).

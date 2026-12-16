@@ -199,6 +199,38 @@ fn evolution_starts_with_one_current_generation_and_refuses_a_second() {
     conn.execute(second, []).unwrap();
 }
 
+#[test]
+fn entries_appended_together_are_all_written_or_none() {
+    let ely = ely();
+    let journal = ely.path().join("journal");
+    let entry = |kind: &str| Entry {
+        ts: DAY_MS,
+        session: "s".to_owned(),
+        app: "ely-shell".to_owned(),
+        kind: kind.to_owned(),
+        route: None,
+        model: None,
+        body: "{}".to_owned(),
+    };
+    append_entries(&journal, &[entry("user")]).unwrap();
+    JOURNAL
+        .open(&shard_path(&journal, DAY_MS).unwrap())
+        .unwrap()
+        .execute_batch("CREATE TRIGGER no_user BEFORE INSERT ON entries WHEN NEW.kind = 'user' BEGIN SELECT RAISE(ABORT, 'no user'); END")
+        .unwrap();
+    assert!(
+        append_entries(&journal, &[entry("signal"), entry("user")])
+            .unwrap_err()
+            .contains("no user")
+    );
+    let kinds: Vec<String> = session_entries(&journal, "ely-shell", "s")
+        .unwrap()
+        .into_iter()
+        .map(|found| found.kind)
+        .collect();
+    assert_eq!(kinds, ["user"]);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 

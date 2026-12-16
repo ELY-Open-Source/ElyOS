@@ -224,8 +224,9 @@ Item {
                                     }
 
                                     Label {
+                                        objectName: `providerLabel:${item.modelData.name}`
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: item.modelData.name
+                                        text: menu.chat.providerLabel(item.modelData)
                                     }
 
                                     Label {

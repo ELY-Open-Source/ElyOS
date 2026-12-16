@@ -430,7 +430,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 
 ### 2.4 本地/云端标识规则
 
-- 当前模式 = AI 面板里当前选中的提供方的 `kind`（D5：`ely.desktop.ai.providers.<名>.kind`），由 `AiState.mode` 提供给其他模块；打开“只用本地”时只能选 `local`。
+- 当前模式 = AI 面板里当前选中的提供方的 `kind`（D5：`ely.ai.providers.<名>.kind`；elyd 自带的对话模型为 `local`），由 `AiState.mode` 提供给其他模块；打开“只用本地”时只能选 `local`。
 - 每条回复另有自己的去向标识：在发出请求的那一刻按实际请求的提供方确定，等待、流式输出、结束、出错期间一直显示，之后不随选择变化（第 11 节）。
 - 标识组件 `ModeBadge`：胶囊（`radius.full`），高 `size.control.badgeHeight`，左右内边距 `space.sm`，图标 `memory` 或 `cloud`（`size.icon.sm`）+ 文字 `common.ai.mode.local` 或 `common.ai.mode.cloud`（`font.size.sm`、`font.weight.medium`）；本地是 `color.ai.localSubtle` 底、`color.ai.local` 字，云端是 `color.ai.cloudSubtle` 底、`color.ai.cloud` 字。未配置任何提供方时显示 `common.ai.mode.none`，`color.sunken` 底、`color.fgSubtle` 字（7.0:1）。这个状态下入口仍可点（打开的面板说明如何配置），所以文字不用禁用色。
 - 出现位置：顶栏 AI 入口（横排，第 7 节）、启动器“问 AI”行、AI 面板标题栏、AI 面板每条回复的底部（记录这一条实际用的模式，切换模式后旧回复的标识不变）。
@@ -1390,11 +1390,15 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 | 完成 | 光标消失，去向标签右侧出现复制、重试按钮；提供方选择器恢复可点 |
 | 用户停止 | 保留已收到的文字，末尾加一行 `ai.stopped`（`color.fgSubtle`、`font.size.sm`）；可重试 |
 | 未配置任何提供方 | 整个消息区换成不可用页：`memory` 和 `cloud` 两个图标 + `ai.unavailable.no_provider`；输入框禁用；标题栏 `ModeBadge` 显示 `common.ai.mode.none` |
-| 只用本地但没有本地提供方 | 不可用页换为 `ai.error.no_local_provider`；“只用本地”开关仍可关 |
+| 连不上 elyd | 不可用页换为 `ai.error.unavailable`；elyd 回到总线后恢复（T50） |
 | 云端密钥缺失 | 发送后在回复位置显示错误块：`ai.error.no_key`（`{provider}`） |
 | 认证失败（401/403） | 错误块 `ai.error.auth`（`{provider}`） |
 | 其他 HTTP 错误 | 错误块 `ai.error.http`（`{status}`） |
 | 连接失败 | 错误块 `ai.error.network`（`{detail}`） |
+| elyd 拒绝开始这轮（`Denied`） | 错误块 `ai.error.denied` |
+| elyd 出错、回复途中 elyd 离开总线 | 错误块 `ai.error.failed` |
+| elyd 拒绝停止这轮（`Cancel` 的审计写不了） | 面板保持忙，回复停在已收到的文字，等 elyd 结束这轮后标 `ai.stopped`；再按停止会再请求一次；其间提的问题排队，在这轮之后发出 |
+| elyd 拒绝更改“只用本地” | 开关回到 elyd 报的值；打开时已切到本地的选择不还原 |
 | 超时（60 秒内无首段） | 错误块 `ai.error.timeout` |
 | 流中途断开 | 保留已收到的文字，下面接错误块 `ai.error.interrupted` |
 | 面板关闭时仍在回复 | 继续接收；顶栏 AI 入口的点脉动（第 7 节） |
@@ -1406,7 +1410,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 - “只用本地”开启时，任何路径（发送、重试、建议按钮、`ai-panel ask`）都不向 `kind = "cloud"` 的提供方发请求。
 - 回复进行中（等待首段或流式输出）提供方选择器不可点（`opacity.disabled`），因此标题栏、侧栏、启动器显示的模式始终等于正在进行的这条回复的去向。
-- 打开“只用本地”时，按顺序：① 若有云端回复正在进行，立即中止这次请求（关闭连接，不再发送也不再接收），这条回复保留已收到的文字和它的云端去向标签，末尾加 `ai.stopped`；② 再把标题栏的选择切到第一个本地提供方（没有本地提供方则进入上表对应的不可用状态）。这样打开开关之后没有数据发往云端，界面上任何时刻都不会把云端内容标成本地。
+- 打开“只用本地”时，按顺序：① 若有云端回复正在进行，立即中止这次请求（关闭连接，不再发送也不再接收），这条回复保留已收到的文字和它的云端去向标签，末尾加 `ai.stopped`；② 再把标题栏的选择切到第一个本地提供方（elyd 自带的对话模型总在本地组里，T50）。开关的值属于 elyd（`docs/elyd.md` 第 3 节）：打开时面板立刻按打开处理，由 elyd 结束进行中的云端对话；关闭在 elyd 广播新值后生效。这样打开开关之后没有数据发往云端，界面上任何时刻都不会把云端内容标成本地。
 
 #### 动效
 
@@ -1845,13 +1849,16 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `ai.suggestion.2` | 建议问题二 |
 | `ai.suggestion.3` | 建议问题三 |
 | `ai.unavailable.no_provider` | 未配置任何提供方 |
-| `ai.error.no_local_provider` | 只用本地开启但没有本地提供方 |
 | `ai.error.no_key` | 云端提供方的密钥在密钥环里找不到；变量 `{provider}` |
 | `ai.error.auth` | 认证失败；变量 `{provider}` |
 | `ai.error.http` | 服务返回错误状态；变量 `{status}` |
 | `ai.error.network` | 连接失败；变量 `{detail}` |
 | `ai.error.timeout` | 长时间没有响应 |
 | `ai.error.interrupted` | 回复中途断开 |
+| `ai.error.denied` | elyd 拒绝开始这轮对话 |
+| `ai.error.failed` | elyd 出错，或回复途中 elyd 离开总线 |
+| `ai.error.unavailable` | 连不上 elyd |
+| `ai.provider.builtin` | 下拉菜单与选择器里 elyd 自带对话模型的名字 |
 
 ### osd
 

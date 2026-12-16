@@ -12,7 +12,7 @@
 - **桌面壁纸（`shell/modules/background/`）**：深色底色上缓慢漂移的双色品牌光团、细环与噪点颗粒，首次出现淡入；全屏、锁屏或手动切换（`background toggle`）时暂停漂移。
 - **顶栏与液态弹窗（`shell/modules/bar/`）**：全宽顶栏（左：AI 入口与本地/云端模式标识、5 槽分页工作区、活动窗口标题与预览；右：系统托盘与带开启/关闭延时及安全三角区的多级菜单、天气、状态胶囊、时钟、会话按钮）；所有顶栏弹窗点击打开并钉住，采用带回弹的液态弹簧与内凹圆角动效，同屏互斥。
 - **启动器（`shell/modules/launcher/`）**：底边框液态抽屉，`Super` / `Super+Space` 呼出，支持名称/`GenericName`/可执行名/`Keywords` 搜索与中文拼音排序、启动桌面与终端应用，以及 `?` / `？` 前缀或 `Ctrl+Enter` 直达 AI 面板。
-- **AI 面板（`shell/modules/ai-panel/`）**：顶栏 AI 入口弹窗，对接 OpenAI 兼容流式接口（按字节解析 SSE）；支持 `ely.desktop.ai.providers.<名>.kind = "local" | "cloud"`、系统密钥环读取云端密钥（不入 Nix store 与日志）、每条回复固定去向标签、“只用本地”一键开关与复制/重试/新对话。
+- **AI 面板（`shell/modules/ai-panel/`）**：顶栏 AI 入口弹窗，经 elyd 对话（`ely-shell-bridge`，T50）；提供方为 `ely.ai.providers.<名>.kind = "local" | "cloud"` 与 elyd 自带的对话模型、系统密钥环读取云端密钥（不入 Nix store 与日志）、每条回复固定去向标签、“只用本地”一键开关与复制/重试/新对话。
 - **控制中心（`shell/modules/control-center/`）**：顶栏状态胶囊弹窗，含概览（Wi-Fi/蓝牙/勿扰磁贴、音量/亮度滑块、媒体卡、时钟月历、资源环）、媒体、性能、通知 4 个标签页；次要操作按意图显出。
 - **通知中心（`shell/modules/notifications/`）**：内置 `org.freedesktop.Notifications` 守护进程，右上角液态抽屉气泡（支持展开、动作、横拖关闭、勿扰与多条折叠胶囊），以及嵌入控制中心的按应用分组历史与横拖/清除全部。
 - **OSD 与会话菜单（`shell/modules/osd/`、`shell/modules/session/`）**：右边框竖向音量/亮度液态抽屉（空输入区域，点击穿透到底层窗口，不抢焦点）；顶栏会话按钮下拉四枚动作（锁定、注销、关机、重启）及快捷键与失败错误条。

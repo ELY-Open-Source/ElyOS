@@ -367,37 +367,63 @@ pub struct Entry {
     pub body: String,
 }
 
-/// Appends one entry to the shard of its `ts`.
-pub fn append_entry(journal: &Path, entry: &Entry) -> Result<(), String> {
-    let path = shard_path(journal, entry.ts)?;
-    JOURNAL
-        .open(&path)?
-        .execute(
-            "INSERT INTO entries (ts, session, app, kind, route, model, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![entry.ts, entry.session, entry.app, entry.kind, entry.route, entry.model, entry.body],
-        )
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(())
+/// Appends `entries`, all or none, to the shard of the first one's `ts`; the caller gives them one `ts`.
+pub fn append_entries(journal: &Path, entries: &[Entry]) -> Result<(), String> {
+    let first = entries
+        .first()
+        .ok_or_else(|| "no entries to append".to_owned())?;
+    let path = shard_path(journal, first.ts)?;
+    let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
+    let mut connection = JOURNAL.open(&path)?;
+    let transaction = connection.transaction().map_err(context)?;
+    for entry in entries {
+        transaction
+            .execute(
+                "INSERT INTO entries (ts, session, app, kind, route, model, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![entry.ts, entry.session, entry.app, entry.kind, entry.route, entry.model, entry.body],
+            )
+            .map_err(context)?;
+    }
+    transaction.commit().map_err(context)
 }
 
-/// The `user` and `assistant` entries `app` wrote in `session`, as `(kind, body)` in the order written.
+/// One entry of a session: `reference` is `<date>/<entries.id>` (docs/ely-data.md section 4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionEntry {
+    pub reference: String,
+    pub kind: String,
+    pub body: String,
+}
+
+/// The `user`, `assistant` and `signal` entries `app` wrote in `session`, in the order written.
 pub fn session_entries(
     journal: &Path,
     app: &str,
     session: &str,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<SessionEntry>, String> {
     let mut found = Vec::new();
     for (_, path) in shards(journal)? {
+        let date = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| format!("{}: not a journal shard", path.display()))?
+            .to_owned();
         let conn = JOURNAL.open(&path)?;
         let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
         let mut statement = conn
             .prepare(
-                "SELECT kind, body FROM entries \
-                 WHERE app = ?1 AND session = ?2 AND kind IN ('user', 'assistant') ORDER BY ts, id",
+                "SELECT id, kind, body FROM entries \
+                 WHERE app = ?1 AND session = ?2 AND kind IN ('user', 'assistant', 'signal') ORDER BY ts, id",
             )
             .map_err(context)?;
         for row in statement
-            .query_map(params![app, session], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_map(params![app, session], |row| {
+                Ok(SessionEntry {
+                    reference: format!("{date}/{}", row.get::<_, i64>(0)?),
+                    kind: row.get(1)?,
+                    body: row.get(2)?,
+                })
+            })
             .map_err(context)?
         {
             found.push(row.map_err(context)?);

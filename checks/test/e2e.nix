@@ -1,4 +1,4 @@
-# End-to-end delivery check (TASKS.md T20): cold-boots the delivery host with Plymouth, login screen and a local AI stub, and walks all 10 user flows in one continuous session with real keyboard and mouse input, exporting e2e-01.png through e2e-10.png.
+# End-to-end delivery check (TASKS.md T20): cold-boots the delivery host with Plymouth, login screen and a local AI stub behind elyd, and walks all 10 user flows in one continuous session with real keyboard and mouse input, exporting e2e-01.png through e2e-10.png.
 {
   pkgs,
   lib,
@@ -46,7 +46,7 @@ let
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             for piece in ["收到：", prompt]:
-                chunk = {"choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}]}
+                chunk = {"id": "e2e", "object": "chat.completion.chunk", "created": 0, "model": "ely-e2e", "choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}]}
                 self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
                 self.wfile.flush()
             self.wfile.write(b"data: [DONE]\n\n")
@@ -69,11 +69,15 @@ if pkgs.stdenv.hostPlatform.isLinux then
             yres = 800;
           })
         ];
-        ely.desktop = {
-          boot.enable = true;
+        ely = {
+          desktop = {
+            boot.enable = true;
+            ai.defaultProvider = "local";
+          };
           ai = {
             enable = true;
-            defaultProvider = "local";
+            owner = "ely";
+            models = import ./lib/models.nix { inherit pkgs; };
             providers.local = {
               kind = "local";
               endpoint = "http://127.0.0.1:${toString aiPort}/v1";

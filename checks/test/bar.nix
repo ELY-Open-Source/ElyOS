@@ -23,13 +23,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
         # Installed, as a user would, so its tray icons are in the icon theme.
         pkgs.networkmanagerapplet
       ];
-      # Its name and model are longer than the AI entry's popout has room for; nothing sends it a request.
-      ely.desktop.ai = {
-        enable = true;
-        providers.${lib.strings.replicate 60 "p"} = {
-          kind = "local";
-          endpoint = "http://127.0.0.1:9/v1";
-          model = lib.strings.replicate 60 "m";
+      ely = {
+        kernel.enable = true;
+        # Its name and model are longer than the AI entry's popout has room for; nothing sends it a request.
+        ai = {
+          enable = true;
+          owner = "alice";
+          models = import ./lib/models.nix { inherit pkgs; };
+          providers.${lib.strings.replicate 60 "p"} = {
+            kind = "local";
+            endpoint = "http://127.0.0.1:9/v1";
+            model = lib.strings.replicate 60 "m";
+          };
         };
       };
       # The VM has no sound card; a null sink gives the bar a default sink.

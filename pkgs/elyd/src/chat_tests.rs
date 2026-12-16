@@ -49,7 +49,7 @@ proptest! {
 }
 
 #[test]
-fn start_takes_no_other_option_and_only_strings() {
+fn start_takes_two_strings_and_retry_only() {
     let value = |v: zbus::zvariant::Value<'_>| OwnedValue::try_from(v).unwrap();
     let only = |key: &str, v| HashMap::from([(key.to_owned(), value(v))]);
     assert!(matches!(
@@ -60,11 +60,99 @@ fn start_takes_no_other_option_and_only_strings() {
         options(only("provider", 1u32.into())),
         Err(Error::Invalid(_))
     ));
+    assert!(matches!(
+        options(only("retry", "yes".into())),
+        Err(Error::Invalid(_))
+    ));
     assert_eq!(
         options(only("provider", "far".into())).ok(),
-        Some((Some("far".to_owned()), None))
+        Some((Some("far".to_owned()), None, false))
     );
-    assert_eq!(options(HashMap::new()).ok(), Some((None, None)));
+    assert_eq!(
+        options(only("retry", true.into())).ok(),
+        Some((None, None, true))
+    );
+    assert_eq!(options(HashMap::new()).ok(), Some((None, None, false)));
+}
+
+/// A session of `turns` as the journal holds it: each turn a `user` entry and, when answered, an `assistant` one; a retried turn is followed by the `retried` signal naming its `user` entry.
+fn session(turns: &[(bool, bool)]) -> (Vec<store::SessionEntry>, Vec<(String, String)>) {
+    let mut entries = Vec::new();
+    let mut kept = Vec::new();
+    let mut push = |kind: &str, body: String| {
+        let reference = format!("2026-12-16/{}", entries.len() + 1);
+        entries.push(store::SessionEntry {
+            reference: reference.clone(),
+            kind: kind.to_owned(),
+            body,
+        });
+        reference
+    };
+    for (i, &(answered, retried)) in turns.iter().enumerate() {
+        let user = push("user", format!("q{i}"));
+        if answered {
+            push("assistant", format!("a{i}"));
+        }
+        if retried {
+            push(
+                "signal",
+                serde_json::json!({"entry": user, "signal": "retried"}).to_string(),
+            );
+        } else {
+            kept.push(("user".to_owned(), format!("q{i}")));
+            if answered {
+                kept.push(("assistant".to_owned(), format!("a{i}")));
+            }
+        }
+    }
+    (entries, kept)
+}
+
+proptest! {
+    #[test]
+    fn a_retried_turn_is_no_part_of_the_history(turns in prop::collection::vec(any::<(bool, bool)>(), 0..8)) {
+        let (entries, kept) = session(&turns);
+        prop_assert_eq!(history(&entries), Ok(kept));
+    }
+}
+
+proptest! {
+    #[test]
+    fn a_session_holds_one_turn_at_a_time(steps in prop::collection::vec((any::<bool>(), 0..4usize), 0..24)) {
+        let keys = [("a", "s"), ("a", "t"), ("b", "s"), ("b", "t")];
+        let sessions: Sessions = Arc::new(Mutex::new(HashSet::new()));
+        let mut held: Vec<Option<Occupied>> = (0..keys.len()).map(|_| None).collect();
+        for (take, at) in steps {
+            let key = (keys[at].0.to_owned(), keys[at].1.to_owned());
+            if take {
+                let taken = Occupied::take(&sessions, key);
+                prop_assert_eq!(taken.is_some(), held[at].is_none());
+                if let Some(taken) = taken {
+                    held[at] = Some(taken);
+                }
+            } else {
+                held[at] = None;
+            }
+            prop_assert_eq!(sessions.lock().unwrap().len(), held.iter().flatten().count());
+        }
+    }
+}
+
+#[test]
+fn a_signal_other_than_retried_changes_no_history_and_one_that_is_not_json_is_an_error() {
+    let (mut entries, kept) = session(&[(true, false)]);
+    entries.push(store::SessionEntry {
+        reference: "2026-12-16/9".to_owned(),
+        kind: "signal".to_owned(),
+        body: r#"{"entry":"2026-12-16/1","signal":"adopted"}"#.to_owned(),
+    });
+    assert_eq!(history(&entries), Ok(kept));
+    entries.push(store::SessionEntry {
+        reference: "2026-12-16/10".to_owned(),
+        kind: "signal".to_owned(),
+        body: "retried".to_owned(),
+    });
+    assert!(history(&entries).is_err());
 }
 
 #[test]
@@ -133,23 +221,26 @@ proptest! {
     #[test]
     fn prepare_drops_one_leading_byte_order_mark_however_the_bytes_are_cut(
         bom: bool,
-        body in prop::collection::vec(any::<u8>(), 0..64),
+        body in ".{0,32}",
         cuts in prop::collection::vec(any::<usize>(), 0..8),
     ) {
+        let body = body.into_bytes();
         let mut bytes = if bom { b"\xEF\xBB\xBF".to_vec() } else { Vec::new() };
         bytes.extend(&body);
         let prepared = prepare("r".to_owned(), futures::stream::iter(chunked(&bytes, &cuts)));
         let out: Vec<Result<Bytes, Ended>> = futures::executor::block_on(prepared.collect());
         let joined: Vec<u8> = out.into_iter().flat_map(|chunk| chunk.unwrap().to_vec()).collect();
-        let expected = if bom { body } else { bytes.strip_prefix(b"\xEF\xBB\xBF").map(<[u8]>::to_vec).unwrap_or(bytes) };
-        prop_assert_eq!(joined, expected);
+        let rest = if bom { body } else { bytes.strip_prefix(b"\xEF\xBB\xBF").map(<[u8]>::to_vec).unwrap_or(bytes) };
+        prop_assert_eq!(joined, [b":\n".as_slice(), &rest].concat());
     }
 
     #[test]
     fn any_bytes_cut_anyhow_end_a_reply_without_a_panic(
-        bytes in prop::collection::vec(any::<u8>(), 0..256),
+        boms in 0..4usize,
+        body in prop::collection::vec(any::<u8>(), 0..256),
         cuts in prop::collection::vec(any::<usize>(), 0..8),
     ) {
+        let bytes = [b"\xEF\xBB\xBF".repeat(boms), body].concat();
         let _ = whole(&bytes, &cuts);
     }
 
@@ -162,9 +253,96 @@ proptest! {
 }
 
 #[test]
-fn a_reply_past_the_limit_ends_as_stream() {
-    let comment = format!(": {}\n", "x".repeat(REPLY_LIMIT));
-    assert_eq!(whole(comment.as_bytes(), &[]), Err(Ended::Stream));
+fn a_connection_that_breaks_during_a_reply_ends_it_as_interrupted() {
+    let chunks: Vec<Result<Bytes, String>> = vec![
+        Ok(Bytes::from_static(b"data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n")),
+        Err("connection reset".to_owned()),
+    ];
+    let prepared = prepare("r".to_owned(), futures::stream::iter(chunks));
+    let mut pieces = Vec::new();
+    let ended = futures::executor::block_on(read_reply("r", prepared, |piece| {
+        pieces.push(piece);
+        async { Ok(()) }
+    }));
+    assert_eq!(
+        (ended, pieces),
+        (Err(Ended::Interrupted), vec!["Hi".to_owned()])
+    );
+}
+
+fn now(bytes: &[u8], cuts: &[usize]) -> Option<Result<String, Ended>> {
+    let held = futures::stream::iter(chunked(bytes, cuts)).chain(futures::stream::pending());
+    let prepared = prepare("r".to_owned(), held);
+    read_reply("r", prepared, |_| async { Ok(()) }).now_or_never()
+}
+
+proptest! {
+    #[test]
+    fn bytes_that_are_not_utf8_end_a_reply_as_stream_while_the_connection_stays_open(
+        before in "[a-z: \n]{0,40}",
+        invalid in prop::sample::select(vec![b"\xFF".to_vec(), b"\xC0\x80".to_vec(), b"\xED\xA0\x80".to_vec(), b"\xE4\xB8".to_vec()]),
+        after in "[a-z\n]{1,40}",
+        cuts in prop::collection::vec(any::<usize>(), 0..8),
+    ) {
+        let bytes = [before.as_bytes(), &invalid, after.as_bytes()].concat();
+        prop_assert_eq!(now(&bytes, &cuts), Some(Err(Ended::Stream)));
+    }
+}
+
+#[test]
+fn the_text_before_bytes_that_are_not_utf8_reaches_the_caller() {
+    let bytes = [
+        FINISH.replace("\"stop\"", "null").as_bytes(),
+        b"data: \xFF\n",
+    ]
+    .concat();
+    let held = futures::stream::iter(chunked(&bytes, &[])).chain(futures::stream::pending());
+    let mut pieces = Vec::new();
+    let ended = read_reply("r", prepare("r".to_owned(), held), |piece| {
+        pieces.push(piece);
+        async { Ok(()) }
+    })
+    .now_or_never();
+    assert_eq!(
+        (ended, pieces),
+        (Some(Err(Ended::Stream)), vec!["Hi".to_owned()])
+    );
+}
+
+#[test]
+fn a_second_byte_order_mark_is_no_panic() {
+    assert_eq!(
+        whole(b"\xEF\xBB\xBF\xEF\xBB\xBF", &[]),
+        Err(Ended::Interrupted)
+    );
+}
+
+const FINISH: &str = r#"data: {"id":"c","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":"stop"}]}
+
+"#;
+
+fn padded(before: usize, after: &str) -> Vec<u8> {
+    [
+        format!(":{}\n", "x".repeat(before - 2)),
+        FINISH.to_owned(),
+        after.to_owned(),
+    ]
+    .concat()
+    .into_bytes()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(16))]
+
+    #[test]
+    fn the_limit_ends_a_reply_the_same_however_it_is_cut(
+        cuts in prop::collection::vec(any::<usize>(), 0..8),
+    ) {
+        let within = padded(REPLY_LIMIT - FINISH.len(), "data: [DONE]\n\n");
+        prop_assert_eq!(whole(&within, &cuts), Ok("Hi".to_owned()));
+        let past = padded(REPLY_LIMIT - FINISH.len() + 1, "");
+        prop_assert_eq!(whole(&past, &cuts), Err(Ended::Stream));
+    }
 }
 
 #[test]

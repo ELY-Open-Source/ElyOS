@@ -14,7 +14,7 @@ use log::{error, info, warn};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use reqwest::redirect::Policy;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -101,10 +101,10 @@ pub fn route<'a>(
     }
 }
 
-/// The `provider` and `credential` options of `Start`; any other option, or a credential that cannot go in a header, is invalid.
+/// The `provider`, `credential` and `retry` options of `Start`; any other option, or a credential that cannot go in a header, is invalid.
 pub fn options(
     mut options: HashMap<String, OwnedValue>,
-) -> Result<(Option<String>, Option<String>), Error> {
+) -> Result<(Option<String>, Option<String>, bool), Error> {
     let mut take = |key: &str| -> Result<Option<String>, Error> {
         options
             .remove(key)
@@ -116,6 +116,14 @@ pub fn options(
     };
     let provider = take("provider")?;
     let credential = take("credential")?;
+    let retry = options
+        .remove("retry")
+        .map(|value| {
+            bool::try_from(value)
+                .map_err(|_| Error::Invalid("the option retry is not a boolean".to_owned()))
+        })
+        .transpose()?
+        .unwrap_or(false);
     if let Some(key) = options.keys().next() {
         return Err(Error::Invalid(format!("no option {key}")));
     }
@@ -127,7 +135,43 @@ pub fn options(
             "the credential is empty or cannot go in a header".to_owned(),
         ));
     }
-    Ok((provider, credential))
+    Ok((provider, credential, retry))
+}
+
+#[derive(Deserialize)]
+struct Signal {
+    entry: String,
+    signal: String,
+}
+
+/// The messages a session's next turn sends before its own text: its `user` and `assistant` entries in order, without a `user` entry a `retried` signal names and the `assistant` entries after it.
+pub fn history(entries: &[store::SessionEntry]) -> Result<Vec<(String, String)>, String> {
+    let mut retried = HashSet::new();
+    for entry in entries.iter().filter(|entry| entry.kind == "signal") {
+        let signal: Signal = serde_json::from_str(&entry.body).map_err(|e| {
+            format!(
+                "the signal {} is none ({:?} at line {} column {})",
+                entry.reference,
+                e.classify(),
+                e.line(),
+                e.column()
+            )
+        })?;
+        if signal.signal == "retried" {
+            retried.insert(signal.entry);
+        }
+    }
+    let mut skipping = false;
+    let mut found = Vec::new();
+    for entry in entries {
+        if entry.kind == "user" {
+            skipping = retried.contains(&entry.reference);
+        }
+        if (entry.kind == "user" || entry.kind == "assistant") && !skipping {
+            found.push((entry.kind.clone(), entry.body.clone()));
+        }
+    }
+    Ok(found)
 }
 
 /// How a request to a provider ended short of a finished reply: the `error` of `Failed` (docs/elyd.md section 3).
@@ -185,65 +229,111 @@ pub fn is_event_stream(content_type: Option<&str>) -> bool {
     })
 }
 
-/// `bytes` without one leading byte order mark (eventsource-stream 0.2.3 slices inside it and panics), ending with `Stream` past `REPLY_LIMIT` bytes and `Network` on a transport error.
+/// `bytes` without one leading byte order mark and after a comment line, so eventsource-stream 0.2.3 never sees a byte order mark first (it slices inside one and panics); only whole UTF-8 characters pass, `Stream` at the first byte that cannot be one (eventsource-stream would hold it as an unfinished character until the connection closes); only the first `REPLY_LIMIT` bytes pass, then `Stream`; so where the bytes are cut decides nothing; `Interrupted` when the connection breaks.
 pub fn prepare<S, E>(request_id: String, bytes: S) -> impl Stream<Item = Result<Bytes, Ended>>
 where
     S: Stream<Item = Result<Bytes, E>> + Unpin,
     E: Display,
 {
-    let state = (bytes, Some(Vec::new()), 0usize, false, request_id);
-    futures::stream::unfold(
-        state,
-        |(mut bytes, mut head, mut total, ended, request_id)| async move {
-            if ended {
-                return None;
+    let state = Prepared {
+        bytes,
+        head: Some(Vec::new()),
+        tail: Vec::new(),
+        room: REPLY_LIMIT,
+        stop: None,
+        ended: false,
+        request_id,
+    };
+    futures::stream::unfold(state, |mut state| async move {
+        if state.ended {
+            return None;
+        }
+        loop {
+            if let Some(why) = &state.stop {
+                warn!("elyd: chat turn {}: {why}", state.request_id);
+                state.ended = true;
+                return Some((Err(Ended::Stream), state));
             }
-            loop {
-                match bytes.next().await {
-                    None => {
-                        let rest = head.take().filter(|rest| !rest.is_empty())?;
-                        return Some((
-                            Ok(Bytes::from(rest)),
-                            (bytes, None, total, true, request_id),
-                        ));
+            match state.bytes.next().await {
+                None => {
+                    state.ended = true;
+                    if !state.tail.is_empty() {
+                        warn!(
+                            "elyd: chat turn {}: the reply ends inside a UTF-8 character",
+                            state.request_id
+                        );
+                        return Some((Err(Ended::Stream), state));
                     }
-                    Some(Err(e)) => {
-                        warn!("elyd: chat turn {request_id}: {e}");
-                        return Some((Err(Ended::Network), (bytes, None, total, true, request_id)));
+                    let rest = state.head.take()?;
+                    return Some((Ok(after_comment(&rest)), state));
+                }
+                Some(Err(e)) => {
+                    warn!("elyd: chat turn {}: {e}", state.request_id);
+                    state.ended = true;
+                    return Some((Err(Ended::Interrupted), state));
+                }
+                Some(Ok(mut chunk)) => {
+                    if chunk.len() > state.room {
+                        chunk.truncate(state.room);
+                        state.stop = Some(format!("the reply passed {REPLY_LIMIT} bytes"));
                     }
-                    Some(Ok(chunk)) => {
-                        total += chunk.len();
-                        if total > REPLY_LIMIT {
-                            warn!(
-                                "elyd: chat turn {request_id}: the reply passed {REPLY_LIMIT} bytes"
-                            );
-                            return Some((
-                                Err(Ended::Stream),
-                                (bytes, None, total, true, request_id),
-                            ));
-                        }
-                        let chunk = match head.take() {
-                            None => chunk,
-                            Some(mut start) => {
-                                start.extend_from_slice(&chunk);
-                                if start.len() < BOM.len() && BOM.starts_with(&start) {
-                                    head = Some(start);
-                                    continue;
-                                }
-                                match start.strip_prefix(BOM) {
-                                    Some(rest) => Bytes::copy_from_slice(rest),
-                                    None => Bytes::from(start),
-                                }
+                    state.room -= chunk.len();
+                    let chunk = match state.head.take() {
+                        None => chunk,
+                        Some(mut start) => {
+                            start.extend_from_slice(&chunk);
+                            if start.len() < BOM.len()
+                                && BOM.starts_with(&start)
+                                && state.stop.is_none()
+                            {
+                                state.head = Some(start);
+                                continue;
                             }
-                        };
-                        if !chunk.is_empty() {
-                            return Some((Ok(chunk), (bytes, head, total, false, request_id)));
+                            after_comment(start.strip_prefix(BOM).unwrap_or(&start))
                         }
+                    };
+                    let chunk = state.whole_characters(&chunk);
+                    if !chunk.is_empty() {
+                        return Some((Ok(chunk), state));
                     }
                 }
             }
-        },
-    )
+        }
+    })
+}
+
+struct Prepared<S> {
+    bytes: S,
+    head: Option<Vec<u8>>,
+    // The start of a UTF-8 character whose other bytes have not come yet.
+    tail: Vec<u8>,
+    room: usize,
+    stop: Option<String>,
+    ended: bool,
+    request_id: String,
+}
+
+impl<S> Prepared<S> {
+    /// The whole UTF-8 characters of the held tail and `chunk`, holding back an unfinished last one; at a byte that cannot be UTF-8, those before it and a stop.
+    fn whole_characters(&mut self, chunk: &[u8]) -> Bytes {
+        let mut bytes = std::mem::take(&mut self.tail);
+        bytes.extend_from_slice(chunk);
+        if let Err(e) = std::str::from_utf8(&bytes) {
+            let valid = e.valid_up_to();
+            if e.error_len().is_some() {
+                self.stop
+                    .get_or_insert_with(|| "the reply is not UTF-8".to_owned());
+            } else {
+                self.tail = bytes[valid..].to_vec();
+            }
+            bytes.truncate(valid);
+        }
+        Bytes::from(bytes)
+    }
+}
+
+fn after_comment(rest: &[u8]) -> Bytes {
+    Bytes::from([b":\n".as_slice(), rest].concat())
 }
 
 /// Reads a reply's event stream, handing each piece of text to `delta`; its whole text once the provider says it finished.
@@ -316,6 +406,38 @@ struct Running {
 
 type Turns = Arc<Mutex<HashMap<String, Running>>>;
 
+/// The sessions with a turn in progress, each as `(app, session)`.
+pub type Sessions = Arc<Mutex<HashSet<(String, String)>>>;
+
+/// A session's turn in progress, from `Start`'s check until its last journal entry is written; dropping it frees the session.
+pub struct Occupied {
+    sessions: Sessions,
+    key: (String, String),
+}
+
+impl Occupied {
+    /// Takes `key`'s session, or `None` when it already has a turn in progress.
+    pub fn take(sessions: &Sessions, key: (String, String)) -> Option<Occupied> {
+        let taken = sessions
+            .lock()
+            .expect("no thread panics holding the sessions")
+            .insert(key.clone());
+        taken.then(|| Occupied {
+            sessions: Arc::clone(sessions),
+            key,
+        })
+    }
+}
+
+impl Drop for Occupied {
+    fn drop(&mut self) {
+        self.sessions
+            .lock()
+            .expect("no thread panics holding the sessions")
+            .remove(&self.key);
+    }
+}
+
 fn lock(turns: &Turns) -> std::sync::MutexGuard<'_, HashMap<String, Running>> {
     turns.lock().expect("no thread panics holding the turns")
 }
@@ -343,6 +465,7 @@ pub struct Chat {
     remote: reqwest::Client,
     runtime: tokio::runtime::Runtime,
     turns: Turns,
+    sessions: Sessions,
     next: AtomicU64,
 }
 
@@ -371,6 +494,7 @@ impl Chat {
             remote,
             runtime,
             turns: Arc::new(Mutex::new(HashMap::new())),
+            sessions: Arc::new(Mutex::new(HashSet::new())),
             next: AtomicU64::new(0),
         })
     }
@@ -390,7 +514,9 @@ impl Chat {
         let caller = self.elyd.caller(&header);
         self.elyd
             .authorize(&caller, "chat", "Chat.Start", &session)?;
-        let (provider, credential) = crate::chat::options(options)?;
+        let (provider, credential, retry) = crate::chat::options(options)?;
+        let occupied = Occupied::take(&self.sessions, (caller.app.clone(), session.clone()))
+            .ok_or_else(|| Error::Invalid(format!("session {session} has a turn in progress")))?;
         // No await follows until the turn is entered, so this guard spans exactly that.
         let _routing = self.routing.read().await;
         let local_only = store::local_only(&self.elyd.root, now_ms()).map_err(Error::failed)?;
@@ -446,15 +572,46 @@ impl Chat {
             }
         };
         let label = if cloud { "cloud" } else { "local" };
-        let mut messages: Vec<ChatCompletionRequestMessage> =
-            store::session_entries(&journal, &caller.app, &session)
-                .map_err(Error::failed)?
-                .into_iter()
-                .map(|(kind, body)| match kind.as_str() {
-                    "user" => ChatCompletionRequestUserMessage::from(body).into(),
-                    _ => ChatCompletionRequestAssistantMessage::from(body.as_str()).into(),
-                })
-                .collect();
+        let entry = |ts: i64, kind: &str, body: String, route: Option<&str>| Entry {
+            ts,
+            session: session.clone(),
+            app: caller.app.clone(),
+            kind: kind.to_owned(),
+            route: route.map(str::to_owned),
+            model: route.map(|_| model.clone()),
+            body,
+        };
+        let mut entries =
+            store::session_entries(&journal, &caller.app, &session).map_err(Error::failed)?;
+        let retried = if retry {
+            let last = entries
+                .iter()
+                .rev()
+                .find(|found| found.kind == "user")
+                .ok_or_else(|| Error::Invalid(format!("session {session} has no turn to retry")))?;
+            let signal =
+                serde_json::json!({"entry": last.reference, "signal": "retried"}).to_string();
+            info!(
+                "elyd: {} retries {} in session {session}",
+                caller.app, last.reference
+            );
+            entries.push(store::SessionEntry {
+                reference: String::new(),
+                kind: "signal".to_owned(),
+                body: signal.clone(),
+            });
+            Some(signal)
+        } else {
+            None
+        };
+        let mut messages: Vec<ChatCompletionRequestMessage> = history(&entries)
+            .map_err(Error::failed)?
+            .into_iter()
+            .map(|(kind, body)| match kind.as_str() {
+                "user" => ChatCompletionRequestUserMessage::from(body).into(),
+                _ => ChatCompletionRequestAssistantMessage::from(body.as_str()).into(),
+            })
+            .collect();
         messages.push(ChatCompletionRequestUserMessage::from(text.as_str()).into());
         let body = serde_json::to_string(&CreateChatCompletionRequest {
             model: model.clone(),
@@ -463,16 +620,6 @@ impl Chat {
             ..Default::default()
         })
         .map_err(|e| Error::failed(format!("serializing a chat request: {e}")))?;
-        let entry = |kind: &str, body: String, route: Option<&str>| Entry {
-            ts: now_ms(),
-            session: session.clone(),
-            app: caller.app.clone(),
-            kind: kind.to_owned(),
-            route: route.map(str::to_owned),
-            model: route.map(|_| model.clone()),
-            body,
-        };
-        store::append_entry(&journal, &entry("user", text, None)).map_err(Error::failed)?;
         if cloud {
             audit(
                 provider.as_deref().unwrap_or_default(),
@@ -502,8 +649,16 @@ impl Chat {
             .map_err(|e| Error::failed(format!("the chat signals: {e}")))?
             .set_destination(owner.clone().into())
             .into_owned();
+        // The last step that can fail: a turn Start refuses leaves nothing in the session.
+        let ts = now_ms();
+        let mut written: Vec<Entry> = retried
+            .map(|signal| entry(ts, "signal", signal, None))
+            .into_iter()
+            .collect();
+        written.push(entry(ts, "user", text, None));
+        store::append_entries(&journal, &written).map_err(Error::failed)?;
         let id = format!("{}-{}", now_ms(), self.next.fetch_add(1, Ordering::Relaxed));
-        let assistant = entry("assistant", String::new(), Some(label));
+        let assistant = entry(0, "assistant", String::new(), Some(label));
         let (stop, stopped) = oneshot::channel();
         let turns = Arc::clone(&self.turns);
         let request_id = id.clone();
@@ -522,20 +677,23 @@ impl Chat {
                 else {
                     return;
                 };
-                let sent = match ended.and_then(|text| {
-                    store::append_entry(
+                let written = ended.and_then(|text| {
+                    store::append_entries(
                         &journal,
-                        &Entry {
+                        &[Entry {
                             ts: now_ms(),
                             body: text,
                             ..assistant
-                        },
+                        }],
                     )
                     .map_err(|e| {
                         warn!("elyd: chat turn {request_id}: {e}");
                         Ended::Failed
                     })
-                }) {
+                });
+                // Freed before the end is told, so the caller's next turn of this session is not refused.
+                drop(occupied);
+                let sent = match written {
                     Ok(()) => Chat::done(&task_emitter, &request_id, label, &model).await,
                     Err(ended) => {
                         info!("elyd: chat turn {request_id} via {label} ended: {ended:?}");
@@ -676,9 +834,7 @@ async fn reply(
     }
     let content_type = response.headers().get(CONTENT_TYPE);
     if !is_event_stream(content_type.and_then(|value| value.to_str().ok())) {
-        warn!(
-            "elyd: chat turn {request_id}: the reply's Content-Type is {content_type:?}, not an event stream"
-        );
+        warn!("elyd: chat turn {request_id}: the reply's Content-Type is no event stream");
         return Err(Ended::Stream);
     }
     let bytes = prepare(request_id.to_owned(), response.bytes_stream());

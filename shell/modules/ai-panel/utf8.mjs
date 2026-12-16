@@ -1,7 +1,7 @@
-// Bytes to text in Qt's JavaScript, which has no TextDecoder; shared by the ai-panel (chat.mjs) and the greeter (greeter/shared.nix).
+// Bytes to text in Qt's JavaScript, which has no TextDecoder; the greeter's (greeter/shared.nix).
 
 /** One character per byte. A loop, as Qt's engine reads a typed array given to Function.prototype.apply as zeros. */
-export function latin1(bytes) {
+function latin1(bytes) {
   let text = "";
   for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
   return text;

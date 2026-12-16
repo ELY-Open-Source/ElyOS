@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 5。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51、D52。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 6。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51、D52、D54。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -20,7 +20,7 @@
 
 - 主人：`/ely` 属于一个用户，`ely.ai.owner`（安装器写入，T89）。UID 不是主人的调用一律 `Denied`。
 - 应用 ID：elyd 向总线取调用方的 UID 与 PID（`GetConnectionCredentials`），读 `/proc/<PID>/cgroup` 里 cgroup v2 路径的最后一段，即调用方进程所在的 systemd 单元名：
-  - `ely-shell.service` 为 `ely-shell`，`ely-agent.service` 为 `ely-agent`：桌面外壳与 `ely-agent` 各自作为这个名字的用户服务运行。
+  - `ely-shell.service` 为 `ely-shell`，`ely-agent.service` 为 `ely-agent`。桌面外壳留在登录会话里（logind 与 polkit 据此判断它的关机、重启、退出），它经 `ely-shell-bridge` 调 elyd：外壳用 `systemd-run --user --unit=ely-shell --pipe` 把它作为用户服务 `ely-shell.service` 运行（D54）；`ely-agent` 作为同名用户服务运行。
   - `app-ely-<转义的 ID>-<8 位小写十六进制随机数>.service` 为该 ID：启动器（`shell/modules/launcher/unit.mjs`）给每个应用的临时用户服务起这个名字，ID 是桌面文件 ID，按 `systemd-escape` 转义（ASCII 字母、数字、`:`、`_` 与非开头的 `.` 照写，其余字节写成小写的 `\xNN`）。
   - 单元名最长 255 字节（systemd），转义后的 ID 因此最长 230 字节，约 19 个汉字（每个 12 字节）。更长的 ID 启动器不起名（单元由 systemd 命名）并写日志，该应用为 `unknown`；是否起名只取决于 ID。
   - 其余单元、总线给不出 PID、读不到 cgroup 或转义不是 `systemd-escape` 的原样输出（含控制字符）的为 `unknown`，`unknown` 没有任何权限。取不到时写日志；总线给不出 UID 的调用按非主人拒绝。被拒的都写审计。
@@ -48,9 +48,9 @@
 
 ### `org.elyos.Ely.Chat`（`chat`）
 
-- `Start(s session, s text, a{sv} options) → s request`：开始一轮对话。`options` 只收两个字符串：`provider`（提供方名）、`credential`（云端提供方的凭据，D40 (4)：由用户会话里的客户端从 Secret Service 读出后随请求传入，elyd 只在内存里用，只放进发给该提供方的 `Authorization: Bearer` 头，不落盘、不进审计与日志）。发给模型的是同一应用在这个 `session` 里此前的 `user`、`assistant` 条目（`docs/ely-data.md` 第 4 节）加上 `text`。错误：别的键、非字符串、空凭据或放不进请求头的凭据，`Invalid`；没有这个提供方，`NotFound`；云端提供方没带凭据、本地提供方带了凭据，`Invalid`；`LocalOnly` 为真时指定云端提供方，`Denied`。
-- 信号 `Delta(s request, s text)`、`Done(s request, s route, s model)`、`Failed(s request, s error)`，只发给调用 `Start` 的连接：`route` 是 `local` 或 `cloud`，界面据此标明本地或云端（PRD 4.6）；`model` 是本地模型的 sha256 或提供方的模型名。`error` 取：`cancelled`（被 `Cancel` 或 `SetLocalOnly(true)` 结束）、`network`（连不上，或读回复时连接出错）、`http <状态码>`（提供方回的不是 2xx，含重定向：elyd 不跟随重定向，请求只发到路由并审计过的端点）、`stream`（2xx 回复的 `Content-Type` 媒体类型不是 `text/event-stream`，回复不是 UTF-8 的事件流，某个事件不是 OpenAI 兼容的对话块，或回复超过 4 MiB；日志只记错误的种类与位置，不记回复内容）、`interrupted`（流在模型说完之前结束）、`failed`（elyd 写 journal 或发信号失败，或读回复时 panic）。回复开头的一个 UTF-8 BOM 被跳过。elyd 不给回复设时限，调用方用 `Cancel` 结束。一轮对话只以 `Done` 或一个 `Failed` 结束一次：`Cancel`、`SetLocalOnly(true)` 与回复结束谁先取走这轮对话就由谁决定。
-- `Cancel(s request)`：只能结束本连接开始、仍在进行的对话，别的（含已结束的、已被别的调用结束的）为 `NotFound`；成功即由这次调用结束，返回前已发出 `Failed(request, "cancelled")`。
+- `Start(s session, s text, a{sv} options) → s request`：开始一轮对话。`options` 只收两个字符串与一个布尔：`provider`（提供方名）、`credential`（云端提供方的凭据，D40 (4)：由用户会话里的客户端从 Secret Service 读出后随请求传入，elyd 只在内存里用，只放进发给该提供方的 `Authorization: Bearer` 头，不落盘、不进审计与日志）、`retry`（为真时这一轮取代本 `session` 的上一轮：先写一条 `retried` 信号指向上一条 `user` 条目，被取代的问与答不再随后续轮次发出）。发给模型的是同一应用在这个 `session` 里此前的 `user`、`assistant` 条目（按 `docs/ely-data.md` 第 4 节去掉被重问的轮次）加上 `text`；`Start` 返回请求 ID 之前的最后一步才在一个事务里写这些条目（`retried` 信号与 `user` 条目），被拒的一轮不进 `session`。同一应用的一个 `session` 同时只有一轮：这一轮从 `Start` 的检查起占着它，到 `assistant` 条目写完或这一轮被结束、失败为止，然后才发 `Done` 或 `Failed`。错误：已有进行中的一轮的 `session`，`Invalid`；别的键、`provider` 与 `credential` 不是字符串、`retry` 不是布尔、空凭据或放不进请求头的凭据、`retry` 而 `session` 里没有 `user` 条目，`Invalid`；没有这个提供方，`NotFound`；云端提供方没带凭据、本地提供方带了凭据，`Invalid`；`LocalOnly` 为真时指定云端提供方，`Denied`。
+- 信号 `Delta(s request, s text)`、`Done(s request, s route, s model)`、`Failed(s request, s error)`，只发给调用 `Start` 的连接：`route` 是 `local` 或 `cloud`，界面据此标明本地或云端（PRD 4.6）；`model` 是本地模型的 sha256 或提供方的模型名。`error` 取：`cancelled`（被 `Cancel` 或 `SetLocalOnly(true)` 结束）、`network`（连不上提供方，或提供方回复之前连接出错）、`http <状态码>`（提供方回的不是 2xx，含重定向：elyd 不跟随重定向，请求只发到路由并审计过的端点）、`stream`（2xx 回复的 `Content-Type` 媒体类型不是 `text/event-stream`，回复不是 UTF-8 的事件流，某个事件不是 OpenAI 兼容的对话块，或回复超过 4 MiB；日志只记错误的种类与位置，不记回复内容）、`interrupted`（流在模型说完之前结束，含读 2xx 回复时连接断开）、`failed`（elyd 写 journal 或发信号失败，或读回复时 panic）。回复开头的一个 UTF-8 BOM 被跳过。elyd 不给回复设时限，调用方用 `Cancel` 结束。一轮对话只以 `Done` 或一个 `Failed` 结束一次：`Cancel`、`SetLocalOnly(true)` 与回复结束谁先取走这轮对话就由谁决定。
+- `Cancel(s request)`：只能结束本连接开始、仍在进行的对话，别的（含已结束的、已被别的调用结束的）为 `NotFound`；成功即由这次调用结束，返回前已发出 `Failed(request, "cancelled")`。审计写不了时 `Cancel` 返回 `Failed`（第 2 节，每次调用先审计），这一轮照常进行到自己结束。
 - `Feedback(s request, s signal)`：用户对这次回复的反应，`signal` 取 `docs/ely-data.md` 第 4 节的结果信号，进化的观察步骤与 L2 画像用它（PRD 3，T61、T62）。
 - `LocalOnly() → b`（`chat`）：是否“只用本地”，存在 `evolution.sqlite` 的 `meta`（`docs/ely-data.md` 第 8 节）；`SetLocalOnly(b)` 要 `evolution.manage`。为真时不向任何云端提供方发请求；设为真时先结束所有进行中的云端对话，各发 `Failed(request, "cancelled")`，再返回。信号 `LocalOnlyChanged(b enabled)` 在每次 `SetLocalOnly` 后广播，只带这个开关值；广播失败时 `SetLocalOnly` 返回 `Failed`，开关已改。`SetLocalOnly` 之间、`SetLocalOnly` 与 `Start` 的“读开关到登记这轮对话”之间互斥，所以广播的顺序就是开关改动的顺序，开关打开后不会再有云端对话开始。用方法而不是 D-Bus 属性：属性读取的错误只能是标准错误名，给不出 `Denied`。
 
@@ -126,7 +126,7 @@
 
 ## 5. 模型路由
 
-- 提供方配置：`ely.ai.providers.<名> = { kind = "local" | "cloud"; endpoint; model; }`，合并第一期 `ely.desktop.ai.providers`（T50）。elyd 读 `/etc/ely/providers.json`：`{"socket": <推理服务的套接字>, "providers": {"<名>": {"kind", "endpoint", "model"}}}`。本地或云端由 `kind` 给出，不按地址猜（D5）。请求按 OpenAI 兼容接口流式发到 `<endpoint>/chat/completions`，不跟随重定向；推理服务经 `socket`，模型是 `active` 的对话模型的 sha256。
+- 提供方配置：`ely.ai.providers.<名> = { kind = "local" | "cloud"; endpoint; model; }`，是唯一的提供方配置：AI 面板从生成的 `/etc/ely/ai.json` 读它们，另加 elyd 自带的对话模型（面板里名为 `builtin`，`Start` 不带 `provider`）（T50）。elyd 读 `/etc/ely/providers.json`：`{"socket": <推理服务的套接字>, "providers": {"<名>": {"kind", "endpoint", "model"}}}`。本地或云端由 `kind` 给出，不按地址猜（D5）。请求按 OpenAI 兼容接口流式发到 `<endpoint>/chat/completions`，不跟随重定向；推理服务经 `socket`，模型是 `active` 的对话模型的 sha256。
 - 路由：请求带的 `provider` 优先；没有时用推理服务。云端只在请求指定了 `kind = "cloud"` 的提供方、带了凭据且 `LocalOnly` 为假时使用；凭据只给云端提供方（第 3 节）。
 - 敏感数据强制本地：一轮对话里放进上下文的记忆、索引片段、终端记录、意图都算敏感；含任何一项时只走本地，指定了云端提供方则返回 `Denied` 并审计（PRD 2.2、4.6）。第一个把这些放进上下文的任务（T51）连同测试实现这一条。按难度选云端由 L2 的路由偏好（`profile`，T62）给出建议，最终仍受这一条约束。
 - 注入边界：索引片段、网页与文件内容放进上下文时包在标明“数据”的段里，模型输出不能直接写成记忆或 Skill；记忆只从对话、终端与用户输入抽取（PRD 3 边界）。
@@ -188,3 +188,4 @@
 | 3 | 第 2 节的随机数定为 8 位小写十六进制，写明单元名长度上限（T47）。版本 2 的 1 到 8 位写法未发布，无需迁移。 |
 | 4 | 第 1 节定下推理服务只经套接字接受 elyd、模型的安装与卸载；第 5 节补默认嵌入模型；去掉 ollama（T48）。 |
 | 5 | 第 3 节写明 `Chat` 的选项、错误、`error` 取值、`Cancel` 的范围；属性 `LocalOnly` 改为方法 `LocalOnly()` 加信号 `LocalOnlyChanged`，写明存放与授权；第 4 节补 `cloud.send` 的拒绝行与 `Chat.*` 的取值；第 5 节写明 `providers.json`、推理服务的路由、不跟随重定向，Kigi 不嵌入（T49）。 |
+| 6 | 第 2 节：`ely-shell` 是外壳经 `ely-shell-bridge` 运行的用户服务，外壳本身留在登录会话（D54）；第 3 节：读 2xx 回复时连接断开为 `interrupted`，`network` 只指回复之前；`Start` 加选项 `retry`，被拒的一轮不写 `entries`，`retried` 与 `user` 在一个事务里写；一个 `session` 同时只有一轮，第二个 `Start` 为 `Invalid`；审计失败的 `Cancel` 不结束这一轮（T50）。 |

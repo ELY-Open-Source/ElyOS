@@ -71,9 +71,10 @@ Item {
                 }
 
                 Label {
+                    objectName: "providerLabel"
                     Layout.preferredWidth: implicitWidth
                     Layout.minimumWidth: 0
-                    text: header.chat.selected?.name ?? ""
+                    text: header.chat.providerLabel(header.chat.selected)
                     color: Theme.color.fgMuted
                     font.pixelSize: Theme.font.size.sm
                     elide: Text.ElideRight

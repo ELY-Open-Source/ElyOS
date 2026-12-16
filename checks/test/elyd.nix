@@ -1,7 +1,7 @@
 # elyd (PRD 2.2, 4.6, T47, T48, T49): it runs as elyd and alone may own org.elyos.Ely, answers the owner's applications that hold the scope, denies other applications, the unknown one and other users, writes every call to the audit and serves it back, and refuses to start beside a stray entry in /ely; it keeps the local models under their digests, and the inference service in the capped slice answers only elyd and is killed with its models under memory pressure; chat turns go local unless they name a cloud provider and bring its credential, every cloud request is audited as sent, and "local only" stops them.
 { pkgs, self, ... }:
 let
-  # A cloud provider stand-in on port 8090: it records each request's Authorization header and body and replies "Hello cloud"; to "slow" it sends one chunk and holds the connection, recording when it closes; to "leak" it ends with an unknown finish reason; to "unauthorized" it answers 401 in plain text; to "json" it answers 200 with a JSON error object; to "bom" it starts its event stream with a byte order mark. Port 8091 redirects every request to it.
+  # A cloud provider stand-in on port 8090: it records each request's Authorization header and body and replies "Hello cloud"; to "slow" it sends one chunk and holds the connection, recording when it closes; to "leak" it ends with an unknown finish reason; to "unauthorized" it answers 401 in plain text; to "json" it answers 200 with a JSON error object and a Content-Type that echoes a secret; to "bom" it starts its event stream with a byte order mark. Port 8091 redirects every request to it.
   cloud = pkgs.writers.writePython3 "ely-test-cloud" { flakeIgnore = [ "E501" ]; } ''
     import json
     import threading
@@ -30,10 +30,12 @@ let
             if last in ("unauthorized", "json"):
                 answer = b"nope" if last == "unauthorized" else b'{"error": {"message": "no"}}'
                 self.send_response(401 if last == "unauthorized" else 200)
-                self.send_header("Content-Type", "text/plain" if last == "unauthorized" else "application/json")
+                self.send_header("Content-Type", "text/plain" if last == "unauthorized" else 'application/json; detail="sk-echoed-7c2e"')
                 self.send_header("Content-Length", str(len(answer)))
                 self.end_headers()
                 self.wfile.write(answer)
+                if last == "json":
+                    record({"sent": "sk-echoed-7c2e"})
                 return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -126,26 +128,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         ely.ai = {
           enable = true;
           owner = "ely";
-          # Small fixed models (TASKS.md D32): the replies are not checked, only that they come.
-          models = {
-            chat = {
-              name = "SmolLM2-135M-Instruct Q2_K";
-              license = "Apache-2.0";
-              file = pkgs.fetchurl {
-                url = "https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/9e6855bc4be717fca1ef21360a1db4b29d5c559a/SmolLM2-135M-Instruct-Q2_K.gguf";
-                hash = "sha256-xT/mYmxxZev9jeXbIu3D9xm4E9oAHmYrxctFPyVAoHY=";
-              };
-            };
-            embedding = {
-              name = "all-MiniLM-L6-v2 Q8_0";
-              license = "Apache-2.0";
-              file = pkgs.fetchurl {
-                url = "https://huggingface.co/second-state/All-MiniLM-L6-v2-Embedding-GGUF/resolve/544f204f2eaa2d71361ffc74d6df7170285b286a/all-MiniLM-L6-v2-Q8_0.gguf";
-                hash = "sha256-JjIVw8rdbhZ0B0GnYkq0y7bI53doi9UzHs+/VoHC+O0=";
-              };
-              dim = 384;
-            };
-          };
+          models = import ./lib/models.nix { inherit pkgs; };
           providers = {
             stub = {
               kind = "cloud";
@@ -403,7 +386,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert status == 0 and lines[-1]["signal"] == "Done", lines
             local_only(False)
 
-        with subtest("Cancel ends only the caller's own turn, and turning local only on ends a cloud turn in progress and closes its connection"):
+        with subtest("Cancel ends only the caller's own turn, a session takes one turn at a time, and turning local only on ends a cloud turn in progress and closes its connection"):
             status, lines = turn("s-slow", "slow", {"provider": "stub", "credential": CREDENTIAL}, "--cancel")
             assert status == 0 and lines[1:] == [{"signal": "Delta", "args": ["Hello"]}, {"signal": "Failed", "args": ["cancelled"]}], lines
             machine.wait_until_succeeds("grep -qF closed /var/lib/ely-test-cloud/requests.jsonl")
@@ -413,6 +396,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
             request = json.loads(machine.succeed("head -n 1 /tmp/slow.jsonl"))["request"]
             status, output = machine.execute(as_unit("ely", CHAT_AGAIN, f"busctl --system call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Chat Cancel s {request} 2>&1"))
             assert status != 0 and "no turn" in output, (status, output)
+            # The slow turn holds the unit CHAT, so the second Start comes from another unit of the same application.
+            status, output = machine.execute("echo {} | " + as_unit("ely", CHAT_AGAIN, "ely-test-chat s-slow meanwhile"))
+            assert status == 3 and json.loads(output)["error"] == "org.elyos.Ely.Error.Invalid" and "s-slow has a turn in progress" in output, (status, output)
             local_only(True)
             machine.wait_until_succeeds("grep -qF Failed /tmp/slow.jsonl")
             assert json.loads(machine.succeed("tail -n 1 /tmp/slow.jsonl")) == {"signal": "Failed", "args": ["cancelled"]}
