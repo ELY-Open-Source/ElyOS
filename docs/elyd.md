@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 1。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 3。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -18,7 +18,11 @@
 ## 2. 调用方身份与授权
 
 - 主人：`/ely` 属于一个用户，`ely.ai.owner`（安装器写入，T89）。UID 不是主人的调用一律 `Denied`。
-- 应用 ID：elyd 从调用方的进程取它的应用 ID（桌面外壳为 `ely-shell`，`ely-agent` 为 `ely-agent`，取不到的为 `unknown`，`unknown` 没有任何权限）。取法由 T47 定稿并回写本节。
+- 应用 ID：elyd 向总线取调用方的 UID 与 PID（`GetConnectionCredentials`），读 `/proc/<PID>/cgroup` 里 cgroup v2 路径的最后一段，即调用方进程所在的 systemd 单元名：
+  - `ely-shell.service` 为 `ely-shell`，`ely-agent.service` 为 `ely-agent`：桌面外壳与 `ely-agent` 各自作为这个名字的用户服务运行。
+  - `app-ely-<转义的 ID>-<8 位小写十六进制随机数>.service` 为该 ID：启动器（`shell/modules/launcher/unit.mjs`）给每个应用的临时用户服务起这个名字，ID 是桌面文件 ID，按 `systemd-escape` 转义（ASCII 字母、数字、`:`、`_` 与非开头的 `.` 照写，其余字节写成小写的 `\xNN`）。
+  - 单元名最长 255 字节（systemd），转义后的 ID 因此最长 230 字节，约 19 个汉字（每个 12 字节）。更长的 ID 启动器不起名（单元由 systemd 命名）并写日志，该应用为 `unknown`；是否起名只取决于 ID。
+  - 其余单元、总线给不出 PID、读不到 cgroup 或转义不是 `systemd-escape` 的原样输出（含控制字符）的为 `unknown`，`unknown` 没有任何权限。取不到时写日志；总线给不出 UID 的调用按非主人拒绝。被拒的都写审计。
 - 同一用户的进程能互相冒充（D51 (2)）：应用 ID 用于按应用授权与审计，不是安全边界；跨用户由 UID 隔开。
 - 权限（scope）由 `ely.ai.apps.<应用 ID>.scopes` 给出，生成到 `/etc/ely/apps.json`：
 
@@ -86,7 +90,7 @@
 
 ### `org.elyos.Ely.Audit`（`audit.read`）
 
-- `Query(x since, x until, s app, s action, u limit) → a(xsssss)`：`(ts, app, action, target, decision, detail)`，空字符串表示不过滤。
+- `Query(x since, x until, s app, s action, u limit) → a(xsssss)`：`(ts, app, action, target, decision, detail)`，取 `since <= ts <= until` 的行，按 `ts` 升序（同一毫秒按写入先后），最多 `limit` 行；`app`、`action` 为空字符串表示不过滤。
 
 ### `org.elyos.Ely.Evolution`（`evolution.manage`）
 
@@ -177,3 +181,5 @@
 | 规范版本 | 变化 |
 | --- | --- |
 | 1 | 初版。 |
+| 2 | 第 2 节定下应用 ID 的取法（T47）；第 3 节写明 `Audit.Query` 的范围与顺序。 |
+| 3 | 第 2 节的随机数定为 8 位小写十六进制，写明单元名长度上限（T47）。版本 2 的 1 到 8 位写法未发布，无需迁移。 |

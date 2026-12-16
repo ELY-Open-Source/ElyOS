@@ -1160,14 +1160,21 @@
   - 审查：第 1 轮 4 条（重置失败仍挂旧根、删后失败的下一次开机；models 属组；哈希命名无人承接；未核挂载源），均已修。修第 1 条时测试发现：加 `requiredBy` 后，切换根时对 `initrd-switch-root.target` 的 isolate 会把 `sysroot.mount` 要求的单元再启动一次，不保持激活的 oneshot 重置因此在已挂的根上又跑一遍，删掉新根，激活找不到 `prepare-root`；`RemainAfterExit` 让它只跑一次。
   - 审查：第 2 轮 2 条（`btrfs subvolume show` 的任何失败都当作无 `/root`，失败的探测会让快照建进旧根、挂上旧根；故障测试在删根后才失败，证不了依赖）。按 advisor fo8i6m6syu1studn63knziky：去掉探测，改为列顶层目录判定；测试加上述两种注入，断言 `sysroot.mount` 为 inactive。
   - 未解决（第 3 轮未过）：(1) `modules/nixos/ely-storage/default.nix` 重置脚本用 `printf … | grep -qx root` 判定，grep 的 1（无匹配）与 2（执行错误）走同一跳过分支；grep 出错且旧根在时跳过删除，快照建进旧根，单元报成功，`requiredBy` 挡不住。修法：只在退出码为 1 时跳过，其余非 0 即失败（或不经 grep，用 shell 自身比较列表项）。(2) `modules/nixos/ely-storage/disko.nix` 建 `root-blank` 的钩子仍用 `btrfs subvolume show … > /dev/null 2>&1` 判定存在，`root-blank` 为同名普通目录时快照建进其内、钩子成功，下次开机重建失败。修法：同 (1)，列顶层判定，存在但不是子卷即失败。两处在 T89（装机路径启用 `ely.storage`）开工前修完并补测试。
-- [ ] T47 elyd 骨架与审计（PRD 2.2、2.3）
+- [x] T47 elyd 骨架与审计（PRD 2.2、2.3）
   - 完成标准：`pkgs/elyd`（Rust）systemd 系统服务，独占 `/ely`；系统 D-Bus 名按 T45；按调用方应用身份授权；Audit 记录每次读取与执行并可查询；`ely.ai.enable`。VM 测试 `test-elyd`：响应、未授权被拒并入审计。调用方应用 ID 的取法（D51 (2)）定稿后回写 `docs/elyd.md` 第 2 节并升规范版本；取法要求启动器改单元命名时，在本条一并改。三份规范里的建表语句放成 elyd 直接执行的文件，测试用 sqlite 实际执行并跑只追加、主键、回滚等不变量的属性测试（advisor a0doep7jtm4tcii46p1vkzfy）。
+  - 实现：`pkgs/elyd`（zbus 5、rusqlite 0.44 bundled，crane 构建时跑单元与属性测试）。启动查 `/ely` 只有六个目录（不跟随符号链接，报出真实错误），按 `store.rs` 的 `STORES`（journal 当天分片与六个库，运行与测试共用这一份）建或迁移各库（`models.sqlite` 0640，其余 0600），读 `/etc/ely/apps.json`，以 `elyd` 用户占 `org.elyos.Ely`，对象 `/org/elyos/Ely` 上先只有 `org.elyos.Ely.Audit`；其余接口随各自的任务加。每次调用先按 UID 与 scope 判定，写审计后再执行，被拒返回 `org.elyos.Ely.Error.Denied`。`modules/nixos/ely-ai`：`ely.ai.enable`、`owner`、`apps.<ID>.scopes`，总线策略只许 `elyd` 占名。`/ely` 的属主、权限仍在 `ely.storage`，`ely.storage` 或 `ely.ai` 任一开启时生效。`nixosModules.default` 以 `_module.args.elyPackages` 把 flake 的包交给模块。建表语句移到 `pkgs/elyd/schema/<库>/<编号>.sql`，`docs/ely-data.md` 引用它们（规范版本 3），两张 `vec0` 表单列 `vec.sql`，待 T48 定维度后建。启动器的单元名逻辑在 `shell/modules/launcher/unit.mjs`，由 `tools/lib/launcher-unit.test.mjs` 测。
+  - 假设（取推荐选项）：应用 ID 取调用方所在 systemd 单元名（`docs/elyd.md` 第 2 节，规范版本 3）；启动器把应用与终端应用都放进 `app-ely-<systemd-escape 的桌面文件 ID>-<8 位小写十六进制>.service`（`terminal.pl launch` 多收一个单元名，空则由 systemd 命名）；桌面外壳要作为 `ely-shell.service` 运行才得到 `ely-shell`，由第一个调 elyd 的 T50 改；`Audit.Query` 按 `ts` 升序取前 `limit` 行；`Audit.Query` 自己的审计行 `target`、`detail` 为空；journal 目录里不是分片（或其 `-wal`、`-shm`）的文件让 `Audit.Query` 失败并报出路径。
+  - 审查：第 1 轮 7 条（cxo6hkthsdwlaipsyu3v7tfk）：取不到凭据或 PID 时按 `unknown`/无 UID 拒绝并写审计（`refusal` 加单元测试）；应用 ID 只认 `systemd-escape` 的原样输出且不含控制字符；`/ely` 的属主与权限放回 `ely.storage`，在 `ely.storage` 或 `ely.ai` 任一开启时生效，分区测试只开 `ely.storage`；转义后单元名超过 255 字节时启动器不起名并写日志（启动器测试加长 ID 应用）；TEXT 主键加 `NOT NULL`，测试逐表核对主键列；evolution 迁移建根代并加唯一索引 `generations_one_current`；目录检查不跟随符号链接。
+  - 审查：第 2 轮 5 条：随机数位数不定使近 255 字节的 ID 时而有名时而 `unknown`；主键测试漏 journal；目录检查把读取错误报成缺失；TASKS.md 的属主位置写错；夹具注释错位。顾问 (b)（tmutl2pw040gr957suha8jdj）判根因为只按评审给的例子修、不按输入域写属性测试、不查同类：随机数定为 8 位小写十六进制，单元名逻辑移到 `unit.mjs` 并以属性测试证明“是否起名只取决于 ID”；`STORES` 含 journal 并为运行与测试共用；目录检查分出缺失、符号链接、非目录与其他错误，journal 目录里的非分片文件报错；启动器测试加 255 字节与 256 字节两个夹具；`docs/elyd.md` 升到版本 3。对照：去掉 journal `meta.key` 的 `NOT NULL` 后两条主键测试变红。
+  - 审查：第 3 轮通过；`node tools/verify.mjs` 通过（`test-elyd` 7 项、`test-launcher` 36 项）。
+- [ ] T47a 把“读取错误当成否”写成 verify 检查（AGENTS.md 自进化；T46 的 `subvolume show`、T47 的 `is_ok_and` 两次出现）
+  - 完成标准：`pkgs/clippy.toml` 用 clippy 的 `disallowed-methods` 禁 `Path::exists`、`Path::is_dir`、`Path::is_file` 与 `Result::is_ok_and`，`lint-rust-clippy` 据此失败；同类的 shell 写法（探测命令的错误被丢弃）查不了的，在 REVIEW.md「项目专属」提案一行由人决定（advisor tmutl2pw040gr957suha8jdj）。
 - [ ] T48 本地推理服务与模型存放（PRD 1、2.1、D32）
   - 完成标准：llama.cpp 服务（ollama 为另一取值）进 D50 的推理 slice，slice 名经 Nix 取自 `ely.kernel` 模块的定义，不另写字面量，VM 测试断言服务的 cgroup 是 T44 设了配额的那个；对话模型与嵌入模型各一，存 `/ely/models`，按 `docs/ely-data.md` 第 7 节以哈希命名（测试断言文件名等于内容摘要）；PSI 内存压力下主动卸载模型。VM 测试用固定输出小模型：有回复（不断言内容）、嵌入维度正确、模拟内存压力后卸载。推理服务只接受 elyd 连接的做法定稿后回写 `docs/elyd.md` 第 1 节并升规范版本。开工先解决 T45 未解决 (6)。
 - [ ] T49 模型路由、密钥环、云端审计（PRD 2.2、4.6）
   - 完成标准：按敏感度与难度路由，敏感数据强制本地；“只用本地”；云端密钥在系统密钥环、不进 `/ely`；审计记录发往云端的内容；Kigi 按 T42 结论。VM 测试：云端桩收到内容与审计一致；只用本地时零请求。
 - [ ] T50 AI 面板改经 elyd（PRD 2.2 “应用只能通过它的接口”）
-  - 完成标准：AI 面板经 elyd 对话，提供方配置合到 elyd 一处，界面仍标明本地或云端；`test-ai-panel` 改为经 elyd，原断言保留。
+  - 完成标准：AI 面板经 elyd 对话，提供方配置合到 elyd 一处，界面仍标明本地或云端；`test-ai-panel` 改为经 elyd，原断言保留。桌面外壳改为用户服务 `ely-shell.service` 运行，elyd 据此认出 `ely-shell`（`docs/elyd.md` 第 2 节，T47）。
 - [ ] T51 Memory 服务与 Journal（PRD 2.1、2.2、3 边界）
   - 完成标准：journal 只追加、按日分片；memory 用 sqlite-vec 与 T48 的嵌入模型，写入、检索、遗忘、编辑，每条带来源和时间；按应用授权；网页与文件内容只作数据、不直接成为记忆；一键清除。属性测试覆盖授权与遗忘；VM 测试 D-Bus 往返。
 - [ ] T52 ELY Terminal 源码构建（PRD 4.4 第 1 条）

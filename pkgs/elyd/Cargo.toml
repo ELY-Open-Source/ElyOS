@@ -1,0 +1,25 @@
+[package]
+name = "elyd"
+version = "0.1.0"
+description = "The ElyOS AI service: sole owner of /ely, serving org.elyos.Ely on the system bus."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+env_logger.workspace = true
+log.workspace = true
+nix = { version = "0.32", features = ["user"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = "1"
+time = { version = "0.3", features = ["macros", "parsing", "formatting"] }
+zbus = "5"
+
+[dev-dependencies]
+proptest = "1"
+sqlite-vec = "0.1"
+tempfile = "3"
+
+[lints]
+workspace = true

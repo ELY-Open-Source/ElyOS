@@ -16,8 +16,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
     extraSystemConfig = {
       imports = [
         self.inputs.impermanence.nixosModules.impermanence
+        ../../modules/nixos/ely-ai
         ../../modules/nixos/ely-storage
       ];
+      # ely-storage reads ely.ai.enable; elyd stays off, so ely.storage alone brings /ely's owners and modes.
+      _module.args.elyPackages = self.packages.${pkgs.stdenv.hostPlatform.system};
       ely.storage = {
         enable = true;
         device = "/dev/vda";

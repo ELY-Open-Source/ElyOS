@@ -75,16 +75,20 @@
             }
           );
       formatter = lib.genAttrs systems (system: nixpkgs.legacyPackages.${system}.nixfmt);
-      nixosModules.default = {
-        imports = [
-          home-manager.nixosModules.home-manager
-          disko.nixosModules.disko
-          impermanence.nixosModules.impermanence
-          ./modules/nixos/ely-desktop
-          ./modules/nixos/ely-kernel
-          ./modules/nixos/ely-storage
-        ];
-      };
+      nixosModules.default =
+        { pkgs, ... }:
+        {
+          imports = [
+            home-manager.nixosModules.home-manager
+            disko.nixosModules.disko
+            impermanence.nixosModules.impermanence
+            ./modules/nixos/ely-ai
+            ./modules/nixos/ely-desktop
+            ./modules/nixos/ely-kernel
+            ./modules/nixos/ely-storage
+          ];
+          _module.args.elyPackages = self.packages.${pkgs.stdenv.hostPlatform.system};
+        };
       nixosConfigurations = {
         vm = lib.nixosSystem {
           specialArgs = { inherit self; };

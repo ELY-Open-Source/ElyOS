@@ -1,0 +1,312 @@
+//! The SQLite stores under `/ely`: layout, connections, migrations and the journal's audit (docs/ely-data.md sections 1 to 4).
+
+use log::info;
+use rusqlite::{Connection, TransactionBehavior, params};
+use std::fs::{self, OpenOptions, Permissions};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use time::format_description::BorrowedFormatItem;
+use time::macros::format_description;
+use time::{Date, OffsetDateTime};
+
+/// The only entries of `/ely`.
+pub const DIRS: [&str; 6] = [
+    "journal",
+    "memory",
+    "intents",
+    "skills",
+    "models",
+    "evolution",
+];
+
+/// Where a store lives under `/ely`: one file, or a directory of daily shards.
+pub enum Place {
+    File(&'static str),
+    Shards(&'static str),
+}
+
+/// A store's place, its files' mode, and its migrations: the i-th takes `user_version` from i to i + 1.
+pub struct Store {
+    pub place: Place,
+    pub mode: u32,
+    pub migrations: &'static [&'static str],
+}
+
+impl Store {
+    /// The file this store writes to at `now`.
+    pub fn path(&self, root: &Path, now: i64) -> Result<PathBuf, String> {
+        match self.place {
+            Place::File(file) => Ok(root.join(file)),
+            Place::Shards(dir) => shard_path(&root.join(dir), now),
+        }
+    }
+
+    /// Opens `path`, one of this store's files, creating and migrating it.
+    pub fn open(&self, path: &Path) -> Result<Connection, String> {
+        open(path, self.mode, self.migrations)
+    }
+}
+
+pub const JOURNAL: Store = Store {
+    place: Place::Shards("journal"),
+    mode: 0o600,
+    migrations: &[include_str!("../schema/journal/1.sql")],
+};
+
+/// Every store elyd opens; tests iterate this same list.
+pub const STORES: [Store; 7] = [
+    JOURNAL,
+    Store {
+        place: Place::File("memory/memory.sqlite"),
+        mode: 0o600,
+        migrations: &[include_str!("../schema/memory/1.sql")],
+    },
+    Store {
+        place: Place::File("memory/index.sqlite"),
+        mode: 0o600,
+        migrations: &[include_str!("../schema/index/1.sql")],
+    },
+    Store {
+        place: Place::File("intents/intents.sqlite"),
+        mode: 0o600,
+        migrations: &[include_str!("../schema/intents/1.sql")],
+    },
+    Store {
+        place: Place::File("skills/skills.sqlite"),
+        mode: 0o600,
+        migrations: &[include_str!("../schema/skills/1.sql")],
+    },
+    Store {
+        place: Place::File("models/models.sqlite"),
+        mode: 0o640,
+        migrations: &[include_str!("../schema/models/1.sql")],
+    },
+    Store {
+        place: Place::File("evolution/evolution.sqlite"),
+        mode: 0o600,
+        migrations: &[include_str!("../schema/evolution/1.sql")],
+    },
+];
+
+const DAY_MS: i64 = 86_400_000;
+const SHARD_DATE: &[BorrowedFormatItem<'static>] = format_description!("[year]-[month]-[day]");
+
+/// One row of the journal's `audit` table.
+pub type AuditRow = (i64, String, String, String, String, String);
+
+/// Fails unless `/ely` holds exactly the six directories, none of them a symbolic link.
+pub fn check_layout(root: &Path) -> Result<(), String> {
+    let entries = fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    for entry in entries {
+        let path = entry
+            .map_err(|e| format!("{}: {e}", root.display()))?
+            .path();
+        if !path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| DIRS.contains(&n))
+        {
+            return Err(format!(
+                "{}: not one of /ely's six directories",
+                path.display()
+            ));
+        }
+    }
+    for dir in DIRS {
+        let path = root.join(dir);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!(
+                    "{}: a symbolic link, not a directory",
+                    path.display()
+                ));
+            }
+            Ok(_) => return Err(format!("{}: not a directory", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: missing", path.display()));
+            }
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Ok(())
+}
+
+/// Opens or creates every store (the journal: its shard for `now`), migrating each to this elyd's version.
+pub fn open_all(root: &Path, now: i64) -> Result<(), String> {
+    for store in &STORES {
+        store.open(&store.path(root, now)?)?;
+    }
+    Ok(())
+}
+
+/// Opens `path` with the connection settings of docs/ely-data.md section 2, creating it with `mode` and migrating it.
+pub fn open(path: &Path, mode: u32, migrations: &[&str]) -> Result<Connection, String> {
+    let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
+    if !path
+        .try_exists()
+        .map_err(|e| format!("{}: {e}", path.display()))?
+    {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(path)
+            .and_then(|_| fs::set_permissions(path, Permissions::from_mode(mode)))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    let mut conn = Connection::open(path).map_err(context)?;
+    conn.busy_timeout(Duration::from_secs(5)).map_err(context)?;
+    let journal_mode: String = conn
+        .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))
+        .map_err(context)?;
+    if journal_mode != "wal" {
+        return Err(format!(
+            "{}: journal_mode is {journal_mode}, not wal",
+            path.display()
+        ));
+    }
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .map_err(context)?;
+    conn.pragma_update(None, "recursive_triggers", "ON")
+        .map_err(context)?;
+    let from = migrate(&mut conn, migrations).map_err(|e| format!("{}: {e}", path.display()))?;
+    if from != migrations.len() {
+        info!(
+            "elyd: migrated {} from version {from} to {}",
+            path.display(),
+            migrations.len()
+        );
+    }
+    Ok(conn)
+}
+
+/// Runs the migrations `user_version` lacks in one transaction and returns the version it found; refuses a store a newer elyd wrote.
+pub fn migrate(conn: &mut Connection, migrations: &[&str]) -> Result<usize, String> {
+    let target = migrations.len();
+    if user_version(conn)? == target {
+        return Ok(target);
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let version = user_version(&tx)?;
+    if version > target {
+        return Err(format!(
+            "user_version {version} is newer than this elyd's {target}"
+        ));
+    }
+    for (number, sql) in migrations.iter().enumerate().skip(version) {
+        tx.execute_batch(sql)
+            .map_err(|e| format!("migration {} failed: {e}", number + 1))?;
+    }
+    tx.pragma_update(None, "user_version", target as i64)
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(version)
+}
+
+fn user_version(conn: &Connection) -> Result<usize, String> {
+    conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+        .map_err(|e| e.to_string())
+        .and_then(|v| usize::try_from(v).map_err(|_| format!("user_version {v} is negative")))
+}
+
+/// The journal shard that holds rows written at `ts`: `YYYY-MM-DD.sqlite` by UTC date.
+pub fn shard_path(journal: &Path, ts: i64) -> Result<PathBuf, String> {
+    let date = OffsetDateTime::from_unix_timestamp_nanos(i128::from(ts) * 1_000_000)
+        .map_err(|e| format!("time {ts}: {e}"))?
+        .date();
+    let name = date.format(SHARD_DATE).map_err(|e| e.to_string())?;
+    Ok(journal.join(format!("{name}.sqlite")))
+}
+
+/// The first millisecond of the shard named `name`, or `None` for a name that is no shard's; callers report that `None`.
+fn shard_start(name: &str) -> Option<i64> {
+    let date = Date::parse(name.strip_suffix(".sqlite")?, SHARD_DATE).ok()?;
+    Some(date.midnight().assume_utc().unix_timestamp() * 1000)
+}
+
+/// Appends one audit row to the shard of its `ts`.
+pub fn append_audit(journal: &Path, row: &AuditRow) -> Result<(), String> {
+    let path = shard_path(journal, row.0)?;
+    let conn = JOURNAL.open(&path)?;
+    conn.execute(
+        "INSERT INTO audit (ts, app, action, target, decision, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![row.0, row.1, row.2, row.3, row.4, row.5],
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(())
+}
+
+/// Fails on a journal entry that is neither a shard nor its WAL or shared-memory file. Audit rows with `since <= ts <= until`, of `app` and `action` unless empty, in `ts` order, at most `limit`.
+pub fn query_audit(
+    journal: &Path,
+    since: i64,
+    until: i64,
+    app: &str,
+    action: &str,
+    limit: u32,
+) -> Result<Vec<AuditRow>, String> {
+    let mut shards = Vec::new();
+    for entry in fs::read_dir(journal).map_err(|e| format!("{}: {e}", journal.display()))? {
+        let path = entry
+            .map_err(|e| format!("{}: {e}", journal.display()))?
+            .path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let sidecar_of = name
+            .strip_suffix("-wal")
+            .or_else(|| name.strip_suffix("-shm"));
+        match (shard_start(sidecar_of.unwrap_or(name)), sidecar_of) {
+            (Some(_), Some(_)) => {}
+            (Some(start), None) => shards.push((start, path)),
+            (None, _) => return Err(format!("{}: not a journal shard", path.display())),
+        }
+    }
+    shards.sort();
+    let mut rows = Vec::new();
+    for (start, path) in shards {
+        if start > until || start.saturating_add(DAY_MS) <= since || rows.len() >= limit as usize {
+            continue;
+        }
+        let conn = JOURNAL.open(&path)?;
+        let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
+        let mut statement = conn
+            .prepare(
+                "SELECT ts, app, action, target, decision, detail FROM audit \
+                 WHERE ts BETWEEN ?1 AND ?2 AND (?3 = '' OR app = ?3) AND (?4 = '' OR action = ?4) \
+                 ORDER BY ts, id LIMIT ?5",
+            )
+            .map_err(context)?;
+        let found = statement
+            .query_map(
+                params![
+                    since,
+                    until,
+                    app,
+                    action,
+                    i64::from(limit) - rows.len() as i64
+                ],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .map_err(context)?;
+        for row in found {
+            rows.push(row.map_err(context)?);
+        }
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

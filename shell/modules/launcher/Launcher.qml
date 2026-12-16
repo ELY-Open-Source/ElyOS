@@ -12,6 +12,7 @@ import qs.state
 import qs.modules.bar
 import "../bar/motion.mjs" as Motion
 import "search.mjs" as Search
+import "unit.mjs" as Unit
 
 Scope {
     id: root
@@ -219,6 +220,14 @@ Scope {
         PanelState.aiAskRequested(text);
     }
 
+    // The app's unit name, from which elyd reads its application ID; "" when it is too long, and systemd names the unit.
+    function appUnit(id: string): string {
+        const unit = Unit.appUnit(id, Math.floor(Math.random() * 0x100000000));
+        if (unit === "")
+            console.warn(`launcher: ${id} is too long for an app unit name; elyd sees it as unknown`);
+        return unit;
+    }
+
     function launch(app: DesktopEntry): void {
         if (launchCall.running) {
             console.warn(`launcher: still launching ${launchCall.appName}, ${app.name} ignored`);
@@ -237,11 +246,12 @@ Scope {
                 launchCall.fail("ELY_PERL is not set; ely-shell sets it");
                 return;
             }
-            launchCall.command = [perl, Quickshell.shellPath("modules/launcher/terminal.pl"), "launch", String(terminalDeadline), app.workingDirectory, ...app.command];
+            launchCall.command = [perl, Quickshell.shellPath("modules/launcher/terminal.pl"), "launch", String(terminalDeadline), appUnit(app.id), app.workingDirectory, ...app.command];
         } else {
             // A transient user service of Type=exec: systemd-run exits non-zero when the program cannot be executed, and the app outlives the shell.
             const directory = app.workingDirectory === "" ? [] : [`--working-directory=${app.workingDirectory}`];
-            launchCall.command = ["systemd-run", "--user", "--collect", "--quiet", "--service-type=exec", "--expand-environment=no", ...directory, "--", ...app.command];
+            const unit = appUnit(app.id);
+            launchCall.command = ["systemd-run", "--user", "--collect", "--quiet", "--service-type=exec", "--expand-environment=no", ...(unit === "" ? [] : [`--unit=${unit}`]), ...directory, "--", ...app.command];
         }
         console.info(`launcher: launching ${app.id}: ${JSON.stringify(launchCall.command)}`);
         launchCall.exitSeen = false;

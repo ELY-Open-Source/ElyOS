@@ -1,5 +1,5 @@
 # Runs a Terminal=true app in the default terminal and exits 0 only once the app's own program was executed.
-#   launch DEADLINE_MS DIRECTORY COMMAND...  starts the terminal as a transient user service and waits for a receipt on a FIFO
+#   launch DEADLINE_MS UNIT DIRECTORY COMMAND...  starts the terminal as the transient user service UNIT (named by systemd when empty) and waits for a receipt on a FIFO
 #   exec DEADLINE FIFO COMMAND...  runs inside the terminal: execs COMMAND in a child, writes "S" once that exec succeeded or "E <reason>"
 #   ended FIFO  the service's ExecStopPost: writes "U <SERVICE_RESULT> <EXIT_CODE> <EXIT_STATUS>"
 # DEADLINE is an absolute CLOCK_MONOTONIC time in seconds; a request past it is void and its command is not run.
@@ -120,7 +120,7 @@ if ($mode eq "ended") {
 
 die "terminal.pl: unknown mode $mode\n" unless $mode eq "launch";
 
-my ($deadline_ms, $directory, @command) = @ARGV;
+my ($deadline_ms, $unit, $directory, @command) = @ARGV;
 die "terminal.pl: no command given\n" unless @command;
 my $deadline = now() + $deadline_ms / 1000;
 my $runtime = $ENV{XDG_RUNTIME_DIR} or die "terminal.pl: XDG_RUNTIME_DIR is not set\n";
@@ -137,6 +137,7 @@ $SIG{$_} = sub { exit 1 } for qw(INT TERM HUP);
 sysopen(my $receipt, $fifo, O_RDWR | O_NONBLOCK) or die "terminal.pl: open $fifo: $!\n";
 my @run = (
     "systemd-run", "--user", "--collect", "--quiet", "--service-type=exec", "--expand-environment=no",
+    ($unit eq "" ? () : ("--unit=$unit")),
     "--property=ExecStopPost=-:$^X $0 ended $fifo",
     ($directory eq "" ? () : ("--working-directory=$directory")),
     "--", "xdg-terminal-exec", "--", $^X, $0, "exec", sprintf("%.6f", $deadline), $fifo, @command,

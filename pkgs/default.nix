@@ -5,7 +5,11 @@ let
   craneLib = (crane.mkLib pkgs).overrideToolchain (
     p: p.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml
   );
-  src = craneLib.cleanCargoSource ./.;
+  # elyd embeds its schema files (elyd/schema).
+  src = lib.cleanSourceWith {
+    src = ./.;
+    filter = path: type: craneLib.filterCargoSources path type || lib.hasSuffix ".sql" path;
+  };
   # GPUI links these and opens the GL and Vulkan loaders at run time, which find the system's drivers.
   runtimeLibraries = with pkgs; [
     fontconfig
@@ -56,6 +60,15 @@ in
         );
         fmt = craneLib.cargoFmt { inherit (common) pname version src; };
       };
+    }
+  );
+  elyd = craneLib.buildPackage (
+    common
+    // craneLib.crateNameFromCargoToml { cargoToml = ./elyd/Cargo.toml; }
+    // {
+      inherit cargoArtifacts;
+      cargoExtraArgs = "--locked --package elyd";
+      meta.mainProgram = "elyd";
     }
   );
 }

@@ -10,8 +10,9 @@ let
     user = "alice";
   };
   sleep = lib.getExe' pkgs.coreutils "sleep";
-  # Records the argv it was started with in /tmp/ely-test-argv-<first argument>, NUL separated, then stays running.
+  # Records the systemd unit it runs in and the argv it was started with in /tmp/ely-test-unit-<first argument> and /tmp/ely-test-argv-<first argument> (NUL separated), then stays running.
   recorder = pkgs.writeShellScript "ely-test-record" ''
+    ${lib.getExe' pkgs.coreutils "basename"} "$(${lib.getExe' pkgs.coreutils "cut"} -d: -f3 /proc/self/cgroup)" > "/tmp/ely-test-unit-$1"
     printf '%s\0' "$@" > "/tmp/ely-test-argv-$1"
     exec ${sleep} infinity
   '';
@@ -187,6 +188,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
             genericName = "ElyGenericTag";
             comment = "ElyCommentOnlySentence";
           })
+          # Desktop IDs whose app unit names come to 255 bytes, and 256 with one more byte (docs/elyd.md section 2).
+          (entry "edge-${lib.strings.replicate 207 "a"}" "Edge Probe" "${recorder} edge" { })
+          (entry "over-${lib.strings.replicate 208 "a"}" "Over Probe" "${recorder} over" { })
           # A quoted "$" is written "\$" in a desktop file (Desktop Entry spec, "The Exec key").
           (entry "argv" "Argv Probe" ''${recorder} argv "\$HOME" "\''${PATH}" "two words"'' { })
           (entry "terminal" "Terminal Probe" ''${recorder} terminal "\$HOME" "\''${PATH}" "two words"'' {
@@ -549,7 +553,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert "ely-launcher" in namespaces()
           close_with_esc()
 
-      with subtest("The launched program receives the desktop entry's arguments verbatim, $ included"):
+      with subtest("The launched program receives the desktop entry's arguments verbatim, $ included, in a unit named for elyd"):
           open_with_keys()
           state = type_query("argv probe")
           assert titles(state)[0] == "Argv Probe", state
@@ -557,6 +561,27 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_layer(False)
           argv = recorded("argv")
           assert argv == ["argv", "$HOME", "''${PATH}", "two words"], argv
+          unit = machine.succeed("cat /tmp/ely-test-unit-argv").strip()
+          assert re.fullmatch(r"app-ely-ely\\x2dtest\\x2dargv-[0-9a-f]+\.service", unit), unit
+
+      with subtest("An app unit name of 255 bytes is used, and an app one byte longer launches in a unit systemd names"):
+          open_with_keys()
+          state = type_query("edge probe")
+          assert titles(state)[0] == "Edge Probe", state
+          machine.send_key("ret")
+          wait_layer(False)
+          assert recorded("edge") == ["edge"]
+          unit = machine.succeed("cat /tmp/ely-test-unit-edge").strip()
+          assert len(unit) == 255 and re.fullmatch(r"app-ely-ely\\x2dtest\\x2dedge\\x2da{207}-[0-9a-f]{8}\.service", unit), unit
+          open_with_keys()
+          state = type_query("over probe")
+          assert titles(state)[0] == "Over Probe", state
+          machine.send_key("ret")
+          wait_layer(False)
+          assert recorded("over") == ["over"]
+          unit = machine.succeed("cat /tmp/ely-test-unit-over").strip()
+          assert re.fullmatch(r"run-[^/]+\.service", unit), unit
+          assert any("ely-test-over-" in line and "is too long for an app unit name" in line for line in launcher_log()), "no log line for the long ID"
 
       with subtest("A Terminal=true entry runs its command inside the system's default terminal"):
           open_with_keys()
@@ -565,6 +590,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_layer(False)
           argv = recorded("terminal")
           assert argv == ["terminal", "$HOME", "''${PATH}", "two words"], argv
+          unit = machine.succeed("cat /tmp/ely-test-unit-terminal").strip()
+          assert re.fullmatch(r"app-ely-ely\\x2dtest\\x2dterminal-[0-9a-f]+\.service", unit), unit
           # Both probes end in `sleep infinity`; only the terminal probe's runs under foot, as the child of the receipt helper.
           chains = sleep_chains()
           assert chains.count(["perl", "foot"]) == 1, chains
