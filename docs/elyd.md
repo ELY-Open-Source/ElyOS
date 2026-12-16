@@ -1,0 +1,179 @@
+# elyd 接口规范
+
+规范版本 1。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+
+## 1. 进程与总线
+
+| 进程 | 运行身份 | 职责 |
+| --- | --- | --- |
+| `elyd` | 系统服务，用户与组 `elyd`（`ely.ai.enable`，T47） | 独占 `/ely`；授权、审计、模型路由；系统 D-Bus 名 `org.elyos.Ely`，对象 `/org/elyos/Ely` |
+| `ely-agent` | 主人（第 2 节）的 systemd 用户服务 | 替 elyd 读主人的文件（全量索引 T54、日程 D48），在沙箱里运行 Skill（T58）；elyd 读不到用户文件 |
+| 推理服务 | 系统服务，用户 `ely-inference`，在 D50 的推理 slice 里（T48） | llama.cpp（或 ollama），只监听本机回环 |
+| `ely-configd` | 系统服务，root | 系统配置通道，第 6 节；elyd 不能构建或切换系统（PRD 3 边界） |
+
+- Rust，D-Bus 用 zbus。总线策略只允许 `elyd` 用户占用 `org.elyos.Ely`，只允许 root 占用 `org.elyos.Config`；授权由两个服务自己做。
+- 推理服务只接受 elyd 的连接，只读模型目录、读不到 `/ely` 的其余部分（权限见 `docs/ely-data.md` 第 1 节）；做法由 T48 定稿并回写本节。
+- 给单个调用方的信号（回复片段、确认请求、运行请求）都是单播（指定 destination），不广播。
+
+## 2. 调用方身份与授权
+
+- 主人：`/ely` 属于一个用户，`ely.ai.owner`（安装器写入，T89）。UID 不是主人的调用一律 `Denied`。
+- 应用 ID：elyd 从调用方的进程取它的应用 ID（桌面外壳为 `ely-shell`，`ely-agent` 为 `ely-agent`，取不到的为 `unknown`，`unknown` 没有任何权限）。取法由 T47 定稿并回写本节。
+- 同一用户的进程能互相冒充（D51 (2)）：应用 ID 用于按应用授权与审计，不是安全边界；跨用户由 UID 隔开。
+- 权限（scope）由 `ely.ai.apps.<应用 ID>.scopes` 给出，生成到 `/etc/ely/apps.json`：
+
+| scope | 允许 |
+| --- | --- |
+| `chat` | `Chat` 接口 |
+| `memory.read:<分类>`、`memory.write:<分类>` | 读、写该分类的记忆（`docs/ely-data.md` 第 5 节的 `scope` 列） |
+| `intents.read`、`intents.write` | 读、写意图 |
+| `skills.run`、`skills.manage` | 运行 Skill；安装、转正、删除 Skill |
+| `terminal.events`、`terminal.ctl` | 转发终端事件；为终端 ctl 请求向 elyd 求授权（T53） |
+| `terminal.ctl.use` | 经终端 ctl 列出、读取、输入终端会话 |
+| `index.write` | 写全量索引与日程（只给 `ely-agent`） |
+| `audit.read` | 查询审计 |
+| `evolution.manage` | 查看与回滚进化代、开关四层、改“只用本地”、一键清除 |
+
+- 每次调用先查 UID 与 scope，不足时返回 `org.elyos.Ely.Error.Denied`，审计记 `decision = 'denied'`（第 4 节）。
+- 桌面外壳与 `ely-agent` 的单播目标：它们启动后各调一次 `Register()`（第 3 节），elyd 记下该连接；已登记的连接断开之前，同类的 `Register` 一律 `Denied`。确认请求只发给已登记的 `ely-shell` 连接，`Answer` 只接受该连接。
+
+## 3. D-Bus 接口
+
+类型用 D-Bus 签名。`x` 是 Unix 毫秒时间，`t` 是行 ID。错误都在 `org.elyos.Ely.Error.*` 下：`Denied`、`NotFound`、`Invalid`、`Failed`，消息文本给出原因。
+
+### `org.elyos.Ely.Chat`（`chat`）
+
+- `Start(s session, s text, a{sv} options) → s request`：开始一轮对话。`options`：`provider`（s，提供方名）、`credential`（s，云端提供方的凭据，D40 (4)：由用户会话里的客户端从 Secret Service 读出后随请求传入，elyd 只在内存里用，不落盘不进日志）。
+- 信号 `Delta(s request, s text)`、`Done(s request, s route, s model)`、`Failed(s request, s error)`：`route` 是 `local` 或 `cloud`，界面据此标明本地或云端（PRD 4.6）。
+- `Cancel(s request)`。
+- `Feedback(s request, s signal)`：用户对这次回复的反应，`signal` 取 `docs/ely-data.md` 第 4 节的结果信号，进化的观察步骤用它（PRD 3）。
+- 属性 `LocalOnly`（b，只读）；`SetLocalOnly(b)` 要 `evolution.manage`。为真时不向任何云端提供方发请求。
+
+### `org.elyos.Ely.Memory`
+
+- `Add(s scope, s kind, s text) → t id`（`memory.write:<scope>`，来源记 `user`）。
+- `Search(s query, as scopes, u limit) → a(tsssx) hits`：`(id, scope, kind, text, updated_at)`，向量与全文混合检索；只在调用方有 `memory.read` 的分类里查。
+- `Edit(t id, s text)`、`Forget(t id)`（该条分类的 `memory.write`）。
+- `List(s scope, u offset, u limit) → a(tssssx)`：`(id, kind, text, source_kind, source_ref, updated_at)`（`memory.read:<scope>`）。
+
+### `org.elyos.Ely.Intents`
+
+- `List(as statuses) → a(tsssx)`：`(id, title, status, detail, due)`，`due` 为 0 表示无（`intents.read`）。
+- `Add(s title, s detail, x due, t parent) → t id`（`parent` 为 0 表示无）、`Update(t id, s title, s detail, x due)`、`SetStatus(t id, s status)`（`intents.write`）。
+- 属性 `Current`（t，0 表示无），变化时发 `PropertiesChanged`；只带 ID，标题由有 `intents.read` 的调用方再查。
+
+### `org.elyos.Ely.Skills`
+
+- `List() → a(sssbb)`：`(name, layer, state, first_run_confirmed, system)`，含系统 Skills（`skills.run`）。
+- `Install(h nar, h signature) → s name`（`skills.manage`）：调用方传 Skill 目录的 NAR 流与 minisign 签名的文件描述符，校验见 `docs/skills.md` 第 5 节。
+- `Run(s name, s input, s cwd) → s run`（`skills.run`）：`cwd` 是清单里 `$CWD` 的取值，必须是主人能访问的目录；信号 `RunFinished(s run, i exit, s output)`。
+- `Promote(s name)`、`Remove(s name, s layer)`（`skills.manage`）。
+- 确认（T60）：用户层或进化层 Skill 首次运行、任一 Skill 请求清单外的权限时，elyd 向已登记的 `ely-shell` 连接发 `ConfirmRequested(s request, s skill, s permission)`；外壳弹窗后调 `Answer(s request, b allow)`。拒绝、60 秒无答复或没有已登记的外壳，都不执行，审计记 `refused`。
+
+### `org.elyos.Ely.Agent`（只接受 `ely-shell` 或 `ely-agent` 应用 ID 的主人连接）
+
+- `Register()`：见第 2 节。
+- 给 `ely-agent` 的单播信号 `RunRequested(s run, s skill, h nar, s nar_sha256, s input, s cwd, s permissions)`：elyd 验签与校验后，把 Skill 的 NAR 以只读文件描述符交给 `ely-agent`；`ely-agent` 核对 `nar_sha256`，按 `docs/skills.md` 第 3 节在沙箱里运行。一次运行绑定一份清单。
+- `RequestPermission(s run, s permission) → b`：运行中的 Skill 要清单外的权限时，`ely-agent` 带上 `run` 来问；elyd 走上面的确认，返回用户的答复，允许只对该 `run` 生效。只接受收到该 `run` 的已登记 `ely-agent` 连接。
+- `RunDone(s run, i exit, s output)`：只接受收到该 `run` 的已登记 `ely-agent` 连接，其余 `Denied`。
+- `IndexPut(s path, s kind, x mtime, s sha256, as chunks)`、`IndexRemove(s path)`（`index.write`）：全量索引的写入，向量化由 elyd 用本地嵌入模型做（PRD 4.6）。
+- `CalendarPut(s path, s uid, s ics)`、`CalendarRemove(s path, s uid)`（`index.write`）：D48 的日程事件，供意图抽取。
+
+### `org.elyos.Ely.Terminal`
+
+- `Event(s cwd, s command, i exit, x ts)`（`terminal.events`）：T53 转发的 shell integration 事件，写进 journal 的 `terminal` 条目。
+- `AuthorizeCtl(u pid, s action, s session) → b`（`terminal.ctl`）：终端在 ctl 的 Unix socket 上收到请求时，用 `SO_PEERCRED` 取对方 PID 交给 elyd；elyd 按第 2 节取该 PID 的应用 ID，有 `terminal.ctl.use` 才返回真，每次都审计。
+
+### `org.elyos.Ely.Audit`（`audit.read`）
+
+- `Query(x since, x until, s app, s action, u limit) → a(xsssss)`：`(ts, app, action, target, decision, detail)`，空字符串表示不过滤。
+
+### `org.elyos.Ely.Evolution`（`evolution.manage`）
+
+- `Generations() → a(ttxsbds)`：`(id, parent, created_at, summary, scored, score, state)`。代的 `id` 从 1 起，`parent` 为 0 表示根代；`scored` 为假时 `score` 无意义（填 0）。
+- `Rollback(t generation)`：只能回到当前代的祖先，规则见 `docs/ely-data.md` 第 8 节。
+- `SetLayer(s layer, b enabled)`、`Layers() → a{sb}`。
+- `Wipe()`：`docs/ely-data.md` 第 9 节。
+
+## 4. 审计
+
+每次接口调用都写 journal 的 `audit` 表（`docs/ely-data.md` 第 4 节），被拒的也写。`action` 是接口名与方法名，如 `Memory.Search`、`Skills.Run`、`Terminal.AuthorizeCtl`；elyd 自己的动作另有三个：`cloud.send`（每次发往云端）、`evolution.commit`（提交一代）、`config.<结果>`（第 6 节的通道结果）。`target` 与 `detail`：
+
+| action | target | detail |
+| --- | --- | --- |
+| `Memory.Search`、`Memory.List` | 返回的记忆 ID 列表 | 查询文本或分类 |
+| `Memory.Add`、`Memory.Edit`、`Memory.Forget` | 记忆 ID | 改前改后文本 |
+| `Intents.*` | 意图 ID 列表 | 改动 |
+| `Skills.Run` | Skill 名 | 输入、`cwd`、退出码 |
+| `Skills.Answer` | Skill 名 | 请求的权限 |
+| `Skills.Install`、`Skills.Promote`、`Skills.Remove` | Skill 名 | 签名者、清单 sha256 |
+| `Terminal.AuthorizeCtl` | 终端会话 | 请求方应用 ID、动作 |
+| `cloud.send` | 提供方名 | 发出的完整请求内容（PRD 4.6） |
+| `evolution.commit`、`Evolution.Rollback` | 代 ID | 摘要 |
+| `config.proposed`、`config.built`、`config.applied`、`config.rejected`、`config.failed`、`config.rolled_back` | 提议 ID | 补丁或日志摘要 |
+| `Evolution.Wipe` | `/ely` | 空 |
+
+`Evolution.Wipe` 的这一行写在清除之后新建的 journal 分片里（`docs/ely-data.md` 第 9 节）。
+
+其余方法的 `target` 是参数里的对象 ID，`detail` 为空。
+
+## 5. 模型路由
+
+- 提供方配置：`ely.ai.providers.<名> = { kind = "local" | "cloud"; endpoint; model; }`，合并第一期 `ely.desktop.ai.providers`（T50），elyd 读 `/etc/ely/providers.json`。本地或云端由 `kind` 给出，不按地址猜（D5）。
+- 路由：请求带的 `provider` 优先；没有时用本地。云端只在请求指定了 `kind = "cloud"` 的提供方、带了凭据且 `LocalOnly` 为假时使用。
+- 敏感数据强制本地：一轮对话里放进上下文的记忆、索引片段、终端记录、意图都算敏感；含任何一项时只走本地，指定了云端提供方则返回 `Denied` 并审计（PRD 2.2、4.6）。按难度选云端由 L2 的路由偏好（`profile`）给出建议，最终仍受这一条约束。
+- 注入边界：索引片段、网页与文件内容放进上下文时包在标明“数据”的段里，模型输出不能直接写成记忆或 Skill；记忆只从对话、终端与用户输入抽取（PRD 3 边界）。
+- 默认模型：对话模型见 D47；嵌入模型由 T48 选定并补进本节；VM 测试用的模型见 D32。
+- Kigi：按 D40。凭据只按第 3 节 `credential` 传入，不写 Kigi 的 `auth.json`。
+
+## 6. 系统配置变更通道
+
+图形设置（T84）、AI 代写配置（T85）、进化的配置变更提议（T61）、后台自动更新（T69）都只走这一条通道。
+
+### 写到哪里
+
+- 装好的系统用主机 flake `/etc/nixos`（安装器写出，T89）：以 flake input 引用 ElyOS，并把同目录的 `ely-settings.json` 读成一个 NixOS 模块的配置值（`builtins.fromJSON (builtins.readFile ./ely-settings.json)`）。`system.configurationRevision` 设为该 flake 的提交。
+- `ely-settings.json` 只含 `ely.*` 选项。装软件用 `ely.packages`（nixpkgs 属性路径列表，如 `["blender"]`），ElyOS 模块把它映射到 `environment.systemPackages`。可写的键与类型由构建时从选项生成的 `/etc/ely/settings-schema.json` 给出。
+- `/etc/nixos` 是 git 仓库，`main` 分支是当前配置。`/etc/nixos` 与 `/var/lib/ely-configd` 在 impermanence 的保留项里（T46）。
+
+### 谁以什么权限
+
+`ely-configd`（root，系统 D-Bus 名 `org.elyos.Config`，对象 `/org/elyos/Config`）是唯一改 `/etc/nixos`、构建和切换系统的程序。
+
+- `Propose(s patch, s reason) → t id`：`patch` 是对 `ely-settings.json` 的 JSON Patch（RFC 6902），按 schema 校验，不合法返回 `Invalid`。只接受主人与 `elyd` 的调用。ely-configd 在 `/var/lib/ely-configd/proposals/<id>/` 建 `/etc/nixos` 的 git worktree（分支 `proposal/<id>`），写入补丁后提交（提交信息含提议 ID），发 `Proposed(t id, s app, s reason, s patch)`。
+- `Build(t id)`：在该 worktree 上 `nixos-rebuild build --flake`，构建的正是提议的配置；完成发 `Built(t id, s settings_diff, s closure_diff, s closure)`：JSON 差异、`nix store diff-closures` 输出、结果的存储路径，供界面展示（PRD 4.3）；失败发 `Failed(t id, s log)`。
+- `Apply(t id, s closure)`：`closure` 必须等于该提议 `Built` 给出的路径，否则 `Invalid`。polkit 动作 `org.elyos.config.apply`，规则 `auth_admin`（每次都要认证，不保留），认证对话框的说明含提议 ID 与 `closure`。通过后把系统切换到 `closure`；切换成功后 `main` 才快进到 `proposal/<id>`，发 `Applied(t id)`。
+- `Reject(t id)`：删 worktree 与分支，发 `Rejected(t id)`。
+- 后台自动更新（T69）：`Upgrade()` 只接受 root 与 systemd 定时器的调用，在新提议的 worktree 里更新 `flake.lock` 的 ElyOS input，然后 Build、Apply（不经 polkit）；失败同下。`flake.lock` 与 `ely-settings.json` 一样，只在 Apply 成功后进入 `main`。
+- 结果信号 `Proposed`、`Built`、`Applied`、`Rejected`、`Failed`、`RolledBack` 是广播；elyd 订阅它们（发送方必须是 `org.elyos.Config` 的持有者），据此更新 `config_proposals` 的状态并审计（第 4 节）。
+
+### 失败回滚
+
+- 不变量：切换成功之前 `main` 不动；切换中任何一步失败，系统与 `main` 都停在上一代，发 `Failed(t id, s log)`，日志写两代的存储路径与失败的步骤。恢复上一代的具体步骤由 T85 定稿并回写本节。
+- 新一代启动失败，启动计数回到上一代（T68）。ely-configd 每次启动比较 `nixos-version --configuration-revision` 与 `main` 的提交：不同就把 `main` 退回运行中那一代的提交，并按被退回提交的提交信息取出提议 ID，发 `RolledBack(t id, s log)`。这样下一次构建不会继续用失败的配置或输入。
+
+## 7. MCP
+
+- `elyd mcp`：stdio 上的 MCP 服务，由 MCP 客户端（如 Claude Code）启动；它以其进程的应用 ID（第 2 节）调第 3 节的接口，权限是该应用的 scope。
+- 工具清单：
+
+| 工具 | 对应 |
+| --- | --- |
+| `memory_search` | `Memory.Search` |
+| `memory_add` | `Memory.Add` |
+| `memory_edit` | `Memory.Edit` |
+| `memory_forget` | `Memory.Forget` |
+| `intents_list` | `Intents.List` |
+| `intents_current` | `Intents.Current` |
+| `intent_add` | `Intents.Add` |
+| `intent_update` | `Intents.Update`、`Intents.SetStatus` |
+| `skills_list` | `Skills.List` |
+| `skill_run` | `Skills.Run` |
+
+- 系统 MCP 注册表（T65）：`ely.mcp.servers.<名> = { command; args; }` 在系统构建时生成 `/etc/ely/mcp.json`，格式为 `{"mcpServers": {"<名>": {"command": ..., "args": [...]}}}`，含 elyd 自己的 `ely` 条目。
+
+## 8. 版本记录
+
+| 规范版本 | 变化 |
+| --- | --- |
+| 1 | 初版。 |

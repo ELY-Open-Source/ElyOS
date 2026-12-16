@@ -87,8 +87,9 @@
 - D46 事实与决定（2026-12-15，T42 查得）：CPU 上训练 LoRA：llama.cpp 的 `llama-finetune` 训练全部权重，不产出 LoRA，且 nixpkgs 不带 examples；unsloth 训练要 NVIDIA/AMD/Intel 显卡或 Mac（官方要求页）；axolotl 文档只写了显卡要求，纯 CPU 未查到（假设不支持）；QVAC-fabric-llm.cpp 能在 CPU 训 LoRA，未进上游，不在 nixpkgs（假设）。决定（T64）：nixpkgs `python3Packages.peft`（0.18.1，Apache-2.0）+ CPU 版 torch 训练，llama.cpp 的 `convert_lora_to_gguf.py`（nixpkgs 不安装，T64 从 llama.cpp 源码打包）转成 GGUF 适配器，由 llama-server `--lora` 加载。
 - D47 决定（2026-12-15，T42 查得，假设取推荐选项）：ISO 内置模型 Qwen2.5-1.5B-Instruct 官方 GGUF Q4_K_M（1,117,320,736 字节，Apache-2.0，支持中文）。GitHub 托管运行器 SSD 14 GB（x64 与 arm 相同），可用空间文档未写（不知道）；NixOS 25.11 图形 ISO 3,747,086,336 字节，估 ElyOS ISO 3～5 GB。T43/T82 实测构建占用，放不下改用 Qwen2.5-0.5B-Instruct Q4_K_M（491,400,032 字节）。VM 测试仍按 D32 用 < 100 MB 的模型。
 - D48 决定（2026-12-15，T42 查得，假设取推荐选项）：日程数据来源 PRD 没写（只在 2.2 Intent 服务列出“日程”），不知道。假设：本地 vdir（每个日历一个目录，每个事件一个 `.ics`），Rust 端用 `icalendar` crate 读，远端同步交给 nixpkgs 的 vdirsyncer；elyd 经用户授权读。不起本地 CalDAV 服务器，不接 evolution-data-server：crates.io 上未查到它的绑定，alarma 仓库的 `alarma-eds`（未发布）有 libedataserver/libecal 的 FFI，只能以 git 引用。PRD 4.7 应用表无日历应用，不新增任务。
-- D49 决定（2026-12-15，T42 查得，假设取推荐选项，T59 定稿）：用户 Skills 用 minisign（Ed25519；nixpkgs `minisign`，Rust 校验 `minisign-verify`，MIT）签 Skill 目录的 NAR 流，签名注释含名字、版本、权限清单 sha256，安装与加载时验签。信任根：官方公钥由 `ely.skills.trustedKeys` 写到 `/etc/ely/skills/trusted/`，随系统代回滚；elyd 首次启动生成本机密钥 `/ely/keys/local-skills.key`（0600，只有 elyd 能读），用于签经测试且用户确认的 AI 生成 Skills；第三方公钥放 `/ely/keys/trusted/`，用户确认后加入。吊销：官方删选项随下一代生效，本机与第三方删文件。系统 Skills 在 Nix 存储，经二进制缓存时由 Nix 签名校验。Nix 路径签名不用于 `/ely/skills/user`：它要求存储路径，Rust 实现 nix-compat 是 GPL-3.0 预发布版。
+- D49 决定（2026-12-15，T42 查得，假设取推荐选项，T59 定稿）：用户 Skills 用 minisign（Ed25519；nixpkgs `minisign`，Rust 校验 `minisign-verify`，MIT），机制以 `docs/skills.md` 第 5 节为准。不用 Nix 路径签名：它要求存储路径，Rust 实现 nix-compat 是 GPL-3.0 预发布版；系统 Skills 在 Nix 存储，经二进制缓存时由 Nix 签名校验。
 - D50 lead 决定（2026-12-15，T44，假设，取推荐选项）：PRD 1 “前台交互优先、后台推理让路”的调度器用 nixpkgs `services.scx-loader`（scx-loader 1.1.3，`scx.rustscheds` 1.1.4）的 `scx_flash`：按任务提前让出 CPU 的程度提高其延迟权重（README：适合延迟敏感负载，Production Ready: Yes），并实现 `cgroup_set_weight`，把 cpu.weight 乘进任务权重（main.bpf.c:313–327、955）。`scx_bpfland`、`scx_lavd` 未实现 `cgroup_set_weight`，cpu.weight 在其下不生效（Linux cgroup-v2.rst）；lavd 只有实验性的 `--enable-cpu-bw`（cpu.max）。推理 slice 名 `ely_inference.slice`：systemd 以连字符分层，`ely-inference.slice` 会落在 `ely.slice` 下，权重只在同级间分配。配额 CPUWeight=20、IOWeight=20（默认 100 的五分之一）、MemoryHigh=60%、MemoryMax=75%，PRD 未给数值，按“推理让路且不拖垮系统”取值，T48 的推理服务放进该 slice。
+- D51 lead 决定（2026-12-16，T45，假设，取推荐选项）：三份规范（`docs/ely-data.md`、`docs/elyd.md`、`docs/skills.md`）里的名字与格式以规范为准，此处只记理由。(1) D-Bus 名：PRD 未定名，仓库无既有命名，取项目名；用 D-Bus 不用 Varlink（AGENTS.md「技术栈」）。(2) 调用方的应用 ID 取法由 T47 定稿（候选：cgroup 的 systemd 单元名，按 systemd 的桌面应用单元命名约定；现在启动器的 `systemd-run` 不给单元起这种名字，Launcher.qml:244）；不取 `/proc/<pid>/exe`：它对其他 UID 的进程要过 ptrace 读权限检查，elyd 读不到。同一用户的进程能互相冒充，应用 ID 只用于按应用授权与审计，不当作安全边界；`/ely` 只属于一个主人用户（PRD 是个人系统），其他 UID 一律拒绝。(3) 审计放进 journal 分片、本机密钥放进 `skills/`：保持 PRD 2.1 的六目录。elyd 不读用户文件，主人会话里的 `ely-agent` 代读并运行 Skill 沙箱，elyd 只授权与审计。推理服务只读模型目录、只接受 elyd 的连接，做法 T48 定。(4) 全量本地索引放进 `memory/`：网页与文件内容只进索引、不进记忆（PRD 3 边界）。(5) Skill 权限清单放在 Agent Skills 规范 `metadata` 的一个键里：该规范的参考校验器（agentskills/agentskills `skills-ref/src/skills_ref/validator.py` 的 `ALLOWED_FIELDS`）拒绝其他顶层字段，`metadata` 是字符串到字符串的映射，所以值为一行 JSON。(6) 系统配置通道由 root 的独立服务执行：elyd 只能提议（PRD 3 边界），构建与切换要 root；每个提议在自己的 git worktree 里构建，Apply 绑定构建结果，polkit 用 `auth_admin`（`auth_admin_keep` 会让后续提议免认证）；切换成功前 `main` 不动。(8) 第 2 轮按 advisor 时刻 b 判断 a0doep7jtm4tcii46p1vkzfy 收窄：会逼 `/ely` 迁移或打断下游调用方的（表、名字、签名、可空性、状态与回滚顺序）在规范里定死；没验证过的机制（身份取法、沙箱、fs-verity 步骤、推理连接限制、切换失败的恢复步骤）只留不变量，由归属任务定稿并回写。(7) 云端凭据按 D40 (4) 随请求传入；D40 的未决问题由 T49 定稿，定稿后改 `docs/elyd.md` 的对应节。
 
 ## 需要你本人提供
 
@@ -1147,14 +1148,17 @@
 
 - [x] T44a 自进化：一个值只写一处（AGENTS.md「自进化」）
   - 完成标准：AGENTS.md「规则」加第 10 条（规则全文只在那里）。来源：同类问题第 3 次（T40 的 D38 四处口径、T42 决定改了而依赖条目未改、T44 slice 名抄了三处），advisor 时刻 b 判断 zh40wps8bh9j28fvhj7oclhv：要理解文字，现成 lint 查不了，不做成 verify 检查。
-- [ ] T45 三份规范与系统配置通道（PRD 2、3、4.3、6）
+- [!] T45 三份规范与系统配置通道（PRD 2、3、4.3、6）
   - 完成标准：`docs/ely-data.md`（`/ely` 六目录、表结构、版本号、迁移）、`docs/elyd.md`（D-Bus 接口、MCP 工具清单、审计）、`docs/skills.md`（`SKILL.md` + ElyOS 权限字段、三层、签名）；另写一节“系统配置变更”：图形开关与 AI 代写的配置写到哪里、谁以什么权限构建与切换、失败回滚（T61、T69、T85、T86 共用）。
+  - 实现：三份规范均为版本 1，各带版本记录表；“系统配置变更”写在 `docs/elyd.md` 第 6 节；取舍理由见 D51，D49 的机制移到 `docs/skills.md` 第 5 节。查得：Agent Skills 规范的六个 frontmatter 字段与参考校验器拒绝其他顶层字段（D51 (5)）。嵌入模型维度未定，由 T48 写入 `memory.sqlite` 的 `meta` 并补进 `docs/elyd.md` 第 5 节。
+  - 审查：第 1 轮 17 条（jf8xc94ys6fmvoownlehiys9）：身份改取 cgroup 单元名、`/ely` 只属主人；加 `ely-agent` 代读用户文件与运行沙箱，推理端口按 UID 只给 elyd；配置通道在提议自己的 worktree 构建、Apply 绑定构建结果、`auth_admin`、`/etc/nixos` 保留、启动回退时 `main` 跟随运行中的代；审计按方法名覆盖全部调用；`recursive_triggers` 堵住 REPLACE；反馈接口与 `rejected` 信号、`proposal_evals`；回滚只回祖先；模型与可执行文件的权限、本机公钥、试用 Skill 的校验、系统 Skill 的 fs-verity 启用与核验；`Run` 带 `cwd`、终端 ctl 授权；Skill 名规则；D49 只留理由；T46、T58、T69 的完成标准改为引用规范。第 2 轮 10 条（s7vcwwxi6ztf3bojefpb182p）→ advisor 时刻 b（a0doep7jtm4tcii46p1vkzfy）：契约缺陷在规范里修（`/ely` 根目录组与权限表、`Register` 不可替换、`RunDone`/`RequestPermission` 带 `run`、评测按同一组例比较与代的分数、`Proposed` 信号、`RolledBack` 带提议 ID、切换成功前 `main` 不动、系统 Skill 不另确认、`Evolution.Wipe` 一名、`Generations` 的根代与未评测编码）；机制改为不变量并在 T47、T48、T57、T58、T85 的完成标准里写明回写。
+  - 未解决（第 3 轮未过；归属任务开工先修规范再实现，并升规范版本）：(1) `docs/ely-data.md` 第 8 节只在单个提议变差时丢弃，未要求新代整体评测不低于当前代才成为 current（PRD 3 逐代评估）——T61。(2) `docs/elyd.md` 第 6 节 Apply 未要求提议的基线仍是当前 `main`；同一基线的两个提议先后 Apply 时 `main` 无法快进——T85。(3) `Upgrade` 未规定提交带提议 ID、只改 `flake.lock` 时的 `Proposed` 与 `patch`——T69。(4) 状态与审计只靠实时广播，elyd 漏收 `RolledBack` 后 `config_proposals` 一直是 `applied`；需要可补同步的查询——T85。(5) `Proposed`、`Built`、`Failed` 等广播带补丁、差异与日志，其他 UID 可订阅收到——T85（改单播或只带 ID）。(6) 换嵌入模型只写了重建 `memories_vec`，`chunks_vec` 未写——T48。
 - [ ] T46 `/ely` 加密分区（PRD 2.1）
-  - 完成标准：disko 布局含 LUKS2 + Btrfs 子卷 `/ely`（与 `/`、`/home` 分开，可单独快照）；impermanence 启用，`/ely` 为保留项；六个目录属主 `elyd`、0700；`/ely/models` 以哈希命名。VM 测试 `test-ely-partition`：解锁、子卷、普通用户不可读、快照、重启后根目录重置而 `/ely` 保留。
+  - 完成标准：disko 布局含 LUKS2 + Btrfs 子卷 `/ely`（与 `/`、`/home` 分开，可单独快照）；impermanence 启用，`/ely` 为保留项；属主与权限按 `docs/ely-data.md` 第 1 节；impermanence 另保留 `docs/elyd.md` 第 6 节要求的目录；`/ely/models` 以哈希命名。VM 测试 `test-ely-partition`：解锁、子卷、普通用户不可读、快照、重启后根目录重置而 `/ely` 保留。
 - [ ] T47 elyd 骨架与审计（PRD 2.2、2.3）
-  - 完成标准：`pkgs/elyd`（Rust）systemd 系统服务，独占 `/ely`；系统 D-Bus 名按 T45；按调用方应用身份授权；Audit 记录每次读取与执行并可查询；`ely.ai.enable`。VM 测试 `test-elyd`：响应、未授权被拒并入审计。
+  - 完成标准：`pkgs/elyd`（Rust）systemd 系统服务，独占 `/ely`；系统 D-Bus 名按 T45；按调用方应用身份授权；Audit 记录每次读取与执行并可查询；`ely.ai.enable`。VM 测试 `test-elyd`：响应、未授权被拒并入审计。调用方应用 ID 的取法（D51 (2)）定稿后回写 `docs/elyd.md` 第 2 节并升规范版本；取法要求启动器改单元命名时，在本条一并改。三份规范里的建表语句放成 elyd 直接执行的文件，测试用 sqlite 实际执行并跑只追加、主键、回滚等不变量的属性测试（advisor a0doep7jtm4tcii46p1vkzfy）。
 - [ ] T48 本地推理服务与模型存放（PRD 1、2.1、D32）
-  - 完成标准：llama.cpp 服务（ollama 为另一取值）进 D50 的推理 slice，slice 名经 Nix 取自 `ely.kernel` 模块的定义，不另写字面量，VM 测试断言服务的 cgroup 是 T44 设了配额的那个；对话模型与嵌入模型各一，存 `/ely/models`；PSI 内存压力下主动卸载模型。VM 测试用固定输出小模型：有回复（不断言内容）、嵌入维度正确、模拟内存压力后卸载。
+  - 完成标准：llama.cpp 服务（ollama 为另一取值）进 D50 的推理 slice，slice 名经 Nix 取自 `ely.kernel` 模块的定义，不另写字面量，VM 测试断言服务的 cgroup 是 T44 设了配额的那个；对话模型与嵌入模型各一，存 `/ely/models`；PSI 内存压力下主动卸载模型。VM 测试用固定输出小模型：有回复（不断言内容）、嵌入维度正确、模拟内存压力后卸载。推理服务只接受 elyd 连接的做法定稿后回写 `docs/elyd.md` 第 1 节并升规范版本。开工先解决 T45 未解决 (6)。
 - [ ] T49 模型路由、密钥环、云端审计（PRD 2.2、4.6）
   - 完成标准：按敏感度与难度路由，敏感数据强制本地；“只用本地”；云端密钥在系统密钥环、不进 `/ely`；审计记录发往云端的内容；Kigi 按 T42 结论。VM 测试：云端桩收到内容与审计一致；只用本地时零请求。
 - [ ] T50 AI 面板改经 elyd（PRD 2.2 “应用只能通过它的接口”）
@@ -1172,15 +1176,15 @@
 - [ ] T56 Hyprland 插件：AI 快捷入口与意图感知工作区（PRD 4.2）
   - 完成标准：按 Hyprland 0.57.2 插件 API 实现；VM 测试快捷入口打开 AI 面板、意图变化时工作区行为按规范。
 - [ ] T57 系统 Skills（PRD 2.4、1 Skills 完整性）
-  - 完成标准：`ely.skills.enable = [ ... ]` 从 `/nix/store` 启用，fs-verity 保护，随 generation 回滚；内置 `skills/git-workflow`、`skills/office-report`。VM 测试：哈希不符拒载。
+  - 完成标准：`ely.skills.enable = [ ... ]` 从 `/nix/store` 启用，fs-verity 保护，随 generation 回滚；内置 `skills/git-workflow`、`skills/office-report`。VM 测试：哈希不符拒载。fs-verity 启用与核验的做法定稿后回写 `docs/skills.md` 第 5 节并升规范版本。
 - [ ] T58 Skill 沙箱运行时（PRD 1、2.2）
-  - 完成标准：每个 Skill 独立 UID，bubblewrap + Landlock + seccomp，按权限清单授权。VM 测试越权被拦。
+  - 完成标准：每个 Skill 独立 UID，bubblewrap + Landlock + seccomp，按权限清单授权（`docs/skills.md` 第 3 节的不变量）。VM 测试越权被拦。沙箱的具体做法（UID 的来源、一次运行如何绑定清单、`Agent.RequestPermission` 允许后如何放行）定稿后回写 `docs/skills.md` 第 3 节并升规范版本。
 - [ ] T59 用户 Skills 安装与签名（PRD 2.4）
   - 完成标准：`/ely/skills/user`，按 T42 定的信任根验签与权限清单。VM 测试签名错误拒装。
 - [ ] T60 越权确认弹窗（PRD 2.2、3 边界）
   - 完成标准：超出权限时 shell 弹窗确认（文案 writer），拒绝则不执行。VM 测试 + 截图。
 - [ ] T61 进化的“代”（PRD 3 核心机制与边界）
-  - 完成标准：观察、提议、评估（个人评测集）、提交为 `/ely/evolution` 新代、一键回滚；开机菜单与设置可见（设置页 T86）；进化只改 `/ely`，改系统只生成 T45 的“配置变更提议”；四层各自开关。VM 测试：变差提议被丢弃、回滚恢复。
+  - 完成标准：观察、提议、评估（个人评测集）、提交为 `/ely/evolution` 新代、一键回滚；开机菜单与设置可见（设置页 T86）；进化只改 `/ely`，改系统只生成 T45 的“配置变更提议”；四层各自开关。VM 测试：变差提议被丢弃、回滚恢复。开工先解决 T45 未解决 (1)。
 - [ ] T62 L1 记忆与 L2 画像（PRD 3）
   - 完成标准：对话后抽取记忆、夜间合并去重，均以 T61 的代提交；采纳、修改、拒绝信号形成画像与路由偏好。查看编辑删除界面在 T86。
 - [ ] T63 L3 技能合成（PRD 3）
@@ -1196,7 +1200,7 @@
 
 - [ ] T67 Secure Boot（PRD 1、4.2）：lanzaboote 作为 `ely.boot.secureBoot`；按 T42 结论在 VM 中测。
 - [ ] T68 开机失败自动回滚（PRD 4.6）：启动计数，坏的一代启动失败后回到上一代。VM 测试。
-- [ ] T69 后台自动更新（PRD 4.6）：`system.autoUpgrade` 指向 ElyOS flake，走 T45 的配置通道；界面入口在 T88。VM 测试用本地 flake。
+- [ ] T69 后台自动更新（PRD 4.6）：定时调 T45 配置通道的 `Upgrade`（不用 `system.autoUpgrade` 的 nixos-rebuild，它绕过通道的差异与回滚）；界面入口在 T88。VM 测试用本地 flake。开工先解决 T45 未解决 (3)。
 - [ ] T70 非 Nix 二进制（PRD 4.3）：默认 `programs.nix-ld`、Flatpak（Flathub 远端）、Distrobox。VM 测试 nix-ld 运行非 Nix 程序、远端已配置。
 - [ ] T71 ElyOffice 纳入（PRD 4.4 第 1、4、5、6 条）：flake input，设为默认文档应用；ElyAgent 作 elyd 图形前端的接线（查不到接口写“不知道”）。VM 打开 odt 截图。
 - [ ] T72 ElyOffice 源码构建与 aarch64（PRD 4.4 第 1、2 条，4.6）：本仓 crane 构建，链接 nixpkgs 的 libreoffice，GPUI 统一到 D29 (2) 的版本；做不到的部分如实记录。
@@ -1215,7 +1219,7 @@
 ### 阶段 J 自研应用（PRD 4.3、4.6、4.7）
 
 - [ ] T84 设置中心（一）：`ely.*` 选项开关，走 T45 配置通道。VM 测试 + 截图。
-- [ ] T85 设置中心（二）：AI 代写配置——一句话 → 配置差异 → 构建 → 展示差异 → 确认后切换 → 失败回滚。VM 测试用桩模型。
+- [ ] T85 设置中心（二）：AI 代写配置——一句话 → 配置差异 → 构建 → 展示差异 → 确认后切换 → 失败回滚。切换失败时恢复上一代的步骤定稿后回写 `docs/elyd.md` 第 6 节并升规范版本。VM 测试用桩模型。开工先解决 T45 未解决 (2)(4)(5)。
 - [ ] T86 设置中心（三）：AI 各页——审计“AI 做过什么”、记忆查看编辑删除、进化代与回滚、采集开关、只用本地、一键清除。VM 测试 + 截图。
 - [ ] T87 设置中心（四）：外观（接管 D19、D35 的 Qt 外观设置）。VM 测试 + 截图。
 - [ ] T88 应用商店与系统更新（PRD 4.6、4.7）：ElyOS 应用 + Flathub 统一商店；更新与回滚入口（后台由 T69）。VM 测试（预置包，不联网）+ 截图。
