@@ -1128,8 +1128,12 @@
   - 完成标准：逐项查文档或源码并写成决定 D37 起：Kigi 能否作库（D31）；浏览器可嵌入 GPUI 的引擎；OmaPixIcon 图标名与 freedesktop 命名的对应比例；Kvantum 的系统级配置路径与可用主题的许可证（D35）；GitHub ARM 运行器是否有 KVM；lanzaboote 与 systemd-boot 启动计数在 NixOS 26.11 的支持；CPU 上 LoRA 训练的可用工具；ISO 内置模型的大小与许可证、CI 运行器磁盘；日程数据来源；用户 Skills 签名的信任根。查不到的写“不知道”并给假设。
   - 实现：D37～D39 编号已被占用，决定写为 D40～D49，每条写明依据的源码、文档或 issue。查不到的：lanzaboote 对 26.11 的支持（D45）、托管运行器可用磁盘（D47）、日程数据来源（D48），均写了假设与验证它的任务。
   - 审查：第 1 轮 5 条（D40 密钥接口与失败去向、D42 生成脚本、D43 `qt.enable` 与 kvantummanager、D48 EDS 绑定）已修；第 2 轮 2 条（D40 OAuth 凭据落盘、D43 用户同名主题）按 advisor 时刻 b 判断 wgn6tbkf07xolcmmvi9ax5x8 改为通路表与 D35 改口径。第 3 轮未过，未解决（T47、T49 开工前先解决）：(1) D40 (c) 的 `KIGI_AUTH` 只管初始读取：`auth/manager.rs:295–304` 写入路径仍是 `kigi_home/auth.json`，刷新成功（`:1536` update，`:761–778` `write_auth_json`）在 Linux 写文件，默认 Kimi OAuth 刷新后凭据落盘，(3) 只对 (d) 类设防不够。(2) D40 (2) 写“elyd 是唯一的凭据存放方”，(4) 又定由用户会话的 Secret Service 存放、客户端读出后交给 elyd，两处对持久化归属相反。(3) D40 (2) 写复用登录流程等在嵌入与不嵌入两个分支都成立，与 D37 (4)“Kigi 不可作库时登录复用也落空”冲突。
-- [ ] T43 CI 按实测拆分（advisor 时刻 a 第 5 点）
+- [x] T43 CI 按实测拆分（advisor 时刻 a 第 5 点）
   - 完成标准：按 T41 实测把门禁拆成多个并行 job，任一 job 失败则门禁失败；单 job 不超过 300 分钟；记下各 job 实测时长与磁盘占用。
+  - 实测（拆分前，T41 的 CI 运行 49655072273，单 job）：96 分钟，34 项具名检查；lint 6 项 10 分钟（`lint-rust-clippy` 9 分钟）、type 1 项、build 2 项 16 分钟、test 21 项（20 个 `test-*` 与 `node-test`）约 68 分钟、run 1 项、rule 3 项。
+  - 实现：`tools/verify.mjs` 读 `ELY_VERIFY_SHARD=k/n`，按阶段顺序排出全部条目（nix 检查与本机检查），分片 k 跑下标除 n 余 k−1 的条目；n 个分片互不重叠、合起来每项恰好一次；格式不对直接报错退出，不跑空。阶段没有任何检查时仍按 `ELY_VERIFY_NO_SKIP` 判失败，只按全部条目判，不按本分片判。不设分片时行为不变。`.github/workflows/verify.yml` 用矩阵 `1/3`、`2/3`、`3/3`，`fail-fast: false`，任一 job 失败则该次运行失败；每个 job 末尾记 `df -h /` 与 `du -sh /nix/store`。`tools/lib/verify.test.mjs` 加两项：n=1..6、长度 0..20 时分片不重叠且并集等于全集、各片大小相差不超过 1；非法分片报错（含超出安全整数、按 Number 比较会舍入成 k ≤ n 的 `9007199254740993/9007199254740992`；编号按 BigInt 比较）。
+  - 实测（拆分后，临时分支 `ci-t43` 的运行 49700766965，三个 job 同时开始，各自从 cache.nixos.org 取依赖、无自有缓存）：1/3 12 项 63 分钟，磁盘已用 70G/145G，`/nix/store` 13G；2/3 12 项 39 分钟，71G/145G，11G；3/3 11 项 36 分钟，72G/145G，16G。CI 共 35 项（`node-test-wsl` 只在 Windows）。最慢的 1/3 含 `test-ai-panel`（首个 VM 测试，带共用构建约 22 分钟）、`test-bar`、`test-control-center`。轮转按条目数分，不按时长；单 job 余量约 237 分钟，后续 VM 测试增多时按实测调整 n。
+  - 测试：本地全量 verify 第 1 次 `test-launcher` 的 L4 Esc 子测试失败：Esc 到达时缩小动画还没出第一帧（`frames [[0,536]]`），收起从 0 px/s 开始；同时 WSL 里一个 `nix eval --file` 在复制整个仓库（含 `.vm`）已 46 分钟。停掉它后单跑 `test-launcher` 通过，全量重跑 36 项 `verify: ok`。记为该子测试第一次出现。
 
 ### 阶段 G 内核（PRD 1）
 

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { nixCommand } from "./lib/nix.mjs";
 import { DEV_USER, DISTRO, toWslPath } from "./lib/paths.mjs";
 import { NODE_ATTR } from "./lib/preview.mjs";
-import { EMPTY_STAGE, hostFeatures, lockedFlakeArgs, planBuilds, planChecks, planPreviewRun, skipReport, STAGES } from "./lib/verify.mjs";
+import { EMPTY_STAGE, hostFeatures, lockedFlakeArgs, planBuilds, planChecks, planPreviewRun, shardOf, skipReport, STAGES } from "./lib/verify.mjs";
 
 const noSkip = process.env.ELY_VERIFY_NO_SKIP === "1";
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -83,30 +83,30 @@ const hostChecks = {
   ],
 };
 
+const shard = process.env.ELY_VERIFY_SHARD;
+const all = STAGES.flatMap((stage) => [...plan.filter((p) => p.stage === stage), ...(hostChecks[stage] ?? []).map((c) => ({ ...c, stage }))]);
+const mine = shardOf(all, shard);
+
 let failed = false;
 const report = (name, ok) => {
   console.log(`  ${name}: ${ok ? "ok" : "FAIL"}`);
   failed ||= !ok;
 };
 
-console.log(`system ${system}, features: ${features.join(" ")}`);
+console.log(`system ${system}, features: ${features.join(" ")}${shard ? `, shard ${shard}: ${mine.length} of ${all.length} checks` : ""}`);
 for (const stage of STAGES) {
   console.log(`== ${stage}`);
-  const entries = plan.filter((p) => p.stage === stage);
-  const host = hostChecks[stage] ?? [];
+  const entries = mine.filter((e) => e.stage === stage);
   const skipped = (entry) => {
     const { line, fail } = skipReport(entry, noSkip);
     console.log(line);
     if (fail) report(fail, false);
   };
-  if (!entries.length && !host.length) skipped(EMPTY_STAGE);
+  if (!all.some((e) => e.stage === stage)) skipped(EMPTY_STAGE);
   for (const entry of entries) {
     if (entry.skip) skipped(entry);
+    else if (entry.run) report(entry.name, entry.run());
     else report(entry.name, nix(lockedFlakeArgs(["build", "--no-link", "--print-build-logs", flakeAttr(entry)])).status === 0);
-  }
-  for (const check of host) {
-    if (check.skip) skipped(check);
-    else report(check.name, check.run());
   }
   if (failed) {
     console.log(`verify: FAIL in stage ${stage}`);

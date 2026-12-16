@@ -68,3 +68,23 @@ test("a skip prints its kind and reason, and fails under ELY_VERIFY_NO_SKIP=1; a
     fail: "(stage) (ELY_VERIFY_NO_SKIP=1 forbids skipping)",
   });
 });
+
+test("for every n and list length, the n shards are disjoint and together hold each entry once; without a shard all run", () => {
+  for (let length = 0; length <= 20; length++) {
+    const entries = Array.from({ length }, (_, i) => ({ name: `check-${i}` }));
+    assert.equal(V.shardOf(entries, undefined), entries);
+    for (let n = 1; n <= 6; n++) {
+      const shards = Array.from({ length: n }, (_, k) => V.shardOf(entries, `${k + 1}/${n}`));
+      const union = shards.flat();
+      assert.equal(union.length, length);
+      assert.deepEqual(new Set(union), new Set(entries));
+      for (const shard of shards) assert.ok(shard.length >= Math.floor(length / n) && shard.length <= Math.ceil(length / n));
+    }
+  }
+});
+
+test("a shard that is not k/n with 1 <= k <= n is an error, not an empty run", () => {
+  for (const shard of ["", "0/3", "4/3", "1/0", "1", "a/b", "1/3/2", " 1/3", "9007199254740993/9007199254740992"]) {
+    assert.throws(() => V.shardOf([{ name: "lint-format" }], shard), /ELY_VERIFY_SHARD must be k\/n/);
+  }
+});

@@ -59,3 +59,12 @@ export function planBuilds({ configs, system }) {
 export function skipReport({ name, skip, kind }, noSkip) {
   return { line: `  ${name}: SKIP(${kind}): ${skip}`, fail: noSkip ? `${name} (ELY_VERIFY_NO_SKIP=1 forbids skipping)` : null };
 }
+
+/** The entries shard "k/n" (ELY_VERIFY_SHARD) runs: every n-th entry from the k-th, so the n shards together run each entry once; without a shard, all. */
+export function shardOf(entries, shard) {
+  if (shard === undefined) return entries;
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shard);
+  const [k, n] = match ? [BigInt(match[1]), BigInt(match[2])] : [];
+  if (!match || k > n) throw new Error(`ELY_VERIFY_SHARD must be k/n with 1 <= k <= n, got "${shard}"`);
+  return entries.filter((_, i) => BigInt(i) % n === k - 1n);
+}
