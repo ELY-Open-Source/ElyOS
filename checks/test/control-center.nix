@@ -442,7 +442,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert found["media"]["cover"] == "", found["media"]
           wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda output: "control-center: cover of Ely 测试播放器 not shown: https is not a local file" in output)
           assert log_lines("ely-secret") == [], log_lines("ely-secret")
-          machine.fail("journalctl -b --no-pager | grep -F ely-secret")
+          assert "ely-secret" not in machine.succeed("journalctl -b --no-pager")
           assert found["rects"]["mediaCard"]["height"] > empty, (found["rects"]["mediaCard"], empty)
           assert playback() == 's "Playing"', playback()
           park_pointer()

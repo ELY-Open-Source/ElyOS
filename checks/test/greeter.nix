@@ -290,14 +290,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def instance():
           """The running greeter, from its own IPC: its pid, its start time in clock ticks (/proc/<pid>/stat field 22) and as a date."""
           pid = greeter_state(stub, lambda state: True)["pid"]
-          ticks = stub.succeed(f"sed 's/.*) //' /proc/{pid}/stat | cut -d' ' -f20").strip()
+          ticks = stub.succeed(f"cat /proc/{pid}/stat").rsplit(") ", 1)[1].split()[19]
           since = stub.succeed(f"date -d \"$(ps -o lstart= -p {pid})\" '+%Y-%m-%d %H:%M:%S'").strip()
           return pid, ticks, since
 
       def alive(greeter):
-          """A command that succeeds while that greeter instance runs, whatever else has its command line or its pid later."""
+          """Whether that greeter instance still runs, whatever else has its command line or its pid later."""
           pid, ticks, _ = greeter
-          return f"test \"$(sed 's/.*) //' /proc/{pid}/stat | cut -d' ' -f20)\" = {ticks}"
+          status, stat = stub.execute(f"cat /proc/{pid}/stat 2>&1")
+          if status != 0:
+              assert "No such file or directory" in stat, stat
+              return False
+          return stat.rsplit(") ", 1)[1].split()[19] == ticks
 
       def login(password):
           """Type password into the greeter once it is ready; the greeter instance that got it."""
@@ -312,12 +316,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           old = instance()
           start_stub(scenario)
           stub.succeed(f"kill {old[0]}")
-          stub.wait_until_fails(alive(old), timeout=60)
+          retry(lambda _: not alive(old), timeout_seconds=60)
           greeter_state(stub, lambda state: state["pid"] != old[0])
 
       def logged_in(greeter):
           """The greeter took the session: greetd got start_session and that greeter instance quit."""
-          stub.wait_until_fails(alive(greeter), timeout=60)
+          retry(lambda _: not alive(greeter), timeout_seconds=60)
           if [entry["request"] for entry in requests()][-1] != "start_session":
               started = greeter[2]
               evidence = [
@@ -498,7 +502,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           state = greeter_state(stub, lambda state: True)
           assert state["ui"] == "unreachable" and state["trail"] == ["submit", "verifying", "fading", "launching", "unreachable"], state
           assert attempt()[-1] == "start_session", requests()
-          stub.succeed(alive(greeter))
+          assert alive(greeter)
 
       with subtest("A start_session greetd scheduled at once but never answered before closing the connection leaves the greeter unreachable as well"):
           restart_greeter("start-unknown")
@@ -509,7 +513,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert attempt()[-1] == "start_session", requests()
           journal = greeter_journal(mark)
           assert "greeter: launching -> unreachable on closed (disconnected)" in journal, journal
-          stub.succeed(alive(greeter))
+          assert alive(greeter)
 
       with subtest("A greetd reply with an encoded surrogate (bytes ED A0 80), which Qt's own decoding accepts, is a protocol fault: the connection closes, submit reopens on reconnect and the login works"):
           restart_greeter("bad-utf8")

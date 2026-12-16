@@ -217,7 +217,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # The refusal is logged without the URL, which may carry credentials.
           log = wait_for_output(machine, user_shell(f"{QS} log --no-color 2>&1"), lambda output: "is neither a file nor an icon name" in output)
           assert secret not in log
-          machine.fail(f"journalctl --no-pager | grep -F {secret}")
+          assert secret not in machine.succeed("journalctl --no-pager")
           local = bus_notify("本地图标", icon=IMAGE, timeout=0)
           uri = bus_notify("文件 URI 图标", icon=f"file://{IMAGE}", timeout=0)
           shown = wait_bubbles(lambda found: len(found) == 3)
