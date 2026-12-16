@@ -12,6 +12,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     crane.url = "github:ipetkov/crane";
+    disko = {
+      url = "github:nix-community/disko";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    impermanence.url = "github:nix-community/impermanence";
   };
 
   outputs =
@@ -21,6 +26,8 @@
       home-manager,
       rust-overlay,
       crane,
+      disko,
+      impermanence,
     }:
     let
       inherit (nixpkgs) lib;
@@ -71,8 +78,11 @@
       nixosModules.default = {
         imports = [
           home-manager.nixosModules.home-manager
+          disko.nixosModules.disko
+          impermanence.nixosModules.impermanence
           ./modules/nixos/ely-desktop
           ./modules/nixos/ely-kernel
+          ./modules/nixos/ely-storage
         ];
       };
       nixosConfigurations = {
