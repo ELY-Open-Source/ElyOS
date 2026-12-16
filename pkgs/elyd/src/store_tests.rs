@@ -104,7 +104,12 @@ fn every_schema_runs_with_its_mode_and_a_second_open_keeps_it() {
             .unwrap_or_else(|e| panic!("{file}: {e}"));
         }
     }
-    assert!(root.path().join("journal/1970-01-01.sqlite").exists());
+    assert!(
+        root.path()
+            .join("journal/1970-01-01.sqlite")
+            .try_exists()
+            .unwrap()
+    );
 }
 
 #[test]

@@ -1167,8 +1167,11 @@
   - 审查：第 1 轮 7 条（cxo6hkthsdwlaipsyu3v7tfk）：取不到凭据或 PID 时按 `unknown`/无 UID 拒绝并写审计（`refusal` 加单元测试）；应用 ID 只认 `systemd-escape` 的原样输出且不含控制字符；`/ely` 的属主与权限放回 `ely.storage`，在 `ely.storage` 或 `ely.ai` 任一开启时生效，分区测试只开 `ely.storage`；转义后单元名超过 255 字节时启动器不起名并写日志（启动器测试加长 ID 应用）；TEXT 主键加 `NOT NULL`，测试逐表核对主键列；evolution 迁移建根代并加唯一索引 `generations_one_current`；目录检查不跟随符号链接。
   - 审查：第 2 轮 5 条：随机数位数不定使近 255 字节的 ID 时而有名时而 `unknown`；主键测试漏 journal；目录检查把读取错误报成缺失；TASKS.md 的属主位置写错；夹具注释错位。顾问 (b)（tmutl2pw040gr957suha8jdj）判根因为只按评审给的例子修、不按输入域写属性测试、不查同类：随机数定为 8 位小写十六进制，单元名逻辑移到 `unit.mjs` 并以属性测试证明“是否起名只取决于 ID”；`STORES` 含 journal 并为运行与测试共用；目录检查分出缺失、符号链接、非目录与其他错误，journal 目录里的非分片文件报错；启动器测试加 255 字节与 256 字节两个夹具；`docs/elyd.md` 升到版本 3。对照：去掉 journal `meta.key` 的 `NOT NULL` 后两条主键测试变红。
   - 审查：第 3 轮通过；`node tools/verify.mjs` 通过（`test-elyd` 7 项、`test-launcher` 36 项）。
-- [ ] T47a 把“读取错误当成否”写成 verify 检查（AGENTS.md 自进化；T46 的 `subvolume show`、T47 的 `is_ok_and` 两次出现）
+- [x] T47a 把“读取错误当成否”写成 verify 检查（AGENTS.md 自进化；T46 的 `subvolume show`、T47 的 `is_ok_and` 两次出现）
   - 完成标准：`pkgs/clippy.toml` 用 clippy 的 `disallowed-methods` 禁 `Path::exists`、`Path::is_dir`、`Path::is_file` 与 `Result::is_ok_and`，`lint-rust-clippy` 据此失败；同类的 shell 写法（探测命令的错误被丢弃）查不了的，在 REVIEW.md「项目专属」提案一行由人决定（advisor tmutl2pw040gr957suha8jdj）。
+  - 实现：`pkgs/clippy.toml` 禁这四个方法（理由指向返回错误的写法）；`store_tests.rs` 唯一一处 `exists()` 改为 `try_exists()`。对照：在 elyd 里加用到四个方法的函数，`lint-rust-clippy` 报 `disallowed method` 失败，删去后通过。
+  - 提案（REVIEW.md「项目专属」，由人决定；用户工作区删了 REVIEW.md，此处不改）：“shell 与 Nix 测试里，探测命令（`test -e`、`btrfs subvolume show`、`systemctl is-active` 等）的非零退出不当作‘否’；区分‘不存在’与其他错误，其他错误要报出。”
+  - 审查：第 1 轮通过；`node tools/verify.mjs` 通过。
 - [ ] T48 本地推理服务与模型存放（PRD 1、2.1、D32）
   - 完成标准：llama.cpp 服务（ollama 为另一取值）进 D50 的推理 slice，slice 名经 Nix 取自 `ely.kernel` 模块的定义，不另写字面量，VM 测试断言服务的 cgroup 是 T44 设了配额的那个；对话模型与嵌入模型各一，存 `/ely/models`，按 `docs/ely-data.md` 第 7 节以哈希命名（测试断言文件名等于内容摘要）；PSI 内存压力下主动卸载模型。VM 测试用固定输出小模型：有回复（不断言内容）、嵌入维度正确、模拟内存压力后卸载。推理服务只接受 elyd 连接的做法定稿后回写 `docs/elyd.md` 第 1 节并升规范版本。开工先解决 T45 未解决 (6)。
 - [ ] T49 模型路由、密钥环、云端审计（PRD 2.2、4.6）

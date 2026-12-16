@@ -1,0 +1,7 @@
+# These turn an I/O error into "no" (TASKS.md T47a); use the forms that return the error.
+disallowed-methods = [
+  { path = "std::path::Path::exists", reason = "use Path::try_exists and handle the error" },
+  { path = "std::path::Path::is_dir", reason = "use fs::symlink_metadata or fs::metadata and handle the error" },
+  { path = "std::path::Path::is_file", reason = "use fs::symlink_metadata or fs::metadata and handle the error" },
+  { path = "core::result::Result::is_ok_and", reason = "match the error instead of reading it as false" },
+]
