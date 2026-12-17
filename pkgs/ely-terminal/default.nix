@@ -40,6 +40,8 @@ craneLib.buildPackage (
         extraDummyScript = "rm -r $out/vendor/xim-ctext && cp -r --no-preserve=mode ${src}/vendor/xim-ctext $out/vendor/";
       }
     );
+    # Forwards each ended command to elyd and opens the ctl socket elyd decides (PRD 4.4 item 3, TASKS.md T53).
+    patches = [ ./patches/elyd.patch ];
     # The sandbox has no /bin/sleep or /bin/bash, and its /bin/sh, busybox, runs only under its own name.
     postPatch = ''
       substituteInPlace src/term/busy/tests.rs --replace-fail '"/bin/sleep"' '"${separateCoreutils}/bin/sleep"'

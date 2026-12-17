@@ -69,6 +69,23 @@ pub fn refusal(
     }
 }
 
+/// The application of the unit `pid` runs in, or `unknown` when `/proc` does not tell; `who` names the process in the log.
+pub fn app_of(pid: u32, who: &str) -> String {
+    match std::fs::read_to_string(format!("/proc/{pid}/cgroup")) {
+        Ok(cgroup) => identity::app_id(&cgroup).unwrap_or_else(|| {
+            info!(
+                "elyd: {who} (PID {pid}) runs in a unit naming no application: {}",
+                cgroup.trim()
+            );
+            UNKNOWN.to_owned()
+        }),
+        Err(e) => {
+            warn!("elyd: /proc/{pid}/cgroup of {who}: {e}");
+            UNKNOWN.to_owned()
+        }
+    }
+}
+
 pub fn now_ms() -> i64 {
     let since_epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -104,19 +121,7 @@ impl Elyd {
                 warn!("elyd: the bus gave no PID for {sender}");
                 UNKNOWN.to_owned()
             }
-            Some(pid) => match std::fs::read_to_string(format!("/proc/{pid}/cgroup")) {
-                Ok(cgroup) => identity::app_id(&cgroup).unwrap_or_else(|| {
-                    info!(
-                        "elyd: {sender} (PID {pid}) runs in a unit naming no application: {}",
-                        cgroup.trim()
-                    );
-                    UNKNOWN.to_owned()
-                }),
-                Err(e) => {
-                    warn!("elyd: /proc/{pid}/cgroup of {sender}: {e}");
-                    UNKNOWN.to_owned()
-                }
-            },
+            Some(pid) => app_of(pid, sender),
         };
         Caller { uid, app }
     }

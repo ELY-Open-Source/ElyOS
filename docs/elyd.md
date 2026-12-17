@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 7。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51、D52、D54。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 8。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51、D52、D54、D56。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -87,8 +87,8 @@
 
 ### `org.elyos.Ely.Terminal`
 
-- `Event(s cwd, s command, i exit, x ts)`（`terminal.events`）：T53 转发的 shell integration 事件，写进 journal 的 `terminal` 条目。
-- `AuthorizeCtl(u pid, s action, s session) → b`（`terminal.ctl`）：终端在 ctl 的 Unix socket 上收到请求时，用 `SO_PEERCRED` 取对方 PID 交给 elyd；elyd 按第 2 节取该 PID 的应用 ID，有 `terminal.ctl.use` 才返回真，每次都审计。
+- `Event(s cwd, s command, i exit, x ts)`（`terminal.events`）：T53 转发的 shell integration 事件，写进 journal 的 `terminal` 条目，`session` 为空，`app` 为调用方。`command` 是 shell 自己在带本会话令牌的 OSC 133 C 上以 `cmdline_url`（百分号编码的 UTF-8）报的行，终端不从屏幕读；终端只为带同一令牌、结束这条命令且有退出码的 D 发，C 没报行就不发（D56）。shell 历史留不下的行不报：bash 在 PS0 里取历史最后一条，编号等于提示符记下的下一个编号才报，所以 `HISTCONTROL`、`HISTIGNORE` 挡掉的行与 ignoredups 合并的重复行不报，没有 PS0 的 bash（4.4 以前）都不报，每条命令多 fork 一次；zsh 取 preexec 的 `$1`，开着 `hist_ignore_space` 时空格开头的行、匹配 `HISTORY_IGNORE` 的行不报；fish 的标记不带令牌，不报。超过 1000 字节的行不报。同一用户的程序能伪造带令牌的标记，不当边界（D51 (2)）。`cwd` 是 OSC 7 报的最近目录，没报过为空；`ts` 是毫秒。
+- `AuthorizeCtl(u pid, s action, s session) → b`（`terminal.ctl`）：终端在 ctl 的 Unix socket 上收到请求时，用 `SO_PEERCRED` 取对方 PID 交给 elyd；elyd 按第 2 节取该 PID 的应用 ID，有 `terminal.ctl.use` 才返回真，每次都审计。socket 是 `$XDG_RUNTIME_DIR/elyterminal/ctl.sock`（目录 0700），只在终端启动时 elyd 在总线上才打开，与终端的「命令行控制」设置无关；请求与回复格式同终端的回环 ctl，不带令牌。`action` 是请求的第一个词，`session` 是 `read`、`send`、`key` 的第二个词，其余为空。elyd 返回假或以 `Denied` 拒绝终端本身时回复 `elyd refused terminal access`，其他失败回复 `could not ask elyd: <错误>`。终端缺 `terminal.ctl` 时，拒绝行的 `detail` 同样是请求方应用 ID 与动作。后启动的终端接管 socket 路径；先启动的终端退出时只删仍属自己的 socket 文件；接管与删除都在同目录 `ctl.lock` 的 `flock` 下做，锁文件不删。终端日志不写命令文字。
 
 ### `org.elyos.Ely.Audit`（`audit.read`）
 
@@ -113,7 +113,7 @@
 | `Skills.Run` | Skill 名 | 输入、`cwd`、退出码 |
 | `Skills.Answer` | Skill 名 | 请求的权限 |
 | `Skills.Install`、`Skills.Promote`、`Skills.Remove` | Skill 名 | 签名者、清单 sha256 |
-| `Terminal.AuthorizeCtl` | 终端会话 | 请求方应用 ID、动作 |
+| `Terminal.AuthorizeCtl` | 终端会话 | 请求方应用 ID、动作：`{"app", "action"}` |
 | `cloud.send` | 提供方名 | 允许时是发出的完整请求体（JSON，PRD 4.6），先写审计再发送；`LocalOnly` 拒绝时 `decision = 'denied'`、`detail` 为 `local only` |
 | `Chat.Start` | `session` | 空 |
 | `Chat.SetLocalOnly` | `true` 或 `false` | 空 |
@@ -191,3 +191,4 @@
 | 5 | 第 3 节写明 `Chat` 的选项、错误、`error` 取值、`Cancel` 的范围；属性 `LocalOnly` 改为方法 `LocalOnly()` 加信号 `LocalOnlyChanged`，写明存放与授权；第 4 节补 `cloud.send` 的拒绝行与 `Chat.*` 的取值；第 5 节写明 `providers.json`、推理服务的路由、不跟随重定向，Kigi 不嵌入（T49）。 |
 | 6 | 第 2 节：`ely-shell` 是外壳经 `ely-shell-bridge` 运行的用户服务，外壳本身留在登录会话（D54）；第 3 节：读 2xx 回复时连接断开为 `interrupted`，`network` 只指回复之前；`Start` 加选项 `retry`，被拒的一轮不写 `entries`，`retried` 与 `user` 在一个事务里写；一个 `session` 同时只有一轮，第二个 `Start` 为 `Invalid`；审计失败的 `Cancel` 不结束这一轮（T50）。 |
 | 7 | 第 3 节：`Start` 加选项 `memory`；写明 `Memory` 各方法的检索、排序、上限、授权顺序、事务与错误，失败调用的审计，`Wipe` 的过程、失败与保留的 `LocalOnly`；第 4 节写明 `Memory.*` 的 `target`、`detail` 格式；第 5 节写明回忆记忆让这一轮及同一 session 之后的各轮只走本地及其审计（T51）。 |
+| 8 | 第 3 节写明 `Terminal.Event` 的条目字段、行的来源与发送条件、`ts` 单位，ctl socket 的路径、打开条件、动作与会话的取法和回复；第 4 节写明 `Terminal.AuthorizeCtl` 的 `detail` 格式（T53）。 |

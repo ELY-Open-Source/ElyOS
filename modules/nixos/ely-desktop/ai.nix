@@ -78,6 +78,11 @@ in
           "chat"
           "evolution.manage"
         ];
+        # The default terminal forwards its shell's commands and asks elyd about its ctl socket's callers (T53).
+        ely.ai.apps.${elyPackages.ely-terminal.appId}.scopes = [
+          "terminal.events"
+          "terminal.ctl"
+        ];
         # gnome-keyring provides org.freedesktop.secrets; a password login through greetd unlocks its login keyring.
         services.gnome.gnome-keyring.enable = true;
         security.pam.services.greetd.enableGnomeKeyring = true;

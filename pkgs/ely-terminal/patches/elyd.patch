@@ -1,0 +1,1022 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 6540566..994d30d 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2262,6 +2262,7 @@ dependencies = [
+  "windows-sys 0.61.2",
+  "x11rb",
+  "xim-ctext",
++ "zbus",
+ ]
+ 
+ [[package]]
+diff --git a/Cargo.toml b/Cargo.toml
+index 43bc389..37d405b 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -54,6 +54,7 @@ raw-window-handle = "0.6"
+ wayland-backend = { version = "0.3", features = ["client_system"] }
+ wayland-client = "0.31"
+ x11rb = { version = "0.13", features = ["randr"] }
++zbus = "5"
+ 
+ [target.'cfg(target_os = "linux")'.dev-dependencies]
+ xim-ctext = "=0.3.0"
+diff --git a/assets/shell-integration/bash/elyterminal.bash b/assets/shell-integration/bash/elyterminal.bash
+index b621bf7..0c6c3b7 100644
+--- a/assets/shell-integration/bash/elyterminal.bash
++++ b/assets/shell-integration/bash/elyterminal.bash
+@@ -23,8 +23,25 @@ _ely_msys=
+ builtin pwd -W >/dev/null 2>&1 && _ely_msys=1
+ if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 )); then
+   # PS0 runs in the shell, so its subscript can note that a command ran.
+-  _ely_ps0='${_ely_note[_ely_ran=1]-}\e]133;C;aid=elyterminal${_ely_token}\a'
++  _ely_ps0='${_ely_note[_ely_ran=1]-}\e]133;C;aid=elyterminal${_ely_token}$(_ely_line)\a'
+ fi
++# The line just read, as cmdline_url, once it entered history under the number the prompt noted, within 1000 bytes (docs/elyd.md).
++_ely_line() {
++  builtin local LC_ALL=C HISTTIMEFORMAT= entry line url= char i pattern='^ *([0-9]+)[ *] (.*)$'
++  entry=$(builtin history 1)
++  [[ $entry =~ $pattern ]] && (( BASH_REMATCH[1] == _ely_h )) || builtin return 0
++  line=${BASH_REMATCH[2]}
++  (( ${#line} <= 1000 )) || builtin return 0
++  for (( i = 0; i < ${#line}; i++ )); do
++    char=${line:i:1}
++    case $char in
++      [A-Za-z0-9/._~-]) ;;
++      *) builtin printf -v char '%%%02X' "'$char" ;;
++    esac
++    url+=$char
++  done
++  builtin printf ';cmdline_url=%s' "$url"
++}
+ _ely_prompt() {
+   builtin local ret=$? LC_ALL=C char url= win= i title dir="$PWD"
+   if [ -n "$_ely_ran" ]; then
+@@ -73,6 +90,9 @@ _ely_mark() {
+     if [ -z "$_ely_ps0" ] && builtin shopt -q promptvars; then
+       # bash 3.2 has no PS0; \#, the command number, moves once a command ran.
+       PS1='\[${_ely_d[_ely_n && \# != _ely_n]-}${_ely_note[_ely_n = \#]-}\e]133;A;aid=elyterminal\a\]'"$PS1"'\[\e]133;B\a\]'
++    elif [ -n "$_ely_ps0" ] && builtin shopt -q promptvars; then
++      # \! is the number the next line takes in history.
++      PS1='\[${_ely_note[_ely_h = \!]-}\e]133;A;aid=elyterminal\a\]'"$PS1"'\[\e]133;B\a\]'
+     else
+       PS1='\[\e]133;A;aid=elyterminal\a\]'"$PS1"'\[\e]133;B\a\]'
+     fi
+diff --git a/assets/shell-integration/zsh/.zshenv b/assets/shell-integration/zsh/.zshenv
+index c2fc3fb..e2fb915 100644
+--- a/assets/shell-integration/zsh/.zshenv
++++ b/assets/shell-integration/zsh/.zshenv
+@@ -71,7 +71,20 @@ if [[ -o interactive ]]; then
+   }
+   _ely_preexec() {
+     _ely_ran=1
+-    builtin printf '\e]133;C;aid=elyterminal%s\a\e]2;%s\a' "${_ely_token-}" "${1//[[:cntrl:]]/}"
++    builtin local LC_ALL=C char url= line=$1
++    # A line kept out of history, by a leading space or HISTORY_IGNORE, or over 1000 bytes (docs/elyd.md), goes without.
++    if [[ -o hist_ignore_space && $line == ' '* ]] || [[ -n ${HISTORY_IGNORE-} && $line == ${~HISTORY_IGNORE} ]] || (( ${#line} > 1000 )); then
++      line=
++    fi
++    builtin setopt local_options unset no_ksh_arrays no_sh_word_split no_err_return no_err_exit
++    for char in ${(s::)line}; do
++      case $char in
++        [A-Za-z0-9/._~-]) ;;
++        *) builtin printf -v char '%%%02X' "'$char" ;;
++      esac
++      url+=$char
++    done
++    builtin printf '\e]133;C;aid=elyterminal%s%s\a\e]2;%s\a' "${_ely_token-}" "${url:+;cmdline_url=$url}" "${1//[[:cntrl:]]/}"
+   }
+   builtin autoload -Uz add-zsh-hook
+   add-zsh-hook precmd _ely_precmd
+diff --git a/src/app.rs b/src/app.rs
+index 6d7f771..8d241f9 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -69,6 +69,15 @@ pub fn start(cx: &mut App) -> anyhow::Result<Ready> {
+     settings::window::init(cx);
+     menus::init(cx);
+     keymap::init(cx);
++    #[cfg(target_os = "linux")]
++    {
++        crate::elyd::start();
++        cx.on_app_quit(|_| {
++            crate::elyd::finish();
++            async {}
++        })
++        .detach();
++    }
+     crate::control::start(cx);
+     cx.set_app_identity(APP_ID, TITLE);
+     // A press on a notification goes to the window whose session posted it, or to a newer release's page.
+diff --git a/src/control.rs b/src/control.rs
+index f1d3c78..d53fe69 100644
+--- a/src/control.rs
++++ b/src/control.rs
+@@ -22,6 +22,9 @@ use serde::{Deserialize, Serialize};
+ 
+ use crate::{settings::SettingsStore, workspace::Workspace};
+ 
++#[cfg(target_os = "linux")]
++mod socket;
++
+ /// The file beside the settings that names the door's port and token.
+ const FILE: &str = "control";
+ 
+@@ -46,6 +49,8 @@ const SHUT: &str = "the door has shut";
+ 
+ #[derive(Serialize, Deserialize)]
+ struct Request {
++    /// The loopback door's token; the Unix socket's callers send none.
++    #[serde(default)]
+     token: String,
+     words: Vec<String>,
+ }
+@@ -109,14 +114,36 @@ struct Control(Option<Door>);
+ 
+ impl Global for Control {}
+ 
++/// The Unix socket elyd decides, open while elyd answered at the start.
++#[cfg(target_os = "linux")]
++struct Socket(Option<socket::Socket>);
++
++#[cfg(target_os = "linux")]
++impl Global for Socket {}
++
+ /// Opens the door while the settings ask for it, and shuts it when they stop.
+ pub fn start(cx: &mut App) {
+     cx.set_global(Control(None));
+     sync(cx);
+     cx.observe_global::<SettingsStore>(sync).detach();
++    #[cfg(target_os = "linux")]
++    {
++        let opened = crate::elyd::linked().then(|| socket::open(cx));
++        let socket = match opened {
++            Some(Ok(socket)) => Some(socket),
++            Some(Err(error)) => {
++                log::error!("control: the socket did not open: {error:#}");
++                None
++            }
++            None => None,
++        };
++        cx.set_global(Socket(socket));
++    }
+     // The file names a port nothing answers once the app is gone.
+     cx.on_app_quit(|cx| {
+         cx.set_global(Control(None));
++        #[cfg(target_os = "linux")]
++        drop(cx.global_mut::<Socket>().0.take());
+         async {}
+     })
+     .detach();
+@@ -154,12 +181,27 @@ fn open(cx: &mut App) -> anyhow::Result<Door> {
+     let named = format!("{port} {token}\n");
+     write_private(&file, &named)?;
+     let open = Arc::new(AtomicBool::new(true));
+-    let (asks, asked) = unbounded::<Ask>();
+-    let (serving, answering) = (open.clone(), open.clone());
++    let asks = answers(open.clone(), cx);
++    let serving = open.clone();
+     thread::Builder::new()
+         .name("control door".into())
+         .spawn(move || serve(listener, &token, &serving, &asks))
+         .context("no thread for the door")?;
++    log::info!(
++        "control: the door is open on port {port}, named in {}",
++        file.display()
++    );
++    Ok(Door {
++        open,
++        port,
++        file,
++        named,
++    })
++}
++
++/// Where requests go for the app to answer while `answering` holds.
++fn answers(answering: Arc<AtomicBool>, cx: &mut App) -> UnboundedSender<Ask> {
++    let (asks, asked) = unbounded::<Ask>();
+     crate::app::after_start(asked, "control", cx, async move |ask: Ask, cx| {
+         if !runs(&ask) {
+             return log::warn!("control: the caller of a new session left, so none opens");
+@@ -177,16 +219,7 @@ fn open(cx: &mut App) -> anyhow::Result<Door> {
+             log::warn!("control: a caller left before its answer");
+         }
+     });
+-    log::info!(
+-        "control: the door is open on port {port}, named in {}",
+-        file.display()
+-    );
+-    Ok(Door {
+-        open,
+-        port,
+-        file,
+-        named,
+-    })
++    asks
+ }
+ 
+ /// Writes `text` where only the user reads it, whole or not at all, making its folder.
+@@ -235,14 +268,34 @@ fn serve_one(
+     token: &str,
+     open: &AtomicBool,
+     send: impl FnOnce(Ask) -> Result<(), Ask>,
++    timing: (Duration, Duration),
++) -> anyhow::Result<()> {
++    let allowed = |request: &Request| {
++        if same(request.token.as_bytes(), token.as_bytes()) {
++            return Ok(());
++        }
++        log::warn!("control: a caller without the token was refused");
++        Err(Reply::Error("the token is not this door's".into()))
++    };
++    serve_asked(stream, allowed, open, send, timing)
++}
++
++/// Reads one request, runs it when `allowed` lets it, and writes the reply.
++fn serve_asked(
++    stream: &impl Line,
++    allowed: impl FnOnce(&Request) -> Result<(), Reply>,
++    open: &AtomicBool,
++    send: impl FnOnce(Ask) -> Result<(), Ask>,
+     (within, begun): (Duration, Duration),
+ ) -> anyhow::Result<()> {
+-    stream.set_write_timeout(Some(PATIENCE))?;
++    stream.writes_within(PATIENCE)?;
+     let request: Request = read_line(stream, PATIENCE)?;
+     let reply = if !open.load(Ordering::SeqCst) {
+         log::warn!("control: a request came as the door shut and runs nothing");
+         Reply::Error(SHUT.into())
+-    } else if same(request.token.as_bytes(), token.as_bytes()) {
++    } else if let Err(refused) = allowed(&request) {
++        refused
++    } else {
+         let verb = request.words.first().map_or("nothing", String::as_str);
+         log::info!("control: asked to {verb}, {} words", request.words.len());
+         let (answer, answered) = mpsc::channel();
+@@ -259,13 +312,36 @@ fn serve_one(
+                 Reply::Error("the app is quitting".into())
+             }
+         }
+-    } else {
+-        log::warn!("control: a caller without the token was refused");
+-        Reply::Error("the token is not this door's".into())
+     };
+     write_line(stream, &reply)
+ }
+ 
++/// A caller's connection: the loopback door's, or on Linux the Unix socket's.
++trait Line {
++    fn writes_within(&self, within: Duration) -> std::io::Result<()>;
++    fn reads_within(&self, within: Duration) -> std::io::Result<()>;
++    fn take(&self, into: &mut [u8]) -> std::io::Result<usize>;
++    fn give(&self, bytes: &[u8]) -> std::io::Result<()>;
++}
++
++impl Line for TcpStream {
++    fn writes_within(&self, within: Duration) -> std::io::Result<()> {
++        self.set_write_timeout(Some(within))
++    }
++
++    fn reads_within(&self, within: Duration) -> std::io::Result<()> {
++        self.set_read_timeout(Some(within))
++    }
++
++    fn take(&self, into: &mut [u8]) -> std::io::Result<usize> {
++        (&*self).read(into)
++    }
++
++    fn give(&self, bytes: &[u8]) -> std::io::Result<()> {
++        (&*self).write_all(bytes)
++    }
++}
++
+ /// The app's answer within `within`, or within `begun` more for a `new` the app already began; else what the caller is told.
+ fn awaited(
+     answered: &mpsc::Receiver<Reply>,
+@@ -304,7 +380,7 @@ fn same(given: &[u8], held: &[u8]) -> bool {
+ 
+ /// Reads one line, whole within `within` however slowly its bytes come.
+ fn read_line<T: serde::de::DeserializeOwned>(
+-    mut stream: &TcpStream,
++    stream: &impl Line,
+     within: Duration,
+ ) -> anyhow::Result<T> {
+     let deadline = Instant::now() + within;
+@@ -317,8 +393,8 @@ fn read_line<T: serde::de::DeserializeOwned>(
+             .checked_duration_since(Instant::now())
+             .filter(|left| !left.is_zero())
+             .with_context(|| format!("the line took over {within:?}"))?;
+-        stream.set_read_timeout(Some(left))?;
+-        let read = stream.read(&mut chunk).context("the line did not arrive")?;
++        stream.reads_within(left)?;
++        let read = stream.take(&mut chunk).context("the line did not arrive")?;
+         ensure!(read > 0, "the line is cut");
+         line.extend_from_slice(&chunk[..read]);
+     }
+@@ -338,11 +414,11 @@ fn taken<T: serde::de::DeserializeOwned>(line: &[u8]) -> anyhow::Result<Option<T
+     .transpose()
+ }
+ 
+-fn write_line(mut stream: &TcpStream, value: &impl Serialize) -> anyhow::Result<()> {
++fn write_line(stream: &impl Line, value: &impl Serialize) -> anyhow::Result<()> {
+     let mut line = serde_json::to_string(value)?;
+     line.push('\n');
+     stream
+-        .write_all(line.as_bytes())
++        .give(line.as_bytes())
+         .context("the line did not leave")
+ }
+ 
+diff --git a/src/control/socket.rs b/src/control/socket.rs
+new file mode 100644
+index 0000000..9c634e9
+--- /dev/null
++++ b/src/control/socket.rs
+@@ -0,0 +1,207 @@
++//! The ctl door on a Unix socket, for ElyOS: elyd decides each caller by its process, with no token.
++
++use std::{
++    fs,
++    os::{
++        fd::AsRawFd,
++        unix::{
++            fs::{MetadataExt, PermissionsExt},
++            net::{UnixListener, UnixStream},
++        },
++    },
++};
++
++use super::*;
++
++/// The open socket; dropping it shuts it, and removes its file unless a later copy took the path.
++pub(super) struct Socket {
++    open: Arc<AtomicBool>,
++    path: PathBuf,
++    listener: UnixListener,
++    /// The file's device and inode as bound.
++    file: (u64, u64),
++}
++
++impl Drop for Socket {
++    fn drop(&mut self) {
++        self.open.store(false, Ordering::SeqCst);
++        // SAFETY: the descriptor is the listener's own, open while self lives; shutting it wakes the blocked accept.
++        if unsafe { libc::shutdown(self.listener.as_raw_fd(), libc::SHUT_RDWR) } != 0 {
++            log::error!(
++                "control: the socket's listener did not shut: {}",
++                std::io::Error::last_os_error()
++            );
++        }
++        let path = &self.path;
++        let folder = path.parent().expect("the socket's path lies in a folder");
++        let given = locked(folder, || match fs::symlink_metadata(path) {
++            Ok(now) if (now.dev(), now.ino()) == self.file => {
++                fs::remove_file(path).with_context(|| format!("{} stays", path.display()))?;
++                log::info!("control: the socket {} shut", path.display());
++                Ok(())
++            }
++            Ok(_) => {
++                log::info!(
++                    "control: the socket shut; {} is a later copy's and stays",
++                    path.display()
++                );
++                Ok(())
++            }
++            Err(error) => Err(error).with_context(|| format!("{} cannot be read", path.display())),
++        });
++        if let Err(error) = given {
++            log::error!("control: the socket shut: {error:#}");
++        }
++    }
++}
++
++/// Runs `run` holding `ctl.lock` in `folder`, so copies taking or giving up the socket's path at once see each other's file.
++fn locked<T>(folder: &Path, run: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
++    let path = folder.join("ctl.lock");
++    // The lock file stays: removed, two copies could lock two files.
++    let lock = fs::OpenOptions::new()
++        .create(true)
++        .truncate(false)
++        .write(true)
++        .open(&path)
++        .with_context(|| format!("cannot open {}", path.display()))?;
++    // SAFETY: the descriptor is lock's own, open for the call; the lock goes with it.
++    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
++        bail!(
++            "cannot lock {}: {}",
++            path.display(),
++            std::io::Error::last_os_error()
++        );
++    }
++    run()
++}
++
++impl Line for UnixStream {
++    fn writes_within(&self, within: Duration) -> std::io::Result<()> {
++        self.set_write_timeout(Some(within))
++    }
++
++    fn reads_within(&self, within: Duration) -> std::io::Result<()> {
++        self.set_read_timeout(Some(within))
++    }
++
++    fn take(&self, into: &mut [u8]) -> std::io::Result<usize> {
++        (&*self).read(into)
++    }
++
++    fn give(&self, bytes: &[u8]) -> std::io::Result<()> {
++        (&*self).write_all(bytes)
++    }
++}
++
++/// Opens `elyterminal/ctl.sock` in the runtime folder, taking the place of a socket another copy left.
++pub(super) fn open(cx: &mut App) -> anyhow::Result<Socket> {
++    let folder = dirs::runtime_dir()
++        .context("the platform names no runtime folder")?
++        .join("elyterminal");
++    fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
++    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))
++        .with_context(|| format!("cannot keep {} private", folder.display()))?;
++    let path = folder.join("ctl.sock");
++    let (listener, bound) = locked(&folder, || {
++        match fs::remove_file(&path) {
++            Ok(()) => log::info!("control: {} replaces another copy's socket", path.display()),
++            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
++            Err(error) => {
++                return Err(error).with_context(|| format!("{} is in the way", path.display()));
++            }
++        }
++        let listener =
++            UnixListener::bind(&path).with_context(|| format!("cannot bind {}", path.display()))?;
++        let bound = fs::symlink_metadata(&path)
++            .with_context(|| format!("cannot read {} as bound", path.display()))?;
++        Ok((listener, bound))
++    })?;
++    let held = listener
++        .try_clone()
++        .context("cannot keep the socket's listener")?;
++    let open = Arc::new(AtomicBool::new(true));
++    let asks = answers(open.clone(), cx);
++    let serving = open.clone();
++    thread::Builder::new()
++        .name("control socket".into())
++        .spawn(move || serve(&listener, &serving, &asks))
++        .context("no thread for the socket")?;
++    log::info!(
++        "control: the socket {} is open; elyd decides each caller",
++        path.display()
++    );
++    Ok(Socket {
++        open,
++        path,
++        listener: held,
++        file: (bound.dev(), bound.ino()),
++    })
++}
++
++/// Answers each caller in turn until the socket shuts.
++fn serve(listener: &UnixListener, open: &AtomicBool, asks: &UnboundedSender<Ask>) {
++    for stream in listener.incoming() {
++        if !open.load(Ordering::SeqCst) {
++            log::info!("control: the socket's listener ends");
++            break;
++        }
++        let served = stream
++            .context("a caller did not connect")
++            .and_then(|stream| {
++                let pid = peer(&stream)?;
++                let send = |ask| asks.unbounded_send(ask).map_err(|error| error.into_inner());
++                let allowed = |request: &Request| decide(pid, &request.words);
++                serve_asked(&stream, allowed, open, send, (ANSWERING, PATIENCE / 2))
++            });
++        if let Err(error) = served {
++            log::warn!("control: a socket request failed: {error:#}");
++        }
++    }
++}
++
++/// What elyd says of process `pid` running `words`: the session is the second word of a verb that names one.
++fn decide(pid: u32, words: &[String]) -> Result<(), Reply> {
++    let action = words.first().map_or("", String::as_str);
++    let session = match action {
++        "read" | "send" | "key" => words.get(1).map_or("", String::as_str),
++        _ => "",
++    };
++    match crate::elyd::allows(pid, action, session) {
++        Ok(true) => Ok(()),
++        Ok(false) => {
++            log::warn!("control: elyd refused {action} to PID {pid}");
++            Err(Reply::Error("elyd refused terminal access".into()))
++        }
++        Err(error) => {
++            log::error!("control: elyd was not asked about {action} by PID {pid}: {error:#}");
++            Err(Reply::Error(format!("could not ask elyd: {error:#}")))
++        }
++    }
++}
++
++/// The process on the other end of `stream`, as the kernel tells.
++fn peer(stream: &UnixStream) -> anyhow::Result<u32> {
++    let mut credentials = libc::ucred {
++        pid: 0,
++        uid: 0,
++        gid: 0,
++    };
++    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
++    // SAFETY: the buffer and its length describe one ucred, which SO_PEERCRED fills.
++    let read = unsafe {
++        libc::getsockopt(
++            stream.as_raw_fd(),
++            libc::SOL_SOCKET,
++            libc::SO_PEERCRED,
++            (&raw mut credentials).cast(),
++            &mut length,
++        )
++    };
++    ensure!(
++        read == 0,
++        "no peer credentials: {}",
++        std::io::Error::last_os_error()
++    );
++    u32::try_from(credentials.pid).context("the peer's PID is negative")
++}
+diff --git a/src/elyd.rs b/src/elyd.rs
+new file mode 100644
+index 0000000..3ec742b
+--- /dev/null
++++ b/src/elyd.rs
+@@ -0,0 +1,175 @@
++//! ElyOS's elyd: each command its shell ends goes to elyd's journal, and elyd decides each request on the ctl Unix socket.
++
++use std::{
++    path::Path,
++    sync::{Mutex, OnceLock, mpsc},
++    thread::{self, JoinHandle},
++    time::{SystemTime, UNIX_EPOCH},
++};
++
++use anyhow::Context as _;
++
++const NAME: &str = "org.elyos.Ely";
++/// The error elyd fails a call with when its caller lacks the scope.
++const DENIED: &str = "org.elyos.Ely.Error.Denied";
++
++#[zbus::proxy(
++    interface = "org.elyos.Ely.Terminal",
++    default_service = "org.elyos.Ely",
++    default_path = "/org/elyos/Ely",
++    gen_async = false,
++    blocking_name = "Elyd"
++)]
++trait Terminal {
++    fn event(&self, cwd: &str, command: &str, exit: i32, ts: i64) -> zbus::Result<()>;
++    fn authorize_ctl(&self, pid: u32, action: &str, session: &str) -> zbus::Result<bool>;
++}
++
++/// A command its shell ended, as elyd's journal keeps it.
++struct Ended {
++    cwd: String,
++    command: String,
++    exit: i32,
++    ts: i64,
++}
++
++struct Link {
++    elyd: Elyd<'static>,
++    /// Taken at the exit, so the events thread ends once it sent what waits.
++    ended: Mutex<Option<mpsc::Sender<Ended>>>,
++    sending: Mutex<Option<JoinHandle<()>>>,
++}
++
++static LINK: OnceLock<Option<Link>> = OnceLock::new();
++
++/// Reaches elyd once at the start; without it the terminal keeps its commands and opens no ctl socket.
++pub fn start() {
++    let link = match connect() {
++        Ok(link) => link,
++        Err(error) => {
++            log::info!("elyd: {error:#}; commands stay in the terminal and no ctl socket opens");
++            None
++        }
++    };
++    if LINK.set(link).is_err() {
++        log::error!("elyd: started twice; the first link stays");
++    }
++}
++
++fn connect() -> anyhow::Result<Option<Link>> {
++    let bus = zbus::blocking::Connection::system().context("no system bus")?;
++    let owned = zbus::blocking::fdo::DBusProxy::new(&bus)?
++        .name_has_owner(NAME.try_into()?)
++        .context("the bus did not say who owns org.elyos.Ely")?;
++    if !owned {
++        log::info!(
++            "elyd: {NAME} is not on the system bus; commands stay in the terminal and no ctl socket opens"
++        );
++        return Ok(None);
++    }
++    let elyd = Elyd::new(&bus).context("no proxy for elyd")?;
++    let (ended, endings) = mpsc::channel::<Ended>();
++    let sender = elyd.clone();
++    // Commands may hold secrets, so the log names an event by its exit alone.
++    let sending = thread::Builder::new()
++        .name("elyd events".into())
++        .spawn(move || {
++            for end in endings {
++                match sender.event(&end.cwd, &end.command, end.exit, end.ts) {
++                    Ok(()) => log::debug!("elyd: took a command that ended {}", end.exit),
++                    Err(zbus::Error::MethodError(name, reason, _)) if name.as_str() == DENIED => {
++                        log::warn!(
++                            "elyd: refused a command that ended {}: {}",
++                            end.exit,
++                            reason.unwrap_or_default()
++                        )
++                    }
++                    Err(error) => log::warn!(
++                        "elyd: a command that ended {} did not reach it: {error}",
++                        end.exit
++                    ),
++                }
++            }
++            log::info!("elyd: the events thread ends");
++        })
++        .context("no thread for elyd's events")?;
++    log::info!("elyd: {NAME} answers; each ended command goes to it");
++    Ok(Some(Link {
++        elyd,
++        ended: Mutex::new(Some(ended)),
++        sending: Mutex::new(Some(sending)),
++    }))
++}
++
++fn link() -> Option<&'static Link> {
++    LINK.get().and_then(Option::as_ref)
++}
++
++/// Whether elyd answered at the start.
++pub fn linked() -> bool {
++    link().is_some()
++}
++
++/// Hands elyd a command its shell ended in `cwd` with `exit`.
++pub fn ended(cwd: &Path, command: String, exit: i32) {
++    let Some(link) = link() else {
++        return;
++    };
++    let since = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .expect("the clock is after 1970");
++    let ts = i64::try_from(since.as_millis()).expect("milliseconds since 1970 fit in i64");
++    let end = Ended {
++        cwd: cwd.to_string_lossy().into_owned(),
++        command,
++        exit,
++        ts,
++    };
++    let ended = link
++        .ended
++        .lock()
++        .expect("no thread panics holding the sender");
++    match ended.as_ref() {
++        Some(sender) if sender.send(end).is_ok() => {}
++        Some(_) => log::error!("elyd: its events thread ended, so a command goes nowhere"),
++        None => log::error!("elyd: a command ended after the exit began, so it goes nowhere"),
++    }
++}
++
++/// At the exit, waits until every command that ended went to elyd.
++pub fn finish() {
++    let Some(link) = link() else {
++        return;
++    };
++    drop(
++        link.ended
++            .lock()
++            .expect("no thread panics holding the sender")
++            .take(),
++    );
++    let sending = link
++        .sending
++        .lock()
++        .expect("no thread panics holding the handle")
++        .take();
++    if let Some(sending) = sending
++        && sending.join().is_err()
++    {
++        log::error!("elyd: its events thread panicked");
++    }
++}
++
++/// Whether elyd lets process `pid` run `action` on `session` through ctl; elyd refusing this terminal itself is a no.
++pub fn allows(pid: u32, action: &str, session: &str) -> anyhow::Result<bool> {
++    let link = link().context("elyd did not answer at the start")?;
++    match link.elyd.authorize_ctl(pid, action, session) {
++        Err(zbus::Error::MethodError(name, reason, _)) if name.as_str() == DENIED => {
++            log::warn!(
++                "elyd: it refused this terminal's question: {}",
++                reason.unwrap_or_default()
++            );
++            Ok(false)
++        }
++        answer => answer.context("elyd's AuthorizeCtl failed"),
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 56cc675..ffda389 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3,6 +3,8 @@ pub mod blur;
+ pub mod control;
+ #[cfg(windows)]
+ pub mod defterm;
++#[cfg(target_os = "linux")]
++pub mod elyd;
+ #[cfg(windows)]
+ pub mod explorer;
+ pub mod files;
+diff --git a/src/term/marks.rs b/src/term/marks.rs
+index 33c7494..ad90946 100644
+--- a/src/term/marks.rs
++++ b/src/term/marks.rs
+@@ -68,6 +68,37 @@ pub(crate) fn token(body: &[u8]) -> Option<&[u8]> {
+         .find_map(|option| option.strip_prefix(b"ely="))
+ }
+ 
++/// The command line a C carries, `cmdline_url` percent-encoded; none when absent or broken, which the log tells without the line.
++#[cfg(target_os = "linux")]
++pub(crate) fn line(body: &[u8]) -> Option<String> {
++    let encoded = body
++        .split(|&byte| byte == b';')
++        .skip(1)
++        .find_map(|option| option.strip_prefix(b"cmdline_url="))?;
++    let mut bytes = Vec::with_capacity(encoded.len());
++    let mut rest = encoded;
++    while let Some((&byte, after)) = rest.split_first() {
++        if byte == b'%' {
++            let Some(value) = after
++                .get(..2)
++                .and_then(|hex| std::str::from_utf8(hex).ok())
++                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
++            else {
++                log::warn!("pty: a C's cmdline_url has a broken escape");
++                return None;
++            };
++            bytes.push(value);
++            rest = &after[2..];
++        } else {
++            bytes.push(byte);
++            rest = after;
++        }
++    }
++    String::from_utf8(bytes)
++        .inspect_err(|_| log::warn!("pty: a C's cmdline_url is not UTF-8"))
++        .ok()
++}
++
+ /// Whether an A or N body names our integration, `aid=elyterminal`.
+ pub(crate) fn named(body: &[u8]) -> bool {
+     matches!(body.first(), Some(b'A' | b'N')) && ours(body)
+diff --git a/src/term/pty.rs b/src/term/pty.rs
+index 85d8e4b..2b4f7a8 100644
+--- a/src/term/pty.rs
++++ b/src/term/pty.rs
+@@ -37,6 +37,9 @@ pub enum PtyEvent {
+     Mouse(MouseMode),
+     /// An OSC 133 mark, and who held the terminal then.
+     Mark(Mark, Holder),
++    /// The shell's own D that ends its command, after its mark: the line its C carried and the status, for elyd.
++    #[cfg(target_os = "linux")]
++    Ended(String, i32),
+     /// OSC 7501 status, with the group holding the terminal then.
+     Status(Status, Option<i32>),
+     /// OSC 9, 777 or 99, with the terminal's group then.
+diff --git a/src/term/pty/tests.rs b/src/term/pty/tests.rs
+index 4f501a7..def8dd8 100644
+--- a/src/term/pty/tests.rs
++++ b/src/term/pty/tests.rs
+@@ -72,6 +72,8 @@ fn run(script: &str, size: (usize, usize)) -> Ran {
+                 PtyEvent::Term(Event::PtyWrite(reply)) => pty.write(reply.into_bytes()),
+                 PtyEvent::Term(Event::Exit) => break,
+                 PtyEvent::Term(_) | PtyEvent::Mouse(_) => {}
++                #[cfg(target_os = "linux")]
++                PtyEvent::Ended(..) => {}
+             }
+         }
+         (folders, marks, statuses, asks, said, success)
+diff --git a/src/term/tap.rs b/src/term/tap.rs
+index 8b0344e..2385cef 100644
+--- a/src/term/tap.rs
++++ b/src/term/tap.rs
+@@ -225,13 +225,35 @@ fn report(
+         },
+         Found::Osc(body, length) => {
+             if let Some(mark) = body.strip_prefix(b"133;").and_then(marks::read) {
++                // Only the shell's own marks name its line: any program can print a mark.
++                #[cfg(target_os = "linux")]
++                let line = match mark {
++                    marks::Mark::Output if shell.owns(body) => {
++                        shell.line = marks::line(body);
++                        None
++                    }
++                    marks::Mark::Done(_) if shell.owns(body) => shell.line.take(),
++                    _ => None,
++                };
+                 let (holder, ends) = held(mark, body, pid, shell, (holder, prompts, own));
+                 // The rewriter takes a verdict for each D whose body the scanner kept.
+                 if let Some(ends) = ends {
+                     rewriter.heard(ends);
+                 }
+                 log::debug!("pty {pid}: {mark:?} held by {holder:?}");
+-                PtyEvent::Mark(mark, holder)
++                let event = PtyEvent::Mark(mark, holder);
++                // The D that ends the shell's own command goes on, then its line for elyd.
++                #[cfg(target_os = "linux")]
++                let event = match (line, mark, ends) {
++                    (Some(line), marks::Mark::Done(Some(exit)), Some(true)) => {
++                        if events.unbounded_send(event).is_err() {
++                            log::debug!("pty {pid}: an event after its session closed");
++                        }
++                        PtyEvent::Ended(line, exit)
++                    }
++                    _ => event,
++                };
++                event
+             } else if let Some(status) = body
+                 .strip_prefix(b"7501;")
+                 .and_then(|rest| status::read(rest, length))
+diff --git a/src/term/tap/holder.rs b/src/term/tap/holder.rs
+index 4298d30..ee78e3b 100644
+--- a/src/term/tap/holder.rs
++++ b/src/term/tap/holder.rs
+@@ -272,11 +272,14 @@ pub(super) struct Shell {
+     pub open: bool,
+     /// What the shell's integration writes on its marks.
+     pub token: Option<Vec<u8>>,
++    /// The line the shell's own C carried, for elyd.
++    #[cfg(target_os = "linux")]
++    pub line: Option<String>,
+ }
+ 
+ impl Shell {
+     /// Whether a mark's body carries the session's token.
+-    fn owns(&self, body: &[u8]) -> bool {
++    pub(super) fn owns(&self, body: &[u8]) -> bool {
+         self.token
+             .as_deref()
+             .is_some_and(|token| marks::token(body) == Some(token))
+diff --git a/src/term/tap/tests.rs b/src/term/tap/tests.rs
+index adaeb08..a42d98d 100644
+--- a/src/term/tap/tests.rs
++++ b/src/term/tap/tests.rs
+@@ -497,3 +497,100 @@ fn only_the_session_s_own_named_prompt_names_its_shell() {
+     assert!(shell.named);
+     assert_eq!(prompt(b"133;A", 10, &mut shell), Holder::Unknown);
+ }
++
++#[cfg(target_os = "linux")]
++#[test]
++fn a_c_s_cmdline_url_decodes_to_its_line_or_to_none() {
++    let line = |options: &str| marks::line(format!("133;C;aid=elyterminal{options}").as_bytes());
++    assert_eq!(line(";cmdline_url=ls%20-l").as_deref(), Some("ls -l"));
++    assert_eq!(
++        line(";cmdline_url=%E4%BD%A0%3B%25").as_deref(),
++        Some("你;%")
++    );
++    assert_eq!(line(";ely=T;cmdline_url=a%0Ab").as_deref(), Some("a\nb"));
++    for broken in [
++        ";cmdline_url=%ZZ",
++        ";cmdline_url=%4",
++        ";cmdline_url=%FF",
++        "",
++    ] {
++        assert_eq!(line(broken), None, "{broken:?}");
++    }
++    // Every byte the shells escape comes back as typed.
++    let typed: String = (1..=127u8).map(char::from).chain("你好".chars()).collect();
++    let encoded: String = typed
++        .bytes()
++        .map(|byte| match byte {
++            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'.' | b'_' | b'~' | b'-' => {
++                char::from(byte).to_string()
++            }
++            _ => format!("%{byte:02X}"),
++        })
++        .collect();
++    assert_eq!(line(&format!(";cmdline_url={encoded}")), Some(typed));
++}
++
++#[cfg(target_os = "linux")]
++#[test]
++fn only_the_shell_s_own_c_names_the_line_its_own_d_ends() {
++    let bodies: [&[u8]; 6] = [
++        b"133;C;aid=elyterminal;ely=T;cmdline_url=mine",
++        b"133;C;aid=elyterminal;ely=T",
++        b"133;C;aid=elyterminal;ely=other;cmdline_url=theirs",
++        b"133;C;cmdline_url=anyone",
++        b"133;D;0;aid=elyterminal;ely=T",
++        b"133;D;7;aid=elyterminal;ely=other",
++    ];
++    // Every sequence of up to four marks.
++    let sequences = (0..=4u32).flat_map(|length| {
++        (0..bodies.len().pow(length)).map(move |code| {
++            (0..length)
++                .scan(code, |rest, _| {
++                    let digit = *rest % bodies.len();
++                    *rest /= bodies.len();
++                    Some(digit)
++                })
++                .collect::<Vec<_>>()
++        })
++    });
++    for sequence in sequences {
++        let (events, mut heard) = futures::channel::mpsc::unbounded();
++        let (mut kitty, mut titles, mut last) = (Kitty::default(), Titles::default(), None);
++        let mut shell = Shell {
++            token: Some(b"T".to_vec()),
++            ..Shell::default()
++        };
++        let mut rewriter = Prompts::default();
++        // The model: the shell's own C opens its command with the line it carries, its own D ends it.
++        let (mut open, mut line, mut expected) = (false, None, Vec::new());
++        for &index in &sequence {
++            let body = bodies[index];
++            report(
++                Found::Osc(body, body.len()),
++                &events,
++                10,
++                &mut last,
++                (&mut kitty, &mut titles, &mut shell, &mut rewriter),
++                (&|| Some(10), &|_, _| false, &|_| (Some(10), true)),
++            );
++            match index {
++                0 => (open, line) = (true, Some("mine".to_string())),
++                1 => (open, line) = (true, None),
++                4 => {
++                    if let (true, Some(line)) = (open, line.take()) {
++                        expected.push((line, 0));
++                    }
++                    open = false;
++                }
++                _ => {}
++            }
++        }
++        let mut ended = Vec::new();
++        while let Ok(event) = heard.try_recv() {
++            if let PtyEvent::Ended(line, exit) = event {
++                ended.push((line, exit));
++            }
++        }
++        assert_eq!(ended, expected, "{sequence:?}");
++    }
++}
+diff --git a/src/term/view.rs b/src/term/view.rs
+index 47fc8b4..79a996c 100644
+--- a/src/term/view.rs
++++ b/src/term/view.rs
+@@ -96,6 +96,9 @@ pub struct TerminalView {
+     pub(super) records: Records,
+     /// The status its shell's last command ended with; none before one, or when it gave none.
+     pub(super) ended: Option<i32>,
++    /// The folder the program last reported, for elyd.
++    #[cfg(target_os = "linux")]
++    pub(super) folder: Option<PathBuf>,
+     /// A command started, as OSC 133 C says, since the last one ended, at the moment C came.
+     pub(super) ran: Option<Instant>,
+     /// Where the shell stands, as its OSC 133 marks say.
+@@ -181,6 +184,8 @@ impl TerminalView {
+             reports: 0,
+             records: Records::default(),
+             ended: None,
++            #[cfg(target_os = "linux")]
++            folder: None,
+             ran: None,
+             shell: Shell::Busy,
+             notices: Notices::default(),
+diff --git a/src/term/view/events.rs b/src/term/view/events.rs
+index e4bacca..2e6fa00 100644
+--- a/src/term/view/events.rs
++++ b/src/term/view/events.rs
+@@ -41,6 +41,8 @@ impl TerminalView {
+             match event {
+                 PtyEvent::Folder(folder, host) => {
+                     self.reports += 1;
++                    #[cfg(target_os = "linux")]
++                    self.folder.replace(folder.clone());
+                     cx.emit(TerminalEvent::Folder(folder, host));
+                 }
+                 PtyEvent::Term(event) => self.term_event(event, cx),
+@@ -48,6 +50,13 @@ impl TerminalView {
+                 #[cfg(windows)]
+                 PtyEvent::Win32(on) => self.win32 = on,
+                 PtyEvent::Mark(Mark::Done(status), _) => self.finished(status, cx),
++                // The folder is the last the program reported, or none.
++                #[cfg(target_os = "linux")]
++                PtyEvent::Ended(line, exit) => crate::elyd::ended(
++                    self.folder.as_deref().unwrap_or(std::path::Path::new("")),
++                    line,
++                    exit,
++                ),
+                 PtyEvent::Mark(Mark::Prompt(click), _) => {
+                     self.shell = Shell::Prompting(click);
+                     self.restate(cx);

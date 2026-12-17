@@ -7,6 +7,7 @@ mod identity;
 mod memory;
 mod models;
 mod store;
+mod terminal;
 
 use log::{error, info};
 use std::collections::HashMap;
@@ -80,12 +81,14 @@ fn run() -> Result<Infallible, String> {
         turns: chat.turns(),
         models,
     };
+    let terminal = terminal::Terminal(Arc::clone(&elyd));
     let _connection = zbus::blocking::connection::Builder::system()
         .and_then(|builder| builder.name("org.elyos.Ely"))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", bus::Audit(elyd)))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", chat))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", memory))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", evolution))
+        .and_then(|builder| builder.serve_at("/org/elyos/Ely", terminal))
         .and_then(|builder| builder.build())
         .map_err(|e| format!("serving org.elyos.Ely: {e}"))?;
     info!("elyd: serving org.elyos.Ely for {owner_name} (UID {owner})");
