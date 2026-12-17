@@ -96,6 +96,7 @@
 - D55 lead 决定（2026-12-16，T51，advisor 时刻 b oizznz3u5tw9jehpe53u9ukw）：`Evolution.Wipe` 保留“只用本地”：清除前读出 `local_only`，重建库后写回，再广播 `LocalOnlyChanged`。理由：PRD 4.6 把它定为全局隐私开关，是设置而不是关于用户的数据；清除是隐私操作，若重置为关，之后的对话会在用户没选择时发往云端。这是 `docs/ely-data.md` 第 9 节“删除全部”的唯一例外。不采用“重置并广播”：它让面板显示正确，但留下这个隐私回退。
 - D56 lead 决定（2026-12-17，T53，advisor 时刻 b dpgxi7y56ekpa8y0cgn24zhn）：`Terminal.Event` 的命令行只取 shell 自己在带会话令牌的 OSC 133 C 上用 `cmdline_url` 报的行，不从屏幕读：从网格读会把重画的提示符、其他程序的 C、备用屏和清屏读错（T53 评审第 1、2 轮）。没报行就不发，各 shell 一条规则；shell 历史留不下的行（bash 的 `HISTCONTROL`、`HISTIGNORE`，zsh 的 `hist_ignore_space`、`HISTORY_IGNORE`）不报，用户借这些设置不留的命令也不进 `/ely`；超过 1000 字节不报；fish 的标记不带令牌，不报。代价：bash 的 ignoredups 重复行与 4.4 以前的 bash 不报，每条命令多 fork 一次。
 - D57 lead 决定（2026-12-17，T54，假设，取推荐选项）：PRD 只写了“eBPF / fanotify 采集进程启动、文件打开，由 elyd 过滤”和“索引邮件、文档、终端历史等”，采集进程、过滤规则、邮件来源与文档格式都没写，不知道。(1) 用 fanotify 不用 eBPF：`FAN_OPEN_EXEC` 与 `FAN_OPEN` 覆盖两类事件，`nix` crate 已有绑定；eBPF 要 clang、libbpf 与内核 BTF。用文件系统标记（`/`、`/nix/store`、家目录），不受挂载命名空间影响。(2) 采集放进独立的系统服务 `ely-collect`（root，只留两个能力），elyd 不拿 `CAP_SYS_ADMIN`；它只转发主人 UID 的事件，经 elyd 的 root 专用 socket 送达，与推理服务的套接字同一做法。(3) elyd 过滤：丢掉 `ely-agent` 的读，打开只留家目录下不在点目录里的文件，同一事件同一路径 60 秒一次；写成 journal 的新 kind `activity`（迁移 2），供 T55 的意图抽取。(4) 索引由 `ely-agent` 每 15 分钟扫家目录（不进点目录，另读三种 shell 历史），加 `Agent.IndexList` 做比对；邮件取 Maildir（mbsync、offlineimap 的格式，PRD 4.7 没有邮件应用）；文档取 UTF-8 文本与 OOXML、ODF 的正文。PDF 不读：纯 Rust 的 PDF 文字抽取不可靠，ElyOffice 的 MuPDF 是 C 库，留给需要时另开任务。(5) `ely.ai.collect.enable` 关闭时不装 `ely-collect`、`ely-agent`，不给 `index.write`；已有记录与索引留着，清除走 `Evolution.Wipe`。
+- D58 lead 决定（2026-12-17，T55，假设，取推荐选项）：PRD 2.2 只写了“从对话、终端、日程中抽取意图，结构化存储，作为任务图”，抽取方式、何时算当前意图、日程目录、外壳怎么显示都没写，不知道。(1) 抽取只用本地推理服务的对话模型，非流式、`response_format` 为 `json_object`，回答 `{"intents": [{"title", "detail", "due"}]}`；对话与命令都是敏感数据，不发云端（PRD 4.6）。(2) 时机：一轮对话写进 journal 后、每次 `Terminal.Event` 后，排进一个后台队列（64），一个任务依次问模型；回答无效记警告不存。(3) 抽到的意图设为 `doing`，最后一条成为当前意图；标题相同的 `open`、`doing` 意图复用，不新建。`SetStatus` 设为 `doing` 即成为当前意图，当前意图离开 `doing` 则没有当前意图。(4) 日程：`ely-agent` 每次扫描读 `~/.calendars/<日历>/*.ics`（vdirsyncer 教程里的路径），elyd 用 `icalendar` 解析，`SUMMARY`、`DESCRIPTION`、`DTSTART` 成为 `open` 意图，`source_ref` 为 `[path, uid]`，日程不经模型；事件删了意图设为 `dropped`。加 `Agent.CalendarList` 供比对。(5) activity 条目（D57）不抽：T55 只点名对话、终端命令与日程。(6) 外壳：`ely-shell-bridge` 订阅 `Current` 的 `PropertiesChanged`，再用 `Intents.List` 取标题，写一行 `{"intent": 标题或 null}`；AI 面板标题行下显示 `ai.intent.current`，没有当前意图不显示；`ely-shell` 加 `intents.read`。
 
 ## 需要你本人提供
 
@@ -1246,8 +1247,16 @@
     1. [待修] `collect.rs` 的单元测试“一行在等读锁时发生清除仍为 Stale”没有同步到等锁点：子线程可能在主线程写清除时刻、放开写锁之后才开始解析，在过滤前的判断处就返回 `Stale`；删掉读锁内的复判，这个测试照样通过，证明不了锁内复判。
     2. [待修] `ely-agent` 没有排除 PDF：纯 ASCII、不含 NUL 的合法 PDF 走普通 UTF-8 分支，文件头、对象与交叉引用表作为 `document` 发给 `IndexPut`，与 D57“PDF 不读”不符。
   - 观察（不在本条范围）：一次 verify 中 `test-boot`（交接截图与启动画面比对）与 `test-control-center`（D26 弹窗首帧尺寸）失败，两者都不启用 `ely.ai`，单独重跑都过，再跑整套 verify；与 T53 记下的 `test-ai-panel`、`test-bar` 同属负载下的帧时序问题。
-- [ ] T55 Intent 服务与桌面订阅（PRD 2.2、4.2）
+- [!] T55 Intent 服务与桌面订阅（PRD 2.2、4.2）
   - 完成标准：从对话、终端命令（T53）及 T42 定的日程来源抽取意图，`/ely/intents` 结构化存储与任务图；“当前意图”信号由 shell 订阅显示。VM 测试用桩模型。
+  - 实现：elyd 的 `org.elyos.Ely.Intents`（`pkgs/elyd/src/intents.rs`）：`List`、`Add`、`Update`、`SetStatus` 与属性 `Current`，任务图存 `/ely/intents/intents.sqlite`；`Current` 变化或当前意图被改时发 `PropertiesChanged`，在一把锁下读库再发。对话写进 journal 后、每次 `Terminal.Event` 后排进后台队列，由本地对话模型抽取意图（D58）；`ely-agent` 扫 `~/.calendars` 发 `Agent.CalendarPut`、`CalendarRemove`、`CalendarList`，elyd 用 `icalendar` 解析。`ely-shell-bridge` 订阅 `Current` 写 `{"intent": 标题或 null}`，AI 面板标题行下显示 `ai.intent.current`（writer 文案），纯文本一行。
+  - 假设：见 D58。activity 条目不抽；抽取只走本地模型。
+  - 测试：elyd 83 项、ely-agent 9 项全过，新增任务图、校验、当前意图属性测试、模型回答的形式与错误不带原文、日程解析（TZID、UTC、日期、坏 DTSTART、`[path, uid]` 不碰撞）、通知失败的错误行内容。`test-intents`（桩模型 `checks/test/lib/inference-stub.py`）：任务图与当前意图、拒绝、对话与命令的抽取、改名到达外壳、坏回答不存、日程增改删与解析不了的文件、清除丢掉清除前的抽取并通知外壳、各日志不含标题与正文（先证明各路径记了日志）。`test-ai-panel` 加当前任务行的截图 `docs/screenshots/ai-panel-intent.png`（富文本按纯文本显示、只一行，完成后行消失、高度复原）。`node tools/verify.mjs` 通过。
+  - 审查：第 3 轮未过（reviewer 第 3 轮回报，2026-12-17；第 2 轮后按 advisor 时刻 b yx7wc8mptmxufqb4zdde23jr 把通知结果并进审计，测试改为先正向后否定），未解决：
+    1. [待修] `evolution.rs` 的 `Wipe` 在清除本身失败时，仍把通知失败包装成 “the change is made, but”：例如 `/ely/intents` 不可访问使 `store::wipe` 中途失败、`announce` 也打不开意图库，审计先记清除失败，又记改动已生效。要按清除的实际结果区分。
+    2. [待修] `docs/elyd.md` 第 3 节写通知失败行的 `detail` 以 “the change is made, but” 开头，实际 `detail` 是 `e.to_string()`，为 `org.elyos.Ely.Error.Failed: the change is made, but …`；单元测试只验 `contains`。规范要按第 65 行的 `<D-Bus 错误名>: <信息>` 写信息以它开头，测试验前缀。
+    3. [待修] 测试里 sqlite3 等锁的 `.timeout 5000` 在 `terminal-elyd.nix`、`collect.nix`、`intents.nix`（两处）写了四次，与 `store.rs` 的 `busy_timeout` 5 秒各自独立，不合规则 10。
+  - 说明：`Chat.SetLocalOnly` 广播失败返回 `Failed`，不另写审计行（T49）；“通过授权后失败的调用另写一行”只写在 `Memory`、`Intents` 下，不是全局规则，T55 不改它。
 - [ ] T56 Hyprland 插件：AI 快捷入口与意图感知工作区（PRD 4.2）
   - 完成标准：按 Hyprland 0.57.2 插件 API 实现；VM 测试快捷入口打开 AI 面板、意图变化时工作区行为按规范。
 - [ ] T57 系统 Skills（PRD 2.4、1 Skills 完整性）

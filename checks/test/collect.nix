@@ -68,7 +68,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           return f"runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user {command}"
 
       def rows(machine, database, sql):
-          return json.loads(machine.succeed(f"sqlite3 -json {database} {shlex.quote(sql)}") or "[]")
+          return json.loads(machine.succeed(f"sqlite3 -cmd '.timeout 5000' -json {database} {shlex.quote(sql)}") or "[]")
 
       def activity(machine):
           return [json.loads(row["body"]) for row in rows(machine, "/ely/journal/*.sqlite", "SELECT body FROM entries WHERE kind = 'activity' ORDER BY id")]

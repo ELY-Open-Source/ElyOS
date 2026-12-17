@@ -77,6 +77,7 @@ in
         ely.ai.apps.ely-shell.scopes = [
           "chat"
           "evolution.manage"
+          "intents.read"
         ];
         # The default terminal forwards its shell's commands and asks elyd about its ctl socket's callers (T53).
         ely.ai.apps.${elyPackages.ely-terminal.appId}.scopes = [

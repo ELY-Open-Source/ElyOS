@@ -1,6 +1,7 @@
 //! `org.elyos.Ely.Terminal`: the shell integration events a terminal forwards, and its ctl requests elyd authorizes (docs/elyd.md section 3).
 
 use crate::bus::{Caller, Elyd, Error, app_of, refusal};
+use crate::intents::{Drawing, Job};
 use crate::store::{self, Entry};
 use log::{info, warn};
 use std::os::unix::fs::MetadataExt;
@@ -10,7 +11,7 @@ use zbus::message::Header;
 
 const CTL_USE: &str = "terminal.ctl.use";
 
-pub struct Terminal(pub Arc<Elyd>);
+pub struct Terminal(pub Arc<Elyd>, pub Drawing);
 
 /// The process `pid` as an owner check sees it: the UID owning `/proc/<pid>` and the application of its unit.
 fn requester(pid: u32) -> Caller {
@@ -39,6 +40,7 @@ impl Terminal {
         exit: i32,
         ts: i64,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
     ) -> Result<(), Error> {
         let _gate = self.0.gate.read().await;
         let caller = self.0.caller(&header);
@@ -50,14 +52,22 @@ impl Terminal {
             &[Entry {
                 ts,
                 session: String::new(),
-                app: caller.app,
+                app: caller.app.clone(),
                 kind: "terminal".to_owned(),
                 route: None,
                 model: None,
                 body,
             }],
         )
-        .map_err(Error::failed)
+        .map_err(Error::failed)?;
+        self.1.send(Job {
+            source: ("terminal", format!("{}@{ts}", caller.app)),
+            app: caller.app,
+            text: format!("{cwd}$ {command}\nexit {exit}"),
+            wiped: self.0.wiped.load(std::sync::atomic::Ordering::SeqCst),
+            connection: connection.clone(),
+        });
+        Ok(())
     }
 
     async fn authorize_ctl(

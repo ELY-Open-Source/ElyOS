@@ -1,6 +1,6 @@
 # `/ely` 数据格式规范
 
-规范版本 8。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
+规范版本 9。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
 
 ## 1. 布局
 
@@ -74,7 +74,7 @@
 
 建表语句：`pkgs/elyd/schema/intents/1.sql`。
 
-`edges` 是任务图（父任务拆成子任务），elyd 写入前拒绝成环。`calendar` 的 `source_ref` 是 D48 vdir 里事件文件的路径与 UID，事件由 `ely-agent` 经 `Agent.CalendarPut` 送来，存在同一个库的 `calendar` 表。
+`edges` 是任务图（父任务拆成子任务），elyd 写入前拒绝成环：边只在 `Intents.Add` 建新意图时加，新意图没有子意图。`calendar` 的 `source_ref` 是 D48 vdir 里事件文件的路径与 UID，写作 JSON 数组 `[path, uid]`（拼接会让不同的路径与 UID 撞在一起），事件由 `ely-agent` 经 `Agent.CalendarPut` 送来，存在同一个库的 `calendar` 表，`ics` 是事件文件的全文。`source_ref`：`user` 为空，`conversation` 为请求 ID，`terminal` 为 `<应用 ID>@<ts>`。`due` 为 NULL 表示无。`current` 至多一行，`intent` 为 NULL 或没有这一行表示没有当前意图；当前意图的 `status` 总是 `doing`（`docs/elyd.md` 第 3 节）。
 
 ## 7. skills 与 models
 
@@ -128,3 +128,4 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 | 6 | 第 4 节：回忆记忆的一轮，`user` 条目记 `route` 与 `model`；第 9 节：清除保留 `local_only`（T51）。各库结构版本仍是 1。 |
 | 7 | 第 4 节：`terminal` 条目的 `session` 为空，`route`、`model` 为 NULL（T53）。各库结构版本仍是 1。 |
 | 8 | 第 4 节：journal 迁移 2 加 `activity` 条目；第 5 节：`chunks_fts`、`chunks_vec` 的 rowid，换嵌入模型清空索引；第 9 节：清除后不收清除前的采集事件（T54）。journal 结构版本 2，其余仍是 1。 |
+| 9 | 第 6 节：`source_ref` 的写法、`due` 与 `current` 的含义，成环如何避免（T55）。各库结构版本不变。 |

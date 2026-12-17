@@ -27,6 +27,20 @@ trait Chat {
     fn set_local_only(&self, enabled: bool) -> zbus::Result<()>;
 }
 
+/// An intent as `Intents.List` gives it: `(id, title, status, detail, due)`.
+type Intent = (u64, String, String, String, i64);
+
+#[zbus::proxy(
+    interface = "org.elyos.Ely.Intents",
+    default_service = "org.elyos.Ely",
+    default_path = "/org/elyos/Ely"
+)]
+trait Intents {
+    fn list(&self, statuses: &[&str]) -> zbus::Result<Vec<Intent>>;
+    #[zbus(property)]
+    fn current(&self) -> zbus::Result<u64>;
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
@@ -74,7 +88,19 @@ async fn run() -> Result<(), Failure> {
         .await?;
     let mut signals = chat.inner().receive_all_signals().await?;
     let mut owners = chat.inner().receive_owner_changed().await?;
+    let intents = IntentsProxy::builder(&connection)
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
+    let mut changes = zbus::fdo::PropertiesProxy::builder(&connection)
+        .destination("org.elyos.Ely")?
+        .path("/org/elyos/Ely")?
+        .build()
+        .await?
+        .receive_properties_changed()
+        .await?;
     print(&json!({ "localOnly": local_only(&chat).await }))?;
+    print(&json!({ "intent": intent(&intents, None).await }))?;
     let (sender, mut lines) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -101,10 +127,18 @@ async fn run() -> Result<(), Failure> {
                 }
             },
             Some(message) = signals.next() => signal(&message)?,
+            Some(change) = changes.next() => {
+                let args = change.args()?;
+                if args.interface_name().as_str() == "org.elyos.Ely.Intents" {
+                    let current = args.changed_properties().get("Current").map(u64::try_from).transpose()?;
+                    print(&json!({ "intent": intent(&intents, current).await }))?;
+                }
+            },
             Some(owner) = owners.next() => match owner {
                 Some(owner) => {
                     info!("ely-shell-bridge: org.elyos.Ely is now {owner}");
                     print(&json!({ "localOnly": local_only(&chat).await }))?;
+                    print(&json!({ "intent": intent(&intents, None).await }))?;
                 }
                 None => {
                     warn!("ely-shell-bridge: org.elyos.Ely left the bus");
@@ -113,6 +147,32 @@ async fn run() -> Result<(), Failure> {
             },
         }
     }
+}
+
+/// The title of intent `current`, of elyd's current intent when `None`; null when there is none or elyd cannot say.
+async fn intent(intents: &IntentsProxy<'_>, current: Option<u64>) -> Option<String> {
+    let title = async {
+        let id = match current {
+            Some(id) => id,
+            None => intents.current().await?,
+        };
+        if id == 0 {
+            return Ok(None);
+        }
+        // The current intent is always one being worked on.
+        let doing = intents.list(&["doing"]).await?;
+        Ok::<_, zbus::Error>(doing.into_iter().find(|row| row.0 == id).map(|row| row.1))
+    };
+    let title = title
+        .await
+        .inspect_err(|e| warn!("ely-shell-bridge: the current intent: {e}"))
+        .ok()
+        .flatten();
+    info!(
+        "ely-shell-bridge: the current intent is {}",
+        if title.is_some() { "set" } else { "none" }
+    );
+    title
 }
 
 /// elyd's "local only", or null when elyd cannot say.

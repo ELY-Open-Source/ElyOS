@@ -9,6 +9,8 @@ Scope {
     required property var config
     // elyd's "local only", or null while elyd has not said: before its first answer, after it left the bus, or with the bridge not running.
     property var localOnly: null
+    // The title of elyd's current intent, or null when there is none or elyd cannot say.
+    property var intent: null
     property int nextTag: 0
 
     signal started(int tag, string request)
@@ -90,8 +92,11 @@ Scope {
             cancelRefused(message.cancelRefused.request, message.cancelRefused.error);
         else if ("localOnly" in message)
             localOnly = message.localOnly;
+        else if ("intent" in message)
+            intent = message.intent;
         else if (message.lost) {
             localOnly = null;
+            intent = null;
             lost();
         } else if (message.localOnlyRefused) {
             localOnly = message.localOnlyRefused.localOnly;
@@ -120,6 +125,7 @@ Scope {
                 return;
             console.error("ai-panel: the bridge to elyd is not running");
             bridge.localOnly = null;
+            bridge.intent = null;
             bridge.lost();
         }
     }

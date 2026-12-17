@@ -2,6 +2,7 @@
 
 use crate::bus::{Caller, Error, now_ms};
 pub use crate::chunk::CHUNK;
+use crate::intents;
 use crate::memory::Recall;
 use crate::store::INDEX;
 use log::info;
@@ -279,6 +280,88 @@ impl Agent {
             self.audit(&caller, action, "", &files.len().to_string())?;
             Ok(files)
         });
+        recall.settle(&caller, (action, ""), done)
+    }
+
+    /// Keeps event `uid` of the calendar file at `path` as an open intent (docs/elyd.md section 3).
+    async fn calendar_put(
+        &self,
+        path: String,
+        uid: String,
+        ics: String,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
+    ) -> Result<(), Error> {
+        let recall = &self.0;
+        let _gate = recall.elyd.gate.read().await;
+        let caller = recall.elyd.caller(&header);
+        let action = "Agent.CalendarPut";
+        recall.elyd.check(&caller, "index.write", action, &path)?;
+        let done = intents::open(&recall.elyd).and_then(|mut conn| {
+            intents::calendar_put(&mut conn, (&path, &uid), &ics, now_ms(), |intent| {
+                let detail = serde_json::json!({"uid": uid, "intent": intent}).to_string();
+                self.audit(&caller, action, &path, &detail)
+            })
+        });
+        let (kept, is_current) = recall.settle(&caller, (action, &path), done)?;
+        info!("elyd: {} put a calendar event, intent {kept:?}", caller.app);
+        if is_current {
+            intents::announce_settled(recall, &caller, (action, &path), connection).await?;
+        }
+        Ok(())
+    }
+
+    /// Forgets event `uid` of the calendar file at `path` and drops its intent.
+    async fn calendar_remove(
+        &self,
+        path: String,
+        uid: String,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
+    ) -> Result<(), Error> {
+        let recall = &self.0;
+        let _gate = recall.elyd.gate.read().await;
+        let caller = recall.elyd.caller(&header);
+        let action = "Agent.CalendarRemove";
+        recall.elyd.check(&caller, "index.write", action, &path)?;
+        let done = intents::open(&recall.elyd).and_then(|mut conn| {
+            intents::calendar_remove(&mut conn, (&path, &uid), now_ms(), |intent| {
+                let detail = serde_json::json!({"uid": uid, "intent": intent}).to_string();
+                self.audit(&caller, action, &path, &detail)
+            })
+        });
+        if let Err(Error::NotFound(_)) = &done {
+            self.audit(&caller, action, &path, "not kept")?;
+        }
+        let (intent, changed) = recall.settle(&caller, (action, &path), done)?;
+        info!(
+            "elyd: {} removed a calendar event, dropped intent {intent}, current {changed:?}",
+            caller.app
+        );
+        match changed {
+            Some(_) => {
+                intents::announce_settled(recall, &caller, (action, &path), connection).await
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Every kept calendar event as `(path, uid)`.
+    async fn calendar_list(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<Vec<(String, String)>, Error> {
+        let recall = &self.0;
+        let _gate = recall.elyd.gate.read().await;
+        let caller = recall.elyd.caller(&header);
+        let action = "Agent.CalendarList";
+        recall.elyd.check(&caller, "index.write", action, "")?;
+        let done = intents::open(&recall.elyd)
+            .and_then(|conn| intents::calendar_list(&conn))
+            .and_then(|events| {
+                self.audit(&caller, action, "", &events.len().to_string())?;
+                Ok(events)
+            });
         recall.settle(&caller, (action, ""), done)
     }
 }

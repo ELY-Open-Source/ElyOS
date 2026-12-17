@@ -27,6 +27,8 @@ zbus = "5"
 mail-parser = "1.0.6"
 quick-xml = "0.42.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+icalendar = { version = "0.17.17", features = ["chrono-tz"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
 proptest = "1"

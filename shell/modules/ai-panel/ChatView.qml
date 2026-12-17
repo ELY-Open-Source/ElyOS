@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// The ai-panel's one surface of docs/design.md section 11: title row, messages and input, shown in the bar's popout under the AI entry; as tall as its contents up to maxHeight.
+// The ai-panel's one surface of docs/design.md section 11: title row, current task, messages and input, shown in the bar's popout under the AI entry; as tall as its contents up to maxHeight.
 import QtQuick
 import Ely.Generated
 import qs
@@ -23,6 +23,7 @@ FocusScope {
         const at = messageList.mapFromItem(null, pointer.x, pointer.y);
         return pointer.x >= 0 && at.x >= 0 && at.y >= 0 && at.x < messageList.width && at.y < messageList.height ? Qt.point(at.x, at.y + messageList.contentY) : Qt.point(-1, -1);
     }
+    readonly property alias intentLine: intent
     readonly property alias input: composer.input
     readonly property alias sendButton: composer.sendButton
     readonly property alias list: messageList
@@ -37,7 +38,7 @@ FocusScope {
     }
 
     implicitWidth: Theme.size.aiPanel.width - 2 * Theme.space.lg
-    implicitHeight: Math.min(maxHeight, Math.max(header.height + bodyHeight + composer.height, menuOpen ? header.height + menu.full + Theme.space.sm : 0))
+    implicitHeight: Math.min(maxHeight, Math.max(header.height + intent.height + bodyHeight + composer.height, menuOpen ? header.height + menu.full + Theme.space.sm : 0))
     width: implicitWidth
     height: implicitHeight
 
@@ -59,10 +60,27 @@ FocusScope {
         onCloseRequested: view.closeRequested()
     }
 
+    Label {
+        id: intent
+        objectName: "intent"
+
+        anchors.top: header.bottom
+        width: parent.width
+        height: visible ? implicitHeight : 0
+        visible: view.chat.intent !== null
+        text: visible ? Strings.text("ai.intent.current").replace("{title}", () => view.chat.intent) : ""
+        textFormat: Text.PlainText
+        wrapMode: Text.NoWrap
+        maximumLineCount: 1
+        color: Theme.color.fgMuted
+        font.pixelSize: Theme.font.size.sm
+        elide: Text.ElideRight
+    }
+
     Item {
         id: body
 
-        anchors.top: header.bottom
+        anchors.top: intent.bottom
         anchors.bottom: composer.top
         width: parent.width
         clip: true

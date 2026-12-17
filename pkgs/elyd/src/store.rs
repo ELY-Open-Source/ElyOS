@@ -69,6 +69,12 @@ pub const INDEX: Store = Store {
     migrations: &[include_str!("../schema/index/1.sql")],
 };
 
+pub const INTENTS: Store = Store {
+    place: Place::File("intents/intents.sqlite"),
+    mode: 0o600,
+    migrations: &[include_str!("../schema/intents/1.sql")],
+};
+
 pub const MODELS: Store = Store {
     place: Place::File("models/models.sqlite"),
     mode: 0o640,
@@ -86,11 +92,7 @@ pub const STORES: [Store; 7] = [
     JOURNAL,
     MEMORY,
     INDEX,
-    Store {
-        place: Place::File("intents/intents.sqlite"),
-        mode: 0o600,
-        migrations: &[include_str!("../schema/intents/1.sql")],
-    },
+    INTENTS,
     Store {
         place: Place::File("skills/skills.sqlite"),
         mode: 0o600,

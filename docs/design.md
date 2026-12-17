@@ -1345,11 +1345,12 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 #### 布局
 
-栏小窗（2.8）的抽屉：上沿贴栏下沿，水平居中对齐 AI 入口，离屏幕边太近时内收到边框转角之内（与其他小窗同一规则）；宽 `size.aiPanel.width`（432），内边距 `space.lg`；高随内容（标题行 + 消息 + 输入区），上限为小窗的界限：屏高减去栏、下边框与下边框转角（2 × `radius.frame`）。设计稿原定的“减 `space.xl`”（24）小于转角所需的 50，按转角取（假设，TASKS.md T34）。标题行、消息区、输入区排在同一个面里，不分卡、不加分割线，层级靠间距：标题行下、输入区上各 `space.lg`。
+栏小窗（2.8）的抽屉：上沿贴栏下沿，水平居中对齐 AI 入口，离屏幕边太近时内收到边框转角之内（与其他小窗同一规则）；宽 `size.aiPanel.width`（432），内边距 `space.lg`；高随内容（标题行 + 当前任务行 + 消息 + 输入区），上限为小窗的界限：屏高减去栏、下边框与下边框转角（2 × `radius.frame`）。设计稿原定的“减 `space.xl`”（24）小于转角所需的 50，按转角取（假设，TASKS.md T34）。标题行、消息区、输入区排在同一个面里，不分卡、不加分割线，层级靠间距：标题行下、输入区上各 `space.lg`。
 
 ```
 ┌──────────────────────────────────────────────┐
 │ ◜◝● AI   [本地 ▾ qwen2.5]   只用本地 [◯━] [+] [×]│ 标题行，高 size.control.height + 2×space.sm；[+] 平时隐藏
+│ 当前任务：整理季度预算                        │ 当前任务行：没有当前意图时不占高度
 │                                              │
 │                        ┌──────────────────┐  │
 │                        │ 帮我总结这段话…   │  │ 用户消息：右对齐气泡
@@ -1370,6 +1371,8 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 - 中：提供方选择器：一个 `ModeBadge` + 提供方名 + 模型名（`font.size.sm`、`color.fgMuted`）+ `expand_more`，工具提示 `ai.provider.picker`；点开是下拉菜单：从选择器下沿长出的小抽屉（`color.bg`、`radius.xxl`、`shadow.floating`，内边距 `space.sm`，菜单项底色 `color.hover`、`radius.lg`），分两组 `ai.provider.group.local`、`ai.provider.group.cloud`，每项前有该组的模式图标。“只用本地”开启时云端组整组 `opacity.disabled` 不可选，组标题旁显示 `ai.provider.disabled_local_only`。小窗比菜单矮时随菜单增高；到小窗界限后菜单高取界限、内容竖向滚动，键盘选中项滚入视野。
 - 右：“只用本地”开关（标签 `ai.local_only.label`，无工具提示）；新对话按钮 `add_comment`（工具提示 `ai.new_chat`，平时隐藏，指针或键盘焦点在标题行时淡入，2.10）；关闭按钮 `close`（工具提示 `common.close`）。
 - 宽度不够时（提供方名加模型名过长），模型名先省略，再省略提供方名；`ModeBadge` 永不省略。
+
+**当前任务行**（T55）：标题行正下方一行 `ai.intent.current`，`{title}` 是 elyd 当前意图（`Intents.Current`）的标题，`font.size.sm`、`color.fgMuted`，纯文本（不解析富文本）、只占一行：过长在末尾省略，含换行时只显示第一行；没有当前意图、连不上 elyd 或外壳没有 `intents.read` 时不显示、不占高度。标题由 `ely-shell-bridge` 订阅 `Current` 的 `PropertiesChanged` 后查 `Intents.List` 得到。
 
 **消息区**（上下各 `space.lg`，消息间距 `space.lg`，自动滚到底；用户向上滚动后停止自动滚动，底部出现一个 `expand_more` 圆形按钮，点击回到底部并恢复自动滚动）：
 

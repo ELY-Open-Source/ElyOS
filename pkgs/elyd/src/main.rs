@@ -8,6 +8,7 @@ mod collect_wire;
 mod evolution;
 mod identity;
 mod index;
+mod intents;
 mod memory;
 mod models;
 mod store;
@@ -92,7 +93,8 @@ fn run() -> Result<Infallible, String> {
         turns: chat.turns(),
         models,
     };
-    let terminal = terminal::Terminal(Arc::clone(&elyd));
+    let terminal = terminal::Terminal(Arc::clone(&elyd), chat.drawing());
+    let intents = intents::Intents(chat.recall());
     if collect {
         collect::serve(Arc::clone(&elyd), user.dir)?;
     }
@@ -101,6 +103,7 @@ fn run() -> Result<Infallible, String> {
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", bus::Audit(elyd)))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", chat))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", memory))
+        .and_then(|builder| builder.serve_at("/org/elyos/Ely", intents))
         .and_then(|builder| match agent {
             Some(agent) => builder.serve_at("/org/elyos/Ely", agent),
             None => Ok(builder),

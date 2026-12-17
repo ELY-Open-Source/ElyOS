@@ -21,6 +21,8 @@ Scope {
     readonly property string unavailable: providers.length === 0 ? "ai.unavailable.no_provider" : bridge.localOnly === null ? "ai.error.unavailable" : ""
     property Request current: null
     readonly property bool busy: current !== null
+    // The title of elyd's current intent, null when there is none (docs/design.md section 11).
+    readonly property var intent: bridge.intent
     readonly property alias messages: conversation
     // Test reader: provider changes and finished requests, in order.
     property var trace: []

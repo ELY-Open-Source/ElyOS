@@ -76,6 +76,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
         bridgeGated.configuration.ely.desktop.ai.bridge = gatedBridge;
         localOnlyDenied.configuration.ely.ai.apps.ely-shell.scopes = lib.mkForce [ "chat" ];
       };
+      # Sets the current intent the panel shows (T55).
+      ely.ai.apps."org.example.Notes".scopes = [ "intents.write" ];
       systemd.services = lib.mapAttrs' (
         name: port:
         lib.nameValuePair "ai-stub-${name}" {
@@ -563,6 +565,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
           left, top = panel_origin()
           pointer_at(left // 2, top + 300)
           machine.screenshot("ai-panel")
+
+      with subtest("Screenshot: the current intent shows under the title row as one plain line, and goes when it is done (T55, docs/design.md section 11)"):
+          before = bar_state()["popout"]["rect"]["height"]
+          assert state()["intent"] is None, state()
+          intents = "systemd-run --user --wait --pipe --quiet --collect --unit=app-ely-org.example.Notes-{unit} busctl --system call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Intents"
+          machine.succeed(user_shell(intents.format(unit="00000001") + " Add ssxt $'<b>Plan</b>\\nthe trip' ''' 0 0"))
+          machine.succeed(user_shell(intents.format(unit="00000002") + " SetStatus ts 1 doing"))
+          found = wait_state(lambda found: found["intent"] is not None and found["settled"])
+          assert found["intent"]["text"] == fill("ai.intent.current", title="<b>Plan</b>\nthe trip") and found["intent"]["lines"] == 1, found["intent"]
+          # The popout's rectangle is in whole pixels; the line is not.
+          assert abs(bar_state()["popout"]["rect"]["height"] - (before + found["intent"]["height"])) < 1, (before, found["intent"], bar_state()["popout"])
+          machine.screenshot("ai-panel-intent")
+          machine.succeed(user_shell(intents.format(unit="00000003") + " SetStatus ts 1 done"))
+          wait_state(lambda found: found["intent"] is None and found["settled"])
+          assert bar_state()["popout"]["rect"]["height"] == before, (before, bar_state()["popout"])
 
       with subtest("New chat shows only while the pointer or the keys are in the title row, a reply's copy and retry only while they are in that reply or the list scrolls (T34, docs/design.md 2.10)"):
           wait_state(lambda found: found["inputFocused"])

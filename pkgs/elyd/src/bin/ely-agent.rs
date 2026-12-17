@@ -1,4 +1,4 @@
-//! ely-agent: reads the owner's files for elyd's full local index (docs/elyd.md section 3). It runs as the owner's user service `ely-agent.service`, scans the home at start and every `EVERY`, and sends each new or changed file's text in chunks; elyd embeds and keeps them, and forgets the files that went. It never logs a file's path or text.
+//! ely-agent: reads the owner's files for elyd's full local index and the owner's calendar events for elyd's intents (docs/elyd.md section 3). It runs as the owner's user service `ely-agent.service`, scans the home at start and every `EVERY`, and sends each new or changed file's text in chunks; elyd embeds and keeps them, and forgets the files that went. It never logs a file's path or text.
 #[path = "../chunk.rs"]
 mod chunk;
 
@@ -32,6 +32,9 @@ trait Agent {
     ) -> zbus::Result<()>;
     fn index_remove(&self, path: &str) -> zbus::Result<()>;
     fn index_list(&self) -> zbus::Result<Vec<(String, i64, String)>>;
+    fn calendar_put(&self, path: &str, uid: &str, ics: &str) -> zbus::Result<()>;
+    fn calendar_remove(&self, path: &str, uid: &str) -> zbus::Result<()>;
+    fn calendar_list(&self) -> zbus::Result<Vec<(String, String)>>;
 }
 
 /// How often the home is scanned (docs/elyd.md section 3).
@@ -44,6 +47,8 @@ const HISTORIES: [&str; 3] = [
     ".zsh_history",
     ".local/share/fish/fish_history",
 ];
+/// The calendars under the home, one folder each with one `.ics` file per event, as vdirsyncer keeps them (D48, TASKS.md D58).
+const CALENDARS: &str = ".calendars";
 /// The error elyd answers a file it cannot keep with; the scan goes on past it.
 const INVALID: &str = "org.elyos.Ely.Error.Invalid";
 /// The error elyd answers the removal of a file it no longer holds with, as after a wipe.
@@ -63,6 +68,7 @@ fn run() -> Result<Infallible, String> {
     let elyd = AgentProxyBlocking::new(&bus).map_err(|e| format!("reaching elyd: {e}"))?;
     loop {
         scan(&elyd, &home)?;
+        calendars(&elyd, &home)?;
         std::thread::sleep(EVERY);
     }
 }
@@ -73,6 +79,7 @@ struct Tally {
     sent: u64,
     unchanged: u64,
     skipped: u64,
+    unparsed: u64,
     removed: u64,
 }
 
@@ -144,6 +151,90 @@ fn scan(elyd: &AgentProxyBlocking, home: &Path) -> Result<(), String> {
         tally.sent, tally.unchanged, tally.skipped, tally.removed
     );
     Ok(())
+}
+
+/// Sends every event file under `CALENDARS` and removes the kept events that are gone or no longer read.
+fn calendars(elyd: &AgentProxyBlocking, home: &Path) -> Result<(), String> {
+    let kept: HashSet<(String, String)> = elyd
+        .calendar_list()
+        .map_err(|e| format!("elyd's CalendarList failed: {e}"))?
+        .into_iter()
+        .collect();
+    let root = File::open(home).map_err(|e| format!("opening the home: {e}"))?;
+    let folder = home.join(CALENDARS);
+    let mut files = Vec::new();
+    if regular(&folder, |meta| meta.is_dir()) {
+        walk(&folder, &mut files);
+    }
+    let (mut tally, mut present) = (Tally::default(), HashSet::new());
+    for file in files
+        .iter()
+        .filter(|file| file.extension() == Some("ics".as_ref()))
+    {
+        let Some((path, text)) = file.to_str().zip(open(&root, home, file).and_then(ics)) else {
+            tally.skipped += 1;
+            continue;
+        };
+        let Ok(found) = uid(&text) else {
+            tally.unparsed += 1;
+            continue;
+        };
+        let Some(uid) = found else {
+            debug!("ely-agent: an event file whose first event has no UID stays out");
+            tally.skipped += 1;
+            continue;
+        };
+        match elyd.calendar_put(path, &uid, &text) {
+            Ok(()) => {
+                present.insert((path.to_owned(), uid));
+                tally.sent += 1;
+            }
+            Err(zbus::Error::MethodError(name, message, _)) if name.as_str() == INVALID => {
+                warn!("ely-agent: elyd refused an event as invalid: {message:?}");
+                tally.skipped += 1;
+            }
+            Err(e) => return Err(format!("elyd's CalendarPut failed: {e}")),
+        }
+    }
+    for (path, uid) in kept.difference(&present) {
+        match elyd.calendar_remove(path, uid) {
+            Ok(()) => tally.removed += 1,
+            Err(zbus::Error::MethodError(name, _, _)) if name.as_str() == NOT_FOUND => {
+                debug!("ely-agent: elyd no longer held an event it listed");
+                tally.removed += 1;
+            }
+            Err(e) => return Err(format!("elyd's CalendarRemove failed: {e}")),
+        }
+    }
+    info!(
+        "ely-agent: scanned the calendars: {} sent, {} skipped, {} unparsed, {} removed",
+        tally.sent, tally.skipped, tally.unparsed, tally.removed
+    );
+    Ok(())
+}
+
+/// The text of an opened event file, or `None` when it is too large, not UTF-8 or holds NUL.
+fn ics((opened, _, size): (File, i64, u64)) -> Option<String> {
+    if size > LARGEST {
+        return None;
+    }
+    let mut text = String::new();
+    opened
+        .take(LARGEST + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| warn!("ely-agent: an event file could not be read: {e}"))
+        .ok()?;
+    (text.len() as u64 <= LARGEST && !text.contains('\0')).then_some(text)
+}
+
+/// The UID of the first event in `text`, `None` when it has none; `Err` when `text` does not parse.
+fn uid(text: &str) -> Result<Option<String>, ()> {
+    use icalendar::Component;
+    let calendar: icalendar::Calendar = text.parse().map_err(|_: String| ())?;
+    Ok(calendar
+        .events()
+        .next()
+        .and_then(|event| event.get_uid().map(str::to_owned)))
 }
 
 /// The regular files under `folder`, leaving out every entry whose name starts with a dot; symbolic links are not followed.
@@ -476,6 +567,17 @@ mod tests {
     fn a_worksheet_gives_its_inline_strings_but_not_its_values_or_formulas() {
         let sheet = r#"<worksheet><sheetData><row><c t="inlineStr"><is><t>Budget</t></is></c><c><f>SUM(A1)</f><v>42</v></c><c t="inlineStr"><is><r><t>Q</t></r><r><t>4</t></r></is></c></row></sheetData></worksheet>"#;
         assert_eq!(xml_text(sheet, true).as_deref(), Some("Budget\nQ4\n"));
+    }
+
+    #[test]
+    fn an_event_file_gives_its_first_event_s_uid() {
+        let event = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t\r\nEND:VTODO\r\nBEGIN:VEVENT\r\nUID:a@b\r\nSUMMARY:x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        assert_eq!(uid(event), Ok(Some("a@b".to_owned())));
+        let todo = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+        assert_eq!(uid(todo), Ok(None));
+        let unnamed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:x\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a@b\r\nSUMMARY:y\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        assert_eq!(uid(unnamed), Ok(None));
+        assert_eq!(uid("BEGIN:"), Err(()));
     }
 
     fn home() -> (tempfile::TempDir, File) {

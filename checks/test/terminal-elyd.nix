@@ -66,8 +66,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed(f"echo {shlex.quote(json.dumps({'words': words}))} > /tmp/ely-request.json")
           return json.loads(machine.succeed(as_unit(unit, f"sh -c 'socat - UNIX-CONNECT:{SOCKET} < /tmp/ely-request.json'")))
 
+      # The sqlite3 CLI waits for elyd's locks as elyd does (busy_timeout in pkgs/elyd/src/store.rs).
       def rows(sql):
-          return json.loads(machine.succeed(f"sqlite3 -json /ely/journal/*.sqlite {shlex.quote(sql)}") or "[]")
+          return json.loads(machine.succeed(f"sqlite3 -cmd '.timeout 5000' -json /ely/journal/*.sqlite {shlex.quote(sql)}") or "[]")
 
       def entries():
           return [(row["app"], row["session"], json.loads(row["body"])) for row in rows("SELECT app, session, body FROM entries WHERE kind = 'terminal' ORDER BY id")]

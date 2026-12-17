@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 9。依据 PRD 1、2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51、D52、D54、D56、D57。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 10。依据 PRD 1、2.2、2.3、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -66,9 +66,10 @@
 
 ### `org.elyos.Ely.Intents`
 
-- `List(as statuses) → a(tsssx)`：`(id, title, status, detail, due)`，`due` 为 0 表示无（`intents.read`）。
-- `Add(s title, s detail, x due, t parent) → t id`（`parent` 为 0 表示无）、`Update(t id, s title, s detail, x due)`、`SetStatus(t id, s status)`（`intents.write`）。
-- 属性 `Current`（t，0 表示无），变化时发 `PropertiesChanged`；只带 ID，标题由有 `intents.read` 的调用方再查。
+- `List(as statuses) → a(tsssx)`：`(id, title, status, detail, due)`，`due` 为 0 表示无（`intents.read`）。`statuses` 为空列出全部，按 ID 升序；状态取 `open`、`doing`、`done`、`dropped`，别的为 `Invalid`。
+- `Add(s title, s detail, x due, t parent) → t id`（`parent` 为 0 表示无）、`Update(t id, s title, s detail, x due)`、`SetStatus(t id, s status)`（`intents.write`）。标题去掉首尾空白后存；为空、标题或详情含 NUL（D-Bus 字符串不能含 NUL）、`due` 小于 0 为 `Invalid`。`Add` 的意图为 `open`，来源 `user`；`parent` 不存在为 `NotFound`。新意图没有子意图，挂到父意图下不会成环。`Update`、`SetStatus` 的 ID 不存在为 `NotFound`。`NotFound` 审计记 `denied`，`detail` 为错误信息；其余失败同 `Memory`：审计行在提交之前写，写不了则不生效，通过授权后失败的调用另写一行 `allowed`，`detail` 为错误。
+- 属性 `Current`（t，0 表示无），变化时发 `PropertiesChanged`；只带 ID，标题由有 `intents.read` 的调用方再查。当前意图的标题、详情或 `due` 被 `Update`、`CalendarPut` 改了，也发一次；`Evolution.Wipe` 之后发 0。每次发出的值是发出时库里的当前意图，各次依次发出，所以最后一次是最后提交的值。`Update`、`SetStatus`、`CalendarPut`、`CalendarRemove` 的改动提交后通知失败时，调用返回 `Failed`，另写一行 `allowed`，`detail` 为错误，以 `the change is made, but` 开头：改动仍然有效。抽取没有调用方，通知失败记警告，监听方停在旧值，直到下一次变化。读 `Current` 要 `intents.read`，审计 `Intents.Current`。`SetStatus` 设为 `doing` 的意图成为当前意图；当前意图改成别的状态后没有当前意图。当前意图总是 `doing`。
+- 抽取（D58）：一轮对话的回答写进 journal 后（随后发 `Done`），elyd 把这一问与回答；每次 `Terminal.Event` 写进 journal 后，把 `<cwd>$ <command>` 与退出码，排进一个后台队列（至多 64 个，满了丢弃并记警告）。一个任务依次处理：只问本地推理服务的对话模型（非流式 `/chat/completions`，`response_format` 为 `json_object`），回答必须是 `{"intents": [{"title", "detail", "due"}]}`（`detail`、`due` 可省，`due` 为毫秒，0 表示无），每条意图是 JSON 对象；不是这个形式或其中一条无效，记警告（只写错误种类与位置，不写回答的文字），什么都不存。每条意图：有标题相同的 `open` 或 `doing` 意图就取它，否则新建，来源 `conversation`（`source_ref` 为请求 ID）或 `terminal`（`<应用 ID>@<ts>`）；都设为 `doing`，最后一条成为当前意图，变化时发 `PropertiesChanged`。排队时记下最近一次清除的时刻，写入前在读锁下再比较，不同就丢弃：清除之前的对话与命令不进清除之后的库。日志只写意图 ID 与来源种类，不写标题与文字。
 
 ### `org.elyos.Ely.Skills`
 
@@ -86,7 +87,8 @@
 - `RunDone(s run, i exit, s output)`：只接受收到该 `run` 的已登记 `ely-agent` 连接，其余 `Denied`。
 - `IndexPut(s path, s kind, x mtime, s sha256, as chunks)`、`IndexRemove(s path)`、`IndexList() → a(sxs)`（`index.write`）：全量索引的写入，向量化由 elyd 用本地嵌入模型做（PRD 4.6）。`IndexPut` 拒绝相对路径、`pkgs/elyd/schema/index/1.sql` 列出以外的 `kind`、不是 64 位小写十六进制的 `sha256`、空白或超过 400 个字符的块（`Invalid`）；已存内容的 `sha256` 相同时在一条语句里只更新 `mtime`，不重新向量化；否则给每块一个向量，在一个事务里替换这个路径原有的块。`IndexRemove` 删掉路径及其块，没有这个路径为 `NotFound`，错误信息不含路径。`IndexList` 返回全部已索引文件的 `(path, mtime, sha256)`，按路径排序。换嵌入模型时 elyd 重建 `chunks_vec` 并清空索引，由 `ely-agent` 重新送来（`docs/ely-data.md` 第 5 节）。
 - `ely-agent` 的索引（D57）：启动时和之后每 15 分钟扫一遍主人家目录，先 `IndexList`；不进以 `.` 开头的目录与文件；每个文件用 `openat2` 在家目录之下打开（`RESOLVE_BENEATH`、`RESOLVE_NO_SYMLINKS`），路径上任何一段是符号链接就不读，时间与大小取自打开的文件；另读 `.bash_history`、`.zsh_history`（先还原 zsh 的 metafy）、`.local/share/fish/fish_history` 三个历史文件。超过 10 MiB 的文件不读。`mtime`（毫秒）与已存的相同就不读；其余按类分：历史文件为 `terminal_history`；Maildir（`cur` 或 `new` 里、旁边有 `tmp` 的文件）为 `mail`，文本是主题、发件人、日期与第一个纯文本正文；`docx`、`xlsx`、`pptx`、`odt`、`ods`、`odp` 取正文部件的文字（`xlsx` 为共享字符串与各工作表的内联字符串，Office Open XML 只取 `t` 元素里的文字），每段一行，为 `document`；其他文件是 UTF-8 才算 `document`，否则不读。任何一类的文本含 NUL 都不读（D-Bus 字符串不能含 NUL）。文本按整行切成至多 400 个字符的块（llama.cpp 在一批 512 个 token 内向量化一条输入），长行按字符切，空白块不发。`Invalid` 的文件记日志后跳过，`IndexRemove` 的 `NotFound`（如清除之后）算作已删，其他错误让它退出、由 systemd 重启；不再读到的已索引路径（删除、改成不读的类、超出大小）发 `IndexRemove`。日志不写路径与文字，XML 错误只记字节位置。
-- `CalendarPut(s path, s uid, s ics)`、`CalendarRemove(s path, s uid)`（`index.write`）：D48 的日程事件，供意图抽取。
+- `CalendarPut(s path, s uid, s ics)`、`CalendarRemove(s path, s uid)`、`CalendarList() → a(ss)`（`index.write`）：D48 的日程事件，供意图抽取（D58）。`CalendarPut` 拒绝相对路径、空 UID、解析不了的 `ics`、找不到这个 UID 的事件（不算 `RECURRENCE-ID` 的改期副本）、没有 `SUMMARY` 的事件（`Invalid`）；`SUMMARY` 为标题，`DESCRIPTION` 为详情，`DTSTART` 为 `due`：UTC 时刻或带 `TZID` 的时刻换成毫秒，日期或不带时区的时刻按 elyd 的本地时区，没有 `DTSTART` 为 0；`DTSTART` 解析不了或 `TZID` 不认识为 `Invalid`。解析错误的信息不含事件文字。`ics` 与已存的相同就不改；否则存进 `calendar`，来源 `calendar`、`source_ref` 为 JSON 数组 `[path, uid]` 的意图没有就新建为 `open`，有就改标题、详情与 `due`，状态不变。`CalendarRemove` 删掉这个事件并把它的意图设为 `dropped`（是当前意图则没有当前意图）；没有这个事件为 `NotFound`，错误信息不含路径。`CalendarList` 返回全部事件的 `(path, uid)`，按路径与 UID 排序。
+- `ely-agent` 的日程（D58）：每次扫完家目录，再扫 `~/.calendars`（每个日历一个目录，vdirsyncer 的布局），里面不以 `.` 开头的 `.ics` 文件按同样的 `openat2` 与大小规则打开，是 UTF-8、不含 NUL 才读，取第一个 `VEVENT` 的 UID 发 `CalendarPut`（相同的事件 elyd 不改），它没有 UID 的文件跳过；解析不了的文件不发，每次扫完记一行各类文件的数目（`sent`、`skipped`、`unparsed`、`removed`），不写路径与文字；先 `CalendarList`，不再读到的事件发 `CalendarRemove`，`Invalid` 与 `NotFound` 的处理同索引。
 
 ### `org.elyos.Ely.Terminal`
 
@@ -102,7 +104,7 @@
 - `Generations() → a(ttxsbds)`：`(id, parent, created_at, summary, scored, score, state)`。代的 `id` 从 1 起，`parent` 为 0 表示根代；`scored` 为假时 `score` 无意义（填 0）。
 - `Rollback(t generation)`：只能回到当前代的祖先，规则见 `docs/ely-data.md` 第 8 节。
 - `SetLayer(s layer, b enabled)`、`Layers() → a{sb}`。
-- `Wipe()`：`docs/ely-data.md` 第 9 节。elyd 等进行中的调用结束、不再接受新调用，以 `Failed(request, "cancelled")` 结束全部对话（回复已读完、还没写进 journal 的也不再写），清空六个目录、重建各库并重新安装声明的模型，把清除前的 `LocalOnly` 写回（D55），在新的 journal 分片里写审计，广播 `LocalOnlyChanged`（当时的值），然后照常接受调用。其中一步失败时：审计行照写，`detail` 为错误；已删的不恢复，之后的调用因库缺失而失败；审计行写不了时返回该错误并记错误日志；能读到 `LocalOnly` 就照样广播。
+- `Wipe()`：`docs/ely-data.md` 第 9 节。elyd 等进行中的调用结束、不再接受新调用，以 `Failed(request, "cancelled")` 结束全部对话（回复已读完、还没写进 journal 的也不再写），清空六个目录、重建各库并重新安装声明的模型，把清除前的 `LocalOnly` 写回（D55），在新的 journal 分片里写审计，广播 `LocalOnlyChanged`（当时的值），然后照常接受调用。其中一步失败时：审计行照写，`detail` 为错误；已删的不恢复，之后的调用因库缺失而失败；审计行写不了时返回该错误并记错误日志；能读到 `LocalOnly` 就照样广播。广播 `LocalOnlyChanged` 或 `Current` 失败时，返回与审计同 `Current` 的通知失败。
 
 ## 4. 审计
 
@@ -112,7 +114,7 @@
 | --- | --- | --- |
 | `Memory.Search`、`Memory.List` | 返回的记忆 ID 列表，逗号分隔 | 查询文本或分类 |
 | `Memory.Add`、`Memory.Edit`、`Memory.Forget` | 记忆 ID | 改前改后文本：`{"before", "after"}`，没有的一边为 `null` |
-| `Intents.*` | 意图 ID 列表 | 改动 |
+| `Intents.*` | 意图 ID 列表，逗号分隔（`Add` 为新 ID） | 改动：`Add` 为 `{"title", "detail", "due", "parent"}`，`Update` 为 `{"title", "detail", "due"}`，`SetStatus` 为 `{"status"}`；`List` 为请求的状态，逗号分隔；`Current` 为空 |
 | `Skills.Run` | Skill 名 | 输入、`cwd`、退出码 |
 | `Skills.Answer` | Skill 名 | 请求的权限 |
 | `Skills.Install`、`Skills.Promote`、`Skills.Remove` | Skill 名 | 签名者、清单 sha256 |
@@ -120,6 +122,8 @@
 | `Agent.IndexPut` | 文件路径 | `{"kind", "sha256", "chunks"}`，`chunks` 是块数 |
 | `Agent.IndexRemove` | 文件路径 | 空；路径不在索引里时为 `not indexed` |
 | `Agent.IndexList` | 空 | 返回的文件数 |
+| `Agent.CalendarPut`、`Agent.CalendarRemove` | 事件文件路径 | `{"uid", "intent"}`，`intent` 是意图 ID，事件没变时为 `null`；`CalendarRemove` 的事件不在时为 `not kept` |
+| `Agent.CalendarList` | 空 | 返回的事件数 |
 | `cloud.send` | 提供方名 | 允许时是发出的完整请求体（JSON，PRD 4.6），先写审计再发送；`LocalOnly` 拒绝时 `decision = 'denied'`、`detail` 为 `local only` |
 | `Chat.Start` | `session` | 空 |
 | `Chat.SetLocalOnly` | `true` 或 `false` | 空 |
@@ -199,3 +203,4 @@
 | 7 | 第 3 节：`Start` 加选项 `memory`；写明 `Memory` 各方法的检索、排序、上限、授权顺序、事务与错误，失败调用的审计，`Wipe` 的过程、失败与保留的 `LocalOnly`；第 4 节写明 `Memory.*` 的 `target`、`detail` 格式；第 5 节写明回忆记忆让这一轮及同一 session 之后的各轮只走本地及其审计（T51）。 |
 | 8 | 第 3 节写明 `Terminal.Event` 的条目字段、行的来源与发送条件、`ts` 单位，ctl socket 的路径、打开条件、动作与会话的取法和回复；第 4 节写明 `Terminal.AuthorizeCtl` 的 `detail` 格式（T53）。 |
 | 9 | 第 1 节加 `ely-collect` 与采集的标记、事件格式、socket 与过滤；第 3 节加 `Agent.IndexList`，写明 `IndexPut`、`IndexRemove` 的校验、替换与错误，`ely-agent` 的扫描、分类与分块；第 1 节写明关闭采集时不开 socket、不提供 `Agent`，事件带 fanotify 组的建立时刻、组不晚于最近一次清除的连接被丢弃；第 4 节写明 `Agent.Index*` 的 `target`、`detail`（T54）。 |
+| 10 | 第 3 节写明 `Intents` 各方法的校验、错误、审计与当前意图的规则，读 `Current` 要 `intents.read`，`PropertiesChanged` 的时机与取值及通知失败的审计，`Wipe` 广播失败的审计；加意图抽取（对话与终端命令经本地模型）与 `Agent.CalendarList`，写明 `CalendarPut`、`CalendarRemove` 的解析与错误，`ely-agent` 扫 `~/.calendars`；第 4 节加 `Agent.Calendar*` 的行，写明 `Intents.*` 的 `detail`（T55，D58）。 |

@@ -117,6 +117,7 @@
   "control.media.next": "下一首",
   "control.media.seek": "播放进度",
   "ai.title": "AI",
+  "ai.intent.current": "当前任务：{title}",
   "ai.local_only.label": "只用本地",
   "ai.provider.picker": "模型",
   "ai.provider.group.local": "本地",

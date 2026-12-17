@@ -1,6 +1,7 @@
 //! `org.elyos.Ely.Chat`: one turn of a conversation, routed to the local inference service or a provider and streamed back to its caller alone (docs/elyd.md sections 3 to 5).
 
 use crate::bus::{Elyd, Error, now_ms};
+use crate::intents::{Drawing, Job};
 use crate::memory::Recall;
 use crate::store::{self, AuditRow, Entry};
 use async_openai::types::chat::{
@@ -30,7 +31,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::OwnedValue;
 use zbus::{Connection, interface};
 
-const PATH: &str = "/org/elyos/Ely";
+pub const PATH: &str = "/org/elyos/Ely";
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 /// The most memories one turn recalls into its context.
 pub const RECALLED: u32 = 5;
@@ -512,6 +513,7 @@ pub struct Chat {
     turns: Turns,
     sessions: Sessions,
     next: AtomicU64,
+    drawing: Drawing,
 }
 
 impl Chat {
@@ -541,6 +543,7 @@ impl Chat {
             model: embedding_model,
             runtime: runtime.handle().clone(),
         };
+        let drawing = Drawing::start(&recall, chat_model.clone());
         Ok(Chat {
             elyd,
             routing: RwLock::new(()),
@@ -553,12 +556,18 @@ impl Chat {
             turns: Arc::new(Mutex::new(HashMap::new())),
             sessions: Arc::new(Mutex::new(HashSet::new())),
             next: AtomicU64::new(0),
+            drawing,
         })
     }
 
     /// What the `Memory` interface shares with turns that recall memories.
     pub fn recall(&self) -> Recall {
         self.recall.clone()
+    }
+
+    /// Where Terminal.Event hands commands to draw intents from.
+    pub fn drawing(&self) -> Drawing {
+        self.drawing.clone()
     }
 
     /// The turns in progress, for `Evolution.Wipe` to end.
@@ -759,6 +768,12 @@ impl Chat {
             .map(|signal| entry(ts, "signal", signal, None))
             .into_iter()
             .collect();
+        let (asked, app, drawing, connection) = (
+            text.clone(),
+            caller.app.clone(),
+            self.drawing.clone(),
+            connection.clone(),
+        );
         written.push(entry(ts, "user", text, memory.then_some(label)));
         store::append_entries(&journal, &written).map_err(Error::failed)?;
         let id = format!("{}-{}", now_ms(), self.next.fetch_add(1, Ordering::Relaxed));
@@ -788,10 +803,11 @@ impl Chat {
                         &journal,
                         &[Entry {
                             ts: now_ms(),
-                            body: text,
+                            body: text.clone(),
                             ..assistant
                         }],
                     )
+                    .map(|()| text)
                     .map_err(|e| {
                         warn!("elyd: chat turn {request_id}: {e}");
                         Ended::Failed
@@ -800,7 +816,20 @@ impl Chat {
                 // Freed before the end is told, so the caller's next turn of this session is not refused.
                 drop(occupied);
                 let sent = match written {
-                    Ok(()) => Chat::done(&task_emitter, &request_id, label, &model).await,
+                    Ok(reply) => {
+                        let (source, wiped) = (
+                            ("conversation", request_id.clone()),
+                            elyd.wiped.load(Ordering::SeqCst),
+                        );
+                        drawing.send(Job {
+                            source,
+                            app,
+                            text: format!("{asked}\n{reply}"),
+                            wiped,
+                            connection,
+                        });
+                        Chat::done(&task_emitter, &request_id, label, &model).await
+                    }
                     Err(ended) => {
                         info!("elyd: chat turn {request_id} via {label} ended: {ended:?}");
                         Chat::failed(&task_emitter, &request_id, &ended.error()).await

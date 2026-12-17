@@ -3,6 +3,7 @@
 use crate::bus::{Elyd, Error, now_ms};
 use crate::chat::{self, Chat, Turns};
 use crate::collect_wire;
+use crate::intents;
 use crate::models::{self, Models};
 use crate::store;
 use log::{error, info};
@@ -19,11 +20,12 @@ pub struct Evolution {
 
 #[interface(name = "org.elyos.Ely.Evolution")]
 impl Evolution {
-    /// Stops taking calls, ends every turn, deletes everything in `/ely`, rebuilds the empty stores and the models with "local only" as it was (D55), audits itself in the new journal, then announces "local only".
+    /// Stops taking calls, ends every turn, deletes everything in `/ely`, rebuilds the empty stores and the models with "local only" as it was (D55), audits itself in the new journal, then announces "local only" and the current intent.
     async fn wipe(
         &self,
         #[zbus(header)] header: Header<'_>,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
     ) -> Result<(), Error> {
         let caller = self.elyd.caller(&header);
         {
@@ -61,7 +63,16 @@ impl Evolution {
                 .map_err(|e| Error::failed(format!("announcing local only after the wipe: {e}"))),
             Err(e) => Err(Error::failed(format!("local only after the wipe: {e}"))),
         };
-        wiped.and(audited).and(announced)?;
+        // The emptied store has no current intent.
+        let intent = intents::announce(&self.elyd, connection).await;
+        let announced = announced.and(intent).map_err(intents::stands);
+        let noted = match &announced {
+            Ok(()) => Ok(()),
+            Err(e) => self
+                .elyd
+                .audit(&caller, "Evolution.Wipe", "/ely", &e.to_string()),
+        };
+        wiped.and(audited).and(noted).and(announced)?;
         info!("elyd: {} wiped /ely", caller.app);
         Ok(())
     }

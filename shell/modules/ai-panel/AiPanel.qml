@@ -149,6 +149,11 @@ Scope {
                 atEnd: view.list.atYEnd,
                 trace: conversation.trace,
                 input: view.input.text,
+                intent: view.intentLine.visible ? {
+                    text: view.intentLine.text,
+                    lines: view.intentLine.lineCount,
+                    height: view.intentLine.height
+                } : null,
                 sendTooltip: view.sendButton.tooltipText,
                 messages
             });
