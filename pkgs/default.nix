@@ -1,5 +1,9 @@
 # ElyOS's Rust workspace (Cargo.toml here), built with crane on the toolchain rust-toolchain.toml names (D36).
-{ pkgs, crane }:
+{
+  pkgs,
+  crane,
+  elyterminal,
+}:
 let
   inherit (pkgs) lib;
   craneLib = (crane.mkLib pkgs).overrideToolchain (
@@ -21,12 +25,10 @@ let
     libx11
     libxcb
   ];
-  common = {
-    pname = "ely-workspace";
-    version = "0.1.0";
-    inherit src;
-    # ely-gpui-pre keeps crates.io's published Cargo.toml.orig in each crate, a name `cargo package` refuses.
-    cargoVendorDir = craneLib.vendorCargoDeps {
+  # ely-gpui-pre keeps crates.io's published Cargo.toml.orig in each crate, a name `cargo package` refuses.
+  vendor =
+    src:
+    craneLib.vendorCargoDeps {
       inherit src;
       overrideVendorGitCheckout =
         _: drv:
@@ -34,6 +36,11 @@ let
           postPatch = (old.postPatch or "") + "find . -name Cargo.toml.orig -delete\n";
         });
     };
+  common = {
+    pname = "ely-workspace";
+    version = "0.1.0";
+    inherit src;
+    cargoVendorDir = vendor src;
     strictDeps = true;
     nativeBuildInputs = [ pkgs.pkg-config ];
     buildInputs = runtimeLibraries;
@@ -71,4 +78,26 @@ in
       meta.mainProgram = "elyd";
     }
   );
+  ely-terminal = import ./ely-terminal {
+    inherit
+      lib
+      craneLib
+      vendor
+      runtimeLibraries
+      ;
+    inherit (pkgs)
+      pkg-config
+      makeWrapper
+      curl
+      xdg-utils
+      bashInteractive
+      coreutils
+      fish
+      git
+      ncurses
+      xvfb
+      zsh
+      ;
+    src = elyterminal;
+  };
 }

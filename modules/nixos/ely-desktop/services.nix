@@ -2,7 +2,7 @@
 {
   config,
   lib,
-  pkgs,
+  elyPackages,
   ...
 }:
 {
@@ -12,8 +12,8 @@
     # The default terminal: launches of Terminal=true apps go through xdg-terminal-exec.
     xdg.terminal-exec = {
       enable = true;
-      settings.default = lib.mkDefault [ "foot.desktop" ];
+      settings.default = lib.mkDefault [ elyPackages.ely-terminal.desktopId ];
     };
-    environment.systemPackages = [ pkgs.foot ];
+    environment.systemPackages = [ elyPackages.ely-terminal ];
   };
 }

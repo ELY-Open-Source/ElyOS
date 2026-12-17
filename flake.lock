@@ -35,6 +35,23 @@
         "type": "github"
       }
     },
+    "elyterminal": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797354229,
+        "narHash": "sha256-kaM+FX3j25NK9WTmMsGeN8DrXNopDyBFIsj+NXJIpVo=",
+        "owner": "ELY-Open-Source",
+        "repo": "ELYTerminal",
+        "rev": "ae0ff9e452b5884900e3a764b7e6fb94fed37fd7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ELY-Open-Source",
+        "repo": "ELYTerminal",
+        "rev": "ae0ff9e452b5884900e3a764b7e6fb94fed37fd7",
+        "type": "github"
+      }
+    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -132,6 +149,7 @@
       "inputs": {
         "crane": "crane",
         "disko": "disko",
+        "elyterminal": "elyterminal",
         "home-manager": "home-manager",
         "impermanence": "impermanence",
         "nixpkgs": "nixpkgs_2",

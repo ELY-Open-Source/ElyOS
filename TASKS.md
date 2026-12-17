@@ -1218,8 +1218,13 @@
     3. [待修] `Wipe` 获准后第一次读 `local_only` 失败（值无效）直接返回，没有 `Evolution.Wipe` 审计行。
     4. [待修] `Wipe` 清除与审计都失败时只返回清除错误，审计错误只进日志；只有回读或广播失败时返回 `Failed`，而先写的审计行 `detail` 为空。失败语义须与 `docs/elyd.md` 第 3 节一致。
 
-- [ ] T52 ELY Terminal 源码构建（PRD 4.4 第 1 条）
+- [x] T52 ELY Terminal 源码构建（PRD 4.4 第 1 条）
   - 完成标准：`pkgs/ely-terminal` crane 源码构建（锁 commit），设为默认终端；VM 出图截图。
+  - 实现：flake input `elyterminal`（`flake = false`）锁 ELYTerminal v0.2.10 的提交 `ae0ff9e`；`pkgs/ely-terminal/default.nix` 用 `pkgs/default.nix` 的同一 craneLib（工具链 1.100.1，与 ELYTerminal 的 `rust-toolchain.toml` 相同）与同一 vendoring 函数构建 `--package elyterminal`，装入桌面文件与图标（取上游 `packaging/linux`、`assets/icons`，安装位置同上游 `scripts/linux-common.sh`），运行时库经 rpath 写入；`modules/nixos/ely-desktop/services.nix` 的默认终端改为 `com.zacharyzhang.elyterminal.desktop`，系统包由 foot 改为 ely-terminal。
+  - 假设（取推荐选项）：版本取 v0.2.10，因为它是唯一与 `pkgs/Cargo.toml` 的 gpui-pre `574a5d6`、组件库 `98fbb44` 一致的发行版（v0.2.9 用 `95b1ddd`/`c406cde`），满足 D29 (2) 全仓一套 GPUI；`test-launcher` 的终端用例按 foot 写成，测试内把默认终端设回 foot，无终端特化列表加排除 ELY Terminal。上游 deb 与 rpm 依赖 git、curl、xdg-utils，包装器把三者加到程序的 PATH 末尾（缺 git 时 Git 面板报 “did not start”）。上游 667 项测试在构建时全部运行并通过，无跳过：检查阶段补 bash（带 readline）、fish、git、ncurses（clear）、Xvfb、zsh 与 libwayland；构建期 substituteInPlace 只改测试里的程序路径，不改断言：`/bin/sleep` 与 `/bin/bash` 换成 Nix 存储路径（沙箱里没有），符号链接目标 `/bin/sh` 换成 bash（沙箱的 /bin/sh 是 busybox，按名字分派，以 local-sh 运行时退出 127）；TMPDIR 另开目录（沙箱 TMPDIR 为 /build，含源码树，图形测试的“目录外”文件因此算在目录内）；XDG_DATA_DIRS 设为一项（原值超过 80 列折行，fish 测试按单行串匹配屏幕）；sleep 取非多合一的 coreutils（nixpkgs 的 coreutils 为多合一程序，`/proc/<pid>/exe` 指向 coreutils）。
+  - 测试：`test-ely-terminal`：`xdg-terminal-exec --print-id` 为 ELY Terminal；关窗口动画、停壁纸漂移、关光标闪烁与 Ely 形象后，`xdg-terminal-exec` 打开它，窗口映射，键入的命令在其 shell 里运行（`$$` 指向 bash/zsh/fish），窗口画出，日志里没有 “did not start”；应用 ID 取自包的 `passthru.appId`；截图 `docs/screenshots/ely-terminal.png`。`test-launcher` 照旧通过。
+  - 审查：第 2 轮通过（第 1 轮打回：跳过 8 项上游测试、失败原因定性不准、应用 ID 写了两处）。
+  - 观察（不在本条范围）：ELY Terminal 按 `/proc/<pid>/exe` 给前台程序命名，NixOS 的多合一 coreutils 下 sleep 等显示为 coreutils，留给给终端打补丁的 T53 判断；ELY Terminal 默认每天向 api.github.com 查新版本（设置 `check_updates`），VM 无网络时记一条 curl 错误；ElyOS 由 Nix 更新时该检查的去留留给 T53 或设置中心任务。产物 62 MB，闭包 136 MiB。
 - [ ] T53 终端接入 elyd（PRD 4.4 第 3、7 条）
   - 完成标准：shell integration 的目录、命令、退出码转发给 elyd；ctl 加 Unix socket 入口由 elyd 授权（D29 (4) 补丁）；没有 elyd 时终端照常运行。VM 测试三种情形。
 - [ ] T54 系统事件采集与全量本地索引（PRD 1、4.4 第 5 条、4.6）

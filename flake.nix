@@ -17,6 +17,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     impermanence.url = "github:nix-community/impermanence";
+    # ELYTerminal v0.2.10, the release on the GPUI and component revs pkgs/Cargo.toml pins (D29 (2)).
+    elyterminal = {
+      url = "github:ELY-Open-Source/ELYTerminal/ae0ff9e452b5884900e3a764b7e6fb94fed37fd7";
+      flake = false;
+    };
   };
 
   outputs =
@@ -28,6 +33,7 @@
       crane,
       disko,
       impermanence,
+      elyterminal,
     }:
     let
       inherit (nixpkgs) lib;
@@ -71,7 +77,7 @@
                 inherit system;
                 overlays = [ rust-overlay.overlays.default ];
               };
-              inherit crane;
+              inherit crane elyterminal;
             }
           );
       formatter = lib.genAttrs systems (system: nixpkgs.legacyPackages.${system}.nixfmt);

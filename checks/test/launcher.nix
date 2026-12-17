@@ -179,6 +179,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       {
         imports = [ desktop.node ];
         environment.systemPackages = [
+          pkgs.foot
           pkgs.wtype
           (app "Alpha" "${sleep} 3101")
           (app "Beta" "${sleep} 3102")
@@ -216,9 +217,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
         ];
         # A session-wide LC_ALL that conflicts with the launcher's zh_CN collation.
         environment.sessionVariables.LC_ALL = "en_US.UTF-8";
+        # The terminal cases are written against foot.
+        xdg.terminal-exec.settings.default = [ "foot.desktop" ];
         # No terminal can be chosen: the default list names a missing entry and the installed ones are excluded from the fallback.
-        specialisation.noTerminal.configuration.xdg.terminal-exec.settings.default = [
+        specialisation.noTerminal.configuration.xdg.terminal-exec.settings.default = lib.mkForce [
           "ely-test-missing.desktop"
+          "-${self.packages.${pkgs.stdenv.hostPlatform.system}.ely-terminal.desktopId}"
           "-foot.desktop"
           "-footclient.desktop"
           "-foot-server.desktop"
