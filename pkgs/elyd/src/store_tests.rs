@@ -231,6 +231,31 @@ fn entries_appended_together_are_all_written_or_none() {
     assert_eq!(kinds, ["user"]);
 }
 
+#[test]
+fn a_first_version_shard_keeps_its_entries_and_takes_activity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shard.sqlite");
+    let old = open(&path, 0o600, &JOURNAL.migrations[..1]).unwrap();
+    for kind in ["user", "terminal"] {
+        old.execute(
+            "INSERT INTO entries (ts, session, app, kind, body) VALUES (1, 's', 'ely-shell', ?1, 'b')",
+            [kind],
+        )
+        .unwrap();
+    }
+    assert!(old.execute("INSERT INTO entries (ts, session, app, kind, body) VALUES (1, '', 'elyd', 'activity', 'b')", []).is_err());
+    let before = rows(&old, "entries");
+    drop(old);
+    let conn = JOURNAL.open(&path).unwrap();
+    assert_eq!(rows(&conn, "entries"), before);
+    conn.execute("INSERT INTO entries (ts, session, app, kind, body) VALUES (1, '', 'elyd', 'activity', 'b')", [])
+        .unwrap();
+    assert!(
+        conn.execute("DELETE FROM entries WHERE id = 1", [])
+            .is_err()
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 

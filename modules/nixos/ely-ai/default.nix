@@ -1,4 +1,4 @@
-# ely.ai (PRD 2.2, T47, T48, T49): elyd, the system service that alone writes /ely and serves org.elyos.Ely on the system bus, and the llama.cpp inference service only elyd reaches (docs/elyd.md); /ely's owners and modes come from ely.storage.
+# ely.ai (PRD 1, 2.2, 4.4, T47, T48, T49, T54): elyd, the system service that alone writes /ely and serves org.elyos.Ely on the system bus, the llama.cpp inference service only elyd reaches, and the collection and indexing that feed it (docs/elyd.md); /ely's owners and modes come from ely.storage.
 {
   config,
   lib,
@@ -117,6 +117,11 @@ in
       default = { };
       description = "Chat providers by name, handed to elyd as /etc/ely/providers.json; a turn naming none goes to the local inference service.";
     };
+    collect.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Send the owner's process starts and file opens to elyd (ely-collect) and index the owner's documents, mail and shell history (ely-agent); off, neither runs and elyd takes no events and no index calls.";
+    };
     socket = lib.mkOption {
       type = lib.types.str;
       default = "/run/ely-inference/llama.sock";
@@ -142,6 +147,7 @@ in
           cfg.models.chat
           cfg.models.embedding
         ];
+    ely.ai.apps = lib.mkIf cfg.collect.enable { ely-agent.scopes = [ "index.write" ]; };
     environment.etc = {
       "ely/apps.json".text = builtins.toJSON (lib.mapAttrs (_: app: app.scopes) cfg.apps);
       "ely/models.json".text = builtins.toJSON {
@@ -190,7 +196,7 @@ in
           serviceConfig = {
             Type = "dbus";
             BusName = busName;
-            ExecStart = "${lib.getExe elyPackages.elyd} ${cfg.owner}";
+            ExecStart = "${lib.getExe elyPackages.elyd} ${cfg.owner}${lib.optionalString cfg.collect.enable " --collect"}";
             User = "elyd";
             Group = "elyd";
             UMask = "0077";
@@ -199,6 +205,28 @@ in
             ProtectHome = true;
             PrivateTmp = true;
             NoNewPrivileges = true;
+            # Holds the socket ely-collect connects to (docs/elyd.md section 1).
+            RuntimeDirectory = "elyd";
+            RuntimeDirectoryMode = "0700";
+          };
+        };
+        ely-collect = lib.mkIf cfg.collect.enable {
+          description = "ElyOS event collection for elyd";
+          wantedBy = [ "multi-user.target" ];
+          bindsTo = [ "elyd.service" ];
+          after = [ "elyd.service" ];
+          serviceConfig = {
+            ExecStart = "${elyPackages.elyd}/bin/ely-collect ${cfg.owner}";
+            # fanotify_init needs CAP_SYS_ADMIN; marking the owner's home and opening the files it reports need CAP_DAC_READ_SEARCH.
+            CapabilityBoundingSet = [
+              "CAP_SYS_ADMIN"
+              "CAP_DAC_READ_SEARCH"
+            ];
+            NoNewPrivileges = true;
+            ProtectSystem = "strict";
+            ProtectHome = "read-only";
+            PrivateNetwork = true;
+            Restart = "on-failure";
           };
         };
         llama-cpp = {
@@ -215,6 +243,17 @@ in
             RuntimeDirectoryMode = "0750";
             UMask = "0007";
           };
+        };
+      };
+      user.services.ely-agent = lib.mkIf cfg.collect.enable {
+        description = "ElyOS file indexing for elyd";
+        wantedBy = [ "default.target" ];
+        unitConfig.ConditionUser = cfg.owner;
+        serviceConfig = {
+          ExecStart = "${elyPackages.elyd}/bin/ely-agent";
+          # It ends when elyd is not on the bus yet; a user unit cannot wait for a system one.
+          Restart = "on-failure";
+          RestartSec = "5s";
         };
       };
       # systemd-oomd kills the inference service, and with it the loaded models, while the slice stays under memory pressure.

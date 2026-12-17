@@ -2,6 +2,7 @@
 
 use crate::bus::{Elyd, Error, now_ms};
 use crate::chat::{self, Chat, Turns};
+use crate::collect_wire;
 use crate::models::{self, Models};
 use crate::store;
 use log::{error, info};
@@ -31,6 +32,10 @@ impl Evolution {
                 .check(&caller, "evolution.manage", "Evolution.Wipe", "/ely")?;
         }
         let _gate = self.elyd.gate.write().await;
+        let at = collect_wire::clock().map_err(Error::failed)?;
+        self.elyd
+            .wiped
+            .store(at, std::sync::atomic::Ordering::SeqCst);
         let root = &self.elyd.root;
         let local_only = store::local_only(root, now_ms()).map_err(Error::failed)?;
         chat::end_all(&self.turns).await;

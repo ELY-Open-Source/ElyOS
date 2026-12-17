@@ -1,19 +1,21 @@
 # elyd 接口规范
 
-规范版本 8。依据 PRD 2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51、D52、D54、D56。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 9。依据 PRD 1、2.2、2.3、3、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D50、D51、D52、D54、D56、D57。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
 | 进程 | 运行身份 | 职责 |
 | --- | --- | --- |
 | `elyd` | 系统服务，用户与组 `elyd`（`ely.ai.enable`，T47） | 独占 `/ely`；授权、审计、模型路由；系统 D-Bus 名 `org.elyos.Ely`，对象 `/org/elyos/Ely` |
-| `ely-agent` | 主人（第 2 节）的 systemd 用户服务 | 替 elyd 读主人的文件（全量索引 T54、日程 D48），在沙箱里运行 Skill（T58）；elyd 读不到用户文件 |
+| `ely-agent` | 主人（第 2 节）的 systemd 用户服务，`ely.ai.collect.enable` 时运行（T54） | 替 elyd 读主人的文件（全量索引 T54、日程 D48），在沙箱里运行 Skill（T58）；elyd 读不到用户文件 |
+| `ely-collect` | 系统服务，root，能力只有 `CAP_SYS_ADMIN` 与 `CAP_DAC_READ_SEARCH`，`ely.ai.collect.enable` 时运行（T54） | 用 fanotify 采集主人进程的启动与文件打开，交给 elyd 过滤（PRD 1） |
 | 推理服务 | 系统服务 `llama-cpp`，用户与组 `ely-inference`，在 D50 的推理 slice 里（T48） | llama.cpp 的路由模式，一份预设载入对话与嵌入两个模型；按需加载，内存压力下由 systemd-oomd 连同已载入的模型一起结束 |
 | `ely-configd` | 系统服务，root | 系统配置通道，第 6 节；elyd 不能构建或切换系统（PRD 3 边界） |
 
 - Rust，D-Bus 用 zbus。总线策略只允许 `elyd` 用户占用 `org.elyos.Ely`，只允许 root 占用 `org.elyos.Config`；授权由两个服务自己做。
 - 推理服务对外只有 Unix 套接字 `/run/ely-inference/llama.sock`（`ely.ai.socket`），目录 0750、属组 `ely-inference`；这个组是 `ely-inference` 的主组，附加成员只有 `elyd`。服务在自己的网络命名空间里（`PrivateNetwork`），路由进程与各模型子进程之间的本机回环 TCP 只在其中，外面连不到。它只读模型目录、读不到 `/ely` 的其余部分（权限见 `docs/ely-data.md` 第 1 节）。请求的 `model` 是模型的 sha256。
 - elyd 启动时按 `/etc/ely/models.json`（`ely.ai.models`）把对话与嵌入模型复制进 `/ely/models`，以内容摘要命名并核对声明的摘要，写进 `models.sqlite` 并设为 `active`；嵌入模型的摘要或维度变了，就重建 `memories_vec` 与 `chunks_vec`（`docs/ely-data.md` 第 5 节）。
+- 采集（D57）：`ely-collect` 在 `/`、`/nix/store` 与主人家目录所在的文件系统上加 fanotify 文件系统标记（`FAN_OPEN`、`FAN_OPEN_EXEC`），只转发主人 UID 的进程打开普通文件的事件，每个事件一行 JSON `{"event": "exec" | "open", "cgroup", "path", "group"}`：带 `FAN_OPEN_EXEC` 的是 `exec`；`group` 是它建 fanotify 组之前取的 `CLOCK_MONOTONIC` 纳秒数（`pkgs/elyd/src/collect_wire.rs`），组里的事件都不早于它；`cgroup` 是该进程的 `/proc/<PID>/cgroup`，进程已退出为空；路径不是 UTF-8 的不发。它连 elyd 的 `/run/elyd/collect.sock`（目录 0700、属 `elyd`；root 没有 `CAP_DAC_OVERRIDE`，靠 `CAP_DAC_READ_SEARCH` 进目录，socket 文件因此是 0666），elyd 只接受 root 的连接（`SO_PEERCRED`）；连接断了 `ely-collect` 退出，由 systemd 重启。`Evolution.Wipe` 拿到写锁时用同一时钟记下清除时刻；elyd 取到 `group` 不晚于最近一次清除时刻的行（过滤之前判断，追加前在读锁下再判断一次），关掉这条连接、不记它和其后未读的行，`ely-collect` 写失败退出，systemd 重启后是新组。清除前的事件因此不进新 journal；清除后到新组建立之间的事件不记。`ely.ai.collect.enable` 关闭时 elyd 不带 `--collect` 启动，不开这个 socket，也不提供 `org.elyos.Ely.Agent`。elyd 过滤：丢掉 `ely-agent` 单元里的进程的事件（它读文件建索引）；`open` 只留主人家目录下、往下没有一段以 `.` 开头的路径；同一事件同一路径 60 秒内只记一次（elyd 进程内一份，跨连接共用，清除后清空）。留下的写成 journal 的 `activity` 条目（`docs/ely-data.md` 第 4 节）。两者的日志都不写路径。
 - 给单个调用方的信号（回复片段、确认请求、运行请求）都是单播（指定 destination），不广播；只带开关值的 `LocalOnlyChanged` 广播。
 
 ## 2. 调用方身份与授权
@@ -82,7 +84,8 @@
 - 给 `ely-agent` 的单播信号 `RunRequested(s run, s skill, h nar, s nar_sha256, s input, s cwd, s permissions)`：elyd 验签与校验后，把 Skill 的 NAR 以只读文件描述符交给 `ely-agent`；`ely-agent` 核对 `nar_sha256`，按 `docs/skills.md` 第 3 节在沙箱里运行。一次运行绑定一份清单。
 - `RequestPermission(s run, s permission) → b`：运行中的 Skill 要清单外的权限时，`ely-agent` 带上 `run` 来问；elyd 走上面的确认，返回用户的答复，允许只对该 `run` 生效。只接受收到该 `run` 的已登记 `ely-agent` 连接。
 - `RunDone(s run, i exit, s output)`：只接受收到该 `run` 的已登记 `ely-agent` 连接，其余 `Denied`。
-- `IndexPut(s path, s kind, x mtime, s sha256, as chunks)`、`IndexRemove(s path)`（`index.write`）：全量索引的写入，向量化由 elyd 用本地嵌入模型做（PRD 4.6）。
+- `IndexPut(s path, s kind, x mtime, s sha256, as chunks)`、`IndexRemove(s path)`、`IndexList() → a(sxs)`（`index.write`）：全量索引的写入，向量化由 elyd 用本地嵌入模型做（PRD 4.6）。`IndexPut` 拒绝相对路径、`pkgs/elyd/schema/index/1.sql` 列出以外的 `kind`、不是 64 位小写十六进制的 `sha256`、空白或超过 400 个字符的块（`Invalid`）；已存内容的 `sha256` 相同时在一条语句里只更新 `mtime`，不重新向量化；否则给每块一个向量，在一个事务里替换这个路径原有的块。`IndexRemove` 删掉路径及其块，没有这个路径为 `NotFound`，错误信息不含路径。`IndexList` 返回全部已索引文件的 `(path, mtime, sha256)`，按路径排序。换嵌入模型时 elyd 重建 `chunks_vec` 并清空索引，由 `ely-agent` 重新送来（`docs/ely-data.md` 第 5 节）。
+- `ely-agent` 的索引（D57）：启动时和之后每 15 分钟扫一遍主人家目录，先 `IndexList`；不进以 `.` 开头的目录与文件；每个文件用 `openat2` 在家目录之下打开（`RESOLVE_BENEATH`、`RESOLVE_NO_SYMLINKS`），路径上任何一段是符号链接就不读，时间与大小取自打开的文件；另读 `.bash_history`、`.zsh_history`（先还原 zsh 的 metafy）、`.local/share/fish/fish_history` 三个历史文件。超过 10 MiB 的文件不读。`mtime`（毫秒）与已存的相同就不读；其余按类分：历史文件为 `terminal_history`；Maildir（`cur` 或 `new` 里、旁边有 `tmp` 的文件）为 `mail`，文本是主题、发件人、日期与第一个纯文本正文；`docx`、`xlsx`、`pptx`、`odt`、`ods`、`odp` 取正文部件的文字（`xlsx` 为共享字符串与各工作表的内联字符串，Office Open XML 只取 `t` 元素里的文字），每段一行，为 `document`；其他文件是 UTF-8 才算 `document`，否则不读。任何一类的文本含 NUL 都不读（D-Bus 字符串不能含 NUL）。文本按整行切成至多 400 个字符的块（llama.cpp 在一批 512 个 token 内向量化一条输入），长行按字符切，空白块不发。`Invalid` 的文件记日志后跳过，`IndexRemove` 的 `NotFound`（如清除之后）算作已删，其他错误让它退出、由 systemd 重启；不再读到的已索引路径（删除、改成不读的类、超出大小）发 `IndexRemove`。日志不写路径与文字，XML 错误只记字节位置。
 - `CalendarPut(s path, s uid, s ics)`、`CalendarRemove(s path, s uid)`（`index.write`）：D48 的日程事件，供意图抽取。
 
 ### `org.elyos.Ely.Terminal`
@@ -114,6 +117,9 @@
 | `Skills.Answer` | Skill 名 | 请求的权限 |
 | `Skills.Install`、`Skills.Promote`、`Skills.Remove` | Skill 名 | 签名者、清单 sha256 |
 | `Terminal.AuthorizeCtl` | 终端会话 | 请求方应用 ID、动作：`{"app", "action"}` |
+| `Agent.IndexPut` | 文件路径 | `{"kind", "sha256", "chunks"}`，`chunks` 是块数 |
+| `Agent.IndexRemove` | 文件路径 | 空；路径不在索引里时为 `not indexed` |
+| `Agent.IndexList` | 空 | 返回的文件数 |
 | `cloud.send` | 提供方名 | 允许时是发出的完整请求体（JSON，PRD 4.6），先写审计再发送；`LocalOnly` 拒绝时 `decision = 'denied'`、`detail` 为 `local only` |
 | `Chat.Start` | `session` | 空 |
 | `Chat.SetLocalOnly` | `true` 或 `false` | 空 |
@@ -192,3 +198,4 @@
 | 6 | 第 2 节：`ely-shell` 是外壳经 `ely-shell-bridge` 运行的用户服务，外壳本身留在登录会话（D54）；第 3 节：读 2xx 回复时连接断开为 `interrupted`，`network` 只指回复之前；`Start` 加选项 `retry`，被拒的一轮不写 `entries`，`retried` 与 `user` 在一个事务里写；一个 `session` 同时只有一轮，第二个 `Start` 为 `Invalid`；审计失败的 `Cancel` 不结束这一轮（T50）。 |
 | 7 | 第 3 节：`Start` 加选项 `memory`；写明 `Memory` 各方法的检索、排序、上限、授权顺序、事务与错误，失败调用的审计，`Wipe` 的过程、失败与保留的 `LocalOnly`；第 4 节写明 `Memory.*` 的 `target`、`detail` 格式；第 5 节写明回忆记忆让这一轮及同一 session 之后的各轮只走本地及其审计（T51）。 |
 | 8 | 第 3 节写明 `Terminal.Event` 的条目字段、行的来源与发送条件、`ts` 单位，ctl socket 的路径、打开条件、动作与会话的取法和回复；第 4 节写明 `Terminal.AuthorizeCtl` 的 `detail` 格式（T53）。 |
+| 9 | 第 1 节加 `ely-collect` 与采集的标记、事件格式、socket 与过滤；第 3 节加 `Agent.IndexList`，写明 `IndexPut`、`IndexRemove` 的校验、替换与错误，`ely-agent` 的扫描、分类与分块；第 1 节写明关闭采集时不开 socket、不提供 `Agent`，事件带 fanotify 组的建立时刻、组不晚于最近一次清除的连接被丢弃；第 4 节写明 `Agent.Index*` 的 `target`、`detail`（T54）。 |

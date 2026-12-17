@@ -2,8 +2,12 @@
 
 mod bus;
 mod chat;
+mod chunk;
+mod collect;
+mod collect_wire;
 mod evolution;
 mod identity;
+mod index;
 mod memory;
 mod models;
 mod store;
@@ -20,6 +24,7 @@ const ROOT: &str = "/ely";
 const APPS: &str = "/etc/ely/apps.json";
 const MODELS: &str = "/etc/ely/models.json";
 const PROVIDERS: &str = "/etc/ely/providers.json";
+const USAGE: &str = "usage: elyd <owner's user name> [--collect]";
 
 fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -34,14 +39,18 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<Infallible, String> {
-    let owner_name = std::env::args()
-        .nth(1)
-        .ok_or("usage: elyd <owner's user name>")?;
-    let owner = nix::unistd::User::from_name(&owner_name)
+    let mut args = std::env::args().skip(1);
+    let owner_name = args.next().ok_or(USAGE)?;
+    // ely.ai.collect.enable (docs/elyd.md section 1).
+    let collect = match args.next().as_deref() {
+        None => false,
+        Some("--collect") => true,
+        Some(other) => return Err(format!("{USAGE}, not {other}")),
+    };
+    let user = nix::unistd::User::from_name(&owner_name)
         .map_err(|e| format!("looking up {owner_name}: {e}"))?
-        .ok_or_else(|| format!("no user {owner_name}"))?
-        .uid
-        .as_raw();
+        .ok_or_else(|| format!("no user {owner_name}"))?;
+    let owner = user.uid.as_raw();
     let apps: HashMap<String, Vec<String>> =
         serde_json::from_str(&std::fs::read_to_string(APPS).map_err(|e| format!("{APPS}: {e}"))?)
             .map_err(|e| format!("{APPS}: {e}"))?;
@@ -68,6 +77,7 @@ fn run() -> Result<Infallible, String> {
         apps,
         lookups,
         gate: tokio::sync::RwLock::new(()),
+        wiped: std::sync::atomic::AtomicI64::new(i64::MIN),
     });
     let chat = chat::Chat::new(
         Arc::clone(&elyd),
@@ -76,22 +86,33 @@ fn run() -> Result<Infallible, String> {
         models.embedding.model.sha256.clone(),
     )?;
     let memory = memory::Memory(chat.recall());
+    let agent = collect.then(|| index::Agent(chat.recall()));
     let evolution = evolution::Evolution {
         elyd: Arc::clone(&elyd),
         turns: chat.turns(),
         models,
     };
     let terminal = terminal::Terminal(Arc::clone(&elyd));
+    if collect {
+        collect::serve(Arc::clone(&elyd), user.dir)?;
+    }
     let _connection = zbus::blocking::connection::Builder::system()
         .and_then(|builder| builder.name("org.elyos.Ely"))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", bus::Audit(elyd)))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", chat))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", memory))
+        .and_then(|builder| match agent {
+            Some(agent) => builder.serve_at("/org/elyos/Ely", agent),
+            None => Ok(builder),
+        })
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", evolution))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", terminal))
         .and_then(|builder| builder.build())
         .map_err(|e| format!("serving org.elyos.Ely: {e}"))?;
-    info!("elyd: serving org.elyos.Ely for {owner_name} (UID {owner})");
+    info!(
+        "elyd: serving org.elyos.Ely for {owner_name} (UID {owner}), collection {}",
+        if collect { "on" } else { "off" }
+    );
     loop {
         std::thread::park();
     }

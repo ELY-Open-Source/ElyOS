@@ -51,7 +51,10 @@ impl Store {
 pub const JOURNAL: Store = Store {
     place: Place::Shards("journal"),
     mode: 0o600,
-    migrations: &[include_str!("../schema/journal/1.sql")],
+    migrations: &[
+        include_str!("../schema/journal/1.sql"),
+        include_str!("../schema/journal/2.sql"),
+    ],
 };
 
 pub const MEMORY: Store = Store {

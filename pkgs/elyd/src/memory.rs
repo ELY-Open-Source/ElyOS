@@ -478,7 +478,7 @@ impl Recall {
     }
 
     /// Passes `result` on; a call that failed once allowed writes a row with the error, after any row it wrote for the attempt.
-    fn settle<T>(
+    pub fn settle<T>(
         &self,
         caller: &Caller,
         (action, target): (&str, &str),

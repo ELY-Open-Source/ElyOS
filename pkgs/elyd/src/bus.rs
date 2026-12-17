@@ -38,6 +38,8 @@ pub struct Elyd {
     pub lookups: blocking::fdo::DBusProxy<'static>,
     /// Held for reading by every call and by a turn writing its reply, for writing by `Evolution.Wipe` while it empties `/ely`.
     pub gate: RwLock<()>,
+    /// When `Evolution.Wipe` last emptied `/ely` (`collect_wire::clock`), `i64::MIN` before any; set only while `gate` is held for writing.
+    pub wiped: std::sync::atomic::AtomicI64,
 }
 
 /// A caller as far as the bus and `/proc` tell: a failed lookup leaves the UID unknown or the application `unknown`, and is denied and audited like any refusal.
