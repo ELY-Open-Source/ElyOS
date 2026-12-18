@@ -374,3 +374,86 @@ proptest! {
         prop_assert_eq!(query_audit(journal.path(), since, since + span, app, action, limit).unwrap(), expected);
     }
 }
+
+#[test]
+fn writers_on_threads_of_their_own_keep_no_caller_of_the_journal_waiting_until_it_fails() {
+    let journal = tempfile::tempdir().unwrap();
+    let path = journal.path().to_owned();
+    let row = |app: &str| {
+        (
+            0,
+            app.to_owned(),
+            "Audit.Query".to_owned(),
+            String::new(),
+            "allowed".to_owned(),
+            String::new(),
+        )
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    let errors: Vec<String> = std::thread::scope(|scope| {
+        let callers: Vec<_> = APPS
+            .iter()
+            .map(|app| {
+                let path = &path;
+                scope.spawn(move || {
+                    let mut errors = Vec::new();
+                    while std::time::Instant::now() < until {
+                        if let Err(e) = append_audit(path, &row(app)) {
+                            errors.push(e);
+                        }
+                        if let Err(e) = query_audit(path, 0, 0, app, "", 1) {
+                            errors.push(e);
+                        }
+                    }
+                    errors
+                })
+            })
+            .collect();
+        callers
+            .into_iter()
+            .flat_map(|caller| caller.join().unwrap())
+            .collect()
+    });
+    assert_eq!(errors, Vec::<String>::new());
+}
+
+#[test]
+fn a_shard_being_created_keeps_no_read_of_the_journal_from_failing() {
+    let journal = tempfile::tempdir().unwrap();
+    let path = journal.path().to_owned();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let (written, read) = std::thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            let (mut queries, mut errors) = (0u32, Vec::new());
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                queries += 1;
+                if let Err(e) = query_audit(&path, -1, -1, "", "", 1) {
+                    errors.push(e);
+                }
+            }
+            (queries, errors)
+        });
+        let writer = scope.spawn(|| {
+            (0..400)
+                .filter_map(|day| {
+                    let row = (
+                        day * DAY_MS,
+                        APPS[0].to_owned(),
+                        ACTIONS[0].to_owned(),
+                        String::new(),
+                        "allowed".to_owned(),
+                        String::new(),
+                    );
+                    append_audit(&path, &row).err()
+                })
+                .collect::<Vec<String>>()
+        });
+        let written = writer.join();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        (written, reader.join())
+    });
+    let (queries, errors) = read.unwrap();
+    assert_eq!(written.unwrap(), Vec::<String>::new());
+    assert!(queries > 0);
+    assert_eq!(errors, Vec::<String>::new());
+}

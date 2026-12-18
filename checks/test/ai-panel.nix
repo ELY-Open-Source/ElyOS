@@ -496,16 +496,17 @@ if pkgs.stdenv.hostPlatform.isLinux then
           answer_next("local", "hold")
           ai_void("ask", "held turn")
           wait_state(lambda found: last(found)["body"] == FIRST)
-          # elyd audits every call, so a journal it cannot open makes it refuse the Cancel; 0400 would leave SQLite a read-only connection that fails writes after the mode is back.
-          shards = machine.succeed("find /ely/journal -name '*.sqlite'").split()
+          # elyd audits every call, so a writer holding the journal past busy_timeout makes it refuse the Cancel.
+          shard = f"/ely/journal/{machine.succeed('date -u +%F').strip()}.sqlite"
           refusals = shell_log().count("ai-panel: elyd did not cancel")
-          machine.succeed(f"chmod 0000 {' '.join(shards)}")
+          machine.succeed(f"systemd-run --unit=journal-held sh -c \"(echo '.timeout 5000'; echo 'BEGIN IMMEDIATE;'; echo \\\"SELECT 'held';\\\"; exec ${pkgs.coreutils}/bin/tail -f /dev/null) | ${lib.getExe pkgs.sqlite} -bail {shard}\"")
+          machine.wait_until_succeeds("journalctl -u journal-held.service -o cat | grep -qx held")
           click("send")
           ai_void("ask", "after the failed stop")
           wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: log.count("ai-panel: elyd did not cancel") == refusals + 2)
           found = state()
           assert found["busy"] and found["queued"] == ["send"] and last(found)["body"] == FIRST, found
-          machine.succeed(f"chmod 0600 {' '.join(shards)}")
+          machine.succeed("systemctl stop journal-held.service")
           requests = stub_state("local")["requests"]
           stub("local", "POST", "/control/release")
           found = wait_state(lambda found: found["messages"][-2]["body"] == "after the failed stop" and last(found)["phase"] == "done" and not found["busy"])

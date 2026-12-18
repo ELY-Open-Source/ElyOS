@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::fs::{self, OpenOptions, Permissions};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
@@ -192,6 +193,7 @@ pub fn open_all(root: &Path, now: i64) -> Result<(), String> {
 
 /// Deletes everything inside the six directories of `/ely`, keeping the directories themselves (docs/ely-data.md section 9).
 pub fn wipe(root: &Path) -> Result<(), String> {
+    kept_shard()?.take();
     for dir in DIRS {
         let dir = root.join(dir);
         for entry in fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
@@ -297,16 +299,50 @@ fn shard_start(name: &str) -> Option<i64> {
     Some(date.midnight().assume_utc().unix_timestamp() * 1000)
 }
 
+/// The journal shard elyd used last, kept open: a closing connection takes the file for itself, and other callers waiting on its lock can wait past `busy_timeout`.
+static SHARD: Mutex<Option<(PathBuf, Connection)>> = Mutex::new(None);
+
+/// `SHARD`, held until the guard drops.
+fn kept_shard() -> Result<MutexGuard<'static, Option<(PathBuf, Connection)>>, String> {
+    SHARD
+        .lock()
+        .map_err(|_| "the journal connection's lock is poisoned".to_owned())
+}
+
+/// The connection to the shard at `path`: the one `kept`, or a new one opened after the kept one is closed.
+fn connection<'a>(
+    kept: &'a mut Option<(PathBuf, Connection)>,
+    path: &Path,
+) -> Result<&'a mut Connection, String> {
+    let connection = match kept.take() {
+        Some((open, connection)) if open == path => connection,
+        other => {
+            drop(other);
+            JOURNAL.open(path)?
+        }
+    };
+    Ok(&mut kept.insert((path.to_owned(), connection)).1)
+}
+
+/// Runs `f` on the connection to the shard at `path`, one call at a time.
+fn on_shard<T>(
+    path: &Path,
+    f: impl FnOnce(&mut Connection) -> Result<T, String>,
+) -> Result<T, String> {
+    f(connection(&mut *kept_shard()?, path)?)
+}
+
 /// Appends one audit row to the shard of its `ts`.
 pub fn append_audit(journal: &Path, row: &AuditRow) -> Result<(), String> {
     let path = shard_path(journal, row.0)?;
-    let conn = JOURNAL.open(&path)?;
-    conn.execute(
-        "INSERT INTO audit (ts, app, action, target, decision, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![row.0, row.1, row.2, row.3, row.4, row.5],
-    )
-    .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(())
+    on_shard(&path, |conn| {
+        conn.execute(
+            "INSERT INTO audit (ts, app, action, target, decision, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![row.0, row.1, row.2, row.3, row.4, row.5],
+        )
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(())
+    })
 }
 
 /// The journal's shards with their first millisecond, in date order; fails on an entry that is neither a shard nor its WAL or shared-memory file.
@@ -340,19 +376,20 @@ pub fn query_audit(
     limit: u32,
 ) -> Result<Vec<AuditRow>, String> {
     let mut rows = Vec::new();
+    let mut kept = kept_shard()?;
     for (start, path) in shards(journal)? {
         if start > until || start.saturating_add(DAY_MS) <= since || rows.len() >= limit as usize {
             continue;
         }
-        let conn = JOURNAL.open(&path)?;
+        let conn = connection(&mut kept, &path)?;
         let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
         let mut statement = conn
-            .prepare(
-                "SELECT ts, app, action, target, decision, detail FROM audit \
-                 WHERE ts BETWEEN ?1 AND ?2 AND (?3 = '' OR app = ?3) AND (?4 = '' OR action = ?4) \
-                 ORDER BY ts, id LIMIT ?5",
-            )
-            .map_err(context)?;
+                .prepare(
+                    "SELECT ts, app, action, target, decision, detail FROM audit \
+                     WHERE ts BETWEEN ?1 AND ?2 AND (?3 = '' OR app = ?3) AND (?4 = '' OR action = ?4) \
+                     ORDER BY ts, id LIMIT ?5",
+                )
+                .map_err(context)?;
         let found = statement
             .query_map(
                 params![
@@ -399,17 +436,18 @@ pub fn append_entries(journal: &Path, entries: &[Entry]) -> Result<(), String> {
         .ok_or_else(|| "no entries to append".to_owned())?;
     let path = shard_path(journal, first.ts)?;
     let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
-    let mut connection = JOURNAL.open(&path)?;
-    let transaction = connection.transaction().map_err(context)?;
-    for entry in entries {
-        transaction
-            .execute(
-                "INSERT INTO entries (ts, session, app, kind, route, model, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![entry.ts, entry.session, entry.app, entry.kind, entry.route, entry.model, entry.body],
-            )
-            .map_err(context)?;
-    }
-    transaction.commit().map_err(context)
+    on_shard(&path, |connection| {
+        let transaction = connection.transaction().map_err(context)?;
+        for entry in entries {
+            transaction
+                .execute(
+                    "INSERT INTO entries (ts, session, app, kind, route, model, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![entry.ts, entry.session, entry.app, entry.kind, entry.route, entry.model, entry.body],
+                )
+                .map_err(context)?;
+        }
+        transaction.commit().map_err(context)
+    })
 }
 
 /// One entry of a session: `reference` is `<date>/<entries.id>` (docs/ely-data.md section 4).
@@ -428,20 +466,21 @@ pub fn session_entries(
     session: &str,
 ) -> Result<Vec<SessionEntry>, String> {
     let mut found = Vec::new();
+    let mut kept = kept_shard()?;
     for (_, path) in shards(journal)? {
         let date = path
             .file_stem()
             .and_then(|stem| stem.to_str())
             .ok_or_else(|| format!("{}: not a journal shard", path.display()))?
             .to_owned();
-        let conn = JOURNAL.open(&path)?;
+        let conn = connection(&mut kept, &path)?;
         let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
         let mut statement = conn
-            .prepare(
-                "SELECT id, kind, route, body FROM entries \
-                 WHERE app = ?1 AND session = ?2 AND kind IN ('user', 'assistant', 'signal') ORDER BY ts, id",
-            )
-            .map_err(context)?;
+                .prepare(
+                    "SELECT id, kind, route, body FROM entries \
+                     WHERE app = ?1 AND session = ?2 AND kind IN ('user', 'assistant', 'signal') ORDER BY ts, id",
+                )
+                .map_err(context)?;
         for row in statement
             .query_map(params![app, session], |row| {
                 Ok(SessionEntry {

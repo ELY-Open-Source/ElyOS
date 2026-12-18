@@ -1,6 +1,6 @@
 # `/ely` 数据格式规范
 
-规范版本 9。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
+规范版本 10。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
 
 ## 1. 布局
 
@@ -33,6 +33,7 @@
 - `app` 列是调用方的应用 ID（`docs/elyd.md` 第 2 节）；elyd 自己写的记 `elyd`。
 - JSON 列存 UTF-8 文本，用 SQLite 的 JSON 函数读。
 - 每个库有键值表 `meta`。
+- elyd 对 journal 只留一条连接，所有调用经一把互斥锁依次使用它：最近用过的分片保持打开，换分片时关旧开新，一键清除先关掉它。每次调用各开各关时，关闭的连接要独占文件做 checkpoint，别的调用等锁会超过 `busy_timeout`（T57a）。
 - 每个连接打开后执行 `PRAGMA recursive_triggers = ON`：`INSERT OR REPLACE` 删除冲突行时也触发 `DELETE` 触发器，只追加的表因此拒绝它（SQLite 默认关闭递归触发器时，REPLACE 的删除不触发 DELETE 触发器）。
 
 ## 3. 版本与迁移
@@ -129,3 +130,4 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 | 7 | 第 4 节：`terminal` 条目的 `session` 为空，`route`、`model` 为 NULL（T53）。各库结构版本仍是 1。 |
 | 8 | 第 4 节：journal 迁移 2 加 `activity` 条目；第 5 节：`chunks_fts`、`chunks_vec` 的 rowid，换嵌入模型清空索引；第 9 节：清除后不收清除前的采集事件（T54）。journal 结构版本 2，其余仍是 1。 |
 | 9 | 第 6 节：`source_ref` 的写法、`due` 与 `current` 的含义，成环如何避免（T55）。各库结构版本不变。 |
+| 10 | 第 2 节：elyd 对 journal 只留一条连接（T57a）。各库结构版本不变。 |
