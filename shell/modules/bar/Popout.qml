@@ -439,7 +439,11 @@ PanelWindow {
         onTriggered: {
             const now = Date.now();
             if (startedAt === 0) {
-                if (popout.height !== popout.implicitHeight || presentedHeight !== popout.height) {
+                if (!Motion.surfaceReady({
+                    height: popout.height,
+                    implicitHeight: popout.implicitHeight,
+                    presentedHeight: presentedHeight
+                })) {
                     if (now - requestedAt > popout.surfaceWait) {
                         console.error(`bar: popout ${kind} motion gives up after ${now - requestedAt} ms: the surface is at ${popout.height} of ${popout.implicitHeight} px, its last frame at ${presentedHeight} px`);
                         stop();
@@ -448,7 +452,7 @@ PanelWindow {
                     console.info(`bar: popout ${kind} motion waits for a frame at ${popout.implicitHeight} px; the surface is at ${popout.height} px, its last frame at ${presentedHeight} px`);
                     return;
                 }
-                console.info(`bar: popout ${kind} motion starts ${now - requestedAt} ms after it was asked for, once the surface was drawn at ${popout.height} px`);
+                console.info(`bar: popout ${kind} motion starts ${now - requestedAt} ms after it was asked for, once the surface was drawn at ${popout.height} px and presented a frame at ${presentedHeight} px`);
                 startedAt = now;
             }
             const at = Motion.drawerAt(paths, now - startedAt, popout.bounds);

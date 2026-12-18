@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { drawerAt, edgeAt, neckAt, retarget, springAt } from "../../shell/modules/bar/motion.mjs";
+import { drawerAt, edgeAt, neckAt, retarget, springAt, surfaceReady } from "../../shell/modules/bar/motion.mjs";
 import { judgeSpring, predictMotion, springMotion, tokenMotion } from "./reference.mjs";
 
 const tokens = JSON.parse(readFileSync(new URL("../../design/tokens.json", import.meta.url), "utf8"));
@@ -390,3 +390,10 @@ test("judgeSpring sets aside a log with a frame interval over 20 ms in the windo
   assert.throws(() => judgeSpring([...logs.slice(1), frameLog({ reach: { from: 0, to: 431, spring } }, bounds, "reach", random)], { spring }), /travel 432, 431 px/);
 });
 
+test("a motion starts only once the surface is at its size and has presented a frame at it", () => {
+  assert.equal(surfaceReady({ height: 800, implicitHeight: 800, presentedHeight: 800 }), true);
+  assert.equal(surfaceReady({ height: 800, implicitHeight: 800, presentedHeight: 0 }), false);
+  assert.equal(surfaceReady({ height: 800, implicitHeight: 800, presentedHeight: 500 }), false);
+  assert.equal(surfaceReady({ height: 500, implicitHeight: 800, presentedHeight: 500 }), false);
+  assert.equal(surfaceReady({ height: 0, implicitHeight: 800, presentedHeight: 0 }), false);
+});

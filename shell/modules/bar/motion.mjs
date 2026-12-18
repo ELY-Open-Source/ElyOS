@@ -32,6 +32,11 @@ export function edgeAt(path, t) {
     return { edge: to + Math.sign(to - from) * rebound.nudge * out, done: false };
 }
 
+// Whether a motion may start: the surface is at its size and has presented a frame at it, as a surface shown is slow to present its first frame (TASKS.md T29, T58a).
+export function surfaceReady({ height, implicitHeight, presentedHeight }) {
+    return height === implicitHeight && presentedHeight === height;
+}
+
 // Where the popout's edges are t ms after they start, each path as edgeAt's: its sides between bounds.left and bounds.right (whole pixels) and at least half the smaller of the start and target widths apart, its bottom edge between the bar's (0) and bounds.reach; an edge whose overshoot would pass a bound stops there, its velocity 0 while held (docs/design.md section 7). A `neck` path carries neckAt's neck. Done once every path rests, or on a close once its closing paths do.
 export function drawerAt(paths, t, bounds) {
     for (const name of ["left", "right", "reach"])

@@ -228,24 +228,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
           opens: list[list[list[int]]] = []
           # Openings with a tick that found the surface already at the pinned size but no frame presented at it yet, which the clock waited for.
           caught = 0
-          for _ in range(20):
+          for _ in range(5):
               start = len(log_lines("bar: popout "))
               pointer_at(*centre(weather))
               button(True)
               button(False)
               wait_motion_ended(start, "open")
               text = "\n".join(log_lines("bar: popout ")[start:])
-              began = re.search(r"popout open motion starts \d+ ms after it was asked for, once the surface was drawn at (\d+) px", text)
-              assert began is not None and int(began.group(1)) == pinned, text
+              began = re.search(r"popout open motion starts \d+ ms after it was asked for, once the surface was drawn at (\d+) px and presented a frame at (\d+) px", text)
+              assert began is not None and int(began.group(1)) == pinned and int(began.group(2)) == pinned, text
               caught += any(int(last) != pinned for last in re.findall(rf"waits for a frame at {pinned} px; the surface is at {pinned} px, its last frame at (\d+) px", text[: began.start()]))
               opens.append([frame[:2] for kind, how, frames in motions_since(start) if (kind, how) == ("open", "ended") for frame in frames])
               machine.send_key("esc")
               wait_for_output(machine, "true", lambda _: bar_state()["popout"]["item"] == "")
-              if len(opens) >= 5 and caught > 0:
-                  break
+          # Logged, not judged: whether a tick falls between the surface's resize and its first frame there is the host's timing (1 of 11 alone, 0 of 20 in a full verify, TASKS.md T58a); tools/lib/bar-motion.test.mjs asserts the guard on surfaceReady.
           machine.log(f"{caught} of {len(opens)} openings waited for a frame at the pinned size")
-          # With the frame guard off this never happens (T29: the configure came first in 4 of 5 moves).
-          assert caught > 0, "no opening found the surface at its pinned size before its first frame there"
           # Logged, not judged: the ticks' intervals stayed as short with the frame guard off (TASKS.md T29).
           machine.log(f"first frame intervals of the openings: {sorted(frames[1][0] - frames[0][0] for frames in opens)} ms")
           start = len(log_lines("bar: popout "))
