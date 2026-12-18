@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 11。依据 PRD 1、2.2、2.3、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 12。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -73,7 +73,7 @@
 
 ### `org.elyos.Ely.Skills`
 
-- `List() → a(sssbb)`：`(name, layer, state, first_run_confirmed, system)`，含系统 Skills（`skills.run`）。
+- `List() → a(sssbb)`：`(name, layer, state, first_run_confirmed, system)`，含系统 Skills（`skills.run`）。系统 Skill 的 `layer` 为 `system`、`state` 为 `active`，两个布尔都为真；按 `docs/skills.md` 第 5 节核验不过的系统 Skill 不列出，记错误日志；`/etc/ely/skills.json` 读不了或解析不了时返回 `Failed`（信息含路径与原因），审计只有授权那一行。
 - `Install(h nar, h signature) → s name`（`skills.manage`）：调用方传 Skill 目录的 NAR 流与 minisign 签名的文件描述符，校验见 `docs/skills.md` 第 5 节。
 - `Run(s name, s input, s cwd) → s run`（`skills.run`）：`cwd` 是清单里 `$CWD` 的取值，必须是主人能访问的目录；信号 `RunFinished(s run, i exit, s output)`。
 - `Promote(s name)`、`Remove(s name, s layer)`（`skills.manage`）。
@@ -205,3 +205,4 @@
 | 9 | 第 1 节加 `ely-collect` 与采集的标记、事件格式、socket 与过滤；第 3 节加 `Agent.IndexList`，写明 `IndexPut`、`IndexRemove` 的校验、替换与错误，`ely-agent` 的扫描、分类与分块；第 1 节写明关闭采集时不开 socket、不提供 `Agent`，事件带 fanotify 组的建立时刻、组不晚于最近一次清除的连接被丢弃；第 4 节写明 `Agent.Index*` 的 `target`、`detail`（T54）。 |
 | 10 | 第 3 节写明 `Intents` 各方法的校验、错误、审计与当前意图的规则，读 `Current` 要 `intents.read`，`PropertiesChanged` 的时机与取值及通知失败的审计，`Wipe` 广播失败的审计；加意图抽取（对话与终端命令经本地模型）与 `Agent.CalendarList`，写明 `CalendarPut`、`CalendarRemove` 的解析与错误，`ely-agent` 扫 `~/.calendars`；第 4 节加 `Agent.Calendar*` 的行，写明 `Intents.*` 的 `detail`（T55，D58）。 |
 | 11 | 第 3 节：`Intents.List` 的每行加 `created_at`（D59）。 |
+| 12 | 第 3 节：`Skills.List` 的系统 Skill 与核验不过时不列出（D60）。 |

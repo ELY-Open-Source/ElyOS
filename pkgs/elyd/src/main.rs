@@ -11,6 +11,7 @@ mod index;
 mod intents;
 mod memory;
 mod models;
+mod skills;
 mod store;
 mod terminal;
 
@@ -95,6 +96,7 @@ fn run() -> Result<Infallible, String> {
     };
     let terminal = terminal::Terminal(Arc::clone(&elyd), chat.drawing());
     let intents = intents::Intents(chat.recall());
+    let skills = skills::Skills(Arc::clone(&elyd));
     if collect {
         collect::serve(Arc::clone(&elyd), user.dir)?;
     }
@@ -104,6 +106,7 @@ fn run() -> Result<Infallible, String> {
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", chat))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", memory))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", intents))
+        .and_then(|builder| builder.serve_at("/org/elyos/Ely", skills))
         .and_then(|builder| match agent {
             Some(agent) => builder.serve_at("/org/elyos/Ely", agent),
             None => Ok(builder),

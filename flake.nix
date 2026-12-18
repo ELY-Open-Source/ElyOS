@@ -91,6 +91,7 @@
             ./modules/nixos/ely-ai
             ./modules/nixos/ely-desktop
             ./modules/nixos/ely-kernel
+            ./modules/nixos/ely-skills
             ./modules/nixos/ely-storage
           ];
           _module.args.elyPackages = self.packages.${pkgs.stdenv.hostPlatform.system};

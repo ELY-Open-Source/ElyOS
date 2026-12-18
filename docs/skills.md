@@ -1,6 +1,6 @@
 # Skill 清单规范
 
-规范版本 1。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
+规范版本 2。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
 
 ## 1. 目录
 
@@ -69,10 +69,14 @@ metadata:
 - 信任根：官方公钥 `/etc/ely/skills/trusted/*.pub`（`ely.skills.trustedKeys`，随系统代回滚）；本机密钥对（elyd 首次启动生成，只签转正的进化 Skill）与第三方公钥（用户确认后加入），位置见 `docs/ely-data.md` 第 7 节。
 - 用户层与已转正的进化层：安装与每次加载都验签；验签失败拒绝，审计记 `denied`。
 - 吊销：官方公钥删选项后随下一代生效；第三方公钥删文件；本机密钥对删除后重新生成，旧密钥签的进化 Skill 验签失败，需重新转正。
-- 系统层：不变量：系统 Skill 的每个文件都受 fs-verity 保护，加载前核验其摘要与构建时记录的一致，未受保护或不符都拒载。启用与核验的具体做法由 T57 定稿并回写本节。
+- 系统层（D60）：`ely.skills.enable` 的每个 Skill 从 `skills/<名>` 复制进 Nix 存储；构建时对目录里每个文件算 fs-verity 摘要（`fsverity digest`，SHA-256，块大小 4096，无盐），连同存储路径写进 `/etc/ely/skills.json`：`{"<名>": {"path": "<存储路径>", "files": {"<相对路径>": "<小写十六进制摘要>"}}}`。`skills/` 下没有这个名字的目录、或目录里有文件与目录以外的东西（如符号链接），构建失败；不依赖 `ely.ai.enable`。没有启用系统 Skill 时清单为 `{}`，也没有下面的启用服务。
+- 启用：root 的 `ely-skills-verity.service` 在开机与每次切换配置（清单变了）时，对清单里每个还没受保护的文件 `fsverity enable`（同样的算法与块大小）；启用要可写的挂载，它只在自己的挂载命名空间里把文件所在的只读绑定挂载（NixOS 的 `/nix/store`）重新挂成可写；存储所在文件系统不支持 fs-verity 时它失败。ElyOS 的磁盘布局里 `/nix` 是 Btrfs 子卷，支持 fs-verity。
+- 核验：elyd 每次列出或加载系统 Skill 时读 `/etc/ely/skills.json`，在存储路径下逐个列出条目：有文件与目录以外的条目、文件集合与清单不同、某个文件未受保护（`FS_IOC_MEASURE_VERITY` 报无）、算法不是 SHA-256、摘要与清单不符，都拒载并记错误日志（Skill 名与原因）。
+- 随系统代回滚：清单在系统代里，回滚后用旧代的清单；旧代 Skill 的文件在它所在的代启用时已受保护，fs-verity 不会撤销。
 
 ## 6. 版本记录
 
 | 规范版本 | 变化 |
 | --- | --- |
 | 1 | 初版。 |
+| 2 | 第 5 节：系统层的启用与核验定稿（D60）。 |

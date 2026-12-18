@@ -158,6 +158,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               "memory.read:work"
             ];
             "org.example.Settings".scopes = [ "evolution.manage" ];
+            "org.example.Skills".scopes = [ "skills.run" ];
             ely-shell.scopes = [ "audit.read" ];
             "org.example.Other".scopes = [ "chat" ];
             # Granted here so the test shows unknown gets nothing anyway.
@@ -309,6 +310,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         CHAT_AGAIN = "app-ely-org.example.Chat-00000c4c.service"
         SETTINGS = "app-ely-org.example.Settings-00000c4b.service"
         NOTES = "app-ely-org.example.Notes-00000c4d.service"
+        SKILLS = "app-ely-org.example.Skills-00000c4e.service"
         CREDENTIAL = "sk-ely-test-5f1d0c"
 
         def chat_command(session, text, options, *flags, unit=CHAT):
@@ -513,6 +515,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert "org.example.Other does not have the scope audit.read" in denied("ely", "app-ely-org.example.Other-0000002a.service")
             assert "unknown does not have the scope audit.read" in denied("ely", "ely-test-plain.service")
             assert "is not the owner of /ely" in denied("guest", VIEWER)
+
+        with subtest("With no system Skill enabled the manifest is empty, and Skills.List returns none"):
+            assert json.loads(machine.succeed("cat /etc/ely/skills.json")) == {}
+            status, output = ely_call(SKILLS, "Skills", "List", "")
+            assert status == 0 and json.loads(output)["data"] == [[]], output
 
         with subtest("The audit holds each denial and filters by application and action"):
             rows = query("ely", VIEWER)
