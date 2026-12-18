@@ -1290,6 +1290,11 @@
   - 完成标准：找到根因并修复，先写会失败的断言；完整 verify 通过。
   - 根因：该子测试断言 20 次打开里至少一次有 tick 落在“表面已改到钉住的高度、还没在该高度出帧”之间，以此证明帧守卫起作用；这是主机时序，不是 shell 的行为。单跑通过的那次也只有 1/11 次落在窗口里（`nix log` 的 `1 of 11 openings waited`），完整 verify 的负载下 0/20。
   - 改动（照 D20、D23 的先例）：守卫的判定移到 `shell/modules/bar/motion.mjs` 的 `surfaceReady`，`Popout.qml` 调用它；`tools/lib/bar-motion.test.mjs` 在函数上断言（表面在尺寸但最后一帧不在该尺寸时不开始，先写，未导出时失败）。开始的日志加上当时已出帧的高度；VM 里每次打开都断言开始时表面高度与已出帧高度都等于钉住的高度，落在窗口里的次数只记日志；打开从至多 20 次改为 5 次。
+- [x] T58b test-launcher 在完整 verify 中偶发失败
+  - 内容：T58a 的完整 verify（2026-12-18）里 test-launcher 失败于“Esc while the drawer follows a filter turns it back from where it is at its velocity (L4)”：调整动效等表面出帧 97 ms 后才开始，Esc 落在它的第 0 帧，转向时速度为 0，断言 `int(velocity) != 0` 失败。T58a 不改启动器。
+  - 根因：测试由 QEMU 先送 `zzqq` 再送 Esc，Esc 是否落在调整动效动起来之后取决于主机时序；`wait_for_output` 约每秒重试一次，等不进 221–483 ms 的动效。弹簧从静止起步，第 0 帧的速度本来就是 0，启动器的行为没错。
+  - 改动：只改测试。VM 里一条命令用 `wtype` 输入 `zzqq`，循环读 `state()` 直到抽屉高度离开打开时的值（至多 10 s），立即 `wtype -k Escape`；Esc 落在调整动效画出第一帧之后。断言不变：收回从改向处开始，速度不为 0（设计稿 L4）。第 1 轮审查打回了“只比对改向与收回速度相等”的改法：两边都为 0 也能过，丢了 L4 的非零速度，Esc 早于首帧时仍会误报。
+  - 完成标准：完整 verify 通过。
 - [ ] T59 用户 Skills 安装与签名（PRD 2.4）
   - 完成标准：`/ely/skills/user`，按 T42 定的信任根验签与权限清单。VM 测试签名错误拒装。
 - [ ] T60 越权确认弹窗（PRD 2.2、3 边界）

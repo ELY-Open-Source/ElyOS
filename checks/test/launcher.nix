@@ -247,6 +247,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       TOKENS = json.load(open("${../../design/tokens.json}"))
       ${desktop.motionHelpers (lib.getExe pkgs.nodejs)}
       WTYPE = "${lib.getExe pkgs.wtype}"
+      JQ = "${lib.getExe pkgs.jq}"
       SLEEP = "${sleep}"
       FOOT = "${lib.getExe pkgs.foot}"
       PERL = "${lib.getExe pkgs.perl}"
@@ -480,10 +481,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("Esc while the drawer follows a filter turns it back from where it is at its velocity (L4)"):
           open_with_keys()
-          wait_state(lambda state: state["settled"])
+          height = wait_state(lambda state: state["settled"])["drawer"]["height"]
           start = len(launcher_log())
-          machine.send_chars("zzqq")
-          machine.send_key("esc")
+          # One command in the VM types the filter and presses Esc once the drawer has moved, so Esc lands in the resize, past its first frame (TASKS.md T58b).
+          machine.succeed(user_shell(f"{WTYPE} zzqq && end=$((SECONDS + 10)) && until {ipc_line('launcher', 'state')} | {JQ} -e '.drawer.height != {height}' > /dev/null; do [ $SECONDS -lt $end ] || exit 1; done && {WTYPE} -k Escape"))
           wait_layer(False)
           lines = [line for line in launcher_log()[start:] if "launcher: drawer " in line]
           close = next(index for index, line in enumerate(lines) if "drawer close motion starts" in line)
