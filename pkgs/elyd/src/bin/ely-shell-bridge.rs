@@ -27,8 +27,8 @@ trait Chat {
     fn set_local_only(&self, enabled: bool) -> zbus::Result<()>;
 }
 
-/// An intent as `Intents.List` gives it: `(id, title, status, detail, due)`.
-type Intent = (u64, String, String, String, i64);
+/// An intent as `Intents.List` gives it: `(id, title, status, detail, due, created_at)`.
+type Intent = (u64, String, String, String, i64, i64);
 
 #[zbus::proxy(
     interface = "org.elyos.Ely.Intents",
@@ -149,8 +149,8 @@ async fn run() -> Result<(), Failure> {
     }
 }
 
-/// The title of intent `current`, of elyd's current intent when `None`; null when there is none or elyd cannot say.
-async fn intent(intents: &IntentsProxy<'_>, current: Option<u64>) -> Option<String> {
+/// The ID, creation time and title of intent `current`, of elyd's current intent when `None`; null when there is none or elyd cannot say.
+async fn intent(intents: &IntentsProxy<'_>, current: Option<u64>) -> Option<Value> {
     let title = async {
         let id = match current {
             Some(id) => id,
@@ -161,7 +161,12 @@ async fn intent(intents: &IntentsProxy<'_>, current: Option<u64>) -> Option<Stri
         }
         // The current intent is always one being worked on.
         let doing = intents.list(&["doing"]).await?;
-        Ok::<_, zbus::Error>(doing.into_iter().find(|row| row.0 == id).map(|row| row.1))
+        Ok::<_, zbus::Error>(
+            doing
+                .into_iter()
+                .find(|row| row.0 == id)
+                .map(|row| json!({ "id": id, "created": row.5, "title": row.1 })),
+        )
     };
     let title = title
         .await

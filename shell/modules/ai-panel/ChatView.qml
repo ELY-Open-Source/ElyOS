@@ -68,7 +68,7 @@ FocusScope {
         width: parent.width
         height: visible ? implicitHeight : 0
         visible: view.chat.intent !== null
-        text: visible ? Strings.text("ai.intent.current").replace("{title}", () => view.chat.intent) : ""
+        text: visible ? Strings.text("ai.intent.current").replace("{title}", () => view.chat.intent.title) : ""
         textFormat: Text.PlainText
         wrapMode: Text.NoWrap
         maximumLineCount: 1

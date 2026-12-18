@@ -1,0 +1,5 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 180
+NamespaceIndentation: All
+AllowShortFunctionsOnASingleLine: Empty

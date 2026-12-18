@@ -21,7 +21,7 @@ Scope {
     readonly property string unavailable: providers.length === 0 ? "ai.unavailable.no_provider" : bridge.localOnly === null ? "ai.error.unavailable" : ""
     property Request current: null
     readonly property bool busy: current !== null
-    // The title of elyd's current intent, null when there is none (docs/design.md section 11).
+    // elyd's current intent as {id, created, title}, null when there is none (docs/design.md section 11).
     readonly property var intent: bridge.intent
     readonly property alias messages: conversation
     // Test reader: provider changes and finished requests, in order.
@@ -31,6 +31,7 @@ Scope {
 
     // A reply ended with an error.
     signal failed
+    signal intentTold
     // Asked texts that send() refused, in the order asked; nothing of them was sent.
     signal refused(var texts)
 
@@ -271,6 +272,7 @@ Scope {
         id: bridge
 
         config: chat.config
+        onIntentTold: chat.intentTold()
         onLocalOnlyChanged: {
             if (localOnly !== null)
                 chat.takeLocalOnly(localOnly);

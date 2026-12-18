@@ -402,7 +402,8 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | --- | --- |
 | `SUPER + Space` | `qs ipc call launcher toggle` |
 | 单击 `SUPER`（按下到松开之间没有按其他键） | `qs ipc call launcher toggle`（跟随 caelestia，见下） |
-| `SUPER + A` | `qs ipc call ai-panel toggle` |
+| `SUPER + A` | `hl.plugin.ely.ai()`：ely-hyprland 插件在 Hyprland 的事件 socket 发 `ely>>ai`，ai-panel 收到后切换开合，同 `qs ipc call ai-panel toggle`（D59） |
+| `SUPER + I` | `hl.plugin.ely.intent_focus()`：切到当前意图记下的工作区（2.9） |
 | `SUPER + N` | `qs ipc call control-center toggle` |
 | `SUPER + SHIFT + N` | `qs ipc call notifications toggleDnd` |
 | `SUPER + L` | `qs ipc call lock lock` |
@@ -528,6 +529,8 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 - 全屏（`windows/fullscreen-on`、`windows/fullscreen-off`）：窗口放大到整屏，盖住边框和侧栏，约 530 ms；退出时反向，约 680 ms。
 - 浮动 / 平铺切换（`windows/float-toggle`、`windows/tile-toggle`）：窗口移动并改变大小到新位置，约 540 ms。
 - 特殊工作区（`windows/special-open`、`windows/special-close`）：打开一个空的特殊工作区时，桌面上看不到动画，侧栏工作区指示变化。
+
+**意图感知工作区**（ElyOS，D59）：外壳启动时先告诉插件没有当前意图（`hl.plugin.ely.intent(0, 0)`），之后每次收到桥的意图行（含与上次相同时；桥不在时按没有），调 `hl.plugin.ely.intent(<意图 ID>, <创建时间>)`，没有为 `0, 0`。外壳不在运行时插件保留最后告知的值。插件以 ID 与创建时间认意图（清除后 ID 从 1 重新编号）。一个意图第一次成为当前意图时，ely-hyprland 插件记下当时聚焦的工作区，之后不改；意图变化时不切换工作区（意图在用户打字时自动变化，D58）。`SUPER + I` 切到当前意图记下的工作区，没有当前意图或没记过时不动。记录只在 Hyprland 进程内，Hyprland 重启后清空。
 
 **ElyOS 的做法**（与它一致，令牌生成，写法见第 0 节“曲线”）：
 

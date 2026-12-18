@@ -48,7 +48,8 @@ fn source(conn: &Connection, intent: u64) -> (String, String) {
 const ICS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:a@b\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261218T090000Z\r\nSUMMARY:Review the budget\r\nDESCRIPTION:Q1 numbers\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a@b\r\nRECURRENCE-ID:20261225T090000Z\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261226T090000Z\r\nSUMMARY:Moved review\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
 #[test]
-fn an_added_intent_is_open_from_the_owner_and_hangs_under_an_existing_parent() {
+fn an_added_intent_is_open_from_the_owner_listed_with_its_creation_time_and_hangs_under_an_existing_parent()
+ {
     let (_dir, mut conn) = store();
     let parent = add_one(&mut conn, "Ship T55");
     let child = add(
@@ -70,7 +71,8 @@ fn an_added_intent_is_open_from_the_owner_and_hangs_under_an_existing_parent() {
             "Write the test".to_owned(),
             "open".to_owned(),
             "VM".to_owned(),
-            5
+            5,
+            2
         )
     );
     assert_eq!(source(&conn, child), ("user".to_owned(), String::new()));

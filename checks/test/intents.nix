@@ -67,6 +67,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
       import datetime
       import json
+      import re
       import shlex
 
       HOME = "/home/alice"
@@ -100,11 +101,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def call(app, unit, method):
           return as_app(app, unit, "call org.elyos.Ely /org/elyos/Ely", f"org.elyos.Ely.{method}")
 
-      # The bridge's LocalOnly lines interleave with its intent lines, so the last intent line is the one shown.
+      # The bridge's LocalOnly lines interleave with its intent lines, so the last intent line is the one shown; it carries the stored ID and creation time.
       def shows(title):
+          stored = [None] if title is None else rows(f"SELECT id, created_at AS created, title FROM intents WHERE title = '{title}'")
           def last(last_try):
               shown = [json.loads(line)["intent"] for line in machine.succeed(f"cat {BRIDGE}").splitlines() if "intent" in json.loads(line)]
-              return shown[-1:] == [title]
+              return shown[-1:] == stored
           retry(last, timeout=datetime.timedelta(seconds=60))
 
       # A run's own PID picks its log lines, not an earlier run's; broken.ics is the one file that does not parse.
@@ -139,7 +141,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           shows(None)
           assert current() == [{"intent": 0}], current()
           status, output = call("Notes", "00000007", "Intents List as 1 open")
-          assert status == 0 and output.strip() == 'a(tsssx) 1 1 "Write the report" "open" "For Monday" 0', output
+          assert status == 0 and re.fullmatch(r'a\(tsssxx\) 1 1 "Write the report" "open" "For Monday" 0 [1-9][0-9]*', output.strip()), output
           assert [row[:2] for row in audited("Intents.Add", "org.example.Notes")] == [("1", "allowed"), ("2", "allowed"), ("", "denied")], audited("Intents.Add", "org.example.Notes")
           assert [(target, json.loads(detail)) for target, _, detail in audited("Intents.SetStatus", "org.example.Notes")] == [("2", {"status": "doing"}), ("2", {"status": "done"})]
 

@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 // The ai-panel of docs/design.md section 11: the conversation with the configured providers, the ai-panel IPC target, AiState and PanelState.aiPanelOpen; its view is shown in the bar's popout under the AI entry (PanelState.aiView).
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import qs
 import qs.state
@@ -13,6 +14,18 @@ Scope {
     readonly property bool open: PanelState.aiPanelOpen
     // The refused texts last put at the start of the input.
     property string refused: ""
+
+    // Until the bridge says otherwise there is no current intent, also when it never runs (TASKS.md D59).
+    Component.onCompleted: tellIntent({
+        id: 0,
+        created: 0
+    })
+
+    // Tells the ely-hyprland plugin the current intent, {id: 0, created: 0} for none (TASKS.md D59).
+    function tellIntent(told: var): void {
+        console.info(`ai-panel: tells Hyprland the current intent is ${told.id} created ${told.created}`);
+        Hyprland.dispatch(`function() hl.plugin.ely.intent(${told.id}, ${told.created}) end`);
+    }
 
     function find(item: Item, name: string): Item {
         if (item.objectName === name && item.visible)
@@ -68,6 +81,36 @@ Scope {
                 Qt.callLater(view.focusInput);
             } else
                 view.menuOpen = false;
+        }
+    }
+
+    // The ely-hyprland plugin's AI entry and intent-aware workspaces (TASKS.md D59).
+    Connections {
+        target: Hyprland
+
+        function onRawEvent(event: HyprlandEvent): void {
+            if (event.name !== "ely")
+                return;
+            const [kind, ...fields] = event.data.split(",");
+            if (kind === "ai")
+                ipc.toggle();
+            else if (kind === "intent")
+                console.info(`ai-panel: Hyprland keeps intent ${fields[0]} created ${fields[1]} on workspace ${fields[2]}`);
+            else if (kind === "intent_focus")
+                console.info(`ai-panel: Hyprland focused workspace ${fields[0]} for the current intent`);
+            else
+                console.error(`ai-panel: an ely event of no known kind: ${event.data}`);
+        }
+    }
+
+    Connections {
+        target: conversation
+
+        function onIntentTold(): void {
+            root.tellIntent(conversation.intent ?? {
+                id: 0,
+                created: 0
+            });
         }
     }
 

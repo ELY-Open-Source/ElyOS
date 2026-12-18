@@ -12,6 +12,7 @@ verify 的完整形态依次跑：格式和 lint、类型检查、构建、测�
 
 - 系统：NixOS 26.11 flake，Hyprland 0.57.2；一方包在 `pkgs/`，NixOS 选项在 `modules/nixos/`（`ely.*`），用户层在 `modules/home/`（home-manager）。
 - 桌面外壳：Quickshell（QML），见 `shell/`。
+- Hyprland 插件：C++（`pkgs/ely-hyprland`，对系统的 Hyprland 构建，D59）。
 - 系统程序与自研应用：Rust（rust-overlay 按 `rust-toolchain.toml`，crane 构建）；有界面的用 GPUI + Ely-GPUI-Components。
 - AI 层：elyd 系统服务独占 `/ely`，接口为 D-Bus 与 MCP（`docs/elyd.md`）。
 

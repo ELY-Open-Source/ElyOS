@@ -566,6 +566,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert shell_log.count(f"reached its deadline of {LOCK_CONFIRM_SECONDS} s") == 4, shell_log
           machine.succeed(f"rm {HYPRCTL_HANGS}")
           machine.succeed(user_shell(f"systemctl --user stop {unit}"))
+          # The next subtest clicks; the error's end resizes the popout under the pointer.
+          wait_session(lambda state: state["error"] == "" and state["settled"])
           machine.send_key("esc")
           wait_session(closed)
 

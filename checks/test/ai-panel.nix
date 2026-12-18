@@ -75,9 +75,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
         keyringMissing.configuration.ely.desktop.ai.secretTool = "/nonexistent/secret-tool";
         bridgeGated.configuration.ely.desktop.ai.bridge = gatedBridge;
         localOnlyDenied.configuration.ely.ai.apps.ely-shell.scopes = lib.mkForce [ "chat" ];
+        # No providers: the shell never runs the bridge (T56).
+        aiOff.configuration.ely.ai.enable = lib.mkForce false;
       };
-      # Sets the current intent the panel shows (T55).
-      ely.ai.apps."org.example.Notes".scopes = [ "intents.write" ];
+      # Sets the current intent the panel shows (T55) and lists the creation times the plugin hears (T56).
+      ely.ai.apps."org.example.Notes".scopes = [
+        "intents.write"
+        "intents.read"
+      ];
       systemd.services = lib.mapAttrs' (
         name: port:
         lib.nameValuePair "ai-stub-${name}" {
@@ -179,15 +184,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def cmdline(pid):
           return machine.succeed(f"cat /proc/{pid}/cmdline").replace("\0", " ")
 
-      def restart_shell(specialisation, selected="ollama"):
-          machine.succeed(f"{BASE}/specialisation/{specialisation}/bin/switch-to-configuration test")
+      # Without a specialisation the shell restarts on the current configuration; while_stopped runs with no shell and no bridge.
+      def restart_shell(specialisation, selected="ollama", while_stopped=lambda: None, ready=None):
+          if specialisation is not None:
+              machine.succeed(f"{BASE}/specialisation/{specialisation}/bin/switch-to-configuration test")
           machine.succeed(user_shell("pkill -f '^[^ ]*/bin/quickshell( |$)'"))
           machine.wait_until_fails(QUICKSHELL, timeout=60)
           # The bridge ends once the shell's end closes its stdin; the next shell's bridge takes the same unit name.
           machine.wait_until_fails(user_shell("systemctl --user is-active --quiet ely-shell"), timeout=60)
+          while_stopped()
           reply = hypr(f"dispatch {shlex.quote('hl.dsp.exec_cmd(\"/run/current-system/sw/bin/ely-shell\")')}").strip()
           assert reply == "ok", reply
-          wait_state(lambda found: found["selected"] == selected and found["unavailable"] == "")
+          wait_state(ready or (lambda found: found["selected"] == selected and found["unavailable"] == ""))
 
       start_all()
       for name in PORTS:
@@ -581,6 +589,71 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: found["intent"] is None and found["settled"])
           assert bar_state()["popout"]["rect"]["height"] == before, (before, bar_state()["popout"])
 
+      with subtest("SUPER + A reaches the ai-panel through the ely-hyprland plugin; SUPER + I goes to the workspace the current intent was first current on, and an intent change moves nothing (T56, D59)"):
+          assert "ely-hyprland" in hypr("plugin list"), hypr("plugin list")
+          for open_after in (False, True):
+              machine.send_key("meta_l-a")
+              wait_state(lambda found: found["aiPanelOpen"] is open_after)
+          wait_state(lambda found: found["settled"] and found["inputFocused"])
+
+          def workspace():
+              return json.loads(hypr("-j activeworkspace"))["id"]
+
+          def focus(number):
+              hypr(f"dispatch {shlex.quote(f'hl.dsp.focus({{ workspace = {number} }})')}")
+              wait_for_output(machine, "true", lambda _: workspace() == number)
+
+          # The plugin's own report, through the ely event the shell logs, of the creation time it heard and the workspace it keeps for intent.
+          TELLS = "ai-panel: tells Hyprland the current intent is"
+
+          def report(intent, created, number):
+              return f"ai-panel: Hyprland keeps intent {intent} created {created} on workspace {number}"
+
+          def kept(start, intent, created, number):
+              wait_for_output(machine, "true", lambda _: report(intent, created, number) in shell_log()[start:])
+
+          listing = intents.replace(" busctl ", " busctl --json=short ")
+          units = iter(f"{n:08d}" for n in range(10, 100))
+
+          # The creation time elyd lists for intent: what elyd, the bridge and the shell must carry to the plugin.
+          def created(intent):
+              rows = json.loads(machine.succeed(user_shell(listing.format(unit=next(units)) + " List as 0")))["data"][0]
+              return next(row[5] for row in rows if row[0] == intent)
+
+          def current(unit, command, intent, number):
+              start = len(shell_log())
+              machine.succeed(user_shell(intents.format(unit=unit) + " " + command))
+              kept(start, intent, created(intent), number)
+
+          def intent_focus(number, stays):
+              start = len(shell_log())
+              machine.send_key("meta_l-i")
+              wait_for_output(machine, "true", lambda _: f"ai-panel: Hyprland focused workspace {number} for the current intent" in shell_log()[start:])
+              assert workspace() == (stays if number == 0 else number), (number, stays, workspace())
+
+          focus(2)
+          machine.succeed(user_shell(intents.format(unit="00000004") + " Add ssxt 'Write the notes' ''' 0 0"))
+          current("00000005", "SetStatus ts 2 doing", 2, 2)
+          assert workspace() == 2
+          focus(3)
+          machine.succeed(user_shell(intents.format(unit="00000006") + " Add ssxt 'Read the mail' ''' 0 0"))
+          current("00000007", "SetStatus ts 3 doing", 3, 3)
+          focus(1)
+          intent_focus(3, 1)
+          focus(1)
+          current("00000008", "SetStatus ts 2 doing", 2, 2)
+          assert workspace() == 1
+          intent_focus(2, 1)
+          # After a wipe elyd numbers intents from 1 again: the same ID with another creation time is another intent; the checks above show the real creation time arrives.
+          for number, made in ((1, 100), (3, 200)):
+              focus(number)
+              start = len(shell_log())
+              hypr(f"dispatch {shlex.quote(f'function() hl.plugin.ely.intent(7, {made}) end')}")
+              kept(start, 7, made, number)
+          focus(1)
+          intent_focus(3, 1)
+          wait_state(lambda found: found["settled"] and found["inputFocused"])
+
       with subtest("New chat shows only while the pointer or the keys are in the title row, a reply's copy and retry only while they are in that reply or the list scrolls (T34, docs/design.md 2.10)"):
           wait_state(lambda found: found["inputFocused"])
           wait_opacity("headerActions", 0)
@@ -860,6 +933,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: not found["localOnly"])
           assert stub_state("remote")["requests"] == requests
 
+      with subtest("A shell that starts tells Hyprland there is no intent, then the bridge's current intent, which keeps its workspace (T56, D59)"):
+          focus(1)
+          restart_shell(None)
+          made = created(2)
+          kept(0, 2, made, 2)
+          # The plugin's report of the start's telling can come before the new shell's event socket is up, so SUPER + I shows the order held.
+          log = shell_log()
+          assert log.index(f"{TELLS} 0 created 0") < log.index(f"{TELLS} 2 created {made}"), log
+          intent_focus(2, 1)
+
+      with subtest("A shell that starts after the current intent ended hears none from the bridge too, and SUPER + I then moves nothing (T56, D59)"):
+          focus(1)
+          restart_shell(None, while_stopped=lambda: machine.succeed(user_shell(intents.format(unit="00000009") + " SetStatus ts 2 done")))
+          wait_for_output(machine, "true", lambda _: shell_log().count(f"{TELLS} 0 created 0") == 2)
+          kept(0, 0, 0, 0)
+          intent_focus(0, 1)
+
       with subtest("A secret-tool that cannot start ends the wait with ai.error.no_key"):
           restart_shell("keyringMissing")
           ai_void("open")
@@ -879,6 +969,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: log.count("ai-panel: elyd refused to change local only") == refusals + 1)
           found = state()
           assert found["localOnly"] is False and found["unavailable"] == "", found
+
+      with subtest("A shell whose bridge never runs, with ely.ai off, tells Hyprland there is no intent, and SUPER + I then moves nothing (T56, D59)"):
+          # Back on the base configuration, where the bridge may read intents again.
+          restart_shell(None, while_stopped=lambda: machine.succeed(f"{BASE}/bin/switch-to-configuration test"))
+          focus(2)
+          machine.succeed(user_shell(intents.format(unit=next(units)) + " Add ssxt 'Pack the bags' ''' 0 0"))
+          current(next(units), "SetStatus ts 4 doing", 4, 2)
+          focus(1)
+          # The switch happens with no shell, so no bridge leaving can tell the plugin first.
+          restart_shell(None, while_stopped=lambda: machine.succeed(f"{BASE}/specialisation/aiOff/bin/switch-to-configuration test"), ready=lambda found: found["unavailable"] == STRINGS["ai.unavailable.no_provider"])
+          log = shell_log()
+          assert log.count(f"{TELLS} 0 created 0") == 1 and "the bridge to elyd" not in log, log
+          intent_focus(0, 1)
 
       with subtest("Neither the key nor the conversation is in the journal"):
           journal = machine.succeed("journalctl --no-pager -o cat")

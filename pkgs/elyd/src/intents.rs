@@ -29,8 +29,8 @@ const WAITING: usize = 64;
 /// What the model is asked to answer; not shown to the owner.
 const PROMPT: &str = "Read the owner's activity below and list the tasks they are working on or have committed to. Answer only JSON: {\"intents\": [{\"title\": short task name, \"detail\": one sentence or \"\", \"due\": deadline in milliseconds since 1970 UTC or 0}]}. Answer {\"intents\": []} when there is none.";
 
-/// `(id, title, status, detail, due)`, `due` 0 when there is none.
-pub type Row = (u64, String, String, String, i64);
+/// `(id, title, status, detail, due, created_at)`, `due` 0 when there is none.
+pub type Row = (u64, String, String, String, i64, i64);
 
 /// An intent's title, detail and due time.
 #[derive(Debug, Deserialize, PartialEq)]
@@ -90,7 +90,7 @@ pub fn list(conn: &Connection, statuses: &[String]) -> Result<Vec<Row>, Error> {
     };
     let mut statement = conn
         .prepare(&format!(
-            "SELECT id, title, status, detail, coalesce(due, 0) FROM intents{filter} ORDER BY id"
+            "SELECT id, title, status, detail, coalesce(due, 0), created_at FROM intents{filter} ORDER BY id"
         ))
         .map_err(sql)?;
     statement
@@ -101,6 +101,7 @@ pub fn list(conn: &Connection, statuses: &[String]) -> Result<Vec<Row>, Error> {
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
             ))
         })
         .and_then(Iterator::collect)

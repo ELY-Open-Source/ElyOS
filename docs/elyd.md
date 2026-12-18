@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 10。依据 PRD 1、2.2、2.3、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 11。依据 PRD 1、2.2、2.3、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -66,7 +66,7 @@
 
 ### `org.elyos.Ely.Intents`
 
-- `List(as statuses) → a(tsssx)`：`(id, title, status, detail, due)`，`due` 为 0 表示无（`intents.read`）。`statuses` 为空列出全部，按 ID 升序；状态取 `open`、`doing`、`done`、`dropped`，别的为 `Invalid`。
+- `List(as statuses) → a(tsssxx)`：`(id, title, status, detail, due, created_at)`，`due` 为 0 表示无，`created_at` 为毫秒（`intents.read`）。清除后意图 ID 从 1 重新编号，ID 与 `created_at` 合起来才认出同一个意图（D59）。`statuses` 为空列出全部，按 ID 升序；状态取 `open`、`doing`、`done`、`dropped`，别的为 `Invalid`。
 - `Add(s title, s detail, x due, t parent) → t id`（`parent` 为 0 表示无）、`Update(t id, s title, s detail, x due)`、`SetStatus(t id, s status)`（`intents.write`）。标题去掉首尾空白后存；为空、标题或详情含 NUL（D-Bus 字符串不能含 NUL）、`due` 小于 0 为 `Invalid`。`Add` 的意图为 `open`，来源 `user`；`parent` 不存在为 `NotFound`。新意图没有子意图，挂到父意图下不会成环。`Update`、`SetStatus` 的 ID 不存在为 `NotFound`。`NotFound` 审计记 `denied`，`detail` 为错误信息；其余失败同 `Memory`：审计行在提交之前写，写不了则不生效，通过授权后失败的调用另写一行 `allowed`，`detail` 为错误。
 - 属性 `Current`（t，0 表示无），变化时发 `PropertiesChanged`；只带 ID，标题由有 `intents.read` 的调用方再查。当前意图的标题、详情或 `due` 被 `Update`、`CalendarPut` 改了，也发一次；`Evolution.Wipe` 之后发 0。每次发出的值是发出时库里的当前意图，各次依次发出，所以最后一次是最后提交的值。`Update`、`SetStatus`、`CalendarPut`、`CalendarRemove` 的改动提交后通知失败时，调用返回 `Failed`，另写一行 `allowed`，`detail` 为错误，以 `the change is made, but` 开头：改动仍然有效。抽取没有调用方，通知失败记警告，监听方停在旧值，直到下一次变化。读 `Current` 要 `intents.read`，审计 `Intents.Current`。`SetStatus` 设为 `doing` 的意图成为当前意图；当前意图改成别的状态后没有当前意图。当前意图总是 `doing`。
 - 抽取（D58）：一轮对话的回答写进 journal 后（随后发 `Done`），elyd 把这一问与回答；每次 `Terminal.Event` 写进 journal 后，把 `<cwd>$ <command>` 与退出码，排进一个后台队列（至多 64 个，满了丢弃并记警告）。一个任务依次处理：只问本地推理服务的对话模型（非流式 `/chat/completions`，`response_format` 为 `json_object`），回答必须是 `{"intents": [{"title", "detail", "due"}]}`（`detail`、`due` 可省，`due` 为毫秒，0 表示无），每条意图是 JSON 对象；不是这个形式或其中一条无效，记警告（只写错误种类与位置，不写回答的文字），什么都不存。每条意图：有标题相同的 `open` 或 `doing` 意图就取它，否则新建，来源 `conversation`（`source_ref` 为请求 ID）或 `terminal`（`<应用 ID>@<ts>`）；都设为 `doing`，最后一条成为当前意图，变化时发 `PropertiesChanged`。排队时记下最近一次清除的时刻，写入前在读锁下再比较，不同就丢弃：清除之前的对话与命令不进清除之后的库。日志只写意图 ID 与来源种类，不写标题与文字。
@@ -204,3 +204,4 @@
 | 8 | 第 3 节写明 `Terminal.Event` 的条目字段、行的来源与发送条件、`ts` 单位，ctl socket 的路径、打开条件、动作与会话的取法和回复；第 4 节写明 `Terminal.AuthorizeCtl` 的 `detail` 格式（T53）。 |
 | 9 | 第 1 节加 `ely-collect` 与采集的标记、事件格式、socket 与过滤；第 3 节加 `Agent.IndexList`，写明 `IndexPut`、`IndexRemove` 的校验、替换与错误，`ely-agent` 的扫描、分类与分块；第 1 节写明关闭采集时不开 socket、不提供 `Agent`，事件带 fanotify 组的建立时刻、组不晚于最近一次清除的连接被丢弃；第 4 节写明 `Agent.Index*` 的 `target`、`detail`（T54）。 |
 | 10 | 第 3 节写明 `Intents` 各方法的校验、错误、审计与当前意图的规则，读 `Current` 要 `intents.read`，`PropertiesChanged` 的时机与取值及通知失败的审计，`Wipe` 广播失败的审计；加意图抽取（对话与终端命令经本地模型）与 `Agent.CalendarList`，写明 `CalendarPut`、`CalendarRemove` 的解析与错误，`ely-agent` 扫 `~/.calendars`；第 4 节加 `Agent.Calendar*` 的行，写明 `Intents.*` 的 `detail`（T55，D58）。 |
+| 11 | 第 3 节：`Intents.List` 的每行加 `created_at`（D59）。 |
