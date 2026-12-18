@@ -218,6 +218,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
             output = machine.succeed(as_unit(user, unit, f"busctl --system --json=short call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Audit Query xxssu 0 {FOREVER} '{app}' '{action}' 1000"))
             return [tuple(row) for row in json.loads(output)["data"][0]]
 
+        # ely-agent registers again with a restarted elyd and scans; waiting for both keeps its audit rows out of what follows.
+        def restart_elyd():
+            machine.succeed("systemctl restart elyd.service")
+            invocation = machine.succeed("systemctl show -P InvocationID elyd.service").strip()
+            machine.wait_until_succeeds(f"journalctl --no-pager -o cat _SYSTEMD_INVOCATION_ID={invocation} --grep 'ely-agent registered as'")
+            agent = machine.succeed("runuser -u ely -- env XDG_RUNTIME_DIR=/run/user/$(id -u ely) systemctl --user show -P MainPID ely-agent.service").strip()
+            machine.wait_until_succeeds(f"journalctl --no-pager -o cat _PID={agent} --grep 'scanned the calendars'")
+
         def infer(user, path, body):
             return machine.execute(f"runuser -u {user} -- curl -sS --fail --unix-socket {SOCKET} http://localhost{path} -H 'Content-Type: application/json' -d '{json.dumps(body)}' 2>&1")
 
@@ -398,7 +406,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.wait_until_succeeds("grep -qF NameAcquired /tmp/changed.txt")
             local_only(True)
             machine.wait_until_succeeds("grep -A1 LocalOnlyChanged /tmp/changed.txt | grep -qF 'boolean true'")
-            machine.succeed("systemctl restart elyd.service")
+            restart_elyd()
             assert read_local_only() == "b true"
             count = len(requests())
             status, lines = turn("s-cloud", "Hello", {"provider": "stub", "credential": CREDENTIAL})
@@ -537,15 +545,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
         with subtest("The audit outlives a restart"):
             before = query("ely", VIEWER)
-            machine.succeed("systemctl restart elyd.service")
+            restart_elyd()
             after = query("ely", VIEWER)
-            assert after[: len(before)] == before and len(after) == len(before) + 1, (before, after)
+            assert after[: len(before)] == before, (before, after)
+            added = [row[1:5] for row in after[len(before):] if row[1] != "ely-agent"]
+            assert added == [("org.example.Audit-viewer", "Audit.Query", "", "allowed")], added
 
         with subtest("A stray entry in /ely keeps elyd from starting and names its path"):
             machine.succeed("touch /ely/stray")
             machine.fail("systemctl restart elyd.service")
             machine.wait_until_succeeds("journalctl -u elyd.service | grep -F '/ely/stray: not one of'")
-            machine.succeed("rm /ely/stray", "systemctl restart elyd.service")
+            machine.succeed("rm /ely/stray")
+            restart_elyd()
             query("ely", VIEWER)
 
         with subtest("Wipe is for evolution.manage alone; it ends the turns in progress, empties /ely down to new stores, the models and 'local only', audits itself first in the new journal and announces 'local only'"):

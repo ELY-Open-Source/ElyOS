@@ -25,6 +25,18 @@ pub fn app_id(cgroup: &str) -> Option<String> {
     (!id.is_empty() && !id.chars().any(char::is_control) && escape(&id) == escaped).then_some(id)
 }
 
+/// The Skill run whose unit `ely-skill-<run>.service` holds the process whose `/proc/<pid>/cgroup` reads `cgroup` (TASKS.md D61), or `None` when it is in no such unit.
+pub fn run_id(cgroup: &str) -> Option<String> {
+    let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let run = path
+        .rsplit('/')
+        .next()?
+        .strip_prefix("ely-skill-")?
+        .strip_suffix(".service")?;
+    (run.len() == 32 && run.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .then(|| run.to_owned())
+}
+
 /// `systemd-escape` of an application ID, as the launcher writes it: ASCII letters, digits, `:`, `_` and a non-leading `.` stay, every other byte becomes `\xNN`.
 fn escape(id: &str) -> String {
     id.bytes()
@@ -90,6 +102,25 @@ mod tests {
             app_id(&cgroup("ely-agent.service")).as_deref(),
             Some("ely-agent")
         );
+    }
+
+    #[test]
+    fn only_a_skill_run_unit_gives_its_run() {
+        let run = "0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            run_id(&cgroup(&format!("ely-skill-{run}.service"))).as_deref(),
+            Some(run)
+        );
+        assert_eq!(app_id(&cgroup(&format!("ely-skill-{run}.service"))), None);
+        for unit in [
+            "ely-skill-0123.service",
+            "ely-skill-0123456789ABCDEF0123456789abcdef.service",
+            "ely-skill-0123456789abcdef0123456789abcdef.scope",
+            "app-ely-foo-0000001a.service",
+            "ely-agent.service",
+        ] {
+            assert_eq!(run_id(&cgroup(unit)), None, "{unit}");
+        }
     }
 
     #[test]

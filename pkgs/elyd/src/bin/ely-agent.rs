@@ -1,6 +1,10 @@
-//! ely-agent: reads the owner's files for elyd's full local index and the owner's calendar events for elyd's intents (docs/elyd.md section 3). It runs as the owner's user service `ely-agent.service`, scans the home at start and every `EVERY`, and sends each new or changed file's text in chunks; elyd embeds and keeps them, and forgets the files that went. It never logs a file's path or text.
+//! ely-agent: runs the Skills elyd hands it in their sandboxes (`skill_run`, TASKS.md D61); with `--index`, it also reads the owner's files for elyd's full local index and the owner's calendar events for elyd's intents (docs/elyd.md section 3). It runs as the owner's user service `ely-agent.service`, scans the home at start and every `EVERY`, and sends each new or changed file's text in chunks; elyd embeds and keeps them, and forgets the files that went. It never logs a file's path or text.
 #[path = "../chunk.rs"]
 mod chunk;
+#[path = "../permissions.rs"]
+mod permissions;
+#[path = "../skill_run.rs"]
+mod skill_run;
 
 use chunk::CHUNK;
 use log::{debug, error, info, warn};
@@ -35,6 +39,19 @@ trait Agent {
     fn calendar_put(&self, path: &str, uid: &str, ics: &str) -> zbus::Result<()>;
     fn calendar_remove(&self, path: &str, uid: &str) -> zbus::Result<()>;
     fn calendar_list(&self) -> zbus::Result<Vec<(String, String)>>;
+    fn register(&self) -> zbus::Result<()>;
+    fn run_done(&self, run: &str, exit: i32, output: &str) -> zbus::Result<()>;
+    fn request_permission(&self, run: &str, permission: &str) -> zbus::Result<bool>;
+    #[zbus(signal)]
+    fn run_requested(
+        &self,
+        run: String,
+        skill: String,
+        nar: zbus::zvariant::Fd<'_>,
+        input: String,
+        cwd: String,
+        permissions: String,
+    ) -> zbus::Result<()>;
 }
 
 /// How often the home is scanned (docs/elyd.md section 3).
@@ -62,10 +79,55 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<Infallible, String> {
+    let index = match std::env::args().nth(1).as_deref() {
+        None => false,
+        Some("--index") => true,
+        Some(other) => {
+            return Err(format!(
+                "unknown argument {other}; usage: ely-agent [--index]"
+            ));
+        }
+    };
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
+    let runs_dir =
+        PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?)
+            .join("ely-skills");
+    skill_run::clear(&runs_dir)?;
     let bus = zbus::blocking::Connection::system()
         .map_err(|e| format!("connecting to the system bus: {e}"))?;
     let elyd = AgentProxyBlocking::new(&bus).map_err(|e| format!("reaching elyd: {e}"))?;
+    let requests = elyd
+        .receive_run_requested()
+        .map_err(|e| format!("subscribing to RunRequested: {e}"))?;
+    let mut owners = zbus::blocking::fdo::DBusProxy::new(&bus)
+        .and_then(|names| names.receive_name_owner_changed_with_args(&[(0, "org.elyos.Ely")]))
+        .map_err(|e| format!("watching elyd on the bus: {e}"))?;
+    elyd.register()
+        .map_err(|e| format!("elyd's Register failed: {e}"))?;
+    info!("ely-agent: registered with elyd");
+    // A restarted elyd has forgotten the registration; systemd starts ely-agent again, which registers anew.
+    std::thread::spawn(move || {
+        owners.next();
+        error!("ely-agent: elyd left or changed on the bus");
+        std::process::exit(1);
+    });
+    let (runs, runs_home) = (elyd.clone(), home.clone());
+    let skills =
+        std::thread::spawn(move || skill_run::serve(&runs, requests, &runs_home, &runs_dir));
+    if !index {
+        return match skills.join() {
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err("the Skill runs panicked".to_owned()),
+        };
+    }
+    std::thread::spawn(move || {
+        let failure = match skills.join() {
+            Ok(Err(e)) => e,
+            Err(_) => "the Skill runs panicked".to_owned(),
+        };
+        error!("ely-agent: {failure}");
+        std::process::exit(1);
+    });
     loop {
         scan(&elyd, &home)?;
         calendars(&elyd, &home)?;

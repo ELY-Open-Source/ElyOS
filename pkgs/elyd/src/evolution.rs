@@ -41,6 +41,8 @@ impl Evolution {
         let root = &self.elyd.root;
         let local_only = store::local_only(root, now_ms()).map_err(Error::failed)?;
         chat::end_all(&self.turns).await;
+        // Their input and directory stay out of the new audit (docs/ely-data.md section 9).
+        crate::runs::end(&self.elyd, connection, |_| true, "cancelled", false).await;
         info!("elyd: {} wipes /ely", caller.app);
         let now = now_ms();
         let wiped = store::wipe(root)

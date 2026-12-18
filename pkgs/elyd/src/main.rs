@@ -11,6 +11,9 @@ mod index;
 mod intents;
 mod memory;
 mod models;
+mod nar;
+mod permissions;
+mod runs;
 mod skills;
 mod store;
 mod terminal;
@@ -80,6 +83,7 @@ fn run() -> Result<Infallible, String> {
         lookups,
         gate: tokio::sync::RwLock::new(()),
         wiped: std::sync::atomic::AtomicI64::new(i64::MIN),
+        runs: runs::Runs::default(),
     });
     let chat = chat::Chat::new(
         Arc::clone(&elyd),
@@ -88,7 +92,10 @@ fn run() -> Result<Infallible, String> {
         models.embedding.model.sha256.clone(),
     )?;
     let memory = memory::Memory(chat.recall());
-    let agent = collect.then(|| index::Agent(chat.recall()));
+    let agent = index::Agent {
+        recall: chat.recall(),
+        collect,
+    };
     let evolution = evolution::Evolution {
         elyd: Arc::clone(&elyd),
         turns: chat.turns(),
@@ -100,26 +107,49 @@ fn run() -> Result<Infallible, String> {
     if collect {
         collect::serve(Arc::clone(&elyd), user.dir)?;
     }
-    let _connection = zbus::blocking::connection::Builder::system()
-        .and_then(|builder| builder.name("org.elyos.Ely"))
+    let watching = Arc::clone(&elyd);
+    let connection = zbus::blocking::connection::Builder::system()
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", bus::Audit(elyd)))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", chat))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", memory))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", intents))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", skills))
-        .and_then(|builder| match agent {
-            Some(agent) => builder.serve_at("/org/elyos/Ely", agent),
-            None => Ok(builder),
-        })
+        .and_then(|builder| builder.serve_at("/org/elyos/Ely", agent))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", evolution))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", terminal))
         .and_then(|builder| builder.build())
         .map_err(|e| format!("serving org.elyos.Ely: {e}"))?;
+    // Watched before the name is taken, so no ely-agent can register and leave unseen.
+    let owners = zbus::blocking::fdo::DBusProxy::new(&connection)
+        .and_then(|bus| bus.receive_name_owner_changed())
+        .map_err(|e| format!("watching the bus's names: {e}"))?;
+    connection
+        .request_name("org.elyos.Ely")
+        .map_err(|e| format!("taking org.elyos.Ely: {e}"))?;
     info!(
         "elyd: serving org.elyos.Ely for {owner_name} (UID {owner}), collection {}",
         if collect { "on" } else { "off" }
     );
-    loop {
-        std::thread::park();
+    // A run's ely-agent that leaves the bus never sends its RunDone (docs/elyd.md section 3).
+    for change in owners {
+        let args = change
+            .args()
+            .map_err(|e| format!("reading NameOwnerChanged: {e}"))?;
+        if let (zbus::names::BusName::Unique(name), None) = (args.name(), args.new_owner().as_ref())
+        {
+            zbus::block_on(async {
+                let _gate = watching.gate.read().await;
+                let left = |run: &runs::Run| run.agent.as_str() == name.as_str();
+                runs::end(
+                    &watching,
+                    connection.inner(),
+                    left,
+                    "ely-agent left the bus",
+                    true,
+                )
+                .await;
+            });
+        }
     }
+    Err("the bus's NameOwnerChanged signals ended".to_owned())
 }

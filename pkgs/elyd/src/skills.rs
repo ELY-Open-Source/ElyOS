@@ -1,29 +1,68 @@
-//! `org.elyos.Ely.Skills` (docs/elyd.md section 3): the system Skills of `/etc/ely/skills.json`, each loading only when every file under it is sealed with fs-verity and measures the digest recorded at build time (docs/skills.md section 5).
+//! `org.elyos.Ely.Skills` (docs/elyd.md section 3): the system Skills of `/etc/ely/skills.json`, each loading only when every file under it is sealed with fs-verity and measures the digest recorded at build time (docs/skills.md section 5), and run by `ely-agent` in its sandbox (TASKS.md D61).
 
-use crate::bus::{Elyd, Error};
-use log::error;
+use crate::bus::{Caller, Elyd, Error};
+use crate::permissions::Permissions;
+use crate::runs::{self, Run};
+use log::{error, info};
 use nix::errno::Errno;
 use nix::fcntl::OFlag;
+use nix::sys::memfd::{MFdFlags, memfd_create};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::os::fd::AsRawFd;
+use std::io::{Read, Write};
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use zbus::interface;
 use zbus::message::Header;
+use zbus::object_server::SignalEmitter;
 
 const SYSTEM: &str = "/etc/ely/skills.json";
 
 const FS_VERITY_HASH_ALG_SHA256: u16 = 1;
 
-/// A system Skill as `ely.skills` builds it: its store path and the fs-verity digest of each file under it, as lowercase hex.
+/// The most `Skills.Run` takes in `input` and `cwd` together, as `Memory` takes in a text.
+const LONGEST: usize = 64 * 1024;
+
+/// A system Skill as `ely.skills` builds it: its store path, the fs-verity digest of each file under it as lowercase hex, and its manifest.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Declared {
     path: PathBuf,
     files: BTreeMap<String, String>,
+    permissions: Permissions,
+}
+
+/// The system Skills `ely.skills` declares.
+fn declared() -> Result<BTreeMap<String, Declared>, Error> {
+    let text =
+        std::fs::read_to_string(SYSTEM).map_err(|e| Error::failed(format!("{SYSTEM}: {e}")))?;
+    serde_json::from_str(&text).map_err(|e| Error::failed(format!("{SYSTEM}: {e}")))
+}
+
+/// The NAR of `files` on a read-only descriptor of a memory file.
+fn nar(files: BTreeMap<String, File>) -> Result<File, String> {
+    let memory = File::from(
+        memfd_create(c"ely-skill", MFdFlags::MFD_CLOEXEC)
+            .map_err(|e| format!("creating a memory file: {e}"))?,
+    );
+    let mut out = std::io::BufWriter::new(&memory);
+    crate::nar::write(files, &mut out)?;
+    out.flush().map_err(|e| format!("writing the NAR: {e}"))?;
+    drop(out);
+    File::open(format!("/proc/self/fd/{}", memory.as_raw_fd()))
+        .map_err(|e| format!("reopening the NAR read-only: {e}"))
+}
+
+/// A random run ID, 32 lowercase hex digits.
+fn run_id() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    File::open("/dev/urandom")
+        .and_then(|mut random| random.read_exact(&mut bytes))
+        .map_err(|e| format!("reading /dev/urandom: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// `struct fsverity_digest` with room for a SHA-256 digest.
@@ -88,34 +127,33 @@ fn walk(dir: &Path, relative: &Path, found: &mut Vec<String>) -> Result<(), Stri
     Ok(())
 }
 
-/// Why `declared` may not load, or `None` when the files under its path are the recorded ones, each sealed with its recorded digest.
-fn refusal(declared: &Declared) -> Option<String> {
+/// The files under `declared`'s path, opened, when they are the recorded ones and each opened file is sealed with its recorded digest; otherwise why it may not load. A sealed file does not change, so what is read from these is what was measured.
+fn opened(declared: &Declared) -> Result<BTreeMap<String, File>, String> {
     let mut found = Vec::new();
-    if let Err(e) = walk(&declared.path, Path::new(""), &mut found) {
-        return Some(e);
-    }
+    walk(&declared.path, Path::new(""), &mut found)?;
     found.sort();
     let recorded: Vec<&String> = declared.files.keys().collect();
     if found.iter().collect::<Vec<_>>() != recorded {
-        return Some(format!(
+        return Err(format!(
             "its files are {found:?}, not the recorded {recorded:?}"
         ));
     }
-    declared.files.iter().find_map(|(name, recorded)| {
-        let measured = File::options()
-            .read(true)
-            .custom_flags(OFlag::O_NOFOLLOW.bits())
-            .open(declared.path.join(name))
-            .map_err(|e| format!("opening it: {e}"))
-            .and_then(|file| measure(&file));
-        match measured {
-            Ok(measured) if &measured == recorded => None,
-            Ok(measured) => Some(format!(
-                "{name} measures fs-verity digest {measured}, not the recorded {recorded}"
-            )),
-            Err(e) => Some(format!("{name}: {e}")),
-        }
-    })
+    (declared.files.iter())
+        .map(|(name, recorded)| {
+            let file = File::options()
+                .read(true)
+                .custom_flags(OFlag::O_NOFOLLOW.bits())
+                .open(declared.path.join(name))
+                .map_err(|e| format!("{name}: opening it: {e}"))?;
+            match measure(&file) {
+                Ok(measured) if &measured == recorded => Ok((name.clone(), file)),
+                Ok(measured) => Err(format!(
+                    "{name} measures fs-verity digest {measured}, not the recorded {recorded}"
+                )),
+                Err(e) => Err(format!("{name}: {e}")),
+            }
+        })
+        .collect()
 }
 
 pub struct Skills(pub Arc<Elyd>);
@@ -130,20 +168,134 @@ impl Skills {
         let _gate = self.0.gate.read().await;
         let caller = self.0.caller(&header);
         self.0.authorize(&caller, "skills.run", "Skills.List", "")?;
-        let text =
-            std::fs::read_to_string(SYSTEM).map_err(|e| Error::failed(format!("{SYSTEM}: {e}")))?;
-        let declared: BTreeMap<String, Declared> =
-            serde_json::from_str(&text).map_err(|e| Error::failed(format!("{SYSTEM}: {e}")))?;
-        Ok(declared
+        Ok(declared()?
             .into_iter()
-            .filter_map(|(name, skill)| match refusal(&skill) {
-                None => Some((name, "system".to_owned(), "active".to_owned(), true, true)),
-                Some(reason) => {
+            .filter_map(|(name, skill)| match opened(&skill) {
+                Ok(_) => Some((name, "system".to_owned(), "active".to_owned(), true, true)),
+                Err(reason) => {
                     error!("elyd: the system Skill {name} does not load: {reason}");
                     None
                 }
             })
             .collect())
+    }
+
+    /// Hands a run of the system Skill `name` to the registered `ely-agent`: `input` is the command line as a JSON string array, `cwd` the manifest's `$CWD`; `RunFinished` tells the caller how it ended (TASKS.md D61).
+    async fn run(
+        &self,
+        name: String,
+        input: String,
+        cwd: String,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
+    ) -> Result<String, Error> {
+        let _gate = self.0.gate.read().await;
+        let caller = self.0.caller(&header);
+        self.0.check(&caller, "skills.run", "Skills.Run", &name)?;
+        let started = self
+            .start(&caller, &header, connection, &name, &input, &cwd)
+            .await;
+        if let Err(e) = &started {
+            let detail = serde_json::json!({ "input": input, "cwd": cwd, "error": e.to_string() });
+            self.0
+                .audit(&caller, "Skills.Run", &name, &detail.to_string())?;
+        }
+        started
+    }
+
+    #[zbus(signal)]
+    pub async fn run_finished(
+        emitter: &SignalEmitter<'_>,
+        run: &str,
+        exit: i32,
+        output: &str,
+    ) -> zbus::Result<()>;
+}
+
+impl Skills {
+    async fn start(
+        &self,
+        caller: &Caller,
+        header: &Header<'_>,
+        connection: &zbus::Connection,
+        name: &str,
+        input: &str,
+        cwd: &str,
+    ) -> Result<String, Error> {
+        if input.len() + cwd.len() > LONGEST {
+            return Err(Error::Invalid(format!(
+                "input and cwd are longer than {LONGEST} bytes"
+            )));
+        }
+        let command: Vec<String> = serde_json::from_str(input)
+            .map_err(|e| Error::Invalid(format!("input is not a JSON string array: {e}")))?;
+        if command.first().is_none_or(String::is_empty) {
+            return Err(Error::Invalid("input names no program".to_owned()));
+        }
+        if !Path::new(cwd).is_absolute() || cwd.contains('\0') {
+            return Err(Error::Invalid(format!(
+                "cwd {cwd:?} is not an absolute path"
+            )));
+        }
+        let skill = declared()?
+            .remove(name)
+            .ok_or_else(|| Error::NotFound(format!("no system Skill {name}")))?;
+        let files = opened(&skill).map_err(|reason| {
+            Error::failed(format!("the system Skill {name} does not load: {reason}"))
+        })?;
+        let agent = (self.0.runs.registered("ely-agent"))
+            .ok_or_else(|| Error::failed("no ely-agent is registered".to_owned()))?;
+        let nar = nar(files).map_err(Error::failed)?;
+        let id = run_id().map_err(Error::failed)?;
+        let permissions = serde_json::to_string(&skill.permissions)
+            .map_err(|e| Error::failed(format!("the manifest of {name}: {e}")))?;
+        let asking = header
+            .sender()
+            .ok_or_else(|| Error::failed("a call came without a sender".to_owned()))?;
+        let detail = serde_json::json!({ "run": id, "input": input, "cwd": cwd });
+        self.0
+            .audit(caller, "Skills.Run", name, &detail.to_string())?;
+        self.0.runs.start(
+            &self.0,
+            id.clone(),
+            Run {
+                skill: name.to_owned(),
+                caller: asking.to_owned().into(),
+                app: caller.app.clone(),
+                agent: agent.clone(),
+                input: input.to_owned(),
+                cwd: cwd.to_owned(),
+                scopes: runs::scopes(&skill.permissions),
+            },
+        )?;
+        let sent = match SignalEmitter::new(connection, crate::chat::PATH)
+            .map(|emitter| emitter.set_destination(agent.into()))
+        {
+            Ok(emitter) => {
+                crate::index::Agent::run_requested(
+                    &emitter,
+                    &id,
+                    name,
+                    nar.as_fd().into(),
+                    input,
+                    cwd,
+                    &permissions,
+                )
+                .await
+            }
+            Err(e) => Err(e),
+        };
+        match sent {
+            Ok(()) => info!("elyd: run {id} of {name} handed to ely-agent"),
+            Err(e) => match self.0.runs.abandon(&id) {
+                Some(_) => {
+                    return Err(Error::failed(format!("handing run {id} to ely-agent: {e}")));
+                }
+                // Whoever took the run from the runs ended it and told the caller.
+                None => info!("elyd: run {id} of {name} ended while it was handed over: {e}"),
+            },
+        }
+        Ok(id)
     }
 }
 
@@ -158,6 +310,7 @@ mod tests {
                 .iter()
                 .map(|name| ((*name).to_owned(), "00".repeat(32)))
                 .collect(),
+            permissions: Permissions::default(),
         }
     }
 
@@ -167,18 +320,18 @@ mod tests {
         std::fs::create_dir(dir.path().join("scripts")).unwrap();
         std::fs::write(dir.path().join("SKILL.md"), "---\n").unwrap();
         std::fs::write(dir.path().join("scripts/run"), "").unwrap();
-        let extra = refusal(&declared(dir.path(), &["SKILL.md"])).unwrap();
+        let extra = opened(&declared(dir.path(), &["SKILL.md"])).unwrap_err();
         assert!(extra.contains("not the recorded"), "{extra}");
-        let missing = refusal(&declared(
+        let missing = opened(&declared(
             dir.path(),
             &["SKILL.md", "scripts/go", "scripts/run"],
         ))
-        .unwrap();
+        .unwrap_err();
         assert!(missing.contains("not the recorded"), "{missing}");
-        let unsealed = refusal(&declared(dir.path(), &["SKILL.md", "scripts/run"])).unwrap();
+        let unsealed = opened(&declared(dir.path(), &["SKILL.md", "scripts/run"])).unwrap_err();
         assert!(unsealed.starts_with("SKILL.md: "), "{unsealed}");
         std::os::unix::fs::symlink("SKILL.md", dir.path().join("link")).unwrap();
-        let link = refusal(&declared(dir.path(), &["SKILL.md", "scripts/run"])).unwrap();
+        let link = opened(&declared(dir.path(), &["SKILL.md", "scripts/run"])).unwrap_err();
         assert_eq!(link, "link is neither a file nor a directory");
     }
 }

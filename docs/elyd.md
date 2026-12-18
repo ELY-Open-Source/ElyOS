@@ -1,13 +1,13 @@
 # elyd 接口规范
 
-规范版本 12。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 13。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
 | 进程 | 运行身份 | 职责 |
 | --- | --- | --- |
 | `elyd` | 系统服务，用户与组 `elyd`（`ely.ai.enable`，T47） | 独占 `/ely`；授权、审计、模型路由；系统 D-Bus 名 `org.elyos.Ely`，对象 `/org/elyos/Ely` |
-| `ely-agent` | 主人（第 2 节）的 systemd 用户服务，`ely.ai.collect.enable` 时运行（T54） | 替 elyd 读主人的文件（全量索引 T54、日程 D48），在沙箱里运行 Skill（T58）；elyd 读不到用户文件 |
+| `ely-agent` | 主人（第 2 节）的 systemd 用户服务，随 `ely.ai` 运行；`ely.ai.collect.enable` 时带 `--index`（T54、T58） | 在沙箱里运行 Skill（T58）；带 `--index` 时替 elyd 读主人的文件（全量索引 T54、日程 D48）；elyd 读不到用户文件 |
 | `ely-collect` | 系统服务，root，能力只有 `CAP_SYS_ADMIN` 与 `CAP_DAC_READ_SEARCH`，`ely.ai.collect.enable` 时运行（T54） | 用 fanotify 采集主人进程的启动与文件打开，交给 elyd 过滤（PRD 1） |
 | 推理服务 | 系统服务 `llama-cpp`，用户与组 `ely-inference`，在 D50 的推理 slice 里（T48） | llama.cpp 的路由模式，一份预设载入对话与嵌入两个模型；按需加载，内存压力下由 systemd-oomd 连同已载入的模型一起结束 |
 | `ely-configd` | 系统服务，root | 系统配置通道，第 6 节；elyd 不能构建或切换系统（PRD 3 边界） |
@@ -15,7 +15,7 @@
 - Rust，D-Bus 用 zbus。总线策略只允许 `elyd` 用户占用 `org.elyos.Ely`，只允许 root 占用 `org.elyos.Config`；授权由两个服务自己做。
 - 推理服务对外只有 Unix 套接字 `/run/ely-inference/llama.sock`（`ely.ai.socket`），目录 0750、属组 `ely-inference`；这个组是 `ely-inference` 的主组，附加成员只有 `elyd`。服务在自己的网络命名空间里（`PrivateNetwork`），路由进程与各模型子进程之间的本机回环 TCP 只在其中，外面连不到。它只读模型目录、读不到 `/ely` 的其余部分（权限见 `docs/ely-data.md` 第 1 节）。请求的 `model` 是模型的 sha256。
 - elyd 启动时按 `/etc/ely/models.json`（`ely.ai.models`）把对话与嵌入模型复制进 `/ely/models`，以内容摘要命名并核对声明的摘要，写进 `models.sqlite` 并设为 `active`；嵌入模型的摘要或维度变了，就重建 `memories_vec` 与 `chunks_vec`（`docs/ely-data.md` 第 5 节）。
-- 采集（D57）：`ely-collect` 在 `/`、`/nix/store` 与主人家目录所在的文件系统上加 fanotify 文件系统标记（`FAN_OPEN`、`FAN_OPEN_EXEC`），只转发主人 UID 的进程打开普通文件的事件，每个事件一行 JSON `{"event": "exec" | "open", "cgroup", "path", "group"}`：带 `FAN_OPEN_EXEC` 的是 `exec`；`group` 是它建 fanotify 组之前取的 `CLOCK_MONOTONIC` 纳秒数（`pkgs/elyd/src/collect_wire.rs`），组里的事件都不早于它；`cgroup` 是该进程的 `/proc/<PID>/cgroup`，进程已退出为空；路径不是 UTF-8 的不发。它连 elyd 的 `/run/elyd/collect.sock`（目录 0700、属 `elyd`；root 没有 `CAP_DAC_OVERRIDE`，靠 `CAP_DAC_READ_SEARCH` 进目录，socket 文件因此是 0666），elyd 只接受 root 的连接（`SO_PEERCRED`）；连接断了 `ely-collect` 退出，由 systemd 重启。`Evolution.Wipe` 拿到写锁时用同一时钟记下清除时刻；elyd 取到 `group` 不晚于最近一次清除时刻的行（过滤之前判断，追加前在读锁下再判断一次），关掉这条连接、不记它和其后未读的行，`ely-collect` 写失败退出，systemd 重启后是新组。清除前的事件因此不进新 journal；清除后到新组建立之间的事件不记。`ely.ai.collect.enable` 关闭时 elyd 不带 `--collect` 启动，不开这个 socket，也不提供 `org.elyos.Ely.Agent`。elyd 过滤：丢掉 `ely-agent` 单元里的进程的事件（它读文件建索引）；`open` 只留主人家目录下、往下没有一段以 `.` 开头的路径；同一事件同一路径 60 秒内只记一次（elyd 进程内一份，跨连接共用，清除后清空）。留下的写成 journal 的 `activity` 条目（`docs/ely-data.md` 第 4 节）。两者的日志都不写路径。
+- 采集（D57）：`ely-collect` 在 `/`、`/nix/store` 与主人家目录所在的文件系统上加 fanotify 文件系统标记（`FAN_OPEN`、`FAN_OPEN_EXEC`），只转发主人 UID 的进程打开普通文件的事件，每个事件一行 JSON `{"event": "exec" | "open", "cgroup", "path", "group"}`：带 `FAN_OPEN_EXEC` 的是 `exec`；`group` 是它建 fanotify 组之前取的 `CLOCK_MONOTONIC` 纳秒数（`pkgs/elyd/src/collect_wire.rs`），组里的事件都不早于它；`cgroup` 是该进程的 `/proc/<PID>/cgroup`，进程已退出为空；路径不是 UTF-8 的不发。它连 elyd 的 `/run/elyd/collect.sock`（目录 0700、属 `elyd`；root 没有 `CAP_DAC_OVERRIDE`，靠 `CAP_DAC_READ_SEARCH` 进目录，socket 文件因此是 0666），elyd 只接受 root 的连接（`SO_PEERCRED`）；连接断了 `ely-collect` 退出，由 systemd 重启。`Evolution.Wipe` 拿到写锁时用同一时钟记下清除时刻；elyd 取到 `group` 不晚于最近一次清除时刻的行（过滤之前判断，追加前在读锁下再判断一次），关掉这条连接、不记它和其后未读的行，`ely-collect` 写失败退出，systemd 重启后是新组。清除前的事件因此不进新 journal；清除后到新组建立之间的事件不记。`ely.ai.collect.enable` 关闭时 elyd 不带 `--collect` 启动，不开这个 socket，`Agent` 的 `Index*`、`Calendar*` 一律 `Denied`（信息为 `collection is off`），`ely-agent` 不带 `--index`、只运行 Skill。elyd 过滤：丢掉 `ely-agent` 单元里的进程的事件（它读文件建索引）；`open` 只留主人家目录下、往下没有一段以 `.` 开头的路径；同一事件同一路径 60 秒内只记一次（elyd 进程内一份，跨连接共用，清除后清空）。留下的写成 journal 的 `activity` 条目（`docs/ely-data.md` 第 4 节）。两者的日志都不写路径。
 - 给单个调用方的信号（回复片段、确认请求、运行请求）都是单播（指定 destination），不广播；只带开关值的 `LocalOnlyChanged` 广播。
 
 ## 2. 调用方身份与授权
@@ -23,6 +23,7 @@
 - 主人：`/ely` 属于一个用户，`ely.ai.owner`（安装器写入，T89）。UID 不是主人的调用一律 `Denied`。
 - 应用 ID：elyd 向总线取调用方的 UID 与 PID（`GetConnectionCredentials`），读 `/proc/<PID>/cgroup` 里 cgroup v2 路径的最后一段，即调用方进程所在的 systemd 单元名：
   - `ely-shell.service` 为 `ely-shell`，`ely-agent.service` 为 `ely-agent`。桌面外壳留在登录会话里（logind 与 polkit 据此判断它的关机、重启、退出），它经 `ely-shell-bridge` 调 elyd：外壳用 `systemd-run --user --unit=ely-shell --pipe` 把它作为用户服务 `ely-shell.service` 运行（D54）；`ely-agent` 作为同名用户服务运行。
+  - `ely-skill-<run>.service`（`run` 为 32 位小写十六进制）为进行中的该次运行 `skill:<名>:<run>`，scope 只有该运行清单的 `memory.read:<分类>`、`memory.write:<分类>`、`intents.read`、`intents.write`（第 3 节 `Skills.Run`）；运行已结束或不存在的为 `unknown`。
   - `app-ely-<转义的 ID>-<8 位小写十六进制随机数>.service` 为该 ID：启动器（`shell/modules/launcher/unit.mjs`）给每个应用的临时用户服务起这个名字，ID 是桌面文件 ID，按 `systemd-escape` 转义（ASCII 字母、数字、`:`、`_` 与非开头的 `.` 照写，其余字节写成小写的 `\xNN`）。
   - 单元名最长 255 字节（systemd），转义后的 ID 因此最长 230 字节，约 19 个汉字（每个 12 字节）。更长的 ID 启动器不起名（单元由 systemd 命名）并写日志，该应用为 `unknown`；是否起名只取决于 ID。
   - 其余单元、总线给不出 PID、读不到 cgroup 或转义不是 `systemd-escape` 的原样输出（含控制字符）的为 `unknown`，`unknown` 没有任何权限。取不到时写日志；总线给不出 UID 的调用按非主人拒绝。被拒的都写审计。
@@ -75,16 +76,17 @@
 
 - `List() → a(sssbb)`：`(name, layer, state, first_run_confirmed, system)`，含系统 Skills（`skills.run`）。系统 Skill 的 `layer` 为 `system`、`state` 为 `active`，两个布尔都为真；按 `docs/skills.md` 第 5 节核验不过的系统 Skill 不列出，记错误日志；`/etc/ely/skills.json` 读不了或解析不了时返回 `Failed`（信息含路径与原因），审计只有授权那一行。
 - `Install(h nar, h signature) → s name`（`skills.manage`）：调用方传 Skill 目录的 NAR 流与 minisign 签名的文件描述符，校验见 `docs/skills.md` 第 5 节。
-- `Run(s name, s input, s cwd) → s run`（`skills.run`）：`cwd` 是清单里 `$CWD` 的取值，必须是主人能访问的目录；信号 `RunFinished(s run, i exit, s output)`。
+- `Run(s name, s input, s cwd) → s run`（`skills.run`）：`input` 是 JSON 字符串数组的命令行，第一项是清单 `programs` 里的程序名或 Skill 目录里 `scripts/` 下的相对路径；`cwd` 是清单里 `$CWD` 的取值，必须是绝对路径、主人能进入（有搜索权限）的目录；两者合计至多 64 KiB。T58 只运行系统 Skill。elyd 把核验过的 Skill 目录写成 NAR 放进 memfd，生成 `run`（32 位小写十六进制随机数），先审计再以 `RunRequested` 交给已登记的 `ely-agent`，返回 `run`；运行结束时向调用 `Run` 的连接单播 `RunFinished(s run, i exit, s output)`。`exit` 是命令的退出码（exec 失败也算命令自己的退出）；`ely-agent` 没能启动运行、或沙箱没能建好为 125，程序不在清单里且未获允许为 126；elyd 结束运行为 −1：`ely-agent` 在 `RunDone` 之前离开总线（含交给它之前就已离开、而交出的信号已发出）（`output` 为 `ely-agent left the bus`，审计一行 `Skills.Run`，`exit` 为 −1），或 `Evolution.Wipe`（`output` 为 `cancelled`，不审计，免得清除前的输入写进新审计）。`output` 是标准输出与标准错误，至多 64 KiB（按字符截断），不是 UTF-8 的字节与 NUL 换成 U+FFFD。`RunFinished` 可能先于 `Run` 的回复到达，调用方按 `run` 对上。运行由把它从进行中的表里取走的一方结束（审计与 `RunFinished`），另一方什么都不做；elyd 在同一把锁下查 `ely-agent` 还在总线上并登记运行，所以每次运行恰好结束一次。错误：`input` 不是非空的 JSON 字符串数组、`cwd` 不是绝对路径、超长，`Invalid`；没有这个系统 Skill，`NotFound`；Skill 核验不过、没有已登记的 `ely-agent`、登记运行时它已离开总线、交给它失败，`Failed`。
 - `Promote(s name)`、`Remove(s name, s layer)`（`skills.manage`）。
 - 确认（T60）：用户层或进化层 Skill 首次运行、任一 Skill 请求清单外的权限时，elyd 向已登记的 `ely-shell` 连接发 `ConfirmRequested(s request, s skill, s permission)`；外壳弹窗后调 `Answer(s request, b allow)`。拒绝、60 秒无答复或没有已登记的外壳，都不执行，审计记 `refused`。
 
 ### `org.elyos.Ely.Agent`（只接受 `ely-shell` 或 `ely-agent` 应用 ID 的主人连接）
 
 - `Register()`：见第 2 节。
-- 给 `ely-agent` 的单播信号 `RunRequested(s run, s skill, h nar, s nar_sha256, s input, s cwd, s permissions)`：elyd 验签与校验后，把 Skill 的 NAR 以只读文件描述符交给 `ely-agent`；`ely-agent` 核对 `nar_sha256`，按 `docs/skills.md` 第 3 节在沙箱里运行。一次运行绑定一份清单。
-- `RequestPermission(s run, s permission) → b`：运行中的 Skill 要清单外的权限时，`ely-agent` 带上 `run` 来问；elyd 走上面的确认，返回用户的答复，允许只对该 `run` 生效。只接受收到该 `run` 的已登记 `ely-agent` 连接。
-- `RunDone(s run, i exit, s output)`：只接受收到该 `run` 的已登记 `ely-agent` 连接，其余 `Denied`。
+- 给 `ely-agent` 的单播信号 `RunRequested(s run, s skill, h nar, s input, s cwd, s permissions)`：elyd 验签与校验后，把 Skill 的 NAR 以只读文件描述符交给 `ely-agent`，`permissions` 是清单的 JSON；`ely-agent` 解包到 `$XDG_RUNTIME_DIR/ely-skills/<run>/`（没有 `XDG_RUNTIME_DIR` 时不启动），按 `docs/skills.md` 第 3 节在沙箱里运行，结束后删掉；启动时先删掉上一个 `ely-agent` 的运行留下的 `$XDG_RUNTIME_DIR/ely-skills/`。一次运行绑定一份清单。
+- `RequestPermission(s run, s permission) → b`：运行中的 Skill 要清单外的权限时，`ely-agent` 带上 `run` 来问，`permission` 为 `programs:<名>`；elyd 走上面的确认，返回用户的答复，允许只对该 `run` 生效。T60 之前没有确认通道，按“没有已登记的外壳”返回假、审计 `refused`。只接受收到该 `run` 的 `ely-agent` 连接，其余 `Denied`。
+- `RunDone(s run, i exit, s output)`：只接受收到该 `run` 的 `ely-agent` 连接，其余 `Denied`；elyd 取走该运行，审计 `Agent.RunDone` 与调用方的 `Skills.Run`，发 `RunFinished`；审计写不了时照发 `RunFinished`，向 `ely-agent` 返回该错误。
+- `ely-agent` 在 elyd 离开或换了总线连接时退出，由 systemd 重启后重新 `Register`；elyd 重启后登记从空开始。判断已登记的连接是否还在总线上时问不到总线为 `Failed`，不当作已离开。
 - `IndexPut(s path, s kind, x mtime, s sha256, as chunks)`、`IndexRemove(s path)`、`IndexList() → a(sxs)`（`index.write`）：全量索引的写入，向量化由 elyd 用本地嵌入模型做（PRD 4.6）。`IndexPut` 拒绝相对路径、`pkgs/elyd/schema/index/1.sql` 列出以外的 `kind`、不是 64 位小写十六进制的 `sha256`、空白或超过 400 个字符的块（`Invalid`）；已存内容的 `sha256` 相同时在一条语句里只更新 `mtime`，不重新向量化；否则给每块一个向量，在一个事务里替换这个路径原有的块。`IndexRemove` 删掉路径及其块，没有这个路径为 `NotFound`，错误信息不含路径。`IndexList` 返回全部已索引文件的 `(path, mtime, sha256)`，按路径排序。换嵌入模型时 elyd 重建 `chunks_vec` 并清空索引，由 `ely-agent` 重新送来（`docs/ely-data.md` 第 5 节）。
 - `ely-agent` 的索引（D57）：启动时和之后每 15 分钟扫一遍主人家目录，先 `IndexList`；不进以 `.` 开头的目录与文件；每个文件用 `openat2` 在家目录之下打开（`RESOLVE_BENEATH`、`RESOLVE_NO_SYMLINKS`），路径上任何一段是符号链接就不读，时间与大小取自打开的文件；另读 `.bash_history`、`.zsh_history`（先还原 zsh 的 metafy）、`.local/share/fish/fish_history` 三个历史文件。超过 10 MiB 的文件不读。`mtime`（毫秒）与已存的相同就不读；其余按类分：历史文件为 `terminal_history`；Maildir（`cur` 或 `new` 里、旁边有 `tmp` 的文件）为 `mail`，文本是主题、发件人、日期与第一个纯文本正文；`docx`、`xlsx`、`pptx`、`odt`、`ods`、`odp` 取正文部件的文字（`xlsx` 为共享字符串与各工作表的内联字符串，Office Open XML 只取 `t` 元素里的文字），每段一行，为 `document`；其他文件是 UTF-8 才算 `document`，否则不读。任何一类的文本含 NUL 都不读（D-Bus 字符串不能含 NUL）。文本按整行切成至多 400 个字符的块（llama.cpp 在一批 512 个 token 内向量化一条输入），长行按字符切，空白块不发。`Invalid` 的文件记日志后跳过，`IndexRemove` 的 `NotFound`（如清除之后）算作已删，其他错误让它退出、由 systemd 重启；不再读到的已索引路径（删除、改成不读的类、超出大小）发 `IndexRemove`。日志不写路径与文字，XML 错误只记字节位置。
 - `CalendarPut(s path, s uid, s ics)`、`CalendarRemove(s path, s uid)`、`CalendarList() → a(ss)`（`index.write`）：D48 的日程事件，供意图抽取（D58）。`CalendarPut` 拒绝相对路径、空 UID、解析不了的 `ics`、找不到这个 UID 的事件（不算 `RECURRENCE-ID` 的改期副本）、没有 `SUMMARY` 的事件（`Invalid`）；`SUMMARY` 为标题，`DESCRIPTION` 为详情，`DTSTART` 为 `due`：UTC 时刻或带 `TZID` 的时刻换成毫秒，日期或不带时区的时刻按 elyd 的本地时区，没有 `DTSTART` 为 0；`DTSTART` 解析不了或 `TZID` 不认识为 `Invalid`。解析错误的信息不含事件文字。`ics` 与已存的相同就不改；否则存进 `calendar`，来源 `calendar`、`source_ref` 为 JSON 数组 `[path, uid]` 的意图没有就新建为 `open`，有就改标题、详情与 `due`，状态不变。`CalendarRemove` 删掉这个事件并把它的意图设为 `dropped`（是当前意图则没有当前意图）；没有这个事件为 `NotFound`，错误信息不含路径。`CalendarList` 返回全部事件的 `(path, uid)`，按路径与 UID 排序。
@@ -104,7 +106,7 @@
 - `Generations() → a(ttxsbds)`：`(id, parent, created_at, summary, scored, score, state)`。代的 `id` 从 1 起，`parent` 为 0 表示根代；`scored` 为假时 `score` 无意义（填 0）。
 - `Rollback(t generation)`：只能回到当前代的祖先，规则见 `docs/ely-data.md` 第 8 节。
 - `SetLayer(s layer, b enabled)`、`Layers() → a{sb}`。
-- `Wipe()`：`docs/ely-data.md` 第 9 节。elyd 等进行中的调用结束、不再接受新调用，以 `Failed(request, "cancelled")` 结束全部对话（回复已读完、还没写进 journal 的也不再写），清空六个目录、重建各库并重新安装声明的模型，把清除前的 `LocalOnly` 写回（D55），在新的 journal 分片里写审计，广播 `LocalOnlyChanged`（当时的值），然后照常接受调用。其中一步失败时：审计行照写，`detail` 为错误；已删的不恢复，之后的调用因库缺失而失败；审计行写不了时返回该错误并记错误日志；能读到 `LocalOnly` 就照样广播。广播 `LocalOnlyChanged` 或 `Current` 失败时，返回与审计同 `Current` 的通知失败。
+- `Wipe()`：`docs/ely-data.md` 第 9 节。elyd 等进行中的调用结束、不再接受新调用，以 `Failed(request, "cancelled")` 结束全部对话（回复已读完、还没写进 journal 的也不再写），以 `RunFinished(run, -1, "cancelled")` 结束全部 Skill 运行（之后它们的 `RunDone` 为 `Denied`），清空六个目录、重建各库并重新安装声明的模型，把清除前的 `LocalOnly` 写回（D55），在新的 journal 分片里写审计，广播 `LocalOnlyChanged`（当时的值），然后照常接受调用。其中一步失败时：审计行照写，`detail` 为错误；已删的不恢复，之后的调用因库缺失而失败；审计行写不了时返回该错误并记错误日志；能读到 `LocalOnly` 就照样广播。广播 `LocalOnlyChanged` 或 `Current` 失败时，返回与审计同 `Current` 的通知失败。
 
 ## 4. 审计
 
@@ -115,7 +117,10 @@
 | `Memory.Search`、`Memory.List` | 返回的记忆 ID 列表，逗号分隔 | 查询文本或分类 |
 | `Memory.Add`、`Memory.Edit`、`Memory.Forget` | 记忆 ID | 改前改后文本：`{"before", "after"}`，没有的一边为 `null` |
 | `Intents.*` | 意图 ID 列表，逗号分隔（`Add` 为新 ID） | 改动：`Add` 为 `{"title", "detail", "due", "parent"}`，`Update` 为 `{"title", "detail", "due"}`，`SetStatus` 为 `{"status"}`；`List` 为请求的状态，逗号分隔；`Current` 为空 |
-| `Skills.Run` | Skill 名 | 输入、`cwd`、退出码 |
+| `Skills.Run` | Skill 名 | 交给 `ely-agent` 时 `{"run", "input", "cwd"}`，结束时另一行 `{"run", "input", "cwd", "exit"}`；授权后失败为 `{"input", "cwd", "error"}` |
+| `Agent.Register` | 空 | 登记的唯一连接名 |
+| `Agent.RunDone` | `run` | 退出码 |
+| `Agent.RequestPermission` | Skill 名 | `{"run", "permission"}` |
 | `Skills.Answer` | Skill 名 | 请求的权限 |
 | `Skills.Install`、`Skills.Promote`、`Skills.Remove` | Skill 名 | 签名者、清单 sha256 |
 | `Terminal.AuthorizeCtl` | 终端会话 | 请求方应用 ID、动作：`{"app", "action"}` |
@@ -206,3 +211,4 @@
 | 10 | 第 3 节写明 `Intents` 各方法的校验、错误、审计与当前意图的规则，读 `Current` 要 `intents.read`，`PropertiesChanged` 的时机与取值及通知失败的审计，`Wipe` 广播失败的审计；加意图抽取（对话与终端命令经本地模型）与 `Agent.CalendarList`，写明 `CalendarPut`、`CalendarRemove` 的解析与错误，`ely-agent` 扫 `~/.calendars`；第 4 节加 `Agent.Calendar*` 的行，写明 `Intents.*` 的 `detail`（T55，D58）。 |
 | 11 | 第 3 节：`Intents.List` 的每行加 `created_at`（D59）。 |
 | 12 | 第 3 节：`Skills.List` 的系统 Skill 与核验不过时不列出（D60）。 |
+| 13 | 第 1 节：`ely-agent` 随 `ely.ai` 运行，索引与日程只在采集打开时做，关闭时 `Agent` 的 `Index*`、`Calendar*` 为 `Denied`；第 2 节加 `ely-skill-<run>.service` 的身份；第 3 节写明 `Skills.Run` 的输入、退出码（含 elyd 结束运行的 −1）、输出与错误，`RunRequested` 去掉 `nar_sha256`，运行由取走它的一方结束，`RunDone` 审计失败照发 `RunFinished`，沙箱没建好为 125，`ely-agent` 启动时清理上次的运行目录、随 elyd 重新登记；第 4 节加 `Agent.Register`、`Agent.RunDone`、`Agent.RequestPermission`，写明 `Skills.Run` 的 `detail`（T58，D61）。 |

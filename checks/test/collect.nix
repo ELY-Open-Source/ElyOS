@@ -1,4 +1,4 @@
-# Collection and the full local index (PRD 1, 4.4 item 5, 4.6, T54): with ely.ai.collect.enable on by default, the owner's process starts and opens of visible files in the home reach elyd's journal once a minute each, and ely-agent indexes the home's documents, mail and shell history with local vectors, sending changes and forgetting what went; turned off, neither runs.
+# Collection and the full local index (PRD 1, 4.4 item 5, 4.6, T54): with ely.ai.collect.enable on by default, the owner's process starts and opens of visible files in the home reach elyd's journal once a minute each, and ely-agent indexes the home's documents, mail and shell history with local vectors, sending changes and forgetting what went; turned off, ely-collect does not run and ely-agent only runs Skills, indexing nothing.
 { pkgs, self, ... }:
 let
   docx = pkgs.runCommand "plan.docx" { nativeBuildInputs = [ pkgs.zip ]; } ''
@@ -177,14 +177,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
           for secret in ("ely-text-marker", "ely-mail-marker", "ely-tag-marker", "plan.md", "1:2,S"):
               assert secret not in logged, [line for line in logged.splitlines() if secret in line]
 
-      with subtest("With ely.ai.collect.enable off, neither ely-collect nor ely-agent runs, elyd takes no events or index calls, and nothing is collected or indexed"):
+      with subtest("With ely.ai.collect.enable off, ely-collect does not run, ely-agent registers for Skill runs without indexing, elyd takes no events or index calls, and nothing is collected or indexed"):
           off.fail("systemctl cat ely-collect.service")
-          off.fail(user_systemctl("cat ely-agent.service"))
+          assert "--index" not in off.succeed(user_systemctl("show -P ExecStart ely-agent.service"))
+          off.wait_until_succeeds("journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=ely-agent.service --grep 'registered with elyd'")
+          off.fail("journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=ely-agent.service --grep 'scanned the home'")
           assert "ely-agent" not in json.loads(off.succeed("cat /etc/ely/apps.json"))
           off.succeed("journalctl --no-pager -o cat -u elyd.service --grep 'collection off'")
           off.fail("test -e /run/elyd/collect.sock")
           status, output = as_app(off, "Notes", "00000001", "Agent IndexList")
-          assert status != 0 and "Unknown interface 'org.elyos.Ely.Agent'" in output, (status, output)
+          assert status != 0 and "collection is off" in output, (status, output)
           alice(off, f"mkdir -p {HOME}/Documents && echo ely-text-marker > {PLAN} && cat {PLAN}")
           assert activity(off) == [] and documents(off) == [], (activity(off), documents(off))
     '';

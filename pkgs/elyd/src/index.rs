@@ -1,14 +1,17 @@
-//! `org.elyos.Ely.Agent`'s index calls: the owner's files as `ely-agent` reads them, kept in `index.sqlite` with a local vector per chunk (docs/elyd.md section 3, docs/ely-data.md section 5).
+//! `org.elyos.Ely.Agent`: the index calls, the owner's files as `ely-agent` reads them, kept in `index.sqlite` with a local vector per chunk (docs/elyd.md section 3, docs/ely-data.md section 5); and the Skill runs handed to `ely-agent` (`runs`).
 
 use crate::bus::{Caller, Error, now_ms};
 pub use crate::chunk::CHUNK;
 use crate::intents;
 use crate::memory::Recall;
+use crate::runs;
 use crate::store::INDEX;
 use log::info;
 use rusqlite::{Connection, Transaction, params};
 use zbus::interface;
 use zbus::message::Header;
+use zbus::object_server::SignalEmitter;
+use zbus::zvariant::Fd;
 
 /// The kinds of indexed file, as `schema/index/1.sql` checks them.
 pub const KINDS: [&str; 4] = ["mail", "document", "terminal_history", "other"];
@@ -172,12 +175,27 @@ pub fn list(conn: &Connection) -> Result<Vec<(String, i64, String)>, Error> {
         .map_err(sql)
 }
 
-pub struct Agent(pub Recall);
+/// The index and calendar calls, served only while collection is on (`ely.ai.collect.enable`, TASKS.md D61), and the Skill runs.
+pub struct Agent {
+    pub recall: Recall,
+    pub collect: bool,
+}
 
 impl Agent {
+    /// Checks `index.write`, which no caller holds while collection is off.
+    fn indexing(&self, caller: &Caller, action: &str, target: &str) -> Result<(), Error> {
+        if !self.collect {
+            let reason = "collection is off".to_owned();
+            return Err(self.recall.elyd.deny(caller, action, target, reason));
+        }
+        self.recall
+            .elyd
+            .check(caller, "index.write", action, target)
+    }
+
     fn open(&self) -> Result<Connection, Error> {
         INDEX
-            .path(&self.0.elyd.root, now_ms())
+            .path(&self.recall.elyd.root, now_ms())
             .and_then(|path| INDEX.open(&path))
             .map_err(Error::failed)
     }
@@ -190,7 +208,7 @@ impl Agent {
         target: &str,
         detail: &str,
     ) -> Result<(), Error> {
-        self.0.elyd.audit(caller, action, target, detail)
+        self.recall.elyd.audit(caller, action, target, detail)
     }
 }
 
@@ -206,11 +224,11 @@ impl Agent {
         chunks: Vec<String>,
         #[zbus(header)] header: Header<'_>,
     ) -> Result<(), Error> {
-        let recall = &self.0;
+        let recall = &self.recall;
         let _gate = recall.elyd.gate.read().await;
         let caller = recall.elyd.caller(&header);
         let action = "Agent.IndexPut";
-        recall.elyd.check(&caller, "index.write", action, &path)?;
+        self.indexing(&caller, action, &path)?;
         let document = Document {
             path: &path,
             kind: &kind,
@@ -250,11 +268,11 @@ impl Agent {
         path: String,
         #[zbus(header)] header: Header<'_>,
     ) -> Result<(), Error> {
-        let recall = &self.0;
+        let recall = &self.recall;
         let _gate = recall.elyd.gate.read().await;
         let caller = recall.elyd.caller(&header);
         let action = "Agent.IndexRemove";
-        recall.elyd.check(&caller, "index.write", action, &path)?;
+        self.indexing(&caller, action, &path)?;
         let done = self.open().and_then(|mut conn| {
             remove(&mut conn, &path, || self.audit(&caller, action, &path, ""))
         });
@@ -271,11 +289,11 @@ impl Agent {
         &self,
         #[zbus(header)] header: Header<'_>,
     ) -> Result<Vec<(String, i64, String)>, Error> {
-        let recall = &self.0;
+        let recall = &self.recall;
         let _gate = recall.elyd.gate.read().await;
         let caller = recall.elyd.caller(&header);
         let action = "Agent.IndexList";
-        recall.elyd.check(&caller, "index.write", action, "")?;
+        self.indexing(&caller, action, "")?;
         let done = self.open().and_then(|conn| list(&conn)).and_then(|files| {
             self.audit(&caller, action, "", &files.len().to_string())?;
             Ok(files)
@@ -292,11 +310,11 @@ impl Agent {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &zbus::Connection,
     ) -> Result<(), Error> {
-        let recall = &self.0;
+        let recall = &self.recall;
         let _gate = recall.elyd.gate.read().await;
         let caller = recall.elyd.caller(&header);
         let action = "Agent.CalendarPut";
-        recall.elyd.check(&caller, "index.write", action, &path)?;
+        self.indexing(&caller, action, &path)?;
         let done = intents::open(&recall.elyd).and_then(|mut conn| {
             intents::calendar_put(&mut conn, (&path, &uid), &ics, now_ms(), |intent| {
                 let detail = serde_json::json!({"uid": uid, "intent": intent}).to_string();
@@ -319,11 +337,11 @@ impl Agent {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &zbus::Connection,
     ) -> Result<(), Error> {
-        let recall = &self.0;
+        let recall = &self.recall;
         let _gate = recall.elyd.gate.read().await;
         let caller = recall.elyd.caller(&header);
         let action = "Agent.CalendarRemove";
-        recall.elyd.check(&caller, "index.write", action, &path)?;
+        self.indexing(&caller, action, &path)?;
         let done = intents::open(&recall.elyd).and_then(|mut conn| {
             intents::calendar_remove(&mut conn, (&path, &uid), now_ms(), |intent| {
                 let detail = serde_json::json!({"uid": uid, "intent": intent}).to_string();
@@ -351,11 +369,11 @@ impl Agent {
         &self,
         #[zbus(header)] header: Header<'_>,
     ) -> Result<Vec<(String, String)>, Error> {
-        let recall = &self.0;
+        let recall = &self.recall;
         let _gate = recall.elyd.gate.read().await;
         let caller = recall.elyd.caller(&header);
         let action = "Agent.CalendarList";
-        recall.elyd.check(&caller, "index.write", action, "")?;
+        self.indexing(&caller, action, "")?;
         let done = intents::open(&recall.elyd)
             .and_then(|conn| intents::calendar_list(&conn))
             .and_then(|events| {
@@ -364,6 +382,48 @@ impl Agent {
             });
         recall.settle(&caller, (action, ""), done)
     }
+
+    /// Makes the caller the owner's `ely-shell` or `ely-agent` connection that unicast signals go to (docs/elyd.md section 2).
+    async fn register(&self, #[zbus(header)] header: Header<'_>) -> Result<(), Error> {
+        let _gate = self.recall.elyd.gate.read().await;
+        runs::register(&self.recall.elyd, &header)
+    }
+
+    /// Ends `run`, which this `ely-agent` connection was handed, and sends `RunFinished` to the one who asked for it.
+    async fn run_done(
+        &self,
+        run: String,
+        exit: i32,
+        output: String,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
+    ) -> Result<(), Error> {
+        let _gate = self.recall.elyd.gate.read().await;
+        runs::done(&self.recall.elyd, connection, &header, &run, exit, &output).await
+    }
+
+    /// Asks the user for `permission`, outside the manifest of `run`, for that run only.
+    async fn request_permission(
+        &self,
+        run: String,
+        permission: String,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<bool, Error> {
+        let _gate = self.recall.elyd.gate.read().await;
+        runs::request(&self.recall.elyd, &header, &run, &permission)
+    }
+
+    /// Hands `ely-agent` a run of `skill`: its directory as a NAR on a read-only descriptor, the command line `input` as a JSON string array, and the manifest `permissions` as JSON (TASKS.md D61).
+    #[zbus(signal)]
+    pub async fn run_requested(
+        emitter: &SignalEmitter<'_>,
+        run: &str,
+        skill: &str,
+        nar: Fd<'_>,
+        input: &str,
+        cwd: &str,
+        permissions: &str,
+    ) -> zbus::Result<()>;
 }
 
 #[cfg(test)]

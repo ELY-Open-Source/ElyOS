@@ -105,12 +105,11 @@ proptest! {
     ) {
         let mut grants: Vec<String> = scopes(&reads).iter().map(|scope| format!("memory.read:{scope}")).collect();
         grants.extend(scopes(&writes).iter().map(|scope| format!("memory.write:{scope}")));
-        let apps = HashMap::from([("org.example.A".to_owned(), grants)]);
-        let who = Caller { uid, app: (if known { "org.example.A" } else { "org.example.B" }).to_owned() };
+        let who = if known { Caller { uid, app: "org.example.A".to_owned(), scopes: grants } } else { Caller { uid, app: "org.example.B".to_owned(), scopes: Vec::new() } };
         let trusted = uid == Some(1000) && known;
         let wanted = if requested.contains(&true) { scopes(&requested) } else { scopes(&reads) };
         let may_read = trusted && !wanted.is_empty() && wanted.iter().all(|scope| scopes(&reads).contains(scope));
-        let reading = readable(1000, &apps, &who, scopes(&requested));
+        let reading = readable(1000, &who, scopes(&requested));
         prop_assert_eq!(reading.is_ok(), may_read, "{:?}", reading);
         if let Ok(read) = reading {
             prop_assert_eq!(&read, &wanted);
@@ -128,7 +127,7 @@ proptest! {
             Some(at) if writes[at] => "allowed",
             Some(_) => "denied",
         };
-        let decided = match writing(1000, &apps, &who, target.map(|at| SCOPES[at])) {
+        let decided = match writing(1000, &who, target.map(|at| SCOPES[at])) {
             Writing::Allowed => "allowed",
             Writing::Denied(_) => "denied",
             Writing::Missing => "missing",

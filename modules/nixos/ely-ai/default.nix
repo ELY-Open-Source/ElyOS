@@ -120,7 +120,7 @@ in
     collect.enable = lib.mkOption {
       type = lib.types.bool;
       default = true;
-      description = "Send the owner's process starts and file opens to elyd (ely-collect) and index the owner's documents, mail and shell history (ely-agent); off, neither runs and elyd takes no events and no index calls.";
+      description = "Send the owner's process starts and file opens to elyd (ely-collect) and index the owner's documents, mail and shell history (ely-agent --index); off, ely-collect does not run, ely-agent only runs Skills, and elyd takes no events and no index calls.";
     };
     socket = lib.mkOption {
       type = lib.types.str;
@@ -245,12 +245,19 @@ in
           };
         };
       };
-      user.services.ely-agent = lib.mkIf cfg.collect.enable {
-        description = "ElyOS file indexing for elyd";
+      # Runs the Skills elyd hands it (TASKS.md D61) and, with collect, indexes the owner's files.
+      user.services.ely-agent = {
+        description = "ElyOS Skill runs and file indexing for elyd";
         wantedBy = [ "default.target" ];
         unitConfig.ConditionUser = cfg.owner;
+        path = [
+          pkgs.bubblewrap
+          pkgs.xdg-dbus-proxy
+          config.nix.package
+          config.systemd.package
+        ];
         serviceConfig = {
-          ExecStart = "${elyPackages.elyd}/bin/ely-agent";
+          ExecStart = "${elyPackages.elyd}/bin/ely-agent${lib.optionalString cfg.collect.enable " --index"}";
           # It ends when elyd is not on the bus yet; a user unit cannot wait for a system one.
           Restart = "on-failure";
           RestartSec = "5s";

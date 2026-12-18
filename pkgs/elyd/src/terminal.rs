@@ -1,6 +1,6 @@
 //! `org.elyos.Ely.Terminal`: the shell integration events a terminal forwards, and its ctl requests elyd authorizes (docs/elyd.md section 3).
 
-use crate::bus::{Caller, Elyd, Error, app_of, refusal};
+use crate::bus::{Caller, Elyd, Error, refusal};
 use crate::intents::{Drawing, Job};
 use crate::store::{self, Entry};
 use log::{info, warn};
@@ -14,7 +14,7 @@ const CTL_USE: &str = "terminal.ctl.use";
 pub struct Terminal(pub Arc<Elyd>, pub Drawing);
 
 /// The process `pid` as an owner check sees it: the UID owning `/proc/<pid>` and the application of its unit.
-fn requester(pid: u32) -> Caller {
+fn requester(elyd: &Elyd, pid: u32) -> Caller {
     let uid = match std::fs::metadata(format!("/proc/{pid}")) {
         Ok(metadata) => Some(metadata.uid()),
         Err(e) => {
@@ -22,8 +22,7 @@ fn requester(pid: u32) -> Caller {
             None
         }
     };
-    let app = app_of(pid, "a terminal ctl requester");
-    Caller { uid, app }
+    elyd.process(pid, uid, "a terminal ctl requester")
 }
 
 /// The audit detail of a ctl request: the requester's application ID and the action.
@@ -79,16 +78,10 @@ impl Terminal {
     ) -> Result<bool, Error> {
         let _gate = self.0.gate.read().await;
         let caller = self.0.caller(&header);
-        let asking = requester(pid);
+        let asking = requester(&self.0, pid);
         let detail = ctl_detail(&asking.app, &action);
         // The terminal's own refusal names the requester and action too.
-        if let Some(reason) = refusal(
-            self.0.owner,
-            &self.0.apps,
-            caller.uid,
-            &caller.app,
-            "terminal.ctl",
-        ) {
+        if let Some(reason) = refusal(self.0.owner, &caller, "terminal.ctl") {
             self.0.append(
                 &caller,
                 "Terminal.AuthorizeCtl",
@@ -102,7 +95,7 @@ impl Terminal {
             );
             return Err(Error::Denied(reason));
         }
-        let refused = refusal(self.0.owner, &self.0.apps, asking.uid, &asking.app, CTL_USE);
+        let refused = refusal(self.0.owner, &asking, CTL_USE);
         let decision = if refused.is_some() {
             "denied"
         } else {

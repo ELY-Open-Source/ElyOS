@@ -1,0 +1,4 @@
+#!/bin/bash
+read -r line < notes.txt
+echo "read: $line"
+echo "$line" > "$1/copied.txt"

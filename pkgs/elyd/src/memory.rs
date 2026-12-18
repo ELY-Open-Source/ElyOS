@@ -360,56 +360,39 @@ pub async fn embed(client: &reqwest::Client, model: &str, text: &str) -> Result<
 }
 
 /// The memory scopes `caller` holds `kind` (`read` or `write`) for: none unless it is the owner running a known application.
-pub fn held(
-    owner: u32,
-    apps: &HashMap<String, Vec<String>>,
-    caller: &Caller,
-    kind: &str,
-) -> Vec<String> {
+pub fn held(owner: u32, caller: &Caller, kind: &str) -> Vec<String> {
     let prefix = format!("memory.{kind}:");
-    apps.get(&caller.app)
-        .into_iter()
-        .flatten()
-        .filter(|scope| refusal(owner, apps, caller.uid, &caller.app, scope).is_none())
+    caller
+        .scopes
+        .iter()
+        .filter(|scope| refusal(owner, caller, scope).is_none())
         .filter_map(|scope| scope.strip_prefix(&prefix).map(str::to_owned))
         .collect()
 }
 
 /// Why `caller` holds no memory scope of `kind` at all.
-fn none_held(
-    owner: u32,
-    apps: &HashMap<String, Vec<String>>,
-    caller: &Caller,
-    kind: &str,
-) -> String {
+fn none_held(owner: u32, caller: &Caller, kind: &str) -> String {
     let scope = format!("memory.{kind}");
-    refusal(owner, apps, caller.uid, &caller.app, &scope)
+    refusal(owner, caller, &scope)
         .unwrap_or_else(|| format!("{} does not have a scope {scope}:<scope>", caller.app))
 }
 
 /// The scopes a search by `caller` reads: those it names, or every scope it reads when it names none; `Err` is why it may not.
 pub fn readable(
     owner: u32,
-    apps: &HashMap<String, Vec<String>>,
     caller: &Caller,
     requested: Vec<String>,
 ) -> Result<Vec<String>, String> {
     let scopes = if requested.is_empty() {
-        held(owner, apps, caller, "read")
+        held(owner, caller, "read")
     } else {
         requested
     };
     if scopes.is_empty() {
-        return Err(none_held(owner, apps, caller, "read"));
+        return Err(none_held(owner, caller, "read"));
     }
     for scope in &scopes {
-        if let Some(reason) = refusal(
-            owner,
-            apps,
-            caller.uid,
-            &caller.app,
-            &format!("memory.read:{scope}"),
-        ) {
+        if let Some(reason) = refusal(owner, caller, &format!("memory.read:{scope}")) {
             return Err(reason);
         }
     }
@@ -424,26 +407,15 @@ pub enum Writing {
     Missing,
 }
 
-pub fn writing(
-    owner: u32,
-    apps: &HashMap<String, Vec<String>>,
-    caller: &Caller,
-    scope: Option<&str>,
-) -> Writing {
-    if held(owner, apps, caller, "write").is_empty() {
-        return Writing::Denied(none_held(owner, apps, caller, "write"));
+pub fn writing(owner: u32, caller: &Caller, scope: Option<&str>) -> Writing {
+    if held(owner, caller, "write").is_empty() {
+        return Writing::Denied(none_held(owner, caller, "write"));
     }
     let Some(scope) = scope else {
         return Writing::Missing;
     };
-    refusal(
-        owner,
-        apps,
-        caller.uid,
-        &caller.app,
-        &format!("memory.write:{scope}"),
-    )
-    .map_or(Writing::Allowed, Writing::Denied)
+    refusal(owner, caller, &format!("memory.write:{scope}"))
+        .map_or(Writing::Allowed, Writing::Denied)
 }
 
 /// The `detail` of the row a call writes when it fails once allowed; `None` for a refusal or a missing memory, which write their own.
@@ -521,7 +493,7 @@ impl Recall {
         limit: u32,
     ) -> Result<Vec<Hit>, Error> {
         let action = "Memory.Search";
-        let scopes = readable(self.elyd.owner, &self.elyd.apps, caller, scopes)
+        let scopes = readable(self.elyd.owner, caller, scopes)
             .map_err(|reason| self.elyd.deny(caller, action, "", reason))?;
         let found = async {
             if query.trim().is_empty() {
@@ -710,8 +682,8 @@ impl Memory {
     /// Refuses a caller who writes no memory scope at all, before any memory is looked at.
     fn writer(&self, caller: &Caller, action: &str, target: &str) -> Result<(), Error> {
         let elyd = &self.0.elyd;
-        if held(elyd.owner, &elyd.apps, caller, "write").is_empty() {
-            let reason = none_held(elyd.owner, &elyd.apps, caller, "write");
+        if held(elyd.owner, caller, "write").is_empty() {
+            let reason = none_held(elyd.owner, caller, "write");
             return Err(elyd.deny(caller, action, target, reason));
         }
         Ok(())
@@ -726,7 +698,7 @@ impl Memory {
         scope: Option<&str>,
     ) -> Result<(), Error> {
         let elyd = &self.0.elyd;
-        match writing(elyd.owner, &elyd.apps, caller, scope) {
+        match writing(elyd.owner, caller, scope) {
             Writing::Allowed => Ok(()),
             Writing::Denied(reason) => Err(elyd.deny(caller, action, target, reason)),
             Writing::Missing => {

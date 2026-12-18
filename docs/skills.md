@@ -1,6 +1,6 @@
 # Skill 清单规范
 
-规范版本 2。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
+规范版本 3。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60、D61，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
 
 ## 1. 目录
 
@@ -46,7 +46,15 @@ metadata:
 | `memory.read`、`memory.write` | 记忆分类数组 | 可读、写的记忆分类 | 经 elyd 的 D-Bus 代理按分类授权 |
 | `intents.read`、`intents.write` | 布尔 | 能否读、写意图 | 同上 |
 
-- 运行者是主人会话里的 `ely-agent`（`docs/elyd.md` 第 1、3 节）。不变量：每个 Skill 以独立 UID 运行，bubblewrap + Landlock + seccomp，只能碰到清单允许的路径、程序与网络；一次运行绑定一份清单，Skill 对记忆与意图的访问按该次运行的清单授权，审计记 Skill 名与 `run`。具体做法由 T58 定稿并回写本节。
+- 运行者是主人会话里的 `ely-agent`（`docs/elyd.md` 第 1、3 节）。不变量：每个 Skill 以独立 UID 运行，bubblewrap + Landlock + seccomp，只能碰到清单允许的路径、程序与网络；一次运行绑定一份清单，Skill 对记忆与意图的访问按该次运行的清单授权，审计记 Skill 名与 `run`。
+- 做法（T58，TASKS.md D61）：`ely-agent` 为每次运行起用户单元 `ely-skill-<run>.service`（`systemd-run --user --pipe --wait --collect`），运行 `ely-skill`（`pkgs/elyd/src/bin/ely-skill.rs`）：
+  - 清单给了记忆或意图时先起 `xdg-dbus-proxy`（`--filter --talk=org.elyos.Ely`），套接字绑到沙箱的 `/run/ely-bus`；
+  - `bwrap --unshare-all --unshare-user --die-with-parent --new-session --clearenv`，`network` 为真时 `--share-net` 并只读绑定 `/etc/resolv.conf`；UID、GID 为 `100000 + sha256(名) 前 4 字节按大端 mod 900000`，`PATH=/bin`、`HOME=/tmp`；
+  - `programs` 从 `/run/current-system/sw/bin` 解析为存储路径，它们与 `ely-skill` 的闭包只读绑定，程序链接放 `/bin`；Skill 目录只读绑到 `/skill`；`files.read` 只读、`files.write` 读写绑定；新的 `/dev`、`/proc`，`/tmp` 为 tmpfs；运行目录里的空文件 `started` 绑到 `/run/ely-started`；工作目录为 `$CWD`，清单没给它时为 `/tmp`；
+  - 沙箱里 `ely-skill confine` 先打开 `/run/ely-started`，再设 Landlock（只读：`/nix/store`、`/skill`、`/bin`、`/proc`、`/dev`、`files.read`；读写：`files.write`、`/tmp`、`/dev/null`；这些都不能执行；执行只给 `programs` 各自所在的存储路径（包）、它们经由的解释器（脚本的 `#!`、ELF 的 `PT_INTERP`）与 `/skill/scripts`；内核须完整执行 ABI 5，否则不运行）与 seccomp（挂载、ptrace、跨进程读写内存、内核模块、kexec、bpf、perf、密钥、`unshare`、`setns`、带新命名空间标志的 `clone`、swap、reboot、`open_by_handle_at`、`userfaultfd` 返回 `EPERM`；`clone3` 的标志 seccomp 读不到，返回 `ENOSYS`，C 库改用 `clone`），向 `/run/ely-started` 写一个字节并关闭（Landlock 不给它任何权限，命令打不开它），再 exec 命令。单元结束时 `started` 仍为空，即沙箱没建好，退出码记 125。脚本的 `#!` 解释器也要在 `programs` 里。
+  - 已知局限：Landlock 只管 `execve` 与解释器的打开，不管 `mmap`；动态加载器（随程序获执行权）能直接加载可读的文件来运行。所以程序清单管的是 `PATH` 与 `execve`，文件、网络、系统调用与总线的边界由绑定挂载、Landlock 的读写、网络命名空间、seccomp 与 elyd 守住，不靠程序清单。
+  - `systemd-run` 带 `--expand-environment=no`，命令行原样到达沙箱；单元 `BindsTo=ely-agent.service`、`Before=ely-agent.service`，`ely-agent` 停下时运行随之停下（`ely-agent` 先停，不会在停下时补发 `RunDone`），新的 `ely-agent` 在旧运行的单元停完后才启动；单元描述为 `Skill run <run>`，不含路径。
+- 沙箱在启动时定形；命令的程序不在清单里时先请求（见下），允许则只为这次运行加绑这个程序。清单外的文件与网络由沙箱拦下，不请求；清单外的记忆分类与意图由 elyd 拒绝。
 - `$CWD` 取 `Skills.Run` 的 `cwd` 参数。
 - 运行时请求清单外的权限：`ely-agent` 带 `run` 调 `Agent.RequestPermission`，elyd 发确认请求（`docs/elyd.md` 第 3 节），用户允许只对这一次运行生效，拒绝则该操作不执行。
 - 清单的 sha256 记在 `skills.sqlite` 的 `permissions_sha256`；升级后清单变了，首次运行重新确认。
@@ -69,9 +77,9 @@ metadata:
 - 信任根：官方公钥 `/etc/ely/skills/trusted/*.pub`（`ely.skills.trustedKeys`，随系统代回滚）；本机密钥对（elyd 首次启动生成，只签转正的进化 Skill）与第三方公钥（用户确认后加入），位置见 `docs/ely-data.md` 第 7 节。
 - 用户层与已转正的进化层：安装与每次加载都验签；验签失败拒绝，审计记 `denied`。
 - 吊销：官方公钥删选项后随下一代生效；第三方公钥删文件；本机密钥对删除后重新生成，旧密钥签的进化 Skill 验签失败，需重新转正。
-- 系统层（D60）：`ely.skills.enable` 的每个 Skill 从 `skills/<名>` 复制进 Nix 存储；构建时对目录里每个文件算 fs-verity 摘要（`fsverity digest`，SHA-256，块大小 4096，无盐），连同存储路径写进 `/etc/ely/skills.json`：`{"<名>": {"path": "<存储路径>", "files": {"<相对路径>": "<小写十六进制摘要>"}}}`。`skills/` 下没有这个名字的目录、或目录里有文件与目录以外的东西（如符号链接），构建失败；不依赖 `ely.ai.enable`。没有启用系统 Skill 时清单为 `{}`，也没有下面的启用服务。
+- 系统层（D60）：`ely.skills.enable` 的每个 Skill 从 `skills/<名>` 复制进 Nix 存储；构建时对目录里每个文件算 fs-verity 摘要（`fsverity digest`，SHA-256，块大小 4096，无盐），连同存储路径与清单的 `permissions`（第 3 节，没有为 `{}`）写进 `/etc/ely/skills.json`：`{"<名>": {"path": "<存储路径>", "files": {"<相对路径>": "<小写十六进制摘要>"}, "permissions": {...}}}`。`skills/` 下没有这个名字的目录、或目录里有文件与目录以外的东西（如符号链接），构建失败；不依赖 `ely.ai.enable`。没有启用系统 Skill 时清单为 `{}`，也没有下面的启用服务。
 - 启用：root 的 `ely-skills-verity.service` 在开机与每次切换配置（清单变了）时，对清单里每个还没受保护的文件 `fsverity enable`（同样的算法与块大小）；启用要可写的挂载，它只在自己的挂载命名空间里把文件所在的只读绑定挂载（NixOS 的 `/nix/store`）重新挂成可写；存储所在文件系统不支持 fs-verity 时它失败。ElyOS 的磁盘布局里 `/nix` 是 Btrfs 子卷，支持 fs-verity。
-- 核验：elyd 每次列出或加载系统 Skill 时读 `/etc/ely/skills.json`，在存储路径下逐个列出条目：有文件与目录以外的条目、文件集合与清单不同、某个文件未受保护（`FS_IOC_MEASURE_VERITY` 报无）、算法不是 SHA-256、摘要与清单不符，都拒载并记错误日志（Skill 名与原因）。
+- 核验：elyd 每次列出或加载系统 Skill 时读 `/etc/ely/skills.json`，在存储路径下逐个列出条目：有文件与目录以外的条目、文件集合与清单不同、某个文件未受保护（`FS_IOC_MEASURE_VERITY` 报无）、算法不是 SHA-256、摘要与清单不符，都拒载并记错误日志（Skill 名与原因）。运行时 elyd 从核验时打开、量过摘要的文件描述符读内容写 NAR，受保护的文件不变，交出的就是核验过的内容。
 - 随系统代回滚：清单在系统代里，回滚后用旧代的清单；旧代 Skill 的文件在它所在的代启用时已受保护，fs-verity 不会撤销。
 
 ## 6. 版本记录
@@ -80,3 +88,4 @@ metadata:
 | --- | --- |
 | 1 | 初版。 |
 | 2 | 第 5 节：系统层的启用与核验定稿（D60）。 |
+| 3 | 第 3 节：沙箱的做法定稿（T58，D61）。 |
