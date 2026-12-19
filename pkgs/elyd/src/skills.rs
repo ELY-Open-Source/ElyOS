@@ -1,8 +1,9 @@
 //! `org.elyos.Ely.Skills` (docs/elyd.md section 3): the system Skills of `/etc/ely/skills.json`, each loading only when every file under it is sealed with fs-verity and measures the digest recorded at build time (docs/skills.md section 5), and run by `ely-agent` in its sandbox (TASKS.md D61).
 
-use crate::bus::{Caller, Elyd, Error};
+use crate::bus::{Caller, Elyd, Error, now_ms};
 use crate::permissions::Permissions;
 use crate::runs::{self, Run};
+use crate::user_skills;
 use log::{error, info};
 use nix::errno::Errno;
 use nix::fcntl::OFlag;
@@ -57,7 +58,7 @@ fn nar(files: BTreeMap<String, File>) -> Result<File, String> {
 }
 
 /// A random run ID, 32 lowercase hex digits.
-fn run_id() -> Result<String, String> {
+pub fn run_id() -> Result<String, String> {
     let mut bytes = [0u8; 16];
     File::open("/dev/urandom")
         .and_then(|mut random| random.read_exact(&mut bytes))
@@ -160,7 +161,7 @@ pub struct Skills(pub Arc<Elyd>);
 
 #[interface(name = "org.elyos.Ely.Skills")]
 impl Skills {
-    /// `(name, layer, state, first_run_confirmed, system)`; a system Skill that does not load is left out and logged.
+    /// `(name, layer, state, first_run_confirmed, system)`; a system or user Skill that does not load is left out and logged.
     async fn list(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -168,7 +169,7 @@ impl Skills {
         let _gate = self.0.gate.read().await;
         let caller = self.0.caller(&header);
         self.0.authorize(&caller, "skills.run", "Skills.List", "")?;
-        Ok(declared()?
+        let mut listed: Vec<_> = declared()?
             .into_iter()
             .filter_map(|(name, skill)| match opened(&skill) {
                 Ok(_) => Some((name, "system".to_owned(), "active".to_owned(), true, true)),
@@ -177,7 +178,69 @@ impl Skills {
                     None
                 }
             })
-            .collect())
+            .collect();
+        let root = &self.0.root;
+        let keys =
+            user_skills::keys(Path::new(user_skills::OFFICIAL), root).map_err(Error::failed)?;
+        let users = user_skills::list(root, &keys, now_ms(), |name, reason| {
+            let detail = serde_json::json!({ "error": reason });
+            self.0
+                .append(&caller, "Skills.List", name, "denied", &detail.to_string())
+        })?;
+        listed.extend(users);
+        Ok(listed)
+    }
+
+    /// Installs a user Skill from the NAR of its directory and its minisign signature (docs/skills.md section 5, TASKS.md D62).
+    async fn install(
+        &self,
+        nar: zbus::zvariant::OwnedFd,
+        signature: zbus::zvariant::OwnedFd,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<String, Error> {
+        let _gate = self.0.gate.read().await;
+        let caller = self.0.caller(&header);
+        self.0
+            .check(&caller, "skills.manage", "Skills.Install", "")?;
+        let root = &self.0.root;
+        let signed = user_skills::keys(Path::new(user_skills::OFFICIAL), root)
+            .map_err(Error::failed)
+            .and_then(|keys| {
+                let signed = user_skills::signed(&keys, nar.into(), signature.into())?;
+                Ok((keys, signed))
+            });
+        let name = (signed.as_ref())
+            .map(|(_, signed)| signed.vouched.name.clone())
+            .unwrap_or_default();
+        let installed = signed.and_then(|(keys, signed)| {
+            user_skills::install(root, &keys, signed, now_ms(), |vouched| {
+                let detail = serde_json::json!({ "signer": vouched.signer, "permissions": vouched.permissions });
+                self.0
+                    .audit(&caller, "Skills.Install", &vouched.name, &detail.to_string())
+            })
+        });
+        match installed {
+            Ok(vouched) => Ok(vouched.name),
+            Err(e) => {
+                let decision = match e {
+                    Error::Denied(_) => "denied",
+                    _ => "allowed",
+                };
+                info!(
+                    "elyd: did not install the user Skill {name:?} for {}: {e}",
+                    caller.app
+                );
+                let detail = serde_json::json!({ "error": e.to_string() });
+                self.0.append(
+                    &caller,
+                    "Skills.Install",
+                    &name,
+                    decision,
+                    &detail.to_string(),
+                )?;
+                Err(e)
+            }
+        }
     }
 
     /// Hands a run of the system Skill `name` to the registered `ely-agent`: `input` is the command line as a JSON string array, `cwd` the manifest's `$CWD`; `RunFinished` tells the caller how it ended (TASKS.md D61).

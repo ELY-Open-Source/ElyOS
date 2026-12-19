@@ -1,4 +1,4 @@
-# ely.skills (PRD 2.4, T57): system Skills built from skills/<name> into the Nix store, their files sealed with fs-verity at boot and on each switch, and /etc/ely/skills.json, from which elyd checks every file against the digest recorded at build time and takes each Skill's permissions (docs/skills.md sections 3 to 5).
+# ely.skills (PRD 2.4, T57, T59): system Skills built from skills/<name> into the Nix store, their files sealed with fs-verity at boot and on each switch, and /etc/ely/skills.json, from which elyd checks every file against the digest recorded at build time and takes each Skill's permissions; and the official keys that sign user Skills (docs/skills.md sections 3 to 5).
 {
   config,
   lib,
@@ -58,6 +58,12 @@ in
       ];
       description = "The system Skills to enable, each a directory under ely.skills.directory.";
     };
+    trustedKeys = lib.mkOption {
+      type = lib.types.attrsOf lib.types.path;
+      default = { };
+      example = lib.literalExpression "{ elyos = ./keys/elyos.pub; }";
+      description = "Official minisign public keys whose signatures install user Skills, each written to /etc/ely/skills/trusted/<name>.pub (docs/skills.md section 5).";
+    };
     directory = lib.mkOption {
       type = lib.types.path;
       default = ../../../skills;
@@ -67,7 +73,12 @@ in
   };
 
   config = {
-    environment.etc."ely/skills.json".source = manifest;
+    environment.etc = {
+      "ely/skills.json".source = manifest;
+    }
+    // lib.mapAttrs' (
+      name: key: lib.nameValuePair "ely/skills/trusted/${name}.pub" { source = key; }
+    ) cfg.trustedKeys;
     systemd.services.ely-skills-verity = lib.mkIf (cfg.enable != [ ]) {
       description = "fs-verity for the system Skills";
       wantedBy = [ "multi-user.target" ];

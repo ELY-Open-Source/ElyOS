@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 13。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 14。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -74,8 +74,8 @@
 
 ### `org.elyos.Ely.Skills`
 
-- `List() → a(sssbb)`：`(name, layer, state, first_run_confirmed, system)`，含系统 Skills（`skills.run`）。系统 Skill 的 `layer` 为 `system`、`state` 为 `active`，两个布尔都为真；按 `docs/skills.md` 第 5 节核验不过的系统 Skill 不列出，记错误日志；`/etc/ely/skills.json` 读不了或解析不了时返回 `Failed`（信息含路径与原因），审计只有授权那一行。
-- `Install(h nar, h signature) → s name`（`skills.manage`）：调用方传 Skill 目录的 NAR 流与 minisign 签名的文件描述符，校验见 `docs/skills.md` 第 5 节。
+- `List() → a(sssbb)`：`(name, layer, state, first_run_confirmed, system)`，含系统 Skills（`skills.run`）。系统 Skill 的 `layer` 为 `system`、`state` 为 `active`，两个布尔都为真；按 `docs/skills.md` 第 5 节核验不过的系统 Skill 不列出，记错误日志；其后是 `skills.sqlite` 里的用户 Skill，按名字排序，`layer` 为 `user`、`system` 为假，`state` 与 `first_run_confirmed` 取表里的值，每次都按 `docs/skills.md` 第 5 节再验，不过的不列出、记错误日志、审计一行 `denied`；再验时读写出错（文件缺失除外，那算不过）返回 `Failed`；`/etc/ely/skills.json` 读不了或解析不了、信任的公钥读不了或解析不了、`skills.sqlite` 读不了时返回 `Failed`（信息含路径与原因），审计只有授权那一行。
+- `Install(h nar, h signature) → s name`（`skills.manage`）：调用方传 Skill 目录的 NAR 流与 minisign 签名的文件描述符，安装为用户 Skill，返回名字；校验与安装见 `docs/skills.md` 第 5 节。安装成功的审计在提交 `skills.sqlite` 之前写；换入新目录与签名之后任何一步失败（含这行审计与提交），都换回旧目录与签名，表不变。错误：描述符不是普通文件、读不出、超长、签名不是 UTF-8，`Invalid`；验签或核对不过（含 NAR 解析不了或不规范、缺 `SKILL.md`、文本不是 UTF-8），`Denied`；elyd 自己的盘与库读写失败、信任公钥文件解析不了，`Failed`。
 - `Run(s name, s input, s cwd) → s run`（`skills.run`）：`input` 是 JSON 字符串数组的命令行，第一项是清单 `programs` 里的程序名或 Skill 目录里 `scripts/` 下的相对路径；`cwd` 是清单里 `$CWD` 的取值，必须是绝对路径、主人能进入（有搜索权限）的目录；两者合计至多 64 KiB。T58 只运行系统 Skill。elyd 把核验过的 Skill 目录写成 NAR 放进 memfd，生成 `run`（32 位小写十六进制随机数），先审计再以 `RunRequested` 交给已登记的 `ely-agent`，返回 `run`；运行结束时向调用 `Run` 的连接单播 `RunFinished(s run, i exit, s output)`。`exit` 是命令的退出码（exec 失败也算命令自己的退出）；`ely-agent` 没能启动运行、或沙箱没能建好为 125，程序不在清单里且未获允许为 126；elyd 结束运行为 −1：`ely-agent` 在 `RunDone` 之前离开总线（含交给它之前就已离开、而交出的信号已发出）（`output` 为 `ely-agent left the bus`，审计一行 `Skills.Run`，`exit` 为 −1），或 `Evolution.Wipe`（`output` 为 `cancelled`，不审计，免得清除前的输入写进新审计）。`output` 是标准输出与标准错误，至多 64 KiB（按字符截断），不是 UTF-8 的字节与 NUL 换成 U+FFFD。`RunFinished` 可能先于 `Run` 的回复到达，调用方按 `run` 对上。运行由把它从进行中的表里取走的一方结束（审计与 `RunFinished`），另一方什么都不做；elyd 在同一把锁下查 `ely-agent` 还在总线上并登记运行，所以每次运行恰好结束一次。错误：`input` 不是非空的 JSON 字符串数组、`cwd` 不是绝对路径、超长，`Invalid`；没有这个系统 Skill，`NotFound`；Skill 核验不过、没有已登记的 `ely-agent`、登记运行时它已离开总线、交给它失败，`Failed`。
 - `Promote(s name)`、`Remove(s name, s layer)`（`skills.manage`）。
 - 确认（T60）：用户层或进化层 Skill 首次运行、任一 Skill 请求清单外的权限时，elyd 向已登记的 `ely-shell` 连接发 `ConfirmRequested(s request, s skill, s permission)`；外壳弹窗后调 `Answer(s request, b allow)`。拒绝、60 秒无答复或没有已登记的外壳，都不执行，审计记 `refused`。
@@ -122,7 +122,9 @@
 | `Agent.RunDone` | `run` | 退出码 |
 | `Agent.RequestPermission` | Skill 名 | `{"run", "permission"}` |
 | `Skills.Answer` | Skill 名 | 请求的权限 |
-| `Skills.Install`、`Skills.Promote`、`Skills.Remove` | Skill 名 | 签名者、清单 sha256 |
+| `Skills.List` | 空；再验不过的用户 Skill 另一行，为其名 | 空；再验不过的那行 `decision` 为 `denied`，`detail` 为 `{"error"}` |
+| `Skills.Install` | Skill 名，验签通过前失败的为空 | 安装成功为 `{"signer", "permissions"}`（密钥 ID 与清单 sha256）；授权后失败为 `{"error"}`，验签或核对不过的 `decision` 为 `denied`；成功那行写下后提交失败，另记一行 `{"error"}`；缺 `skills.manage` 的拒绝同其他方法，`detail` 为空 |
+| `Skills.Promote`、`Skills.Remove` | Skill 名 | 签名者、清单 sha256 |
 | `Terminal.AuthorizeCtl` | 终端会话 | 请求方应用 ID、动作：`{"app", "action"}` |
 | `Agent.IndexPut` | 文件路径 | `{"kind", "sha256", "chunks"}`，`chunks` 是块数 |
 | `Agent.IndexRemove` | 文件路径 | 空；路径不在索引里时为 `not indexed` |
@@ -212,3 +214,4 @@
 | 11 | 第 3 节：`Intents.List` 的每行加 `created_at`（D59）。 |
 | 12 | 第 3 节：`Skills.List` 的系统 Skill 与核验不过时不列出（D60）。 |
 | 13 | 第 1 节：`ely-agent` 随 `ely.ai` 运行，索引与日程只在采集打开时做，关闭时 `Agent` 的 `Index*`、`Calendar*` 为 `Denied`；第 2 节加 `ely-skill-<run>.service` 的身份；第 3 节写明 `Skills.Run` 的输入、退出码（含 elyd 结束运行的 −1）、输出与错误，`RunRequested` 去掉 `nar_sha256`，运行由取走它的一方结束，`RunDone` 审计失败照发 `RunFinished`，沙箱没建好为 125，`ely-agent` 启动时清理上次的运行目录、随 elyd 重新登记；第 4 节加 `Agent.Register`、`Agent.RunDone`、`Agent.RequestPermission`，写明 `Skills.Run` 的 `detail`（T58，D61）。 |
+| 14 | 第 3 节：`Skills.Install` 的校验、错误与安装，`Skills.List` 列出再验过的用户 Skill；第 4 节：`Skills.Install` 的 `target` 与 `detail`（T59，D62）。 |

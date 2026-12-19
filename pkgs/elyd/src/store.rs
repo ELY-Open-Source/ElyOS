@@ -76,6 +76,12 @@ pub const INTENTS: Store = Store {
     migrations: &[include_str!("../schema/intents/1.sql")],
 };
 
+pub const SKILLS: Store = Store {
+    place: Place::File("skills/skills.sqlite"),
+    mode: 0o600,
+    migrations: &[include_str!("../schema/skills/1.sql")],
+};
+
 pub const MODELS: Store = Store {
     place: Place::File("models/models.sqlite"),
     mode: 0o640,
@@ -89,19 +95,7 @@ pub const EVOLUTION: Store = Store {
 };
 
 /// Every store elyd opens; tests iterate this same list.
-pub const STORES: [Store; 7] = [
-    JOURNAL,
-    MEMORY,
-    INDEX,
-    INTENTS,
-    Store {
-        place: Place::File("skills/skills.sqlite"),
-        mode: 0o600,
-        migrations: &[include_str!("../schema/skills/1.sql")],
-    },
-    MODELS,
-    EVOLUTION,
-];
+pub const STORES: [Store; 7] = [JOURNAL, MEMORY, INDEX, INTENTS, SKILLS, MODELS, EVOLUTION];
 
 /// The `vec0` tables sized for the embedding model: their store, name and statement (docs/ely-data.md sections 5 and 6).
 pub const VEC: [(&Store, &str, &str); 2] = [

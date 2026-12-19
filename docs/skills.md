@@ -1,6 +1,6 @@
 # Skill 清单规范
 
-规范版本 3。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60、D61，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
+规范版本 4。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60、D61、D62，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
 
 ## 1. 目录
 
@@ -57,7 +57,7 @@ metadata:
 - 沙箱在启动时定形；命令的程序不在清单里时先请求（见下），允许则只为这次运行加绑这个程序。清单外的文件与网络由沙箱拦下，不请求；清单外的记忆分类与意图由 elyd 拒绝。
 - `$CWD` 取 `Skills.Run` 的 `cwd` 参数。
 - 运行时请求清单外的权限：`ely-agent` 带 `run` 调 `Agent.RequestPermission`，elyd 发确认请求（`docs/elyd.md` 第 3 节），用户允许只对这一次运行生效，拒绝则该操作不执行。
-- 清单的 sha256 记在 `skills.sqlite` 的 `permissions_sha256`；升级后清单变了，首次运行重新确认。
+- 清单的 sha256：`permissions`（没有为 `{}`）按键排序的紧凑 JSON 的 SHA-256 小写十六进制，即 `yq --front-matter=extract '.metadata.ely' SKILL.md | jq -cjS '.permissions // {}' | sha256sum`（D62）；记在 `skills.sqlite` 的 `permissions_sha256`；升级后清单变了，首次运行重新确认。
 
 ## 4. 三层
 
@@ -74,8 +74,10 @@ metadata:
 
 - 被签内容：Skill 目录的 NAR 流（`nix-store --dump <目录>` 的字节）。签名文件 `<名>.minisig` 与目录并列，不在目录里。
 - 签名的可信注释：`name=<名> version=<version> permissions=<清单 sha256>`。验签后再核对这三项与目录内 `SKILL.md` 一致。
-- 信任根：官方公钥 `/etc/ely/skills/trusted/*.pub`（`ely.skills.trustedKeys`，随系统代回滚）；本机密钥对（elyd 首次启动生成，只签转正的进化 Skill）与第三方公钥（用户确认后加入），位置见 `docs/ely-data.md` 第 7 节。
+- 信任根：官方公钥 `/etc/ely/skills/trusted/*.pub`（`ely.skills.trustedKeys = { <名> = <公钥文件>; }`，随系统代回滚）；本机密钥对（elyd 首次启动生成，只签转正的进化 Skill）与第三方公钥（用户确认后加入），位置见 `docs/ely-data.md` 第 7 节。
 - 用户层与已转正的进化层：安装与每次加载都验签；验签失败拒绝，审计记 `denied`。
+- 用户层的安装（`Skills.Install`，D62）：NAR 与签名须是普通文件的描述符，至多 16 MiB 与 64 KiB；用信任根的公钥验签（只认预哈希签名，`minisign` 0.11 起的默认）；可信注释恰为上面三项、名字合第 2 节；NAR 的顶层是目录、不含符号链接，条目的父目录是前面的目录条目、路径不重复、每段非空且不是 `.`、`..`、至多 255 字节；解包到 `user/` 下的暂存目录，目录与可执行文件设为 0700、其余文件 0600（`docs/ely-data.md` 第 1 节），打包回 NAR 须与收到的逐字节相同；`SKILL.md` 合第 2 节（只有那六个字段，`name`、`description` 必有且不超长，`metadata` 的值都是字符串，`metadata.ely` 只有 `version` 与 `permissions`，版本是语义化版本号，清单与其中的 `files`、`memory`、`intents` 是对象），名字、版本、清单 sha256 与可信注释一致。通过后在一个 `skills.sqlite` 事务里记下，把目录与签名换入（与旧的原子交换），写审计，再提交；换入后任何一步失败都换回旧的，事务回滚；换回失败时暂存路径留下不删，日志写明，下次加载拒载。签名用不同算法或不同密钥 ID 的信任公钥跳过，换下一把。
+- 用户层的加载：每次 `Skills.List` 把目录打包成 NAR，用当时的信任根验 `<名>.minisig`，核对 `SKILL.md` 与 `skills.sqlite` 记的 `nar_sha256`、`permissions_sha256`；不过的不列出，记错误日志（Skill 名与原因），审计 `denied`。
 - 吊销：官方公钥删选项后随下一代生效；第三方公钥删文件；本机密钥对删除后重新生成，旧密钥签的进化 Skill 验签失败，需重新转正。
 - 系统层（D60）：`ely.skills.enable` 的每个 Skill 从 `skills/<名>` 复制进 Nix 存储；构建时对目录里每个文件算 fs-verity 摘要（`fsverity digest`，SHA-256，块大小 4096，无盐），连同存储路径与清单的 `permissions`（第 3 节，没有为 `{}`）写进 `/etc/ely/skills.json`：`{"<名>": {"path": "<存储路径>", "files": {"<相对路径>": "<小写十六进制摘要>"}, "permissions": {...}}}`。`skills/` 下没有这个名字的目录、或目录里有文件与目录以外的东西（如符号链接），构建失败；不依赖 `ely.ai.enable`。没有启用系统 Skill 时清单为 `{}`，也没有下面的启用服务。
 - 启用：root 的 `ely-skills-verity.service` 在开机与每次切换配置（清单变了）时，对清单里每个还没受保护的文件 `fsverity enable`（同样的算法与块大小）；启用要可写的挂载，它只在自己的挂载命名空间里把文件所在的只读绑定挂载（NixOS 的 `/nix/store`）重新挂成可写；存储所在文件系统不支持 fs-verity 时它失败。ElyOS 的磁盘布局里 `/nix` 是 Btrfs 子卷，支持 fs-verity。
@@ -89,3 +91,4 @@ metadata:
 | 1 | 初版。 |
 | 2 | 第 5 节：系统层的启用与核验定稿（D60）。 |
 | 3 | 第 3 节：沙箱的做法定稿（T58，D61）。 |
+| 4 | 第 3 节：清单 sha256 的算法；第 5 节：用户层的安装与加载核验定稿（T59，D62）。 |

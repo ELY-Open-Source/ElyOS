@@ -36,14 +36,7 @@ pub struct Models {
 
 /// Installs and records both models, then sizes the vector tables for the embedding model.
 pub fn setup(root: &Path, models: &Models, now: i64) -> Result<(), String> {
-    let generation: i64 = store::EVOLUTION
-        .open(&store::EVOLUTION.path(root, now)?)?
-        .query_row(
-            "SELECT id FROM generations WHERE state = 'current'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|e| format!("reading the current generation: {e}"))?;
+    let generation = store::current_generation(root, now)?;
     let mut records = store::MODELS.open(&store::MODELS.path(root, now)?)?;
     for (role, model) in [
         ("chat", &models.chat),

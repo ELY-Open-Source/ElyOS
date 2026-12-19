@@ -17,6 +17,7 @@ mod runs;
 mod skills;
 mod store;
 mod terminal;
+mod user_skills;
 
 use log::{error, info};
 use std::collections::HashMap;
