@@ -90,6 +90,9 @@ Scope {
             providerName: "",
             // Whether elyd took a turn of this question, so that a retry replaces it there.
             inElyd: false,
+            request: "",
+            feedback: "",
+            feedbackFailed: false,
             errorKey: "",
             errorArgs: "{}"
         });
@@ -110,6 +113,11 @@ Scope {
             mode: provider.kind,
             modelName: provider.model,
             providerName: provider.name,
+            inElyd: false,
+            // elyd's request of this turn, the reaction elyd last took on it, and whether the last one was refused.
+            request: "",
+            feedback: "",
+            feedbackFailed: false,
             errorKey: "",
             errorArgs: "{}"
         });
@@ -129,7 +137,10 @@ Scope {
             conversation.setProperty(index, "body", conversation.get(index).body + text);
             conversation.setProperty(index, "phase", "streaming");
         });
-        request.started.connect(() => conversation.setProperty(question, "inElyd", true));
+        request.started.connect(() => {
+            conversation.setProperty(question, "inElyd", true);
+            conversation.setProperty(index, "request", request.requestId);
+        });
         request.finished.connect(result => chat.finish(request, result));
         current = request;
         request.begin();
@@ -232,6 +243,23 @@ Scope {
         start(question.body, question.inElyd);
     }
 
+    // Tells elyd the user's reaction (adopted or rejected) to the finished reply in row.
+    function feedback(row: int, kind: string): void {
+        const item = conversation.get(row);
+        conversation.setProperty(row, "feedbackFailed", false);
+        console.info(`ai-panel: feedback ${kind} on ${item.request}`);
+        bridge.feedback(item.request, kind);
+    }
+
+    function feedbackRow(request: string): int {
+        for (let i = 0; i < conversation.count; i++) {
+            if (conversation.get(i).request === request)
+                return i;
+        }
+        console.warn(`ai-panel: the reply of ${request} is gone; its feedback is not shown`);
+        return -1;
+    }
+
     function select(name: string): void {
         const provider = providers.find(candidate => candidate.name === name);
         if (busy || provider === undefined || (localOnly && provider.kind !== "local"))
@@ -277,6 +305,17 @@ Scope {
         onLocalOnlyChanged: {
             if (localOnly !== null)
                 chat.takeLocalOnly(localOnly);
+        }
+        onFeedbackTaken: (request, kind) => {
+            const row = chat.feedbackRow(request);
+            if (row >= 0)
+                conversation.setProperty(row, "feedback", kind);
+        }
+        onFeedbackRefused: (request, kind, error) => {
+            console.warn(`ai-panel: elyd did not take feedback ${kind} on ${request}: ${error}`);
+            const row = chat.feedbackRow(request);
+            if (row >= 0)
+                conversation.setProperty(row, "feedbackFailed", true);
         }
         onLocalOnlyRefused: (error, held) => {
             console.warn(`ai-panel: elyd refused to change local only: ${error}; it holds ${held}`);

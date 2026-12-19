@@ -1,4 +1,4 @@
-// One conversation row of docs/design.md section 11: a user bubble, or an assistant reply with its destination label, caret, ai.stopped, error block and actions.
+// One conversation row of docs/design.md section 11: a user bubble, or an assistant reply with its destination label, caret, ai.stopped, error block, actions and feedback.
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -18,6 +18,8 @@ Item {
     required property string providerName
     required property string errorKey
     required property string errorArgs
+    required property string feedback
+    required property bool feedbackFailed
     required property Chat chat
     required property real contentWidth
     // The pointer in the list's content coordinates, (-1, -1) off the list (ChatView.listPointer).
@@ -162,6 +164,14 @@ Item {
             font.pixelSize: Theme.font.size.sm
         }
 
+        Label {
+            objectName: message.last ? "feedbackFailed" : ""
+            visible: message.feedbackFailed
+            text: Strings.text("ai.feedback.failed")
+            color: Theme.color.fgSubtle
+            font.pixelSize: Theme.font.size.sm
+        }
+
         Rectangle {
             id: errorBlock
 
@@ -251,6 +261,32 @@ Item {
                 objectName: message.last ? "actions" : ""
                 area: message
                 active: message.pointed || message.scrolling
+
+                IconButton {
+                    id: adopt
+
+                    objectName: message.last ? "adopt" : ""
+                    visible: message.phase === "done"
+                    glyph: "thumb_up"
+                    glyphColor: message.feedback === "adopted" ? Theme.color.focus : Theme.color.fg
+                    label: Strings.text(message.feedback === "adopted" ? "ai.feedback.adopted" : "ai.feedback.adopt")
+                    hovered: message.under(adopt)
+                    tipSide: "above"
+                    onClicked: message.chat.feedback(message.index, "adopted")
+                }
+
+                IconButton {
+                    id: reject
+
+                    objectName: message.last ? "reject" : ""
+                    visible: message.phase === "done"
+                    glyph: "thumb_down"
+                    glyphColor: message.feedback === "rejected" ? Theme.color.focus : Theme.color.fg
+                    label: Strings.text(message.feedback === "rejected" ? "ai.feedback.rejected" : "ai.feedback.reject")
+                    hovered: message.under(reject)
+                    tipSide: "above"
+                    onClicked: message.chat.feedback(message.index, "rejected")
+                }
 
                 IconButton {
                     id: copy

@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import qs
+import qs.components
 import qs.state
 
 Scope {
@@ -173,6 +174,8 @@ Scope {
                     via: item.author === "assistant" ? conversation.viaText(item.mode, item.modelName) : "",
                     stopped: item.phase === "stopped" ? Strings.text("ai.stopped") : "",
                     error: conversation.errorText(item.errorKey, item.errorArgs),
+                    feedback: item.feedback,
+                    feedbackFailed: item.feedbackFailed ? Strings.text("ai.feedback.failed") : "",
                     actions: item.author === "assistant" && row !== null ? row.actionsShown : null
                 });
             }
@@ -228,6 +231,14 @@ Scope {
             if (item === null)
                 throw new Error(`ai-panel: no visible Text named "${name}"`);
             return item.text;
+        }
+
+        // Test reader: the tooltip and screen reader name of the visible button with this objectName.
+        function label(name: string): string {
+            const item = root.find(view, name) as IconButton;
+            if (item === null)
+                throw new Error(`ai-panel: no visible button named "${name}"`);
+            return item.label;
         }
 
         // Test reader: the opacity of the visible control with this objectName, faded in or out (docs/design.md 2.10).

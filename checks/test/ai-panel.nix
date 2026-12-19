@@ -535,7 +535,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           requests = stub_state("local")["requests"]
           ai_void("ask", "from the launcher")
           found = wait_state(lambda found: found["aiPanelOpen"] and last(found)["phase"] == "done")
-          assert found["messages"][-2] == {"author": "user", "body": "from the launcher", "phase": "done", "mode": "", "via": "", "stopped": "", "error": "", "actions": None}, found
+          assert found["messages"][-2] == {"author": "user", "body": "from the launcher", "phase": "done", "mode": "", "via": "", "stopped": "", "error": "", "feedback": "", "feedbackFailed": "", "actions": None}, found
           seen = stub_state("local")
           assert seen["requests"] == requests + 1 and seen["messages"][-1][-1] == {"role": "user", "content": "from the launcher"}, seen
 
@@ -552,7 +552,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("ret")
           wait_ipc(lambda output: not json.loads(output)["shown"], "launcher", "state")
           found = wait_state(lambda found: found["aiPanelOpen"] and last(found)["phase"] == "done")
-          assert found["messages"][-2] == {"author": "user", "body": "ask in process", "phase": "done", "mode": "", "via": "", "stopped": "", "error": "", "actions": None}, found
+          assert found["messages"][-2] == {"author": "user", "body": "ask in process", "phase": "done", "mode": "", "via": "", "stopped": "", "error": "", "feedback": "", "feedbackFailed": "", "actions": None}, found
           seen = stub_state("local")
           assert seen["requests"] == requests + 1 and seen["messages"][-1][-1] == {"role": "user", "content": "ask in process"}, seen
 

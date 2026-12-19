@@ -29,6 +29,9 @@ Scope {
     // elyd asks the user to confirm the permissions of a Skill's run and refuses it itself after seconds, and took no answer for request: error is its name (TASKS.md D63).
     signal confirmRequested(string request, string skill, string kind, var permissions, int seconds)
     signal answerRefused(string request, string error)
+    // elyd wrote the user's reaction to a finished turn (docs/elyd.md section 3, Chat.Feedback), or did not: error is its name.
+    signal feedbackTaken(string request, string kind)
+    signal feedbackRefused(string request, string kind, string error)
 
     // Starts a turn; started or refused follows with the returned tag. provider null is elyd's own chat model; credential null for a local provider; retry replaces the session's last turn.
     function start(session: string, text: string, provider: var, credential: var, retry: bool): int {
@@ -90,6 +93,21 @@ Scope {
         });
     }
 
+    // kind is adopted or rejected.
+    function feedback(request: string, kind: string): void {
+        if (!process.running) {
+            console.warn(`ai-panel: feedback on ${request} not sent, the bridge is not running`);
+            Qt.callLater(() => bridge.feedbackRefused(request, kind, "unavailable"));
+            return;
+        }
+        send({
+            feedback: {
+                request,
+                signal: kind
+            }
+        });
+    }
+
     function send(command: var): void {
         if (process.running)
             process.write(`${JSON.stringify(command)}\n`);
@@ -127,6 +145,10 @@ Scope {
             confirmRequested(asked.request, asked.skill, asked.kind, asked.permissions, asked.seconds);
         } else if (message.answerRefused)
             answerRefused(message.answerRefused.request, message.answerRefused.error);
+        else if (message.feedback)
+            feedbackTaken(message.feedback.request, message.feedback.signal);
+        else if (message.feedbackRefused)
+            feedbackRefused(message.feedbackRefused.request, message.feedbackRefused.signal, message.feedbackRefused.error);
         else
             console.error(`ai-panel: the bridge wrote a line of none of its kinds: ${Object.keys(message).join(",")}`);
     }

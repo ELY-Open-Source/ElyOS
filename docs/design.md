@@ -1383,7 +1383,8 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 - 用户消息：右对齐，最大宽 80%，`color.overlay` 底、`radius.lg`，内边距 `space.sm` × `space.md`，`font.size.md`、`font.lineHeight.normal`。
 - 助手回复：左对齐、全宽、无底色，`font.size.md`、`font.lineHeight.normal`、`color.fg`。支持 Markdown 的段落、列表、粗体、行内代码、代码块和链接：代码用 `font.family.mono`，代码块要求 `color.sunken` 底、`radius.md`、内边距 `space.sm`（现状走 `TextEdit.MarkdownText` 系统等宽字族，代码块底框未定制，见 `TASKS.md` T13 登记）；链接 `color.link`，点击用默认浏览器打开。
 - 去向标签：每条助手回复（含等待首段、流式输出、完成、停止、错误块）从发出请求的那一刻起就在回复底部左侧显示小号 `ModeBadge` 风格的标签 `ai.message.via`（`{mode}` 填 `common.ai.mode.local` 或 `common.ai.mode.cloud` 的文案，`{model}` 为模型名），颜色按这次请求实际发往的提供方的 `kind`。它在请求发出时确定，之后不随标题栏的选择变化。
-- 回复结束后，同一行右侧有复制（`content_copy`，工具提示 `ai.copy`）、重试（`refresh`，工具提示 `ai.retry`，只在最后一条回复上）；平时隐藏，指针或键盘焦点在该条回复上、或消息区滚动时淡入（2.10）。
+- 回复结束后，同一行右侧有有用（`thumb_up`，工具提示 `ai.feedback.adopt`，只在完整的回复上）、没用（`thumb_down`，工具提示 `ai.feedback.reject`，同上）、复制（`content_copy`，工具提示 `ai.copy`）、重试（`refresh`，工具提示 `ai.retry`，只在最后一条回复上）；平时隐藏，指针或键盘焦点在该条回复上、或消息区滚动时淡入（2.10）。
+- 有用、没用调 elyd 的 `Chat.Feedback`（`adopted`、`rejected`，`docs/elyd.md` 第 3 节，T61a）：elyd 记下后，那个按钮的图标为 `color.focus`、工具提示换成 `ai.feedback.adopted` 或 `ai.feedback.rejected`；可以改按另一个，以最后一次为准。elyd 没记下时，回复下方一行 `ai.feedback.failed`（`color.fgSubtle`、`font.size.sm`），已标记的保持不变，再点任一个时消失。
 
 **输入区**：多行输入框（共用输入框样式），占位 `ai.input.placeholder`；右侧 `space.sm` 处圆形发送按钮（`send`，`color.focus` 底、`color.onAccent` 图标，工具提示 `ai.send`）；回复进行中按钮变为停止（`stop`，工具提示 `ai.stop`）。
 
@@ -1396,6 +1397,7 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 | 流式输出 | 文字随到随显；末尾光标（宽 2、高一行、`color.fg`）按 `motion.duration.caretBlink` 闪烁；用户未上滚时自动滚到底 |
 | 完成 | 光标消失，去向标签右侧出现复制、重试按钮；提供方选择器恢复可点 |
 | 用户停止 | 保留已收到的文字，末尾加一行 `ai.stopped`（`color.fgSubtle`、`font.size.sm`）；可重试 |
+| 反馈没有记下（elyd 拒绝 `Feedback`、连不上 elyd，或 elyd 重启后忘了这一轮） | 回复下方一行 `ai.feedback.failed`；再点有用或没用会再发一次 |
 | 未配置任何提供方 | 整个消息区换成不可用页：`memory` 和 `cloud` 两个图标 + `ai.unavailable.no_provider`；输入框禁用；标题栏 `ModeBadge` 显示 `common.ai.mode.none` |
 | 连不上 elyd | 不可用页换为 `ai.error.unavailable`；elyd 回到总线后恢复（T50） |
 | 云端密钥缺失 | 发送后在回复位置显示错误块：`ai.error.no_key`（`{provider}`） |
@@ -1859,6 +1861,11 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `ai.stop` | 停止按钮的工具提示 |
 | `ai.copy` | 复制按钮的工具提示 |
 | `ai.retry` | 重试按钮（工具提示和错误块里的文字按钮） |
+| `ai.feedback.adopt` | 有用按钮的工具提示 |
+| `ai.feedback.reject` | 没用按钮的工具提示 |
+| `ai.feedback.adopted` | elyd 记下“有用”后该按钮的工具提示 |
+| `ai.feedback.rejected` | elyd 记下“没用”后该按钮的工具提示 |
+| `ai.feedback.failed` | elyd 没记下反馈时回复下方的一行 |
 | `ai.thinking` | 等待首段时的提示 |
 | `ai.stopped` | 用户停止后回复末尾的标记 |
 | `ai.message.via` | 回复底部的来源标签；变量 `{mode}`（填 `common.ai.mode.*` 的文案）、`{model}` |

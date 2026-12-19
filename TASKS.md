@@ -1317,8 +1317,11 @@
   - 假设：见 D64；开机菜单拆到 T61b，面板的采纳按钮拆到 T61a。
   - 实现：规范先改（`docs/ely-data.md` 12、`docs/elyd.md` 16）：T45 未解决 (1) 写成“通过的提议合在一起整体评测，不低于当前代才成代”。`Chat.Feedback`（`chat.rs`，`Answers` 记每个连接已写完的轮，连接离开或清除时忘掉）；Skill 运行结束写 `skill_run` 与 `succeeded`/`failed`（`runs.rs`、`store::append_signalled`）。`generations.rs`：层、代、提议格式、取评测例、写入与撤销改动；`evolve.rs`：`Evolver` 在 `memory.sqlite` 的副本上逐例评测，丢弃变差的提议，整体不低于当前代才提交；`evolution.rs`：`Evolve`、`Generations`、`Rollback`、`SetLayer`、`Layers`。`ely-evolve.timer` 每天 03:00 以 `ely-evolve` 身份调 `Evolve`。为守 1000 行，回复流的读取从 `chat.rs` 移到 `stream.rs`，`intents.rs` 与评测共用 `stream::complete`。
   - 测试：elyd 单元与属性测试（属性：任意几代提交后回滚到任一祖先，记忆与画像逐行恢复，之后的代为 `rolled_back`、不能再回到，新代以该祖先为父；余弦对称、有界；提议格式；取评测例与拒绝后删例；默认层）。`test-evolution`：采纳成例、别的连接反馈 `NotFound`、未知信号 `Invalid`；好提议成代、坏提议与格式错的丢弃、L4 关着时留在 `pending`；单独都过、合起来变差的两条不成代；回滚恢复、回不到已回滚的代；打开 L4 后成第 3 代、父为第 1 代；没有 `evolution.manage` 的被拒；定时器的服务以 `ely-evolve` 调用；清除打断评测中的进化为 `cancelled`。`test-skill-sandbox` 加：运行的 `skill_run` 条目与 `succeeded`、`failed` 信号。
-- [ ] T61a AI 面板的采纳与不采纳（PRD 3 观察，D64 (1)）：每条完整的回复下两个按钮，调 `Chat.Feedback`。VM 测试 + 截图。
+- [x] T61a AI 面板的采纳与不采纳（PRD 3 观察，D64 (1)）：每条完整的回复下两个按钮，调 `Chat.Feedback`。VM 测试 + 截图。
   - 文案（writer）：`ai.feedback.adopt`=有用；`ai.feedback.reject`=没用；`ai.feedback.adopted`=已标记有用；`ai.feedback.rejected`=已标记没用；`ai.feedback.failed`=反馈没有记下，请再点一次。
+  - 假设（不知道，取推荐选项）：按钮是回复操作行里的 `thumb_up`、`thumb_down` 图标按钮，文案作工具提示与屏幕阅读器名称（`docs/design.md` 第 11 节）；只在完成的回复上，停止或出错的一轮 elyd 不记（`Feedback` 为 `NotFound`）；elyd 记下后该按钮图标为 `color.focus`，可改按另一个；没记下时回复下方一行 `ai.feedback.failed`，已有的标记不变，再点时消失。边界：elyd 重启后忘了之前的轮，再点仍失败。
+  - 实现：`ely-shell-bridge` 加命令 `{"feedback": {"request", "signal"}}`，在开始这一轮的同一连接上调 `Chat.Feedback`，成功回 `{"feedback": {...}}`，失败回 `{"feedbackRefused": {"request", "signal", "error"}}`；面板的回复行记 elyd 的请求 ID、最后记下的反馈与是否失败。
+  - 测试：`test-ai-feedback`：点有用写 `adopted` 信号、指向这条回复；再点没用写 `rejected`、审计两行；elyd 重启后点有用显示 `ai.feedback.failed`、不写信号；之后一轮的回复照常记下。截图 `ai-feedback-adopted`、`ai-feedback-failed`。
 - [ ] T61b 开机菜单里的 AI 代（PRD 3 提交，D64 (8)）：systemd-boot 引导项与 `ely.generation`。VM 测试：选中旧代的引导项启动后回到该代。
   - 文案（writer，固件字体没有中文，只用 ASCII）：`boot.ai_generation.title`=ElyOS - AI Generation {generation} ({date})
 - [ ] T62 L1 记忆与 L2 画像（PRD 3）

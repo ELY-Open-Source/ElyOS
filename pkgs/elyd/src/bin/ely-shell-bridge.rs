@@ -25,6 +25,7 @@ trait Chat {
     fn cancel(&self, request: &str) -> zbus::Result<()>;
     fn local_only(&self) -> zbus::Result<bool>;
     fn set_local_only(&self, enabled: bool) -> zbus::Result<()>;
+    fn feedback(&self, request: &str, signal: &str) -> zbus::Result<()>;
 }
 
 #[zbus::proxy(
@@ -78,6 +79,8 @@ enum Command {
     SetLocalOnly { enabled: bool },
     /// The user's answer to a `confirmRequested`; `answerRefused` with the error's name when elyd takes none (TASKS.md D63).
     Answer { request: String, allow: bool },
+    /// The user's reaction to a finished turn of this connection: `feedback` once elyd wrote it, `feedbackRefused` with the error's name when elyd did not.
+    Feedback { request: String, signal: String },
 }
 
 type Failure = Box<dyn std::error::Error>;
@@ -300,6 +303,18 @@ async fn command(
             Err(e) => {
                 warn!("ely-shell-bridge: answer {request}: {e}");
                 print(&json!({ "answerRefused": { "request": request, "error": error_name(&e) } }))
+            }
+        },
+        Command::Feedback { request, signal } => match chat.feedback(&request, &signal).await {
+            Ok(()) => {
+                info!("ely-shell-bridge: feedback {signal} on {request}");
+                print(&json!({ "feedback": { "request": request, "signal": signal } }))
+            }
+            Err(e) => {
+                warn!("ely-shell-bridge: feedback {signal} on {request}: {e}");
+                print(
+                    &json!({ "feedbackRefused": { "request": request, "signal": signal, "error": error_name(&e) } }),
+                )
             }
         },
     }
