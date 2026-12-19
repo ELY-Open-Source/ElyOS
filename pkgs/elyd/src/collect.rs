@@ -212,7 +212,7 @@ fn take(elyd: &Elyd, collector: &mut Collector, stream: UnixStream) {
             }
         };
         let step = collector.line(&line, now_ms(), (&elyd.wiped, &elyd.gate), |entry| {
-            store::append_entries(&journal, &[entry])
+            store::append_entries(&journal, &[entry]).map(drop)
         });
         match step {
             Step::Kept => kept += 1,

@@ -7,7 +7,6 @@ use crate::store::INTENTS;
 use chrono::{Local, NaiveDateTime, TimeZone};
 use icalendar::{CalendarDateTime, Component, DatePerhapsTime};
 use log::{info, warn};
-use reqwest::header::CONTENT_TYPE;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 use serde::Deserialize;
 use std::borrow::Cow;
@@ -485,7 +484,7 @@ pub async fn announce_settled(
 }
 
 /// Where JSON failed, without the text it quotes.
-fn shape(e: &serde_json::Error) -> String {
+pub fn shape(e: &serde_json::Error) -> String {
     format!(
         "{:?} at line {} column {}",
         e.classify(),
@@ -520,48 +519,13 @@ pub fn drafts(answer: &str) -> Result<Vec<Draft>, String> {
 
 /// Asks the local chat model which intents `text` shows.
 async fn ask(client: &reqwest::Client, model: &str, text: &str) -> Result<Vec<Draft>, String> {
-    #[derive(Deserialize)]
-    struct Message {
-        content: String,
-    }
-    #[derive(Deserialize)]
-    struct Choice {
-        message: Message,
-    }
-    #[derive(Deserialize)]
-    struct Completion {
-        choices: Vec<Choice>,
-    }
     let body = serde_json::json!({
         "model": model,
         "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": text}],
         "response_format": {"type": "json_object"},
         "stream": false,
-    })
-    .to_string();
-    let response = client
-        .post("http://localhost/v1/chat/completions")
-        .header(CONTENT_TYPE, "application/json")
-        .body(body)
-        .send()
-        .await
-        .map_err(|e| format!("asking the inference service: {e}"))?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("the inference service answered with {status}"));
-    }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| format!("the inference service's answer: {e}"))?;
-    let completion: Completion = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("the inference service's answer ({})", shape(&e)))?;
-    let first = completion
-        .choices
-        .into_iter()
-        .next()
-        .ok_or("the inference service answered no choice")?;
-    drafts(&first.message.content)
+    });
+    drafts(&crate::stream::complete(client, &body).await?)
 }
 
 /// Something to draw intents from: the source kind and reference, the application it came from, its text, `Elyd::wiped` when it was written, and the bus connection that announces the current intent.

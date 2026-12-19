@@ -45,6 +45,8 @@ pub struct Elyd {
     pub runs: Runs,
     /// The confirmations the registered shell was asked for (TASKS.md D63).
     pub confirmations: crate::confirm::Confirmations,
+    /// The finished turns `Chat.Feedback` can name (docs/elyd.md section 3).
+    pub answers: crate::chat::Answers,
 }
 
 /// A caller as far as the bus and `/proc` tell, with the scopes its application or Skill run holds: a failed lookup leaves the UID unknown or the application `unknown`, and is denied and audited like any refusal.

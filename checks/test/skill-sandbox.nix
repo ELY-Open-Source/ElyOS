@@ -82,6 +82,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         environment.systemPackages = [
           pkgs.btrfs-progs
           pkgs.perl
+          pkgs.sqlite
           run
         ];
         users.users.alice = {
@@ -126,6 +127,17 @@ if pkgs.stdenv.hostPlatform.isLinux then
           output = machine.succeed(as_app("Viewer", f"busctl --system --json=short call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Audit Query xxssu 0 {FOREVER} \"\" \"{action}\" 1000"))
           return [tuple(row) for row in json.loads(output)["data"][0]]
 
+      # A run's skill_run entry and the signal that names it (docs/ely-data.md section 4); the journal is one shard a day.
+      def journaled(run):
+          shards = sorted(machine.succeed("ls /ely/journal/*.sqlite").split())
+          sql = "SELECT id, kind, app, body FROM entries WHERE kind IN ('skill_run', 'signal') ORDER BY id"
+          found = [(shard.removeprefix("/ely/journal/").removesuffix(".sqlite"), row) for shard in shards for row in json.loads(machine.succeed(f"sqlite3 -cmd '.timeout 5000' -json {shard} {shlex.quote(sql)}") or "[]")]
+          entry = [(f"{date}/{row['id']}", row) for date, row in found if row["kind"] == "skill_run" and json.loads(row["body"])["run"] == run]
+          assert len(entry) == 1 and entry[0][1]["app"] == "org.example.Skills", entry
+          signals = [json.loads(row["body"]) for _, row in found if row["kind"] == "signal" and json.loads(row["body"])["entry"] == entry[0][0]]
+          assert len(signals) == 1, signals
+          return json.loads(entry[0][1]["body"]), signals[0]["signal"]
+
       def user_systemctl(command):
           return f"runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user {command}"
 
@@ -169,6 +181,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert [(row[1], row[3], row[4]) for row in rows] == [("org.example.Skills", "sandbox-probe", "allowed")] * 2, rows
           handed = {"run": result["run"], "input": json.dumps(["scripts/notes", OUT]), "cwd": WORK}
           assert [json.loads(row[5]) for row in rows] == [handed, handed | {"exit": 0}], rows
+          assert journaled(result["run"]) == ({"run": result["run"], "skill": "sandbox-probe"} | handed | {"exit": 0}, "succeeded")
+          assert journaled(probe("exit 7")["run"])[1] == "failed"
 
       with subtest("Only the manifest's programs run: a file in files.write and another file of the closure are denied, and the command line reaches the sandbox unexpanded"):
           tool = "#!/bin/bash\necho ran\n"

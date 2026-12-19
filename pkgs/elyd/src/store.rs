@@ -413,6 +413,7 @@ pub fn query_audit(
 }
 
 /// One row of the journal's `entries` table.
+#[derive(Clone)]
 pub struct Entry {
     pub ts: i64,
     pub session: String,
@@ -423,25 +424,115 @@ pub struct Entry {
     pub body: String,
 }
 
-/// Appends `entries`, all or none, to the shard of the first one's `ts`; the caller gives them one `ts`.
-pub fn append_entries(journal: &Path, entries: &[Entry]) -> Result<(), String> {
+/// Appends `entries`, all or none, to the shard of the first one's `ts` and returns their references (`<date>/<entries.id>`); the caller gives them one `ts`.
+pub fn append_entries(journal: &Path, entries: &[Entry]) -> Result<Vec<String>, String> {
+    append(journal, entries, None)
+}
+
+/// Appends `entry` and a `signal` entry pointing at it in one transaction (docs/ely-data.md section 4).
+pub fn append_signalled(journal: &Path, entry: &Entry, signal: &str) -> Result<(), String> {
+    append(journal, std::slice::from_ref(entry), Some(signal)).map(drop)
+}
+
+fn append(journal: &Path, entries: &[Entry], signal: Option<&str>) -> Result<Vec<String>, String> {
     let first = entries
         .first()
         .ok_or_else(|| "no entries to append".to_owned())?;
     let path = shard_path(journal, first.ts)?;
+    let date = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| format!("{}: not a journal shard", path.display()))?
+        .to_owned();
     let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
     on_shard(&path, |connection| {
         let transaction = connection.transaction().map_err(context)?;
-        for entry in entries {
+        let insert = |entry: &Entry| {
             transaction
                 .execute(
                     "INSERT INTO entries (ts, session, app, kind, route, model, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![entry.ts, entry.session, entry.app, entry.kind, entry.route, entry.model, entry.body],
                 )
-                .map_err(context)?;
+                .map(|_| format!("{date}/{}", transaction.last_insert_rowid()))
+                .map_err(context)
+        };
+        let references = entries.iter().map(insert).collect::<Result<Vec<_>, _>>()?;
+        if let Some(signal) = signal {
+            insert(&Entry {
+                kind: "signal".to_owned(),
+                route: None,
+                model: None,
+                body: serde_json::json!({"entry": references[0], "signal": signal}).to_string(),
+                ..first.clone()
+            })?;
         }
-        transaction.commit().map_err(context)
+        transaction.commit().map_err(context)?;
+        Ok(references)
     })
+}
+
+/// The date and `entries.id` a reference `<date>/<entries.id>` names.
+pub fn reference(reference: &str) -> Result<(String, i64), String> {
+    reference
+        .split_once('/')
+        .filter(|(date, _)| shard_start(&format!("{date}.sqlite")).is_some())
+        .and_then(|(date, id)| Some((date.to_owned(), id.parse().ok()?)))
+        .ok_or_else(|| format!("{reference:?} is no journal reference"))
+}
+
+fn shard_date(path: &Path) -> Result<String, String> {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{}: not a journal shard", path.display()))
+}
+
+/// The `signal` entries after the one `after` names (`None`: from the first), in shard and ID order, each with its reference and body.
+pub fn signals_after(journal: &Path, after: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    let (from, last) = after.map(reference).transpose()?.unwrap_or_default();
+    let mut found = Vec::new();
+    let mut kept = kept_shard()?;
+    for (_, path) in shards(journal)? {
+        let date = shard_date(&path)?;
+        if date < from {
+            continue;
+        }
+        let conn = connection(&mut kept, &path)?;
+        let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
+        let mut statement = conn
+            .prepare("SELECT id, body FROM entries WHERE kind = 'signal' AND id > ?1 ORDER BY id")
+            .map_err(context)?;
+        let rows = statement
+            .query_map([if date == from { last } else { 0 }], |row| {
+                Ok((format!("{date}/{}", row.get::<_, i64>(0)?), row.get(1)?))
+            })
+            .map_err(context)?;
+        for row in rows {
+            found.push(row.map_err(context)?);
+        }
+    }
+    Ok(found)
+}
+
+/// The entry `at` names as `(kind, app, session, body)`, or `None` when there is none.
+pub fn entry(journal: &Path, at: &str) -> Result<Option<(String, String, String, String)>, String> {
+    let (date, id) = reference(at)?;
+    let path = journal.join(format!("{date}.sqlite"));
+    if !path
+        .try_exists()
+        .map_err(|e| format!("{}: {e}", path.display()))?
+    {
+        return Ok(None);
+    }
+    let mut kept = kept_shard()?;
+    connection(&mut kept, &path)?
+        .query_row(
+            "SELECT kind, app, session, body FROM entries WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// One entry of a session: `reference` is `<date>/<entries.id>` (docs/ely-data.md section 4).

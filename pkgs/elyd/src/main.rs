@@ -7,6 +7,8 @@ mod collect;
 mod collect_wire;
 mod confirm;
 mod evolution;
+mod evolve;
+mod generations;
 mod identity;
 mod index;
 mod intents;
@@ -17,6 +19,7 @@ mod permissions;
 mod runs;
 mod skills;
 mod store;
+mod stream;
 mod terminal;
 mod user_skills;
 
@@ -87,6 +90,7 @@ fn run() -> Result<Infallible, String> {
         wiped: std::sync::atomic::AtomicI64::new(i64::MIN),
         runs: runs::Runs::default(),
         confirmations: confirm::Confirmations::default(),
+        answers: chat::Answers::default(),
     });
     let chat = chat::Chat::new(
         Arc::clone(&elyd),
@@ -102,6 +106,12 @@ fn run() -> Result<Infallible, String> {
     let evolution = evolution::Evolution {
         elyd: Arc::clone(&elyd),
         turns: chat.turns(),
+        evolver: evolve::Evolver {
+            elyd: Arc::clone(&elyd),
+            recall: chat.recall(),
+            chat_model: models.chat.sha256.clone(),
+            running: tokio::sync::Mutex::new(()),
+        },
         models,
     };
     let terminal = terminal::Terminal(Arc::clone(&elyd), chat.drawing());
@@ -141,6 +151,7 @@ fn run() -> Result<Infallible, String> {
         if let (zbus::names::BusName::Unique(name), None) = (args.name(), args.new_owner().as_ref())
         {
             watching.confirmations.left(name.as_str());
+            watching.answers.left(name.as_str());
             zbus::block_on(async {
                 let _gate = watching.gate.read().await;
                 let left = |run: &runs::Run| run.agent.as_str() == name.as_str();

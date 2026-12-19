@@ -7,7 +7,9 @@ pub const UNKNOWN: &str = "unknown";
 pub fn app_id(cgroup: &str) -> Option<String> {
     let path = cgroup.lines().find_map(|line| line.strip_prefix("0::"))?;
     let unit = path.rsplit('/').next()?;
-    if let Some(service @ ("ely-shell" | "ely-agent")) = unit.strip_suffix(".service") {
+    if let Some(service @ ("ely-shell" | "ely-agent" | "ely-evolve")) =
+        unit.strip_suffix(".service")
+    {
         return Some(service.to_owned());
     }
     let (escaped, random) = unit
@@ -87,21 +89,19 @@ mod tests {
 
         #[test]
         fn a_unit_without_the_launcher_prefix_gives_none(unit in "[a-z0-9.@-]{1,40}") {
-            prop_assume!(!unit.starts_with("app-ely-") && unit != "ely-shell.service" && unit != "ely-agent.service");
+            prop_assume!(!unit.starts_with("app-ely-") && !["ely-shell.service", "ely-agent.service", "ely-evolve.service"].contains(&unit.as_str()));
             prop_assert_eq!(app_id(&cgroup(&unit)), None);
         }
     }
 
     #[test]
-    fn the_shell_and_agent_services_have_fixed_ids() {
-        assert_eq!(
-            app_id(&cgroup("ely-shell.service")).as_deref(),
-            Some("ely-shell")
-        );
-        assert_eq!(
-            app_id(&cgroup("ely-agent.service")).as_deref(),
-            Some("ely-agent")
-        );
+    fn the_shell_agent_and_evolve_services_have_fixed_ids() {
+        for id in ["ely-shell", "ely-agent", "ely-evolve"] {
+            assert_eq!(
+                app_id(&cgroup(&format!("{id}.service"))).as_deref(),
+                Some(id)
+            );
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # `/ely` 数据格式规范
 
-规范版本 11。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58、D62。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
+规范版本 12。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58、D62、D64。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
 
 ## 1. 布局
 
@@ -50,7 +50,7 @@
 
 建表语句：`pkgs/elyd/schema/journal/1.sql`，迁移 2（`journal/2.sql`）给 `entries.kind` 加 `activity`。
 
-- `entries.body`：`user`、`assistant` 是消息文本（`Chat.Start` 收到时写 `user`，`route`、`model` 为 NULL，回忆记忆的一轮记这一轮的 `route` 与 `model`，`docs/elyd.md` 第 5 节；回复完整结束时写 `assistant`，带 `route` 与 `model`，`docs/elyd.md` 第 3 节）；`tool_call`、`tool_result`、`skill_run` 是 JSON；`terminal` 是 T53 转发的 `{"cwd", "command", "exit"}`，`session` 为空，`route`、`model` 为 NULL；`activity` 是 T54 采集的进程启动或文件打开 `{"event": "exec" | "open", "path"}`（`docs/elyd.md` 第 1 节），`app` 是做这件事的进程所在单元的应用 ID（`docs/elyd.md` 第 2 节的取法，取不到为 `unknown`），`session` 为空，`route`、`model` 为 NULL；`signal` 是 PRD 3 的结果信号 `{"entry", "signal": "adopted" | "edited" | "rejected" | "retried" | "succeeded" | "failed"}`，`entry` 是 `<日期>/<entries.id>`，来自 `Chat.Feedback`、Skill 运行结果与 `Chat.Start` 的 `retry`（与这一轮的 `user` 条目在一个事务里写）。一轮对话发出的历史是本 `session` 的 `user`、`assistant` 条目，去掉 `retried` 信号指向的 `user` 条目及其后到下一条 `user` 之前的 `assistant` 条目。
+- `entries.body`：`user`、`assistant` 是消息文本（`Chat.Start` 收到时写 `user`，`route`、`model` 为 NULL，回忆记忆的一轮记这一轮的 `route` 与 `model`，`docs/elyd.md` 第 5 节；回复完整结束时写 `assistant`，带 `route` 与 `model`，`docs/elyd.md` 第 3 节）；`tool_call`、`tool_result` 是 JSON；`skill_run` 是一次 Skill 运行的结束 `{"run", "skill", "input", "cwd", "exit"}`，`app` 是请求运行的应用，`session` 为空，`route`、`model` 为 NULL，与指向它的 `succeeded`（`exit` 为 0）或 `failed` 信号在一个事务里写（`ely-agent` 报告结束或离开总线时，清除取消的不写）；`terminal` 是 T53 转发的 `{"cwd", "command", "exit"}`，`session` 为空，`route`、`model` 为 NULL；`activity` 是 T54 采集的进程启动或文件打开 `{"event": "exec" | "open", "path"}`（`docs/elyd.md` 第 1 节），`app` 是做这件事的进程所在单元的应用 ID（`docs/elyd.md` 第 2 节的取法，取不到为 `unknown`），`session` 为空，`route`、`model` 为 NULL；`signal` 是 PRD 3 的结果信号 `{"entry", "signal": "adopted" | "edited" | "rejected" | "retried" | "succeeded" | "failed"}`，`entry` 是 `<日期>/<entries.id>`，来自 `Chat.Feedback`（指向这一轮的 `assistant` 条目，`adopted`、`edited`、`rejected`）、Skill 运行结果与 `Chat.Start` 的 `retry`（与这一轮的 `user` 条目在一个事务里写）。一轮对话发出的历史是本 `session` 的 `user`、`assistant` 条目，去掉 `retried` 信号指向的 `user` 条目及其后到下一条 `user` 之前的 `assistant` 条目。
 - `audit.action`、`target`、`detail` 的取值见 `docs/elyd.md` 第 4 节；- 只追加：已写的行不改不删。唯一的删除是第 9 节的一键清除，它删整个分片文件。
 
 ## 5. memory
@@ -107,10 +107,14 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 
 - 一代 = 一组 `changes`。`target` 是被改对象（`memory:<id>`、`profile:<key>`、`skill:<名>`、`model:<sha256>`）；`before`、`after` 是该对象改前、改后的 JSON，新增时 `before` 为 NULL，删除时 `after` 为 NULL。
 - 恰有一代 `state = 'current'`：迁移 1 建根代（`id` 1，`summary` 为空），唯一索引 `generations_one_current` 拒绝第二个 `current`，换代与回滚先把旧的当前代改走。代沿 `parent` 成链；回滚只能回到当前代的祖先 G：从当前代沿 `parent` 往回到 G（不含 G），逐代、代内按 `changes.id` 倒序把对象恢复成 `before`，这些代标 `rolled_back`，G 标 `current`。之后提交的新代以 G 为 `parent`；已回滚的代不能再回到。
-- `eval_cases` 取自用户满意的交互（`signal` 为 `adopted` 或 `succeeded` 的 journal 条目），`source_ref` 指向它。
-- 评测：每个提议在提交前逐例评测，结果记进 `proposal_evals`，平均分记进 `proposals.score`。比较前，当前代缺哪些评测例的结果就先补评进 `eval_results`；提议与当前代在同一组评测例上比平均分，低于当前代时 `status = 'discarded'`，不进代。
-- 代的分数：通过的提议组成新代后，对新代整体逐例评测写进 `eval_results`（每例一行），平均分是该代的 `score`。根代与尚未评测的代 `score` 为 NULL。
-- `profile` 是 L2 的画像与路由偏好。`layers` 是四层各自的开关（PRD 3）。`meta` 的 `local_only` 是“只用本地”（`true` 或 `false`，没有这一行即 `false`），由 `Chat.SetLocalOnly` 写（`docs/elyd.md` 第 3 节）。
+- `proposals.body` 是 JSON `{"summary", "changes": [{"target", "after"}]}`，由各层写进 `pending`（T62、T63、T64）：`target` 为 `memory`（新增一条）、`memory:<id>`、`profile:<key>`，`after` 是改后的对象，删除为 `null`；记忆的对象为 `{"kind", "scope", "text", "source_kind", "source_ref"}`，画像的为 `{"value"}`。`skill:`、`model:` 由 T63、T64 加。正文、每个改动与 `after` 的对象都须是 JSON 对象，`after` 不可省；记忆的 `kind`、`source_kind` 取第 5 节的值，`text` 不为空，来源同第 5 节：对话的 `source_ref` 是 journal 里的 `user` 或 `assistant` 条目，终端的是 `terminal` 条目，用户手动的为 `user`。不合这些的提议评测时标 `discarded`。`changes.before`、`after` 另带被改对象的时间与代：记忆为 `{"kind", "scope", "text", "source_kind", "source_ref", "created_at", "updated_at", "generation"}`，画像为 `{"value", "generation"}`；新增记忆的 `target` 记为写入后的 `memory:<id>`。
+- 一次进化（`docs/elyd.md` 第 3 节 `Evolution.Evolve`）依次：取评测例、评测当前代、逐个评测提议、组代。
+- 取评测例：读 `meta` 的 `eval_scanned`（读到的最后一条信号的引用，没有这一行即从头读）之后的 `signal` 条目，按分片日期与 `id` 先后；指向 `assistant` 条目的信号为 `adopted` 时取一例（已有同一 `source_ref` 的不再取），为 `edited` 或 `rejected` 时删去这一例及其 `eval_results`、`proposal_evals`。一例的 `source_ref` 是该 `assistant` 条目的引用，`input` 是同一应用同一 `session` 里它之前最近的 `user` 条目的文本，`expected` 是它的文本；取完把 `eval_scanned` 记为读到的最后一条信号的引用。`succeeded` 的 Skill 运行由 T63 取例。
+- 评测一例：用本地对话模型（不发往云端，`temperature` 为 0），消息与带 `memory` 的 `Chat.Start` 相同：先是从被评测的记忆库按该例来源应用现在能读的分类回忆的记忆（`docs/elyd.md` 第 3 节、第 5 节），再是 `input`，不带会话历史。得分是回答与 `expected` 经本地嵌入模型所得向量的余弦相似度。被评测的记忆库是 `memory.sqlite` 当时的副本（`VACUUM INTO` `/ely/evolution/eval.sqlite`），提议的改动只写进副本，评完删除副本；复制前先像 `Memory.Search` 一样给没有向量的记忆补上向量。
+- 评测：没有评测例时不评测，提议留在 `pending`。当前代缺哪些例的结果就先补评进 `eval_results`；每个提议逐例评测，结果记进 `proposal_evals`，平均分记进 `proposals.score`；提议与当前代在同一组例上比平均分，低于当前代时 `status = 'discarded'`。关着的层（`layers`）的提议不评测，留在 `pending`；层在进化中途可能被关掉，评测一个提议前、记下它的分数前、组代写库时各在 `evolution.sqlite` 里再读一次，那时关着的不评测、不记分、不定去留，留在 `pending`；组代时有一个提议的层关了，这组都留在 `pending`，不成代。
+- 组代：没被丢弃的提议按 `id` 顺序合在一个副本上整体逐例评测；平均分低于当前代（同一组例）时这些提议都标 `discarded`，不成代；不低于时成为新代：`parent` 是当前代，`summary` 是各提议的 `summary` 以换行连接，`score` 是这次的平均分，每例一行写进 `eval_results`；改动在一个事务里写进 `memory.sqlite`（记忆的 `generation` 为新代），`generations`、`changes`、`eval_results` 在 `evolution.sqlite` 的一个事务里写，把原当前代标 `past`、这些提议标 `accepted`；两个事务都写完才依次提交，先 `memory.sqlite`。写记忆的事务里记忆库已不同于整体评测所复制的（评测期间有记忆被增、改、删）时不成代，提议留在 `pending`，`Evolve` 返回 `Failed`。两次提交之间 elyd 中断时，记忆库里留下没有代记录的改动，elyd 启动时不修复（D64）。
+- 回滚时记忆按 `before` 写回原 ID（向量重新计算），`before` 为 NULL 的删除；画像同理。原 ID 上已是另一条记忆（`created_at` 与该改动 `after` 的不同，或 `after` 为 NULL 而 ID 上有记忆）时不动它，`before` 写成一条新 ID 的记忆；同一条记忆（原 ID 且 `created_at` 相同）在这次回滚里之后的改动跟到新 ID，没被回滚的代里它的 `changes.target` 改指新 ID。
+- `profile` 是 L2 的画像与路由偏好。`layers` 是四层各自的开关（PRD 3），没有行时 L1、L2、L3 开，L4 关。`meta` 的 `local_only` 是“只用本地”（`true` 或 `false`，没有这一行即 `false`），由 `Chat.SetLocalOnly` 写（`docs/elyd.md` 第 3 节）。
 - `config_proposals` 是“配置变更提议”（PRD 3 边界）：`id` 是 `ely-configd` 的提议 ID，`patch` 的格式见 `docs/elyd.md` 第 6 节；elyd 新建时写 `pending`，此后按配置通道的结果信号改状态（`Applied` → `applied`，`Rejected` → `rejected`，`Failed`、`RolledBack` → `failed`）；主人直接提的提议由 `Proposed` 信号建行。
 
 ## 9. 一键清除
@@ -132,3 +136,4 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 | 9 | 第 6 节：`source_ref` 的写法、`due` 与 `current` 的含义，成环如何避免（T55）。各库结构版本不变。 |
 | 10 | 第 2 节：elyd 对 journal 只留一条连接（T57a）。各库结构版本不变。 |
 | 11 | 第 7 节：`signer` 的写法与用户层安装写入的取值（T59，D62）。各库结构版本不变。 |
+| 12 | 第 4 节：`skill_run` 条目与运行结果信号，`Chat.Feedback` 的信号指向 `assistant` 条目；第 8 节：提议与改动的格式、取评测例、评测一例的做法、提议的校验、新代整体评测不低于当前代才成代（T45 未解决 (1)）、评测期间记忆库有改动或层被关掉不成代、组代的两个事务、回滚写回记忆与 ID 被占用时的改指、`layers` 的默认值（T61，D64）。各库结构版本不变。 |

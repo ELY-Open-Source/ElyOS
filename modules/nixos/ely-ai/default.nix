@@ -147,7 +147,10 @@ in
           cfg.models.chat
           cfg.models.embedding
         ];
-    ely.ai.apps = lib.mkIf cfg.collect.enable { ely-agent.scopes = [ "index.write" ]; };
+    ely.ai.apps = lib.mkMerge [
+      (lib.mkIf cfg.collect.enable { ely-agent.scopes = [ "index.write" ]; })
+      { ely-evolve.scopes = [ "evolution.manage" ]; }
+    ];
     environment.etc = {
       "ely/apps.json".text = builtins.toJSON (lib.mapAttrs (_: app: app.scopes) cfg.apps);
       "ely/models.json".text = builtins.toJSON {
@@ -210,6 +213,17 @@ in
             RuntimeDirectoryMode = "0700";
           };
         };
+        # The nightly evolution (docs/elyd.md section 3, TASKS.md D64); elyd knows the caller by this unit's name.
+        ely-evolve = {
+          description = "ElyOS nightly AI evolution";
+          wants = [ "elyd.service" ];
+          after = [ "elyd.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            User = cfg.owner;
+            ExecStart = "${config.systemd.package}/bin/busctl --system --timeout=infinity call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Evolution Evolve";
+          };
+        };
         ely-collect = lib.mkIf cfg.collect.enable {
           description = "ElyOS event collection for elyd";
           wantedBy = [ "multi-user.target" ];
@@ -243,6 +257,13 @@ in
             RuntimeDirectoryMode = "0750";
             UMask = "0007";
           };
+        };
+      };
+      timers.ely-evolve = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "*-*-* 03:00:00";
+          Persistent = true;
         };
       };
       # Runs the Skills elyd hands it (TASKS.md D61) and, with collect, indexes the owner's files.

@@ -232,6 +232,39 @@ fn entries_appended_together_are_all_written_or_none() {
 }
 
 #[test]
+fn an_entry_written_with_its_signal_is_what_the_signal_names_and_both_are_found_again() {
+    let ely = ely();
+    let journal = ely.path().join("journal");
+    let run = Entry {
+        ts: DAY_MS,
+        session: String::new(),
+        app: "org.example.A".to_owned(),
+        kind: "skill_run".to_owned(),
+        route: None,
+        model: None,
+        body: "{}".to_owned(),
+    };
+    append_signalled(&journal, &run, "succeeded").unwrap();
+    let signals = signals_after(&journal, None).unwrap();
+    assert_eq!(signals.len(), 1);
+    let named: serde_json::Value = serde_json::from_str(&signals[0].1).unwrap();
+    assert_eq!(named["signal"], "succeeded");
+    let found = entry(&journal, named["entry"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        found,
+        Some((
+            "skill_run".to_owned(),
+            "org.example.A".to_owned(),
+            String::new(),
+            "{}".to_owned()
+        ))
+    );
+    assert_eq!(signals_after(&journal, Some(&signals[0].0)).unwrap(), []);
+    assert_eq!(entry(&journal, "1970-01-09/1").unwrap(), None);
+    assert!(entry(&journal, "not a reference").is_err());
+}
+
+#[test]
 fn a_first_version_shard_keeps_its_entries_and_takes_activity() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shard.sqlite");

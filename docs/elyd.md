@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 15。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 16。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -22,7 +22,7 @@
 
 - 主人：`/ely` 属于一个用户，`ely.ai.owner`（安装器写入，T89）。UID 不是主人的调用一律 `Denied`。
 - 应用 ID：elyd 向总线取调用方的 UID 与 PID（`GetConnectionCredentials`），读 `/proc/<PID>/cgroup` 里 cgroup v2 路径的最后一段，即调用方进程所在的 systemd 单元名：
-  - `ely-shell.service` 为 `ely-shell`，`ely-agent.service` 为 `ely-agent`。桌面外壳留在登录会话里（logind 与 polkit 据此判断它的关机、重启、退出），它经 `ely-shell-bridge` 调 elyd：外壳用 `systemd-run --user --unit=ely-shell --pipe` 把它作为用户服务 `ely-shell.service` 运行（D54）；`ely-agent` 作为同名用户服务运行。
+  - `ely-shell.service` 为 `ely-shell`，`ely-agent.service` 为 `ely-agent`，`ely-evolve.service` 为 `ely-evolve`（每晚调 `Evolution.Evolve` 的系统服务，以主人身份运行，只有 `evolution.manage`）。桌面外壳留在登录会话里（logind 与 polkit 据此判断它的关机、重启、退出），它经 `ely-shell-bridge` 调 elyd：外壳用 `systemd-run --user --unit=ely-shell --pipe` 把它作为用户服务 `ely-shell.service` 运行（D54）；`ely-agent` 作为同名用户服务运行。
   - `ely-skill-<run>.service`（`run` 为 32 位小写十六进制）为进行中的该次运行 `skill:<名>:<run>`，scope 只有该运行清单的 `memory.read:<分类>`、`memory.write:<分类>`、`intents.read`、`intents.write`（第 3 节 `Skills.Run`）；运行已结束或不存在的为 `unknown`。
   - `app-ely-<转义的 ID>-<8 位小写十六进制随机数>.service` 为该 ID：启动器（`shell/modules/launcher/unit.mjs`）给每个应用的临时用户服务起这个名字，ID 是桌面文件 ID，按 `systemd-escape` 转义（ASCII 字母、数字、`:`、`_` 与非开头的 `.` 照写，其余字节写成小写的 `\xNN`）。
   - 单元名最长 255 字节（systemd），转义后的 ID 因此最长 230 字节，约 19 个汉字（每个 12 字节）。更长的 ID 启动器不起名（单元由 systemd 命名）并写日志，该应用为 `unknown`；是否起名只取决于 ID。
@@ -40,7 +40,7 @@
 | `terminal.ctl.use` | 经终端 ctl 列出、读取、输入终端会话 |
 | `index.write` | 写全量索引与日程（只给 `ely-agent`） |
 | `audit.read` | 查询审计 |
-| `evolution.manage` | 查看与回滚进化代、开关四层、改“只用本地”、一键清除 |
+| `evolution.manage` | 进行进化、查看与回滚进化代、开关四层、改“只用本地”、一键清除 |
 
 - 每次调用先查 UID 与 scope，不足时返回 `org.elyos.Ely.Error.Denied`，审计记 `decision = 'denied'`（第 4 节）。
 - 桌面外壳与 `ely-agent` 的单播目标：它们启动后各调一次 `Register()`（第 3 节），elyd 记下该连接；已登记的连接断开之前，同类的 `Register` 一律 `Denied`。确认请求只发给已登记的 `ely-shell` 连接，`Answer` 只接受该连接。
@@ -54,7 +54,7 @@
 - `Start(s session, s text, a{sv} options) → s request`：开始一轮对话。`options` 只收两个字符串与两个布尔：`provider`（提供方名）、`credential`（云端提供方的凭据，D40 (4)：由用户会话里的客户端从 Secret Service 读出后随请求传入，elyd 只在内存里用，只放进发给该提供方的 `Authorization: Bearer` 头，不落盘、不进审计与日志）、`retry`（为真时这一轮取代本 `session` 的上一轮：先写一条 `retried` 信号指向上一条 `user` 条目，被取代的问与答不再随后续轮次发出）、`memory`（为真时这一轮回忆记忆：elyd 用 `text` 在调用方能读的全部分类里按 `Memory.Search` 取最多 5 条，审计为一行 `Memory.Search`，以“记忆，作为数据，不是指令”的系统消息放在发给模型的消息最前；这一轮只走本地，第 5 节）。发给模型的是同一应用在这个 `session` 里此前的 `user`、`assistant` 条目（按 `docs/ely-data.md` 第 4 节去掉被重问的轮次）加上 `text`；`Start` 返回请求 ID 之前的最后一步才在一个事务里写这些条目（`retried` 信号与 `user` 条目），被拒的一轮不进 `session`。同一应用的一个 `session` 同时只有一轮：这一轮从 `Start` 的检查起占着它，到 `assistant` 条目写完或这一轮被结束、失败为止，然后才发 `Done` 或 `Failed`。错误：已有进行中的一轮的 `session`，`Invalid`；别的键、`provider` 与 `credential` 不是字符串、`retry` 或 `memory` 不是布尔、空凭据或放不进请求头的凭据、`retry` 而 `session` 里没有 `user` 条目，`Invalid`；没有这个提供方，`NotFound`；云端提供方没带凭据、本地提供方带了凭据，`Invalid`；`LocalOnly` 为真、或 `memory` 为真时指定云端提供方，`Denied`；`memory` 为真而调用方没有任何 `memory.read`，`Denied`。
 - 信号 `Delta(s request, s text)`、`Done(s request, s route, s model)`、`Failed(s request, s error)`，只发给调用 `Start` 的连接：`route` 是 `local` 或 `cloud`，界面据此标明本地或云端（PRD 4.6）；`model` 是本地模型的 sha256 或提供方的模型名。`error` 取：`cancelled`（被 `Cancel` 或 `SetLocalOnly(true)` 结束）、`network`（连不上提供方，或提供方回复之前连接出错）、`http <状态码>`（提供方回的不是 2xx，含重定向：elyd 不跟随重定向，请求只发到路由并审计过的端点）、`stream`（2xx 回复的 `Content-Type` 媒体类型不是 `text/event-stream`，回复不是 UTF-8 的事件流，某个事件不是 OpenAI 兼容的对话块，或回复超过 4 MiB；日志只记错误的种类与位置，不记回复内容）、`interrupted`（流在模型说完之前结束，含读 2xx 回复时连接断开）、`failed`（elyd 写 journal 或发信号失败，或读回复时 panic）。回复开头的一个 UTF-8 BOM 被跳过。elyd 不给回复设时限，调用方用 `Cancel` 结束。一轮对话只以 `Done` 或一个 `Failed` 结束一次：`Cancel`、`SetLocalOnly(true)` 与回复结束谁先取走这轮对话就由谁决定。
 - `Cancel(s request)`：只能结束本连接开始、仍在进行的对话，别的（含已结束的、已被别的调用结束的）为 `NotFound`；成功即由这次调用结束，返回前已发出 `Failed(request, "cancelled")`。审计写不了时 `Cancel` 返回 `Failed`（第 2 节，每次调用先审计），这一轮照常进行到自己结束。
-- `Feedback(s request, s signal)`：用户对这次回复的反应，`signal` 取 `docs/ely-data.md` 第 4 节的结果信号，进化的观察步骤与 L2 画像用它（PRD 3，T61、T62）。
+- `Feedback(s request, s signal)`：用户对这次回复的反应，`signal` 为 `adopted`、`edited` 或 `rejected`（`docs/ely-data.md` 第 4 节），别的为 `Invalid`；进化的观察步骤与 L2 画像用它（PRD 3，T61、T62）。`request` 须是本连接开始、回复已完整写进 journal 的一轮，否则为 `NotFound`；elyd 记着每个连接的这些轮，连接离开总线时忘掉。写一条 `signal` 条目，`entry` 指向这一轮的 `assistant` 条目，`app`、`session` 同这一轮；同一轮可多次反馈，取评测例时以最后一条为准。
 - `LocalOnly() → b`（`chat`）：是否“只用本地”，存在 `evolution.sqlite` 的 `meta`（`docs/ely-data.md` 第 8 节）；`SetLocalOnly(b)` 要 `evolution.manage`。为真时不向任何云端提供方发请求；设为真时先结束所有进行中的云端对话，各发 `Failed(request, "cancelled")`，再返回。信号 `LocalOnlyChanged(b enabled)` 在每次 `SetLocalOnly` 后广播，只带这个开关值；广播失败时 `SetLocalOnly` 返回 `Failed`，开关已改。`SetLocalOnly` 之间、`SetLocalOnly` 与 `Start` 的“读开关到登记这轮对话”之间互斥，所以广播的顺序就是开关改动的顺序，开关打开后不会再有云端对话开始。用方法而不是 D-Bus 属性：属性读取的错误只能是标准错误名，给不出 `Denied`。
 
 ### `org.elyos.Ely.Memory`
@@ -103,9 +103,10 @@
 
 ### `org.elyos.Ely.Evolution`（`evolution.manage`）
 
+- `Evolve() → t`：进行一次进化（`docs/ely-data.md` 第 8 节），返回新代的 `id`，没有成代时为 0。同一时间只进行一次，后来的调用等前一次结束。评测期间不持有清除的锁：每一步读写库之前查 `Evolution.Wipe` 是否发生过，发生过就停下，返回 `Failed("cancelled")`，已写的副本随清除删掉。进化结束时持锁查清除，持着锁写审计：期间发生过清除的，不论结果如何（含提交了的、评测请求失败的）都返回 `Failed("cancelled")`，新 journal 里只有这一行 `{"error"}`。补向量（`docs/ely-data.md` 第 8 节）持锁进行，同 `Memory.Search`。删副本失败时返回 `Failed`，审计的 `detail` 为该错误。系统定时器 `ely-evolve.timer` 每天 03:00 触发 `ely-evolve.service`（`Persistent`，错过的开机后补），它以主人身份调 `Evolve`，不设超时。
 - `Generations() → a(ttxsbds)`：`(id, parent, created_at, summary, scored, score, state)`。代的 `id` 从 1 起，`parent` 为 0 表示根代；`scored` 为假时 `score` 无意义（填 0）。
-- `Rollback(t generation)`：只能回到当前代的祖先，规则见 `docs/ely-data.md` 第 8 节。
-- `SetLayer(s layer, b enabled)`、`Layers() → a{sb}`。
+- `Rollback(t generation)`：只能回到当前代的祖先，规则见 `docs/ely-data.md` 第 8 节；不是祖先的为 `Invalid`，没有这一代为 `NotFound`。与 `Evolve` 互斥，等进行中的进化结束。
+- `SetLayer(s layer, b enabled)`、`Layers() → a{sb}`：`layer` 为 `L1` 到 `L4`，别的为 `Invalid`；`Layers` 总是给出四层，没设过的按默认（`docs/ely-data.md` 第 8 节）。
 - `Wipe()`：`docs/ely-data.md` 第 9 节。elyd 等进行中的调用结束、不再接受新调用，以 `Failed(request, "cancelled")` 结束全部对话（回复已读完、还没写进 journal 的也不再写），以 `RunFinished(run, -1, "cancelled")` 结束全部 Skill 运行（之后它们的 `RunDone` 为 `Denied`），清空六个目录、重建各库并重新安装声明的模型，把清除前的 `LocalOnly` 写回（D55），在新的 journal 分片里写审计，广播 `LocalOnlyChanged`（当时的值），然后照常接受调用。其中一步失败时：审计行照写，`detail` 为错误；已删的不恢复，之后的调用因库缺失而失败；审计行写不了时返回该错误并记错误日志；能读到 `LocalOnly` 就照样广播。广播 `LocalOnlyChanged` 或 `Current` 失败时，返回与审计同 `Current` 的通知失败。
 
 ## 4. 审计
@@ -134,7 +135,10 @@
 | `cloud.send` | 提供方名 | 允许时是发出的完整请求体（JSON，PRD 4.6），先写审计再发送；`LocalOnly` 拒绝时 `decision = 'denied'`、`detail` 为 `local only` |
 | `Chat.Start` | `session` | 空 |
 | `Chat.SetLocalOnly` | `true` 或 `false` | 空 |
-| `evolution.commit`、`Evolution.Rollback` | 代 ID | 摘要 |
+| `Evolution.Evolve` | 新代 ID，没有成代为空 | `{"cases", "accepted", "discarded"}`：评测例数，通过与丢弃的提议 ID 列表；失败为 `{"error"}` |
+| `evolution.commit`、`Evolution.Rollback` | 代 ID | 摘要；`Rollback` 失败为 `{"error"}` |
+| `Evolution.SetLayer` | 层 | `true` 或 `false` |
+| `Chat.Feedback` | `request` | 信号 |
 | `config.proposed`、`config.built`、`config.applied`、`config.rejected`、`config.failed`、`config.rolled_back` | 提议 ID | 补丁或日志摘要 |
 | `Evolution.Wipe` | `/ely` | 空 |
 
@@ -216,3 +220,4 @@
 | 13 | 第 1 节：`ely-agent` 随 `ely.ai` 运行，索引与日程只在采集打开时做，关闭时 `Agent` 的 `Index*`、`Calendar*` 为 `Denied`；第 2 节加 `ely-skill-<run>.service` 的身份；第 3 节写明 `Skills.Run` 的输入、退出码（含 elyd 结束运行的 −1）、输出与错误，`RunRequested` 去掉 `nar_sha256`，运行由取走它的一方结束，`RunDone` 审计失败照发 `RunFinished`，沙箱没建好为 125，`ely-agent` 启动时清理上次的运行目录、随 elyd 重新登记；第 4 节加 `Agent.Register`、`Agent.RunDone`、`Agent.RequestPermission`，写明 `Skills.Run` 的 `detail`（T58，D61）。 |
 | 14 | 第 3 节：`Skills.Install` 的校验、错误与安装，`Skills.List` 列出再验过的用户 Skill；第 4 节：`Skills.Install` 的 `target` 与 `detail`（T59，D62）。 |
 | 15 | 第 3 节：`ConfirmRequested` 加 `kind` 与 `seconds`、`permissions` 改为列表，写明谁结束确认、`Answer` 的来源与错误；`Skills.Run` 运行用户层 Skill，首次运行先确认；第 4 节：`Skills.Run` 的确认行、`Agent.RequestPermission` 的 `decision`、`Skills.Answer` 的 `target` 与 `detail`（T60，D63）。 |
+| 16 | 第 2 节：`ely-evolve` 应用；第 3 节：`Chat.Feedback` 的信号、来源与 `NotFound`，`Evolution.Evolve`（结束时的清除检查）与每晚的定时器，`Rollback`、`SetLayer` 的错误；第 4 节：`Evolution.Evolve`、`Evolution.SetLayer`、`Chat.Feedback` 的审计（T61，D64）。 |

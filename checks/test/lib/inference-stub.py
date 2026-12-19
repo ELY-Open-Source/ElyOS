@@ -1,17 +1,43 @@
-"""A stub of the inference service on its Unix socket (argv[1]). A streamed chat completion answers one chunk; an intents request (one with response_format) answers the intents whose marker its last message holds (ely-intent-bad: an intent whose due is a string), waiting while the file argv[2] exists; an embedding is a fixed vector of the test models' dimension."""
+"""A stub of the inference service on its Unix socket (argv[1]). A streamed chat completion answers one chunk; an intents request (one with response_format) answers the intents whose marker its last message holds (ely-intent-bad: an intent whose due is a string), waiting while the file argv[2] exists; a whole chat completion (an evaluation, docs/ely-data.md section 8) answers as the streamed one does unless its messages hold ely-evolve-bad or both ely-pair-a and ely-pair-b, waiting while argv[2] exists too; an embedding is a fixed vector of the test models' dimension, or with argv[3] "hashed" one counting the text's character trigrams, so like texts score near 1."""
 import json
 import os
 import socketserver
 import sys
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler
 
 SOCKET, HOLD = sys.argv[1], sys.argv[2]
+HASHED = sys.argv[3:] == ["hashed"]
 DIM = 384
 INTENTS = {
     "ely-intent-chat": {"title": "Plan the trip", "detail": "Book the trains", "due": 0},
     "make release": {"title": "Ship the release", "detail": "", "due": 0},
 }
+
+
+def embedding(text):
+    if not HASHED:
+        return [0.1] * DIM
+    vector = [0.01] * DIM
+    padded = f"  {text.lower()}  "
+    for at in range(len(padded) - 2):
+        vector[zlib.crc32(padded[at:at + 3].encode()) % DIM] += 1.0
+    return vector
+
+
+def evaluated(messages):
+    said = " ".join(message["content"] for message in messages)
+    if "ely-evolve-bad" in said or ("ely-pair-a" in said and "ely-pair-b" in said):
+        return "a wrong answer"
+    return "ok"
+
+
+def hold(what):
+    if os.path.exists(HOLD):
+        print(f"holding {what}", flush=True)
+    while os.path.exists(HOLD):
+        time.sleep(0.1)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -29,18 +55,22 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/v1/embeddings":
-            self.reply("application/json", json.dumps({"data": [{"embedding": [0.1] * DIM}]}))
+            self.reply("application/json", json.dumps({"data": [{"embedding": embedding(request["input"])}]}))
         elif self.path == "/v1/chat/completions" and "response_format" in request:
             text = request["messages"][-1]["content"]
-            if os.path.exists(HOLD):
-                print("holding an intents request", flush=True)
-            while os.path.exists(HOLD):
-                time.sleep(0.1)
+            hold("an intents request")
             found = [intent for marker, intent in INTENTS.items() if marker in text]
             if "ely-intent-bad" in text:
                 found = [{"title": "x", "due": "ely-secret-due"}]
             print(f"answered an intents request with {len(found)}", flush=True)
             self.reply("application/json", json.dumps({"choices": [{"message": {"content": json.dumps({"intents": found})}}]}))
+        elif self.path == "/v1/chat/completions" and request.get("stream") is False:
+            hold("an evaluation request")
+            if "ely-evolve-fail" in " ".join(message["content"] for message in request["messages"]):
+                self.send_error(500)
+                return
+            answer = {"choices": [{"index": 0, "message": {"role": "assistant", "content": evaluated(request["messages"])}, "finish_reason": "stop"}]}
+            self.reply("application/json", json.dumps(answer))
         elif self.path == "/v1/chat/completions":
             chunk = {"id": "stub", "object": "chat.completion.chunk", "created": 0, "model": "stub", "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": None}]}
             self.reply("text/event-stream", f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")

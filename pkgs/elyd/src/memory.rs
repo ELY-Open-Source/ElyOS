@@ -6,7 +6,7 @@ use crate::store::{self, MEMORY};
 use log::info;
 use reqwest::header::CONTENT_TYPE;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use zbus::interface;
@@ -14,6 +14,8 @@ use zbus::message::Header;
 
 /// The kinds of memory (docs/ely-data.md section 5).
 pub const KINDS: [&str; 4] = ["fact", "preference", "person", "project"];
+/// The sources of a memory (docs/ely-data.md section 5).
+pub const SOURCES: [&str; 3] = ["conversation", "terminal", "user"];
 /// The most memories one `Search` or `List` returns (docs/elyd.md section 3).
 pub const LIMIT: u32 = 100;
 // The constant of reciprocal rank fusion (Cormack, Clarke and Büttcher 2009).
@@ -166,6 +168,81 @@ pub fn forget(
         .map_err(sql)?;
     audit(&before)?;
     tx.commit().map_err(sql)
+}
+
+/// A memory as a generation's change records it (docs/ely-data.md section 8).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Row {
+    pub kind: String,
+    pub scope: String,
+    pub text: String,
+    pub source_kind: String,
+    pub source_ref: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub generation: i64,
+}
+
+/// Memory `key` as a change records it, or `None` when there is none.
+pub fn row(conn: &Connection, key: i64) -> Result<Option<Row>, Error> {
+    conn.query_row(
+        "SELECT kind, scope, text, source_kind, source_ref, created_at, updated_at, generation FROM memories WHERE id = ?1",
+        [key],
+        |row| {
+            Ok(Row {
+                kind: row.get(0)?,
+                scope: row.get(1)?,
+                text: row.get(2)?,
+                source_kind: row.get(3)?,
+                source_ref: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+                generation: row.get(7)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(sql)
+}
+
+/// Writes `row` with `vector` as memory `key`, replacing what was there, or as a new memory when `key` is `None`; returns its key.
+pub fn put(conn: &Connection, key: Option<i64>, row: &Row, vector: &[f32]) -> Result<i64, Error> {
+    if let Some(key) = key {
+        remove(conn, key)?;
+    }
+    conn.execute(
+        "INSERT INTO memories (id, kind, scope, text, source_kind, source_ref, created_at, updated_at, generation) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![key, row.kind, row.scope, row.text, row.source_kind, row.source_ref, row.created_at, row.updated_at, row.generation],
+    )
+    .map_err(sql)?;
+    let key = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO memories_fts (rowid, text) VALUES (?1, ?2)",
+        params![key, row.text],
+    )
+    .map_err(sql)?;
+    conn.execute(
+        "INSERT INTO memories_vec (rowid, embedding) VALUES (?1, ?2)",
+        params![key, blob(vector)],
+    )
+    .map_err(sql)?;
+    Ok(key)
+}
+
+/// Deletes memory `key` from the table, the full-text index and the vectors; a missing one is no error.
+pub fn remove(conn: &Connection, key: i64) -> Result<(), Error> {
+    if let Some(found) = row(conn, key)? {
+        conn.execute("DELETE FROM memories WHERE id = ?1", [key])
+            .map_err(sql)?;
+        conn.execute(
+            "INSERT INTO memories_fts (memories_fts, rowid, text) VALUES ('delete', ?1, ?2)",
+            params![key, found.text],
+        )
+        .map_err(sql)?;
+    }
+    conn.execute("DELETE FROM memories_vec WHERE rowid = ?1", [key])
+        .map_err(sql)?;
+    Ok(())
 }
 
 /// The memories without a vector, which a change of embedding model leaves behind.
@@ -469,7 +546,7 @@ impl Recall {
     }
 
     /// Gives the memories a change of embedding model left without a vector one.
-    async fn revector_all(&self) -> Result<(), Error> {
+    pub async fn revector_all(&self) -> Result<(), Error> {
         let missing = unvectored(&self.open()?)?;
         for (id, text) in &missing {
             let vector = self.vector(text).await?;

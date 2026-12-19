@@ -1,7 +1,8 @@
 //! Skill runs under way and the registered `ely-shell` and `ely-agent` connections (docs/elyd.md sections 2 and 3, TASKS.md D61): `Skills.Run` hands a run to the registered `ely-agent`, whose `RunDone` ends it.
 
-use crate::bus::{Caller, Elyd, Error};
+use crate::bus::{Caller, Elyd, Error, now_ms};
 use crate::permissions::Permissions;
+use crate::store::{self, Entry};
 use log::{error, info};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -143,7 +144,7 @@ pub async fn end(
     }
 }
 
-/// Ends `run`, which the caller took: audits its end as the asking application's `Skills.Run` when `audit` is set, and sends `RunFinished` even when that audit fails, returning the failure.
+/// Ends `run`, which the caller took: audits its end as the asking application's `Skills.Run` and journals it with its result signal when `audit` is set, and sends `RunFinished` even when that fails, returning the failure.
 async fn conclude(
     elyd: &Elyd,
     connection: &zbus::Connection,
@@ -156,11 +157,21 @@ async fn conclude(
     let audited = if audit {
         let asking = Caller {
             uid: Some(elyd.owner),
-            app: run.app,
+            app: run.app.clone(),
             scopes: Vec::new(),
         };
         let detail =
             serde_json::json!({ "run": id, "input": run.input, "cwd": run.cwd, "exit": exit });
+        let entry = Entry {
+            ts: now_ms(),
+            session: String::new(),
+            app: run.app.clone(),
+            kind: "skill_run".to_owned(),
+            route: None,
+            model: None,
+            body: serde_json::json!({ "run": id, "skill": run.skill, "input": run.input, "cwd": run.cwd, "exit": exit }).to_string(),
+        };
+        let signal = if exit == 0 { "succeeded" } else { "failed" };
         elyd.append(
             &asking,
             "Skills.Run",
@@ -169,6 +180,10 @@ async fn conclude(
             &detail.to_string(),
         )
         .map_err(|e| Error::failed(format!("the end of run {id} is not audited: {e:?}")))
+        .and_then(|()| {
+            store::append_signalled(&elyd.root.join("journal"), &entry, signal)
+                .map_err(|e| Error::failed(format!("the end of run {id} is not journaled: {e}")))
+        })
     } else {
         Ok(())
     };
