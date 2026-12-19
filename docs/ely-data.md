@@ -113,7 +113,7 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 - 评测一例：用本地对话模型（不发往云端，`temperature` 为 0），消息与带 `memory` 的 `Chat.Start` 相同：先是从被评测的记忆库按该例来源应用现在能读的分类回忆的记忆（`docs/elyd.md` 第 3 节、第 5 节），再是 `input`，不带会话历史。得分是回答与 `expected` 经本地嵌入模型所得向量的余弦相似度。被评测的记忆库是 `memory.sqlite` 当时的副本（`VACUUM INTO` `/ely/evolution/eval.sqlite`），提议的改动只写进副本，评完删除副本；复制前先像 `Memory.Search` 一样给没有向量的记忆补上向量。
 - 评测：没有评测例时不评测，提议留在 `pending`。当前代缺哪些例的结果就先补评进 `eval_results`；每个提议逐例评测，结果记进 `proposal_evals`，平均分记进 `proposals.score`；提议与当前代在同一组例上比平均分，低于当前代时 `status = 'discarded'`。关着的层（`layers`）的提议不评测，留在 `pending`；层在进化中途可能被关掉，评测一个提议前、记下它的分数前、组代写库时各在 `evolution.sqlite` 里再读一次，那时关着的不评测、不记分、不定去留，留在 `pending`；组代时有一个提议的层关了，这组都留在 `pending`，不成代。
 - 组代：没被丢弃的提议按 `id` 顺序合在一个副本上整体逐例评测；平均分低于当前代（同一组例）时这些提议都标 `discarded`，不成代；不低于时成为新代：`parent` 是当前代，`summary` 是各提议的 `summary` 以换行连接，`score` 是这次的平均分，每例一行写进 `eval_results`；改动在一个事务里写进 `memory.sqlite`（记忆的 `generation` 为新代），`generations`、`changes`、`eval_results` 在 `evolution.sqlite` 的一个事务里写，把原当前代标 `past`、这些提议标 `accepted`；两个事务都写完才依次提交，先 `memory.sqlite`。写记忆的事务里记忆库已不同于整体评测所复制的（评测期间有记忆被增、改、删）时不成代，提议留在 `pending`，`Evolve` 返回 `Failed`。两次提交之间 elyd 中断时，记忆库里留下没有代记录的改动，elyd 启动时不修复（D64）。
-- 回滚时记忆按 `before` 写回原 ID（向量重新计算），`before` 为 NULL 的删除；画像同理。原 ID 上已是另一条记忆（`created_at` 与该改动 `after` 的不同，或 `after` 为 NULL 而 ID 上有记忆）时不动它，`before` 写成一条新 ID 的记忆；同一条记忆（原 ID 且 `created_at` 相同）在这次回滚里之后的改动跟到新 ID，没被回滚的代里它的 `changes.target` 改指新 ID。
+- 回滚时记忆按 `before` 写回原 ID，不带向量，下次检索或进化前补上（同换嵌入模型后），所以回滚不用推理服务、elyd 启动时就能做（`docs/elyd.md` 第 3 节开机菜单）；`before` 为 NULL 的删除；画像同理。原 ID 上已是另一条记忆（`created_at` 与该改动 `after` 的不同，或 `after` 为 NULL 而 ID 上有记忆）时不动它，`before` 写成一条新 ID 的记忆；同一条记忆（原 ID 且 `created_at` 相同）在这次回滚里之后的改动跟到新 ID，没被回滚的代里它的 `changes.target` 改指新 ID。
 - `profile` 是 L2 的画像与路由偏好。`layers` 是四层各自的开关（PRD 3），没有行时 L1、L2、L3 开，L4 关。`meta` 的 `local_only` 是“只用本地”（`true` 或 `false`，没有这一行即 `false`），由 `Chat.SetLocalOnly` 写（`docs/elyd.md` 第 3 节）。
 - `config_proposals` 是“配置变更提议”（PRD 3 边界）：`id` 是 `ely-configd` 的提议 ID，`patch` 的格式见 `docs/elyd.md` 第 6 节；elyd 新建时写 `pending`，此后按配置通道的结果信号改状态（`Applied` → `applied`，`Rejected` → `rejected`，`Failed`、`RolledBack` → `failed`）；主人直接提的提议由 `Proposed` 信号建行。
 
@@ -137,3 +137,4 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 | 10 | 第 2 节：elyd 对 journal 只留一条连接（T57a）。各库结构版本不变。 |
 | 11 | 第 7 节：`signer` 的写法与用户层安装写入的取值（T59，D62）。各库结构版本不变。 |
 | 12 | 第 4 节：`skill_run` 条目与运行结果信号，`Chat.Feedback` 的信号指向 `assistant` 条目；第 8 节：提议与改动的格式、取评测例、评测一例的做法、提议的校验、新代整体评测不低于当前代才成代（T45 未解决 (1)）、评测期间记忆库有改动或层被关掉不成代、组代的两个事务、回滚写回记忆与 ID 被占用时的改指、`layers` 的默认值（T61，D64）。各库结构版本不变。 |
+| 13 | 第 8 节：回滚写回的记忆不带向量，之后补上（T61b，D65）。各库结构版本不变。 |

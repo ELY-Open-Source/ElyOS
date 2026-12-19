@@ -179,7 +179,11 @@ fn state(root: &Path) -> State {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(ids, vectored);
+    // A rollback leaves the memories it put back without a vector, never a vector without its memory.
+    assert!(
+        vectored.iter().all(|id| ids.contains(id)),
+        "{vectored:?} {ids:?}"
+    );
     let rows = ids
         .iter()
         .map(|id| (*id, memory::row(&memories, *id).unwrap().unwrap()))
@@ -281,20 +285,6 @@ fn user_row(text: &str, at: i64) -> Row {
     }
 }
 
-/// Rolls `root` back to `to` as `Evolution.Rollback` does, with the fixed vector.
-fn roll_back(root: &Path, to: i64) -> Result<String, Error> {
-    let (undone, changes) = plan(root, to)?;
-    let restored: Vec<Restored> = changes
-        .into_iter()
-        .map(|(target, before, after)| {
-            let vector =
-                (target.starts_with("memory:") && before.is_some()).then(|| VECTOR.to_vec());
-            (target, before, after, vector)
-        })
-        .collect();
-    restore(root, to, &undone, &restored)
-}
-
 fn states(root: &Path) -> BTreeMap<i64, String> {
     open(root)
         .unwrap()
@@ -323,7 +313,7 @@ proptest! {
             seen.push((made, state(root)));
         }
         let (to, expected) = seen[pick % (seen.len() - 1)].clone();
-        prop_assert_eq!(roll_back(root, to).unwrap(), if to == 1 { String::new() } else { format!("p{}", to - 1) });
+        prop_assert_eq!(rollback(root, to).unwrap(), if to == 1 { String::new() } else { format!("p{}", to - 1) });
         prop_assert_eq!(state(root), expected);
         let after = states(root);
         for (id, state) in &after {
@@ -336,7 +326,7 @@ proptest! {
         }
         let undone = *after.keys().max().unwrap();
         if undone > to {
-            let refused = roll_back(root, undone);
+            let refused = rollback(root, undone);
             prop_assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
         }
         let next = generation(root, 99, proposal(root, &then));
@@ -374,7 +364,7 @@ proptest! {
             seen.push((made, contents(root)));
             if *user {
                 let row = user_row(&format!("u{at}"), at as i64 + 1);
-                memory::put(&memories, None, &row, &VECTOR).unwrap();
+                memory::put(&memories, None, &row, Some(&VECTOR)).unwrap();
                 added.push((made, row));
             }
         }
@@ -388,18 +378,84 @@ proptest! {
         );
         rows.sort();
         if pick != first {
-            roll_back(root, seen[pick.max(first)].0).unwrap();
+            rollback(root, seen[pick.max(first)].0).unwrap();
         }
-        roll_back(root, to).unwrap();
+        rollback(root, to).unwrap();
         prop_assert_eq!(contents(root), (rows, profile));
     }
 }
 
 #[test]
+fn a_boot_goes_back_to_the_generation_it_names_and_reports_a_value_it_cannot_go_back_to() {
+    let dir = root();
+    let root = dir.path();
+    assert!(crate::boot::go_back(root, "quiet").is_none());
+    for bad in ["0", "-1", "x", ""] {
+        let found = crate::boot::go_back(root, &format!("quiet ely.generation={bad}"));
+        assert!(
+            matches!(&found, Some((value, Err(Error::Invalid(_)))) if value == bad),
+            "{found:?}"
+        );
+    }
+    let found = crate::boot::go_back(root, "ely.generation=1");
+    assert!(matches!(found, Some((_, Ok(None)))), "{found:?}");
+    generation(root, 1, vec![Edit::Memory(None, Some(written("a")))]);
+    let found = crate::boot::go_back(root, "ely.generation=7 ely.generation=1");
+    assert!(
+        matches!(&found, Some((value, Ok(Some(summary)))) if value == "1" && summary.is_empty()),
+        "{found:?}"
+    );
+    assert_eq!(states(root)[&2], "rolled_back");
+    let found = crate::boot::go_back(root, "ely.generation=2");
+    assert!(
+        matches!(found, Some((_, Err(Error::Invalid(_))))),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn the_boot_menu_gets_the_ancestors_of_the_current_generation_newest_first() {
+    let dir = root();
+    let root = dir.path();
+    let published = root.join("generations.json");
+    let read = || -> Vec<i64> {
+        let found: Vec<serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(&published).unwrap()).unwrap();
+        found.iter().map(|g| g["id"].as_i64().unwrap()).collect()
+    };
+    crate::boot::publish(root, &published).unwrap();
+    assert!(read().is_empty());
+    generation(root, 1, vec![Edit::Memory(None, Some(written("a")))]);
+    generation(root, 2, vec![Edit::Memory(None, Some(written("b")))]);
+    crate::boot::publish(root, &published).unwrap();
+    assert_eq!(read(), vec![2, 1]);
+    rollback(root, 2).unwrap();
+    generation(root, 3, vec![Edit::Memory(None, Some(written("c")))]);
+    crate::boot::publish(root, &published).unwrap();
+    assert_eq!(read(), vec![2, 1]);
+    assert!(std::fs::metadata(root.join("generations.json.tmp")).is_err());
+}
+
+#[test]
 fn a_rollback_to_the_current_generation_or_a_missing_one_is_refused() {
     let dir = root();
-    assert!(matches!(roll_back(dir.path(), 1), Err(Error::Invalid(_))));
-    assert!(matches!(roll_back(dir.path(), 7), Err(Error::NotFound(_))));
+    assert!(matches!(rollback(dir.path(), 1), Err(Error::Invalid(_))));
+    assert!(matches!(rollback(dir.path(), 7), Err(Error::NotFound(_))));
+}
+
+#[test]
+fn a_rollback_puts_a_memory_back_without_a_vector_for_the_next_search_to_give() {
+    let dir = root();
+    let root = dir.path();
+    let memories = open_memory(root).unwrap();
+    memory::put(&memories, None, &user_row("before", 5), Some(&VECTOR)).unwrap();
+    generation(root, 1, vec![Edit::Memory(Some(1), Some(written("after")))]);
+    assert!(memory::unvectored(&memories).unwrap().is_empty());
+    rollback(root, 1).unwrap();
+    assert_eq!(
+        memory::unvectored(&memories).unwrap(),
+        vec![(1, "before".to_owned())]
+    );
 }
 
 #[test]
@@ -410,20 +466,26 @@ fn a_rollback_leaves_a_memory_that_took_the_id_of_one_the_generation_wrote() {
     let memories = open_memory(root).unwrap();
     memory::remove(&memories, 1).unwrap();
     let user = user_row("user", 5);
-    assert_eq!(memory::put(&memories, None, &user, &VECTOR).unwrap(), 1);
-    roll_back(root, 1).unwrap();
+    assert_eq!(
+        memory::put(&memories, None, &user, Some(&VECTOR)).unwrap(),
+        1
+    );
+    rollback(root, 1).unwrap();
     assert_eq!(state(root).0, BTreeMap::from([(1, user.clone())]));
 
     let kept = user_row("kept", 6);
-    memory::put(&memories, Some(1), &kept, &VECTOR).unwrap();
+    memory::put(&memories, Some(1), &kept, Some(&VECTOR)).unwrap();
     generation(
         root,
         2,
         vec![Edit::Memory(Some(1), Some(written("changed")))],
     );
     memory::remove(&memories, 1).unwrap();
-    assert_eq!(memory::put(&memories, None, &user, &VECTOR).unwrap(), 1);
-    roll_back(root, 1).unwrap();
+    assert_eq!(
+        memory::put(&memories, None, &user, Some(&VECTOR)).unwrap(),
+        1
+    );
+    rollback(root, 1).unwrap();
     assert_eq!(state(root).0, BTreeMap::from([(1, user), (2, kept)]));
 }
 
@@ -436,7 +498,7 @@ fn a_generation_is_not_committed_when_the_memories_changed_since_its_evaluation(
         &open_memory(root).unwrap(),
         None,
         &user_row("new", 5),
-        &VECTOR,
+        Some(&VECTOR),
     )
     .unwrap();
     let before = state(root);

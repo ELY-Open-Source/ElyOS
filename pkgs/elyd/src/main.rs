@@ -1,5 +1,6 @@
 //! elyd: the ElyOS AI service. It alone writes `/ely` and serves `org.elyos.Ely` on the system bus (docs/elyd.md).
 
+mod boot;
 mod bus;
 mod chat;
 mod chunk;
@@ -34,6 +35,7 @@ const ROOT: &str = "/ely";
 const APPS: &str = "/etc/ely/apps.json";
 const MODELS: &str = "/etc/ely/models.json";
 const PROVIDERS: &str = "/etc/ely/providers.json";
+const CMDLINE: &str = "/proc/cmdline";
 const USAGE: &str = "usage: elyd <owner's user name> [--collect]";
 
 fn main() -> ExitCode {
@@ -92,6 +94,11 @@ fn run() -> Result<Infallible, String> {
         confirmations: confirm::Confirmations::default(),
         answers: chat::Answers::default(),
     });
+    let cmdline = std::fs::read_to_string(CMDLINE).map_err(|e| format!("{CMDLINE}: {e}"))?;
+    if let Err(e) = boot::at_start(&elyd, &cmdline) {
+        error!("elyd: going back to the generation the boot chose: {e}");
+    }
+    boot::announce(&elyd.root);
     let chat = chat::Chat::new(
         Arc::clone(&elyd),
         providers,

@@ -106,12 +106,13 @@
 - `Evolve() → t`：进行一次进化（`docs/ely-data.md` 第 8 节），返回新代的 `id`，没有成代时为 0。同一时间只进行一次，后来的调用等前一次结束。评测期间不持有清除的锁：每一步读写库之前查 `Evolution.Wipe` 是否发生过，发生过就停下，返回 `Failed("cancelled")`，已写的副本随清除删掉。进化结束时持锁查清除，持着锁写审计：期间发生过清除的，不论结果如何（含提交了的、评测请求失败的）都返回 `Failed("cancelled")`，新 journal 里只有这一行 `{"error"}`。补向量（`docs/ely-data.md` 第 8 节）持锁进行，同 `Memory.Search`。删副本失败时返回 `Failed`，审计的 `detail` 为该错误。系统定时器 `ely-evolve.timer` 每天 03:00 触发 `ely-evolve.service`（`Persistent`，错过的开机后补），它以主人身份调 `Evolve`，不设超时。
 - `Generations() → a(ttxsbds)`：`(id, parent, created_at, summary, scored, score, state)`。代的 `id` 从 1 起，`parent` 为 0 表示根代；`scored` 为假时 `score` 无意义（填 0）。
 - `Rollback(t generation)`：只能回到当前代的祖先，规则见 `docs/ely-data.md` 第 8 节；不是祖先的为 `Invalid`，没有这一代为 `NotFound`。与 `Evolve` 互斥，等进行中的进化结束。
+- 开机菜单（PRD 3 提交，TASKS.md D65）：elyd 启动时、成代、回滚、清除之后，把能回到的代（`past` 的代，都是当前代的祖先）按 `id` 从新到旧写成 `/run/elyd/generations.json`（`[{"id", "created_at"}]`），写不了记错误日志、调用照常返回。用 systemd-boot 时，root 的 `ely-boot-entries` 在这个文件变了之后与每次安装引导器时，为其中最新的 5 代各写一个引导项 `ely-ai-generation-<id>.conf`：照抄当时的默认项，标题为 `ElyOS - AI Generation {generation} ({date})`（日期按 UTC），`sort-key` 接在默认项的之后，`options` 末尾加 `ely.generation=<id>`；不在其中的这类引导项删去；elyd 没在运行、文件不在时不动引导项。elyd 启动时、接受调用之前读 `/proc/cmdline`：有 `ely.generation=<id>`（多个取最后一个）且不是当前代时按 `Rollback` 的规则回到它，审计为 elyd 自己的 `evolution.rollback`（`target` 为参数的值）；回不去（不是祖先、没有这一代、值不是正整数）时这一行的 `detail` 为 `{"error"}`，并记错误日志，elyd 照常启动。
 - `SetLayer(s layer, b enabled)`、`Layers() → a{sb}`：`layer` 为 `L1` 到 `L4`，别的为 `Invalid`；`Layers` 总是给出四层，没设过的按默认（`docs/ely-data.md` 第 8 节）。
 - `Wipe()`：`docs/ely-data.md` 第 9 节。elyd 等进行中的调用结束、不再接受新调用，以 `Failed(request, "cancelled")` 结束全部对话（回复已读完、还没写进 journal 的也不再写），以 `RunFinished(run, -1, "cancelled")` 结束全部 Skill 运行（之后它们的 `RunDone` 为 `Denied`），清空六个目录、重建各库并重新安装声明的模型，把清除前的 `LocalOnly` 写回（D55），在新的 journal 分片里写审计，广播 `LocalOnlyChanged`（当时的值），然后照常接受调用。其中一步失败时：审计行照写，`detail` 为错误；已删的不恢复，之后的调用因库缺失而失败；审计行写不了时返回该错误并记错误日志；能读到 `LocalOnly` 就照样广播。广播 `LocalOnlyChanged` 或 `Current` 失败时，返回与审计同 `Current` 的通知失败。
 
 ## 4. 审计
 
-每次接口调用都写 journal 的 `audit` 表（`docs/ely-data.md` 第 4 节），被拒的也写。`action` 是接口名与方法名，如 `Memory.Search`、`Skills.Run`、`Terminal.AuthorizeCtl`；elyd 自己的动作另有三个：`cloud.send`（每次发往云端）、`evolution.commit`（提交一代）、`config.<结果>`（第 6 节的通道结果）。`target` 与 `detail`：
+每次接口调用都写 journal 的 `audit` 表（`docs/ely-data.md` 第 4 节），被拒的也写。`action` 是接口名与方法名，如 `Memory.Search`、`Skills.Run`、`Terminal.AuthorizeCtl`；elyd 自己的动作另有四个：`cloud.send`（每次发往云端）、`evolution.commit`（提交一代）、`evolution.rollback`（开机时回到引导项选的代，应用 ID 为 `elyd`）、`config.<结果>`（第 6 节的通道结果）。`target` 与 `detail`：
 
 | action | target | detail |
 | --- | --- | --- |
@@ -136,7 +137,7 @@
 | `Chat.Start` | `session` | 空 |
 | `Chat.SetLocalOnly` | `true` 或 `false` | 空 |
 | `Evolution.Evolve` | 新代 ID，没有成代为空 | `{"cases", "accepted", "discarded"}`：评测例数，通过与丢弃的提议 ID 列表；失败为 `{"error"}` |
-| `evolution.commit`、`Evolution.Rollback` | 代 ID | 摘要；`Rollback` 失败为 `{"error"}` |
+| `evolution.commit`、`Evolution.Rollback`、`evolution.rollback` | 代 ID | 摘要；回滚失败为 `{"error"}` |
 | `Evolution.SetLayer` | 层 | `true` 或 `false` |
 | `Chat.Feedback` | `request` | 信号 |
 | `config.proposed`、`config.built`、`config.applied`、`config.rejected`、`config.failed`、`config.rolled_back` | 提议 ID | 补丁或日志摘要 |
@@ -221,3 +222,4 @@
 | 14 | 第 3 节：`Skills.Install` 的校验、错误与安装，`Skills.List` 列出再验过的用户 Skill；第 4 节：`Skills.Install` 的 `target` 与 `detail`（T59，D62）。 |
 | 15 | 第 3 节：`ConfirmRequested` 加 `kind` 与 `seconds`、`permissions` 改为列表，写明谁结束确认、`Answer` 的来源与错误；`Skills.Run` 运行用户层 Skill，首次运行先确认；第 4 节：`Skills.Run` 的确认行、`Agent.RequestPermission` 的 `decision`、`Skills.Answer` 的 `target` 与 `detail`（T60，D63）。 |
 | 16 | 第 2 节：`ely-evolve` 应用；第 3 节：`Chat.Feedback` 的信号、来源与 `NotFound`，`Evolution.Evolve`（结束时的清除检查）与每晚的定时器，`Rollback`、`SetLayer` 的错误；第 4 节：`Evolution.Evolve`、`Evolution.SetLayer`、`Chat.Feedback` 的审计（T61，D64）。 |
+| 17 | 第 3 节：开机菜单的 AI 代——elyd 发布能回到的代，`ely-boot-entries` 写引导项，启动时按 `ely.generation` 回滚；第 4 节：elyd 自己的 `evolution.rollback`（T61b，D65）。 |

@@ -205,8 +205,13 @@ pub fn row(conn: &Connection, key: i64) -> Result<Option<Row>, Error> {
     .map_err(sql)
 }
 
-/// Writes `row` with `vector` as memory `key`, replacing what was there, or as a new memory when `key` is `None`; returns its key.
-pub fn put(conn: &Connection, key: Option<i64>, row: &Row, vector: &[f32]) -> Result<i64, Error> {
+/// Writes `row` with `vector` as memory `key`, replacing what was there, or as a new memory when `key` is `None`; returns its key. Without a vector the next search gives it one (`Recall::revector_all`).
+pub fn put(
+    conn: &Connection,
+    key: Option<i64>,
+    row: &Row,
+    vector: Option<&[f32]>,
+) -> Result<i64, Error> {
     if let Some(key) = key {
         remove(conn, key)?;
     }
@@ -221,11 +226,13 @@ pub fn put(conn: &Connection, key: Option<i64>, row: &Row, vector: &[f32]) -> Re
         params![key, row.text],
     )
     .map_err(sql)?;
-    conn.execute(
-        "INSERT INTO memories_vec (rowid, embedding) VALUES (?1, ?2)",
-        params![key, blob(vector)],
-    )
-    .map_err(sql)?;
+    if let Some(vector) = vector {
+        conn.execute(
+            "INSERT INTO memories_vec (rowid, embedding) VALUES (?1, ?2)",
+            params![key, blob(vector)],
+        )
+        .map_err(sql)?;
+    }
     Ok(key)
 }
 

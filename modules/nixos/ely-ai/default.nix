@@ -10,6 +10,15 @@ let
   cfg = config.ely.ai;
   busName = "org.elyos.Ely";
   slice = "${config.ely.kernel.inferenceSlice}.slice";
+  systemdBoot = config.boot.loader.systemd-boot;
+  # elyd's boot::PUBLISHED, in its RuntimeDirectory.
+  published = "/run/elyd/generations.json";
+  bootEntries = "${elyPackages.elyd}/bin/ely-boot-entries ${published} ${
+    if systemdBoot.xbootldrMountPoint == null then
+      config.boot.loader.efi.efiSysMountPoint
+    else
+      systemdBoot.xbootldrMountPoint
+  }";
   sha256 =
     model:
     builtins.convertHash {
@@ -147,6 +156,7 @@ in
           cfg.models.chat
           cfg.models.embedding
         ];
+    boot.loader.systemd-boot.extraInstallCommands = lib.mkIf systemdBoot.enable bootEntries;
     ely.ai.apps = lib.mkMerge [
       (lib.mkIf cfg.collect.enable { ely-agent.scopes = [ "index.write" ]; })
       { ely-evolve.scopes = [ "evolution.manage" ]; }
@@ -224,6 +234,13 @@ in
             ExecStart = "${config.systemd.package}/bin/busctl --system --timeout=infinity call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Evolution Evolve";
           };
         };
+        ely-boot-entries = lib.mkIf systemdBoot.enable {
+          description = "ElyOS AI generations in the boot menu";
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = bootEntries;
+          };
+        };
         ely-collect = lib.mkIf cfg.collect.enable {
           description = "ElyOS event collection for elyd";
           wantedBy = [ "multi-user.target" ];
@@ -258,6 +275,11 @@ in
             UMask = "0007";
           };
         };
+      };
+      # The boot menu's AI generations follow what elyd publishes (TASKS.md D65).
+      paths.ely-boot-entries = lib.mkIf systemdBoot.enable {
+        wantedBy = [ "paths.target" ];
+        pathConfig.PathChanged = published;
       };
       timers.ely-evolve = {
         wantedBy = [ "timers.target" ];

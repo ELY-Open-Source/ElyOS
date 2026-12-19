@@ -1,5 +1,6 @@
 //! `org.elyos.Ely.Evolution`: evolving, the generations and their rollback, the layers, and `Wipe`, which empties `/ely` (docs/elyd.md section 3, docs/ely-data.md sections 8 and 9).
 
+use crate::boot;
 use crate::bus::{Elyd, Error, now_ms};
 use crate::chat::{self, Chat, Turns};
 use crate::collect_wire;
@@ -81,6 +82,9 @@ impl Evolution {
                         .audit(&caller, "evolution.commit", &id.to_string(), summary),
                 );
         }
+        if made.is_some() {
+            boot::announce(&self.elyd.root);
+        }
         evolved?;
         audited?;
         let made = made.map_or(0, |(id, _)| id);
@@ -117,13 +121,16 @@ impl Evolution {
         let to = i64::try_from(generation)
             .map_err(|_| Error::NotFound(format!("no generation {generation}")));
         let rolled = match to {
-            Ok(to) => self.evolver.rollback(to).await,
+            Ok(to) => generations::rollback(&self.elyd.root, to),
             Err(e) => Err(e),
         };
         let detail = match &rolled {
             Ok(summary) => summary.clone(),
             Err(e) => serde_json::json!({"error": e.to_string()}).to_string(),
         };
+        if rolled.is_ok() {
+            boot::announce(&self.elyd.root);
+        }
         self.elyd.audit(&caller, ACTION, &target, &detail)?;
         rolled.map(drop)
     }
@@ -186,6 +193,9 @@ impl Evolution {
             .and_then(|()| models::setup(root, &self.models, now))
             .and_then(|()| store::set_local_only(root, now, local_only))
             .map_err(Error::failed);
+        if wiped.is_ok() {
+            boot::announce(root);
+        }
         let detail = wiped
             .as_ref()
             .err()

@@ -3,9 +3,8 @@
 use crate::bus::{Caller, Elyd, Error, now_ms};
 use crate::chat::RECALLED;
 use crate::generations::{
-    Applied, Case, Edit, Passing, Restored, apply_memory, cases, commit, cosine, current, discard,
-    edits, mean, memory_row, on, open, open_memory, pending, plan, restore, scan, snapshot,
-    sourced, sql,
+    Applied, Case, Edit, Passing, apply_memory, cases, commit, cosine, current, discard, edits,
+    mean, on, open, open_memory, pending, scan, snapshot, sourced, sql,
 };
 use crate::memory::{self, Recall, Row};
 use crate::store::MEMORY;
@@ -365,27 +364,6 @@ impl Evolver {
             }
         }
         Ok(outcome)
-    }
-
-    /// Takes `/ely` back to `to`, an ancestor of the current generation, undoing the generations after it; its summary.
-    pub async fn rollback(&self, to: i64) -> Result<String, Error> {
-        let root = &self.elyd.root;
-        let (undone, changes) = plan(root, to)?;
-        let mut restored: Vec<Restored> = Vec::new();
-        for (target, before, after) in changes {
-            let vector = match (target.strip_prefix("memory:"), &before) {
-                (Some(_), Some(before)) => Some(
-                    self.recall
-                        .vector(&memory_row(&target, before)?.text)
-                        .await?,
-                ),
-                _ => None,
-            };
-            restored.push((target, before, after, vector));
-        }
-        let summary = restore(root, to, &undone, &restored)?;
-        info!("elyd: rolled back to generation {to}, undoing {undone:?}");
-        Ok(summary)
     }
 
     /// Deletes the copy an evolution leaves.

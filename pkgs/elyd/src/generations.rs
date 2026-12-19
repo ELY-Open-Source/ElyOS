@@ -334,7 +334,7 @@ pub fn apply_memory(
                 generation,
             });
             let key = match (&after, vector) {
-                (Some(row), Some(vector)) => memory::put(conn, *key, row, vector)?,
+                (Some(row), Some(vector)) => memory::put(conn, *key, row, Some(vector))?,
                 (None, _) => {
                     let key = key.expect("a change deleting a memory names it");
                     memory::remove(conn, key)?;
@@ -600,8 +600,8 @@ pub fn discard(conn: &Connection, proposals: &[i64]) -> Result<(), Error> {
 /// The edits of one proposal with the vectors of the memories they write.
 pub type Applied<'a> = (&'a [Edit], &'a [Option<Vec<f32>>]);
 
-/// The changes a rollback undoes, as `(target, before, after)`.
-pub type Undo = Vec<(String, Option<String>, Option<String>)>;
+/// A change a rollback undoes, as `(target, before, after)`.
+pub type Undo = (String, Option<String>, Option<String>);
 
 /// A proposal that passed alone: its ID, layer, summary, edits and their vectors.
 pub type Passing = (i64, String, String, Vec<Edit>, Vec<Option<Vec<f32>>>);
@@ -610,11 +610,8 @@ pub fn memory_row(target: &str, before: &str) -> Result<Row, Error> {
     serde_json::from_str(before).map_err(|e| Error::failed(format!("the change of {target}: {e}")))
 }
 
-/// A change to undo: its target, the objects before and after it, and the vector of the one before when it is a memory.
-pub type Restored = (String, Option<String>, Option<String>, Option<Vec<f32>>);
-
 /// The generations a rollback to `to` undoes, the current one first, and their changes in the order to undo them.
-pub fn plan(root: &Path, to: i64) -> Result<(Vec<i64>, Undo), Error> {
+pub fn plan(root: &Path, to: i64) -> Result<(Vec<i64>, Vec<Undo>), Error> {
     let conn = open(root)?;
     let exists: bool = conn
         .query_row(
@@ -662,20 +659,23 @@ pub fn plan(root: &Path, to: i64) -> Result<(Vec<i64>, Undo), Error> {
     Ok((undone, changes))
 }
 
+/// Takes `/ely` back to `to`, an ancestor of the current generation, undoing the generations after it; its summary. Memories come back without a vector (docs/ely-data.md section 8).
+pub fn rollback(root: &Path, to: i64) -> Result<String, Error> {
+    let (undone, changes) = plan(root, to)?;
+    let summary = restore(root, to, &undone, &changes)?;
+    info!("elyd: rolled back to generation {to}, undoing {undone:?}");
+    Ok(summary)
+}
+
 /// Puts every object of `restored` back as it was, marks `undone` rolled back and `to` current; the summary of `to`.
-pub fn restore(
-    root: &Path,
-    to: i64,
-    undone: &[i64],
-    restored: &[Restored],
-) -> Result<String, Error> {
+pub fn restore(root: &Path, to: i64, undone: &[i64], restored: &[Undo]) -> Result<String, Error> {
     let mut memories = open_memory(root)?;
     let tx = memories
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(memory_sql)?;
     // Where a memory put back under a new ID went, by its old ID and `created_at`: later undos of it follow it there.
     let mut moved: HashMap<(i64, i64), i64> = HashMap::new();
-    for (target, before, after, vector) in restored {
+    for (target, before, after) in restored {
         let Some(key) = target.strip_prefix("memory:") else {
             continue;
         };
@@ -696,10 +696,10 @@ pub fn restore(
             (Some(found), Some(left)) => found.created_at == left.created_at,
             (Some(_), None) => false,
         };
-        match (before, vector) {
-            (Some(before), Some(vector)) => {
+        match before {
+            Some(before) => {
                 let row = memory_row(target, before)?;
-                let put = memory::put(&tx, ours.then_some(at), &row, vector)?;
+                let put = memory::put(&tx, ours.then_some(at), &row, None)?;
                 if put != key {
                     moved.insert((key, row.created_at), put);
                 }
@@ -709,9 +709,8 @@ pub fn restore(
                     );
                 }
             }
-            (Some(_), None) => unreachable!("every memory put back has a vector"),
-            (None, _) if ours => memory::remove(&tx, at)?,
-            (None, _) => {}
+            None if ours => memory::remove(&tx, at)?,
+            None => {}
         }
     }
     tx.commit().map_err(memory_sql)?;
