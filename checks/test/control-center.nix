@@ -529,9 +529,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: found["calendar"]["today"] == "")
           machine.send_key("pgup")
           wait_state(lambda found: found["calendar"]["title"] == title and found["calendar"]["today"] == day)
-          # The clock is read to the minute, so it may lag the VM's by one.
-          hour, minute = machine.succeed("date '+%H %M'").split()
+          # The clock is read to the minute, so it may lag the VM's by one; it is read first, so the VM's is never behind it.
           shown = state()["clock"]
+          hour, minute = machine.succeed("date '+%H %M'").split()
           assert len(shown[0]) == 2 and len(shown[1]) == 2 and (int(hour) * 60 + int(minute) - int(shown[0]) * 60 - int(shown[1])) % 1440 in (0, 1), (shown, hour, minute)
           close_gone()
 
