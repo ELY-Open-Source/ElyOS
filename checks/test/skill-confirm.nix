@@ -1,4 +1,4 @@
-# Confirmations (PRD 2.2, 3, T60, TASKS.md D63): a signed user Skill's first run waits for the popup in the bar's popout under the AI entry; Esc refuses and nothing runs, Allow runs it and later runs ask no more; a program outside the manifest is asked for, allowed once by keyboard and denied once by click; every answer and decision is audited, with screenshots of both kinds.
+# Confirmations (PRD 2.2, 3, T60, TASKS.md D63): a signed user Skill's first run waits for the popup in the bar's popout under the AI entry; Esc refuses and nothing runs, Allow runs it and later runs ask no more; a program outside the manifest is asked for, allowed once by keyboard and denied once by click; every answer and decision is audited, with screenshots of both kinds. L3 (T63, D67): a terminal flow repeated three times is drafted into the trial area, listed, and runs after its first run is allowed.
 {
   pkgs,
   lib,
@@ -63,6 +63,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
                 "skills.run"
               ];
               "org.example.Viewer".scopes = [ "audit.read" ];
+              "org.example.Term".scopes = [ "terminal.events" ];
+              "org.example.Settings".scopes = [ "evolution.manage" ];
             };
           };
           skills.trustedKeys.elyos = "${keys}/trusted.pub";
@@ -111,9 +113,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           return json.loads(machine.succeed(busctl("Skills", "org.elyos.Ely.Skills List")))["data"][0]
 
       # Starts a run in the background; finished(path) waits for its last line.
-      def start(command):
+      def start(command, name="net-probe", cwd=HOME):
           path = f"/tmp/run-{next(runs)}.json"
-          machine.succeed(f"{as_app('Skills', 'ely-test-run net-probe ' + shlex.quote(json.dumps(command)) + ' ' + HOME)} > {path} 2>&1 &")
+          machine.succeed(f"{as_app('Skills', f'ely-test-run {name} ' + shlex.quote(json.dumps(command)) + ' ' + cwd)} > {path} 2>&1 &")
           return path
 
       def finished(path):
@@ -270,6 +272,31 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert closed(confirm()), confirm()
           row = query("Skills.Run")[-1]
           assert (row[3], row[4]) == ("net-probe", "denied") and "does not load" in json.loads(row[5])["error"], row
+
+      with subtest("A terminal flow repeated three times is drafted into the trial area with the programs it used, listed, asks on its first run, and runs in the directory it is given"):
+          FLOW = ["touch made", "ls"]
+          flow = "flow-" + hashlib.sha256("\n".join(FLOW).encode()).hexdigest()[:8]
+          now = int(machine.succeed("date +%s%3N"))
+          for at, command in enumerate(FLOW * 3):
+              machine.succeed(busctl("Term", f"org.elyos.Ely.Terminal Event ssix /srv/w {shlex.quote(command)} 0 {now + at}"))
+          machine.succeed(busctl("Settings", "org.elyos.Ely.Evolution Evolve"))
+          drafted = [(row[1], row[3], row[4], json.loads(row[5])) for row in query("skills.draft")]
+          PERMISSIONS = {"files": {"read": ["$CWD"], "write": ["$CWD"]}, "programs": ["ls", "sh", "touch"], "network": False, "memory": {"read": [], "write": []}, "intents": {"read": False, "write": False}}
+          assert drafted == [("elyd", flow, "allowed", {"commands": FLOW, "permissions": PERMISSIONS})], drafted
+          assert machine.succeed(f"stat -c '%a %U' /ely/skills/evolved/trial/{flow} /ely/skills/evolved/trial/{flow}/scripts/run").split() == ["700", "elyd", "700", "elyd"]
+          assert [flow, "evolved", "trial", False, False] in listed(), listed()
+          machine.succeed("mkdir -p /srv/w && chmod 777 /srv/w")
+          path = start(["scripts/run"], flow, "/srv/w")
+          found = wait_confirm(asked)
+          assert found["title"] == fill("confirm.first_run.title", skill=flow), found
+          click_rect(found["allow"])
+          wait_confirm(closed)
+          result = finished(path)
+          assert result["exit"] == 0 and result["output"] == "made\n", result
+          assert answers()[-1][1:] == (flow, "allowed", {"request": found["request"], "kind": "first-run", "permissions": ["files.read:$CWD", "files.write:$CWD", "programs:ls", "programs:sh", "programs:touch"], "allow": True}), answers()
+          assert [flow, "evolved", "trial", True, False] in listed(), listed()
+          machine.succeed(busctl("Settings", "org.elyos.Ely.Evolution Evolve"))
+          assert len(query("skills.draft")) == 1
 
       assert_shell_kept(machine)
     '';

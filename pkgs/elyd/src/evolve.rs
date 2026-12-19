@@ -183,6 +183,10 @@ impl Evolver {
             let _gate = self.step(since).await?;
             remember::duplicates(root, now_ms())?;
             crate::profile::propose(root, now_ms())?;
+            crate::evolved_skills::draft(root, now_ms(), |name, detail| {
+                self.elyd
+                    .audit(&Caller::elyd(), "skills.draft", name, detail)
+            })?;
             let mut conn = open(root)?;
             scan(&journal, &mut conn)?;
             let current = current(&conn)?;

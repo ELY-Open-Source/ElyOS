@@ -49,12 +49,7 @@ pub fn at_start(elyd: &Elyd, cmdline: &str) -> Result<(), Error> {
         Ok(Some(summary)) => summary.clone(),
         Err(e) => serde_json::json!({"error": e.to_string()}).to_string(),
     };
-    let elyd_itself = Caller {
-        uid: None,
-        app: "elyd".to_owned(),
-        scopes: Vec::new(),
-    };
-    elyd.audit(&elyd_itself, "evolution.rollback", &value, &detail)?;
+    elyd.audit(&Caller::elyd(), "evolution.rollback", &value, &detail)?;
     outcome.map(drop)
 }
 

@@ -9,6 +9,7 @@ mod collect_wire;
 mod confirm;
 mod evolution;
 mod evolve;
+mod evolved_skills;
 mod generations;
 mod identity;
 mod index;

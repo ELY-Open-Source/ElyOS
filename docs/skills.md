@@ -1,6 +1,6 @@
 # Skill 清单规范
 
-规范版本 5。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60、D61、D62、D63，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
+规范版本 6。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60、D61、D62、D63、D67，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
 
 ## 1. 目录
 
@@ -66,10 +66,11 @@ metadata:
 | --- | --- | --- | --- |
 | 系统 | `/nix/store`，由 `ely.skills.enable = [ "<名>" ... ]` 从 `skills/<名>` 构建 | 系统构建 | fs-verity（第 5 节）；随系统代回滚 |
 | 用户 | `docs/ely-data.md` 第 7 节的 `user/` | `Skills.Install` | minisign 验签（第 5 节） |
-| 进化 | `docs/ely-data.md` 第 7 节的 `evolved/trial/` → `evolved/accepted/` | L3 技能合成（T63） | 试用区不签名，加载时比对 `skills.sqlite` 记的 `nar_sha256`；通过测试且用户确认后转正，用本机密钥签名，此后按第 5 节验签 |
+| 进化 | `docs/ely-data.md` 第 7 节的 `evolved/trial/` → `evolved/accepted/` | L3 技能合成（T63） | 试用区不签名，加载时比对 `skills.sqlite` 记的 `nar_sha256` 与清单 sha256；通过测试且用户确认后转正，用本机密钥签名，此后按第 5 节验签 |
 
 - 同名时系统层优先，其次用户层，再次进化层；被遮蔽的 Skill 在 `Skills.List` 里照常列出。
 - 进化 Skill 的权限清单在生成时取自被合成的那段重复流程在 journal 里实际用到的程序、路径与接口（最小权限）；试用中的首次执行经 `ConfirmRequested` 人工确认（PRD 3 边界），超出清单的请求同第 3 节。
+- 起草（T63，TASKS.md D67）：重复流程是同一应用的连续 2 到 5 条 `terminal` 条目，退出码都是 0、`cwd` 相同、相邻相隔不超过 10 分钟，命令文字相同的不重叠地出现至少 3 次；长的先取，已取流程里的一段不单独起草。Skill 名 `flow-<命令以换行连接的 SHA-256 前 8 位>`，`description` 为命令以 `; ` 连接，版本 `0.1.0`，`scripts/run` 为 `#!/bin/sh`、`set -e` 加各条命令，用 `Skills.Run(<名>, '["scripts/run"]', <目录>)` 在给的目录里执行。清单：`programs` 为 `sh` 与每条命令按 `|`、`;`、`&&`、`||` 分开后各段的第一个词（去掉路径），`files.read`、`files.write` 为 `["$CWD"]`，其余没有。
 
 ## 5. 签名与完整性（D49）
 
@@ -94,3 +95,4 @@ metadata:
 | 3 | 第 3 节：沙箱的做法定稿（T58，D61）。 |
 | 4 | 第 3 节：清单 sha256 的算法；第 5 节：用户层的安装与加载核验定稿（T59，D62）。 |
 | 5 | 第 3 节：用户层 Skill 首次运行先确认（T60，D63）。 |
+| 6 | 第 4 节：进化层的起草（T63，D67）。 |

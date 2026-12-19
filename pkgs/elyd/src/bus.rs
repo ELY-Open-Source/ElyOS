@@ -57,6 +57,15 @@ pub struct Caller {
 }
 
 impl Caller {
+    /// elyd itself, for the rows of its own actions (docs/elyd.md section 4).
+    pub fn elyd() -> Self {
+        Caller {
+            uid: None,
+            app: "elyd".to_owned(),
+            scopes: Vec::new(),
+        }
+    }
+
     pub fn unknown(uid: Option<u32>) -> Self {
         Caller {
             uid,

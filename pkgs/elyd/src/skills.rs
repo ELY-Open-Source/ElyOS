@@ -163,7 +163,7 @@ pub struct Skills(pub Arc<Elyd>);
 
 #[interface(name = "org.elyos.Ely.Skills")]
 impl Skills {
-    /// `(name, layer, state, first_run_confirmed, system)`; a system or user Skill that does not load is left out and logged.
+    /// `(name, layer, state, first_run_confirmed, system)`; a Skill that does not load is left out and logged.
     async fn list(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -184,12 +184,13 @@ impl Skills {
         let root = &self.0.root;
         let keys =
             user_skills::keys(Path::new(user_skills::OFFICIAL), root).map_err(Error::failed)?;
-        let users = user_skills::list(root, &keys, now_ms(), |name, reason| {
+        let denied = |name: &str, reason: &str| {
             let detail = serde_json::json!({ "error": reason });
             self.0
                 .append(&caller, "Skills.List", name, "denied", &detail.to_string())
-        })?;
-        listed.extend(users);
+        };
+        listed.extend(user_skills::list(root, &keys, now_ms(), denied)?);
+        listed.extend(crate::evolved_skills::list(root, now_ms(), denied)?);
         Ok(listed)
     }
 
@@ -392,7 +393,7 @@ impl Skills {
         Ok(id)
     }
 
-    /// The NAR and manifest of the user Skill `name`, once the user allowed its first run (TASKS.md D63 (3)).
+    /// The NAR and manifest of the user or evolved Skill `name`, once the user allowed its first run (TASKS.md D63 (3), D67 (5)).
     async fn user(
         &self,
         caller: &Caller,
@@ -404,11 +405,18 @@ impl Skills {
         let root = &self.0.root;
         let keys =
             user_skills::keys(Path::new(user_skills::OFFICIAL), root).map_err(Error::failed)?;
-        let skill = match user_skills::runnable(root, &keys, name, now_ms()) {
+        let (found, layer) = match user_skills::runnable(root, &keys, name, now_ms()) {
+            Ok(None) => (
+                crate::evolved_skills::runnable(root, name, now_ms()),
+                "evolved",
+            ),
+            found => (found, "user"),
+        };
+        let skill = match found {
             Ok(Some(skill)) => skill,
-            Ok(None) => return Err(Error::NotFound(format!("no system or user Skill {name}"))),
+            Ok(None) => return Err(Error::NotFound(format!("no Skill {name}"))),
             Err(Error::Denied(reason)) => {
-                let error = format!("the user Skill {name} does not load: {reason}");
+                let error = format!("the {layer} Skill {name} does not load: {reason}");
                 error!("elyd: {error}");
                 let detail = serde_json::json!({ "input": input, "cwd": cwd, "error": error });
                 self.0
@@ -427,12 +435,12 @@ impl Skills {
             self.0
                 .append(caller, "Skills.Run", name, decision, &detail.to_string())?;
             if !allowed {
-                info!("elyd: the first run of the user Skill {name} is refused");
+                info!("elyd: the first run of the {layer} Skill {name} is refused");
                 return Err(Error::Denied(format!(
                     "the user did not allow the first run of {name}"
                 )));
             }
-            user_skills::confirm_first_run(root, name, &skill.sha256, now_ms())?;
+            user_skills::confirm_first_run(root, layer, name, &skill.sha256, now_ms())?;
         }
         let nar = nar(|out| {
             out.write_all(&skill.nar)

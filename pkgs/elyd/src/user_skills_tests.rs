@@ -673,9 +673,9 @@ fn a_runnable_user_skill_holds_its_checked_nar_and_manifest_and_its_first_run_is
     assert_eq!(found.nar, nar);
     assert_eq!(found.permissions.programs, ["git"]);
     assert!(!found.confirmed);
-    confirm_first_run(setup.root.path(), "notes", &"0".repeat(64), 0).unwrap();
+    confirm_first_run(setup.root.path(), "user", "notes", &"0".repeat(64), 0).unwrap();
     assert!(!setup.list()[0].3, "another manifest's confirmation counts");
-    confirm_first_run(setup.root.path(), "notes", &found.sha256, 0).unwrap();
+    confirm_first_run(setup.root.path(), "user", "notes", &found.sha256, 0).unwrap();
     assert!(
         runnable(setup.root.path(), &keys, "notes", 0)
             .unwrap()
