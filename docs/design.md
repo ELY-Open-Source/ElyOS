@@ -389,8 +389,9 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `PanelState.controlCenterOpen` | bool | `false` | control-center | ai-panel、bar、osd、notifications | 控制中心是否打开（含进场动画期间） |
 | `PanelState.aiPanelOpen` | bool | `false` | ai-panel | control-center、bar | AI 面板是否打开（含进场动画期间） |
 | `PanelState.sessionOpen` | bool | `false` | session | bar | 会话菜单是否打开；栏小窗按它显示会话菜单的面（T30） |
+| `PanelState.confirmOpen` | bool | `false` | ai-panel | bar | 越权确认弹窗有请求或错误要显示；栏小窗按它显示确认的面（11 节“越权确认”，T60） |
 
-跨模块写与请求入口（同进程，不经 IPC）：`NotificationState.setDnd(on: bool)` 由 notifications 实现，控制中心的勿扰磁贴调用；`PanelState` 提供 `aiPanelToggleRequested`、`aiPanelCloseRequested`、`aiAskRequested(text: string)`、`controlCenterToggleRequested`、`controlCenterCloseRequested`、`sessionToggleRequested`、`sessionCloseRequested` 信号，由顶栏与启动器发出、对应拥有状态的模块接收（T21）。
+跨模块写与请求入口（同进程，不经 IPC）：`NotificationState.setDnd(on: bool)` 由 notifications 实现，控制中心的勿扰磁贴调用；`PanelState` 提供 `aiPanelToggleRequested`、`aiPanelCloseRequested`、`aiAskRequested(text: string)`、`controlCenterToggleRequested`、`controlCenterCloseRequested`、`sessionToggleRequested`、`sessionCloseRequested` 信号，由顶栏与启动器发出、对应拥有状态的模块接收（T21）；`confirmCloseRequested` 由栏小窗在离开确认的面时发出，ai-panel 接收后按拒绝处理（T60）。
 
 **互斥**：control-center（上边框抽屉）和 ai-panel（右边框全高抽屉）在屏幕右上部分重叠，各自监听对方的 `PanelState.*Open`：对方变为 `true` 时自己以收回动画关闭（同时对方开始展开）。会话菜单也是栏小窗的一个面（第 13 节），与 AI、控制中心互斥由栏小窗完成（2.8）；launcher 打开时，其余面板保持原状但不接收键盘。
 
@@ -1449,6 +1450,18 @@ caelestia 没有 AI 面板。与它形态最接近的是侧边栏（`sidebar/pan
 
 对话只在内存里，关闭面板不清空，注销后清空。
 
+### 越权确认（T60，TASKS.md D63）
+
+elyd 要确认一个 Skill 的权限时（用户层 Skill 首次运行、运行中要清单外的程序），经 `ely-shell-bridge` 让外壳弹窗。ai-panel 拥有它（它拥有桥）。
+
+- 形态：栏小窗的一个面 `confirm`，挂在 AI 入口下，与 AI、控制中心、会话菜单同一套液态动效；请求到来时自己出现，顶替当前的面。宽同预览（`size.bar.popoutPreview`）且不超过小窗内可用宽度。
+- 内容自上而下，间距 `space.md`：标题（`confirm.first_run.title` 或 `confirm.beyond.title`，`{skill}` 为 Skill 名，`font.size.lg`、`font.weight.semibold`、`color.fg`）；说明（`confirm.first_run.body` 或 `confirm.beyond.body`，`font.size.sm`、`color.fgMuted`）；权限逐行（`confirm.permission.*`，`font.size.sm`、`color.fg`，行距 `space.xs`；小窗高不够时这一段竖向滚动）；首次运行且清单为空时只有一行 `confirm.first_run.none`（`color.fgSubtle`）；底行左边倒计时 `confirm.countdown`（`font.size.xs`、`color.fgSubtle`，从收到请求时按 elyd 给的 `seconds` 倒数），右边“拒绝”`confirm.deny`、“允许”`confirm.allow` 两个胶囊按钮（高 `size.control.height`、`radius.full`、左右内边距 `space.lg`、间距 `space.sm`、`font.size.md`、`font.weight.medium`；拒绝 `color.surface` 底、悬停 `color.hover`，允许 `color.focus` 底、`color.onAccent` 字）。
+- 一次一个：多个请求排队，答完一个显示下一个；排队时倒计时也在走，到了就从队列里拿掉。
+- 默认焦点在“拒绝”；`Tab` / `SHIFT + Tab` / `Left` / `Right` 在两个按钮间换，`Enter` / `Space` 执行聚焦的按钮，单击按钮执行。单击答的是按下时显示的那个请求：松开时它已换掉或已到时就不答；新请求出现后 `Qt.styleHints.mouseDoubleClickInterval` 内的按下不答；按住不放的自动重复按键不答。
+- 拒绝：点“拒绝”、`Esc`、点小窗外、换到别的面、栏隐藏；倒计时到时不再答复（elyd 已按到时拒绝），只拿掉这个请求。还有请求排队时，弹窗随后再出现。
+- 答复失败（elyd 不收这次答复，或桥没在运行）：错误卡（`color.dangerSubtle` 底、`radius.xxl`、内边距 `space.md`，`font.size.sm`、`color.danger`）在弹窗顶部显示 `confirm.error.answer_failed`（`{detail}` 为错误名），下一个请求在时也显示在它上方，`motion.duration.errorHold` 后消失；没有请求时弹窗随之关闭。
+- elyd 离开总线或桥退出：排队的请求全部丢弃（elyd 按拒绝结束它们）。
+
 ## 12. OSD（osd）
 
 ### caelestia 的表现
@@ -1884,6 +1897,28 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `session.reboot` | 重启按钮的屏幕阅读器名称 |
 | `session.poweroff` | 关机按钮的屏幕阅读器名称 |
 | `session.error.action_failed` | 操作失败；变量 `{action}`、`{detail}` |
+
+### confirm（越权确认，T60 新增）
+
+| key | 用途 |
+| --- | --- |
+| `confirm.first_run.title` | 首次运行的标题；变量 `{skill}` |
+| `confirm.first_run.body` | 首次运行的说明 |
+| `confirm.first_run.none` | 首次运行、清单为空 |
+| `confirm.beyond.title` | 清单外权限的标题；变量 `{skill}` |
+| `confirm.beyond.body` | 清单外权限的说明 |
+| `confirm.permission.files_read` | 读文件的权限；变量 `{path}` |
+| `confirm.permission.files_write` | 写文件的权限；变量 `{path}` |
+| `confirm.permission.programs` | 运行程序的权限；变量 `{name}` |
+| `confirm.permission.network` | 访问网络的权限 |
+| `confirm.permission.memory_read` | 读记忆的权限；变量 `{category}` |
+| `confirm.permission.memory_write` | 写记忆的权限；变量 `{category}` |
+| `confirm.permission.intents_read` | 读任务的权限 |
+| `confirm.permission.intents_write` | 改任务的权限 |
+| `confirm.allow` | 允许按钮 |
+| `confirm.deny` | 拒绝按钮 |
+| `confirm.countdown` | 自动拒绝前的倒计时；变量 `{seconds}` |
+| `confirm.error.answer_failed` | 答复没有送达；变量 `{detail}` |
 
 ## 17. 差距清单（现有实现 → 本稿）
 

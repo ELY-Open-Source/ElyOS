@@ -154,5 +154,22 @@
   "session.logout": "注销",
   "session.reboot": "重启",
   "session.poweroff": "关机",
-  "session.error.action_failed": "{action}没有完成，请再试一次。{detail}"
+  "session.error.action_failed": "{action}没有完成，请再试一次。{detail}",
+  "confirm.first_run.title": "{skill}首次运行",
+  "confirm.first_run.body": "这是它首次运行。允许后，它可以使用以下权限，以后不再询问。",
+  "confirm.first_run.none": "不需要任何权限",
+  "confirm.beyond.title": "{skill}请求额外权限",
+  "confirm.beyond.body": "允许后只对这一次运行有效。",
+  "confirm.permission.files_read": "读取文件：{path}",
+  "confirm.permission.files_write": "读写文件：{path}",
+  "confirm.permission.programs": "运行程序：{name}",
+  "confirm.permission.network": "访问网络",
+  "confirm.permission.memory_read": "读取记忆：{category}",
+  "confirm.permission.memory_write": "写入记忆：{category}",
+  "confirm.permission.intents_read": "读取你的任务",
+  "confirm.permission.intents_write": "修改你的任务",
+  "confirm.allow": "允许",
+  "confirm.deny": "拒绝",
+  "confirm.countdown": "{seconds}秒后自动拒绝",
+  "confirm.error.answer_failed": "答复没有送达，本次运行已按拒绝处理。{detail}"
 }

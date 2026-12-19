@@ -315,15 +315,19 @@ fn an_install_takes_only_regular_files_no_longer_than_the_limits() {
 
 #[test]
 fn skill_md_declares_its_name_version_and_manifest_hash() {
+    let notes = declared(SKILL).unwrap();
     assert_eq!(
-        declared(SKILL).unwrap(),
+        (notes.name, notes.version, notes.sha256),
         ("notes".to_owned(), "1.2.0".to_owned(), sha256(SORTED))
     );
-    let bare = "---\nname: bare\ndescription: Bare.\n---\n";
+    assert_eq!(notes.permissions.programs, ["git"]);
+    assert_eq!(notes.permissions.files.read, ["$CWD"]);
+    let bare = declared("---\nname: bare\ndescription: Bare.\n---\n").unwrap();
     assert_eq!(
-        declared(bare).unwrap(),
+        (bare.name, bare.version, bare.sha256),
         ("bare".to_owned(), "0.0.0".to_owned(), sha256("{}"))
     );
+    assert_eq!(bare.permissions, Permissions::default());
     let unknown = SKILL.replace("programs", "programmes");
     assert!(
         declared(&unknown)
@@ -646,4 +650,45 @@ fn a_failure_to_put_the_old_skill_back_keeps_it_where_it_was_staged() {
         setup.listing(&setup.keys()),
         (Vec::new(), vec!["notes".to_owned()])
     );
+}
+
+#[test]
+fn a_runnable_user_skill_holds_its_checked_nar_and_manifest_and_its_first_run_is_confirmed_once() {
+    let setup = Setup::new();
+    let keys = setup.keys();
+    assert!(
+        runnable(setup.root.path(), &keys, "notes", 0)
+            .unwrap()
+            .is_none()
+    );
+    let source = tempfile::tempdir().unwrap();
+    let nar = archive(&skill(source.path(), SKILL)).unwrap();
+    setup
+        .install(&nar, &sign(&setup.pair, &nar, &vouching(SORTED)))
+        .ok()
+        .unwrap();
+    let found = runnable(setup.root.path(), &keys, "notes", 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.nar, nar);
+    assert_eq!(found.permissions.programs, ["git"]);
+    assert!(!found.confirmed);
+    confirm_first_run(setup.root.path(), "notes", &"0".repeat(64), 0).unwrap();
+    assert!(!setup.list()[0].3, "another manifest's confirmation counts");
+    confirm_first_run(setup.root.path(), "notes", &found.sha256, 0).unwrap();
+    assert!(
+        runnable(setup.root.path(), &keys, "notes", 0)
+            .unwrap()
+            .unwrap()
+            .confirmed
+    );
+    std::fs::write(
+        setup.root.path().join(USER).join("notes/scripts/run"),
+        "#!/bin/sh\necho changed\n",
+    )
+    .unwrap();
+    let changed = runnable(setup.root.path(), &keys, "notes", 0)
+        .err()
+        .unwrap();
+    assert!(matches!(&changed, Error::Denied(_)), "{changed:?}");
 }

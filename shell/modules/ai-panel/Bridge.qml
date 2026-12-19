@@ -26,6 +26,9 @@ Scope {
     signal intentTold
     // elyd did not change local only: error is its name, held the value elyd now holds or null when it cannot say.
     signal localOnlyRefused(string error, var held)
+    // elyd asks the user to confirm the permissions of a Skill's run and refuses it itself after seconds, and took no answer for request: error is its name (TASKS.md D63).
+    signal confirmRequested(string request, string skill, string kind, var permissions, int seconds)
+    signal answerRefused(string request, string error)
 
     // Starts a turn; started or refused follows with the returned tag. provider null is elyd's own chat model; credential null for a local provider; retry replaces the session's last turn.
     function start(session: string, text: string, provider: var, credential: var, retry: bool): int {
@@ -73,6 +76,20 @@ Scope {
         });
     }
 
+    function answer(request: string, allow: bool): void {
+        if (!process.running) {
+            console.warn(`ai-panel: answer to ${request} not sent, the bridge is not running`);
+            Qt.callLater(() => bridge.answerRefused(request, "unavailable"));
+            return;
+        }
+        send({
+            answer: {
+                request,
+                allow
+            }
+        });
+    }
+
     function send(command: var): void {
         if (process.running)
             process.write(`${JSON.stringify(command)}\n`);
@@ -105,7 +122,12 @@ Scope {
         } else if (message.localOnlyRefused) {
             localOnly = message.localOnlyRefused.localOnly;
             localOnlyRefused(message.localOnlyRefused.error, localOnly);
-        } else
+        } else if (message.confirmRequested) {
+            const asked = message.confirmRequested;
+            confirmRequested(asked.request, asked.skill, asked.kind, asked.permissions, asked.seconds);
+        } else if (message.answerRefused)
+            answerRefused(message.answerRefused.request, message.answerRefused.error);
+        else
             console.error(`ai-panel: the bridge wrote a line of none of its kinds: ${Object.keys(message).join(",")}`);
     }
 

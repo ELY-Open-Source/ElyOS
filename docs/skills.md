@@ -1,6 +1,6 @@
 # Skill 清单规范
 
-规范版本 4。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60、D61、D62，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
+规范版本 5。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60、D61、D62、D63，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
 
 ## 1. 目录
 
@@ -57,6 +57,7 @@ metadata:
 - 沙箱在启动时定形；命令的程序不在清单里时先请求（见下），允许则只为这次运行加绑这个程序。清单外的文件与网络由沙箱拦下，不请求；清单外的记忆分类与意图由 elyd 拒绝。
 - `$CWD` 取 `Skills.Run` 的 `cwd` 参数。
 - 运行时请求清单外的权限：`ely-agent` 带 `run` 调 `Agent.RequestPermission`，elyd 发确认请求（`docs/elyd.md` 第 3 节），用户允许只对这一次运行生效，拒绝则该操作不执行。
+- 用户层 Skill 首次运行：`Skills.Run` 先列出清单的全部权限请用户确认，允许后记入 `skills.sqlite` 的 `first_run_confirmed`，以后不再询问；拒绝则不运行（T60，D63）。
 - 清单的 sha256：`permissions`（没有为 `{}`）按键排序的紧凑 JSON 的 SHA-256 小写十六进制，即 `yq --front-matter=extract '.metadata.ely' SKILL.md | jq -cjS '.permissions // {}' | sha256sum`（D62）；记在 `skills.sqlite` 的 `permissions_sha256`；升级后清单变了，首次运行重新确认。
 
 ## 4. 三层
@@ -92,3 +93,4 @@ metadata:
 | 2 | 第 5 节：系统层的启用与核验定稿（D60）。 |
 | 3 | 第 3 节：沙箱的做法定稿（T58，D61）。 |
 | 4 | 第 3 节：清单 sha256 的算法；第 5 节：用户层的安装与加载核验定稿（T59，D62）。 |
+| 5 | 第 3 节：用户层 Skill 首次运行先确认（T60，D63）。 |

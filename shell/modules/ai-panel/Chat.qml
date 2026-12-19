@@ -24,6 +24,7 @@ Scope {
     // elyd's current intent as {id, created, title}, null when there is none (docs/design.md section 11).
     readonly property var intent: bridge.intent
     readonly property alias messages: conversation
+    readonly property alias line: bridge
     // Test reader: provider changes and finished requests, in order.
     property var trace: []
     // Waiting for the request in progress to finish, in order: { kind: "send", text } or { kind: "clear" }. A clear only ever comes before sends.

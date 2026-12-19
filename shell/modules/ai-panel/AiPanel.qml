@@ -54,6 +54,12 @@ Scope {
         }
     }
 
+    Confirm {
+        id: confirmation
+
+        bridge: conversation.line
+    }
+
     Binding {
         target: AiState
         property: "mode"
@@ -200,6 +206,11 @@ Scope {
                 sendTooltip: view.sendButton.tooltipText,
                 messages
             });
+        }
+
+        // Test reader: the confirmation popup as shown, as JSON.
+        function confirm(): string {
+            return confirmation.state();
         }
 
         // Test reader: "x y width height" of the visible control with this objectName, in the coordinates of the popout surface that shows it, which starts at its screen's top left.

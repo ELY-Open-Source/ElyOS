@@ -43,6 +43,8 @@ pub struct Elyd {
     pub wiped: std::sync::atomic::AtomicI64,
     /// The Skill runs under way and the registered `ely-shell` and `ely-agent` connections (TASKS.md D61).
     pub runs: Runs,
+    /// The confirmations the registered shell was asked for (TASKS.md D63).
+    pub confirmations: crate::confirm::Confirmations,
 }
 
 /// A caller as far as the bus and `/proc` tell, with the scopes its application or Skill run holds: a failed lookup leaves the UID unknown or the application `unknown`, and is denied and audited like any refusal.

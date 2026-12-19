@@ -408,9 +408,10 @@ impl Agent {
         run: String,
         permission: String,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
     ) -> Result<bool, Error> {
         let _gate = self.recall.elyd.gate.read().await;
-        runs::request(&self.recall.elyd, &header, &run, &permission)
+        runs::request(&self.recall.elyd, connection, &header, &run, &permission).await
     }
 
     /// Hands `ely-agent` a run of `skill`: its directory as a NAR on a read-only descriptor, the command line `input` as a JSON string array, and the manifest `permissions` as JSON (TASKS.md D61).

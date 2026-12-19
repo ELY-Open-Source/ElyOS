@@ -5,6 +5,7 @@ mod chat;
 mod chunk;
 mod collect;
 mod collect_wire;
+mod confirm;
 mod evolution;
 mod identity;
 mod index;
@@ -85,6 +86,7 @@ fn run() -> Result<Infallible, String> {
         gate: tokio::sync::RwLock::new(()),
         wiped: std::sync::atomic::AtomicI64::new(i64::MIN),
         runs: runs::Runs::default(),
+        confirmations: confirm::Confirmations::default(),
     });
     let chat = chat::Chat::new(
         Arc::clone(&elyd),
@@ -131,13 +133,14 @@ fn run() -> Result<Infallible, String> {
         "elyd: serving org.elyos.Ely for {owner_name} (UID {owner}), collection {}",
         if collect { "on" } else { "off" }
     );
-    // A run's ely-agent that leaves the bus never sends its RunDone (docs/elyd.md section 3).
+    // A run's ely-agent that leaves the bus never sends its RunDone, and a shell that leaves never answers (docs/elyd.md section 3).
     for change in owners {
         let args = change
             .args()
             .map_err(|e| format!("reading NameOwnerChanged: {e}"))?;
         if let (zbus::names::BusName::Unique(name), None) = (args.name(), args.new_owner().as_ref())
         {
+            watching.confirmations.left(name.as_str());
             zbus::block_on(async {
                 let _gate = watching.gate.read().await;
                 let left = |run: &runs::Run| run.agent.as_str() == name.as_str();

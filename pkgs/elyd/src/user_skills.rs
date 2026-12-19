@@ -183,8 +183,8 @@ fn text<'a>(
     }
 }
 
-/// Checks that `permissions` is a manifest of docs/skills.md section 3, its groups objects as they are written there.
-fn manifest(permissions: &Value) -> Result<(), String> {
+/// `permissions` as a manifest of docs/skills.md section 3, its groups objects as they are written there.
+fn manifest(permissions: &Value) -> Result<Permissions, String> {
     let Value::Object(fields) = permissions else {
         return Err("the permissions of SKILL.md are not an object".to_owned());
     };
@@ -194,12 +194,19 @@ fn manifest(permissions: &Value) -> Result<(), String> {
         }
     }
     serde_json::from_value::<Permissions>(permissions.clone())
-        .map(|_| ())
         .map_err(|e| format!("the permissions of SKILL.md: {e}"))
 }
 
-/// The name, version and permission manifest sha256 (TASKS.md D62 (1)) a valid `SKILL.md` declares.
-fn declared(skill: &str) -> Result<(String, String, String), String> {
+/// What a valid `SKILL.md` declares: its name, version, manifest and the manifest's sha256 (TASKS.md D62 (1)).
+#[derive(Debug)]
+struct Declared {
+    name: String,
+    version: String,
+    permissions: Permissions,
+    sha256: String,
+}
+
+fn declared(skill: &str) -> Result<Declared, String> {
     let mut lines = skill.lines();
     if lines.next() != Some("---") {
         return Err("SKILL.md does not start with ---".to_owned());
@@ -246,10 +253,14 @@ fn declared(skill: &str) -> Result<(String, String, String), String> {
         semver::Version::parse(&ely.version)
             .map_err(|e| format!("the version {} of SKILL.md: {e}", ely.version))?;
         let mut permissions = ely.permissions;
-        manifest(&permissions)?;
+        let parsed = manifest(&permissions)?;
         permissions.sort_all_objects();
-        let sha256 = hex(&Sha256::digest(permissions.to_string()));
-        return Ok((name.to_owned(), ely.version, sha256));
+        return Ok(Declared {
+            name: name.to_owned(),
+            version: ely.version,
+            permissions: parsed,
+            sha256: hex(&Sha256::digest(permissions.to_string())),
+        });
     }
     Err("the frontmatter of SKILL.md does not end with ---".to_owned())
 }
@@ -281,19 +292,28 @@ fn archive(dir: &Path) -> Result<Vec<u8>, Error> {
     Ok(nar)
 }
 
-/// Checks `dir` against `signature`: its NAR verifies with a trusted key, and its `SKILL.md` declares the name, version and manifest the signature vouches for; returns what it vouches for and the NAR.
-fn checked(keys: &[Key], dir: &Path, signature: &str) -> Result<(Vouched, Vec<u8>), Error> {
+/// Checks `dir` against `signature`: its NAR verifies with a trusted key, and its `SKILL.md` declares the name, version and manifest the signature vouches for; returns what it vouches for, the manifest and the NAR.
+fn checked(
+    keys: &[Key],
+    dir: &Path,
+    signature: &str,
+) -> Result<(Vouched, Permissions, Vec<u8>), Error> {
     let nar = archive(dir)?;
     let vouched = verify(keys, &nar, signature).map_err(Error::Denied)?;
     let skill = utf8(&dir.join("SKILL.md"))?;
-    let (name, version, permissions) = declared(&skill).map_err(Error::Denied)?;
-    if (&name, &version, &permissions) != (&vouched.name, &vouched.version, &vouched.permissions) {
+    let Declared {
+        name,
+        version,
+        permissions,
+        sha256,
+    } = declared(&skill).map_err(Error::Denied)?;
+    if (&name, &version, &sha256) != (&vouched.name, &vouched.version, &vouched.permissions) {
         return Err(Error::Denied(format!(
-            "its SKILL.md declares name {name}, version {version} and permissions {permissions}, the signature {}, {} and {}",
+            "its SKILL.md declares name {name}, version {version} and permissions {sha256}, the signature {}, {} and {}",
             vouched.name, vouched.version, vouched.permissions
         )));
     }
-    Ok((vouched, nar))
+    Ok((vouched, permissions, nar))
 }
 
 /// Up to `largest` bytes of the regular file `fd`, from its start.
@@ -477,7 +497,7 @@ fn stage(keys: &[Key], nar: &[u8], signature: &str, staging: &Path) -> Result<Vo
         }
     })?;
     own(staging).map_err(Error::failed)?;
-    let (vouched, unpacked) = checked(keys, staging, signature)?;
+    let (vouched, _, unpacked) = checked(keys, staging, signature)?;
     if unpacked != nar {
         return Err(Error::Denied(
             "the NAR is not the one its files archive to".to_owned(),
@@ -562,6 +582,58 @@ fn record(
     .map_err(|e| e.to_string())
 }
 
+/// A user Skill as `skills.sqlite` records it.
+struct Recorded {
+    name: String,
+    state: String,
+    confirmed: bool,
+    nar_sha256: String,
+    permissions: String,
+}
+
+/// The recorded user Skills, `name`'s alone when given.
+fn recorded(root: &Path, now: i64, name: Option<&str>) -> Result<Vec<Recorded>, Error> {
+    let path = SKILLS.path(root, now).map_err(Error::failed)?;
+    let failed = |e: rusqlite::Error| {
+        Error::failed(format!("{}: reading the user Skills: {e}", path.display()))
+    };
+    let conn = SKILLS.open(&path).map_err(Error::failed)?;
+    let mut statement = conn
+        .prepare("SELECT name, state, first_run_confirmed, nar_sha256, permissions_sha256 FROM skills WHERE layer = 'user' AND (?1 IS NULL OR name = ?1) ORDER BY name")
+        .map_err(failed)?;
+    statement
+        .query_map([name], |row| {
+            Ok(Recorded {
+                name: row.get(0)?,
+                state: row.get(1)?,
+                confirmed: row.get(2)?,
+                nar_sha256: row.get(3)?,
+                permissions: row.get(4)?,
+            })
+        })
+        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+        .map_err(failed)
+}
+
+/// Checks the installed `recorded` again: its signature with `keys`, its `SKILL.md` and what `skills.sqlite` records; returns its manifest and NAR.
+fn load(root: &Path, keys: &[Key], recorded: &Recorded) -> Result<(Permissions, Vec<u8>), Error> {
+    let user = root.join(USER);
+    let name = &recorded.name;
+    let signature = utf8(&user.join(format!("{name}.minisig")))?;
+    let (vouched, permissions, nar) = checked(keys, &user.join(name), &signature)?;
+    let measured = hex(&Sha256::digest(&nar));
+    if vouched.name != *name
+        || measured != recorded.nar_sha256
+        || vouched.permissions != recorded.permissions
+    {
+        return Err(Error::Denied(format!(
+            "it is {} with NAR sha256 {measured} and permissions {}, not the recorded {name}, {} and {}",
+            vouched.name, vouched.permissions, recorded.nar_sha256, recorded.permissions
+        )));
+    }
+    Ok((permissions, nar))
+}
+
 /// `(name, layer, state, first_run_confirmed, system)` of each user Skill that checks out again with `keys`; one that does not is left out, logged and passed to `denied` with the reason.
 pub fn list(
     root: &Path,
@@ -569,51 +641,74 @@ pub fn list(
     now: i64,
     mut denied: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<Row>, Error> {
-    let path = SKILLS.path(root, now).map_err(Error::failed)?;
-    let failed = |e: rusqlite::Error| {
-        Error::failed(format!("{}: listing the user Skills: {e}", path.display()))
-    };
-    let conn = SKILLS.open(&path).map_err(Error::failed)?;
-    let mut statement = conn
-        .prepare("SELECT name, state, first_run_confirmed, nar_sha256, permissions_sha256 FROM skills WHERE layer = 'user' ORDER BY name")
-        .map_err(failed)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, bool>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-            ))
-        })
-        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-        .map_err(failed)?;
-    let user = root.join(USER);
     let mut listed = Vec::new();
-    for (name, state, confirmed, nar_sha256, permissions) in rows {
-        let loaded = utf8(&user.join(format!("{name}.minisig")))
-            .and_then(|signature| checked(keys, &user.join(&name), &signature))
-            .and_then(|(vouched, nar)| {
-                let measured = hex(&Sha256::digest(&nar));
-                if vouched.name != name || measured != nar_sha256 || vouched.permissions != permissions {
-                    return Err(Error::Denied(format!(
-                        "it is {} with NAR sha256 {measured} and permissions {}, not the recorded {name}, {nar_sha256} and {permissions}",
-                        vouched.name, vouched.permissions
-                    )));
-                }
-                Ok(())
-            });
-        match loaded {
-            Ok(()) => listed.push((name, "user".to_owned(), state, confirmed, false)),
+    for recorded in recorded(root, now, None)? {
+        match load(root, keys, &recorded) {
+            Ok(_) => listed.push((
+                recorded.name,
+                "user".to_owned(),
+                recorded.state,
+                recorded.confirmed,
+                false,
+            )),
             Err(Error::Denied(reason)) => {
-                error!("elyd: the user Skill {name} does not load: {reason}");
-                denied(&name, &reason)?;
+                error!(
+                    "elyd: the user Skill {} does not load: {reason}",
+                    recorded.name
+                );
+                denied(&recorded.name, &reason)?;
             }
             Err(e) => return Err(e),
         }
     }
     Ok(listed)
+}
+
+/// A user Skill `Skills.Run` may run: checked again as `list` does.
+pub struct Runnable {
+    pub permissions: Permissions,
+    pub nar: Vec<u8>,
+    pub confirmed: bool,
+    /// The manifest sha256 its first run was asked for.
+    pub sha256: String,
+}
+
+/// The user Skill `name`, `None` when none is installed; one that does not check out again is `Denied`.
+pub fn runnable(
+    root: &Path,
+    keys: &[Key],
+    name: &str,
+    now: i64,
+) -> Result<Option<Runnable>, Error> {
+    let Some(recorded) = recorded(root, now, Some(name))?.pop() else {
+        return Ok(None);
+    };
+    let (permissions, nar) = load(root, keys, &recorded)?;
+    Ok(Some(Runnable {
+        permissions,
+        nar,
+        confirmed: recorded.confirmed,
+        sha256: recorded.permissions,
+    }))
+}
+
+/// Records that the user allowed the first run of `name` with the manifest `sha256`; a reinstall with another manifest meanwhile keeps it unconfirmed.
+pub fn confirm_first_run(root: &Path, name: &str, sha256: &str, now: i64) -> Result<(), Error> {
+    let path = SKILLS.path(root, now).map_err(Error::failed)?;
+    SKILLS
+        .open(&path)
+        .map_err(Error::failed)?
+        .execute(
+            "UPDATE skills SET first_run_confirmed = 1 WHERE layer = 'user' AND name = ?1 AND permissions_sha256 = ?2",
+            params![name, sha256],
+        )
+        .map(|_| ())
+        .map_err(|e| {
+            Error::failed(format!(
+                "{}: confirming the first run of {name}: {e}",
+                path.display()
+            ))
+        })
 }
 
 #[cfg(test)]

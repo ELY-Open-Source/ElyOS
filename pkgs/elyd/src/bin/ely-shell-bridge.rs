@@ -27,6 +27,24 @@ trait Chat {
     fn set_local_only(&self, enabled: bool) -> zbus::Result<()>;
 }
 
+#[zbus::proxy(
+    interface = "org.elyos.Ely.Skills",
+    default_service = "org.elyos.Ely",
+    default_path = "/org/elyos/Ely"
+)]
+trait Skills {
+    fn answer(&self, request: &str, allow: bool) -> zbus::Result<()>;
+}
+
+#[zbus::proxy(
+    interface = "org.elyos.Ely.Agent",
+    default_service = "org.elyos.Ely",
+    default_path = "/org/elyos/Ely"
+)]
+trait Agent {
+    fn register(&self) -> zbus::Result<()>;
+}
+
 /// An intent as `Intents.List` gives it: `(id, title, status, detail, due, created_at)`.
 type Intent = (u64, String, String, String, i64, i64);
 
@@ -58,6 +76,8 @@ enum Command {
     Cancel { request: String },
     /// The value comes as `localOnly` once elyd broadcasts it; when elyd refuses, `localOnlyRefused` with the error's name and the value elyd now holds.
     SetLocalOnly { enabled: bool },
+    /// The user's answer to a `confirmRequested`; `answerRefused` with the error's name when elyd takes none (TASKS.md D63).
+    Answer { request: String, allow: bool },
 }
 
 type Failure = Box<dyn std::error::Error>;
@@ -88,6 +108,10 @@ async fn run() -> Result<(), Failure> {
         .await?;
     let mut signals = chat.inner().receive_all_signals().await?;
     let mut owners = chat.inner().receive_owner_changed().await?;
+    let skills = SkillsProxy::new(&connection).await?;
+    let mut confirms = skills.inner().receive_signal("ConfirmRequested").await?;
+    let agent = AgentProxy::new(&connection).await?;
+    register(&agent).await;
     let intents = IntentsProxy::builder(&connection)
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
@@ -120,13 +144,18 @@ async fn run() -> Result<(), Failure> {
     loop {
         tokio::select! {
             line = lines.recv() => match line {
-                Some(line) => command(&chat, &line).await?,
+                Some(line) => command(&chat, &skills, &line).await?,
                 None => {
                     info!("ely-shell-bridge: stdin closed");
                     return Ok(());
                 }
             },
             Some(message) = signals.next() => signal(&message)?,
+            Some(message) = confirms.next() => {
+                let (request, skill, kind, permissions, seconds): (String, String, String, Vec<String>, u32) = message.body().deserialize()?;
+                info!("ely-shell-bridge: elyd asks to confirm {request}, the {kind} of {skill}, within {seconds} s");
+                print(&json!({ "confirmRequested": { "request": request, "skill": skill, "kind": kind, "permissions": permissions, "seconds": seconds } }))?;
+            },
             Some(change) = changes.next() => {
                 let args = change.args()?;
                 if args.interface_name().as_str() == "org.elyos.Ely.Intents" {
@@ -137,6 +166,7 @@ async fn run() -> Result<(), Failure> {
             Some(owner) = owners.next() => match owner {
                 Some(owner) => {
                     info!("ely-shell-bridge: org.elyos.Ely is now {owner}");
+                    register(&agent).await;
                     print(&json!({ "localOnly": local_only(&chat).await }))?;
                     print(&json!({ "intent": intent(&intents, None).await }))?;
                 }
@@ -188,7 +218,19 @@ async fn local_only(chat: &ChatProxy<'_>) -> Option<bool> {
         .ok()
 }
 
-async fn command(chat: &ChatProxy<'_>, line: &str) -> Result<(), Failure> {
+/// Registers this connection as the shell elyd asks for confirmations; without it chat still works, so a failure is only logged.
+async fn register(agent: &AgentProxy<'_>) {
+    match agent.register().await {
+        Ok(()) => info!("ely-shell-bridge: registered with elyd"),
+        Err(e) => error!("ely-shell-bridge: registering with elyd: {e}"),
+    }
+}
+
+async fn command(
+    chat: &ChatProxy<'_>,
+    skills: &SkillsProxy<'_>,
+    line: &str,
+) -> Result<(), Failure> {
     let command: Command = serde_json::from_str(line).map_err(|e| {
         format!(
             "a command that is none ({:?} at line {} column {})",
@@ -248,6 +290,16 @@ async fn command(chat: &ChatProxy<'_>, line: &str) -> Result<(), Failure> {
                 print(
                     &json!({ "localOnlyRefused": { "error": error_name(&e), "localOnly": held } }),
                 )
+            }
+        },
+        Command::Answer { request, allow } => match skills.answer(&request, allow).await {
+            Ok(()) => {
+                info!("ely-shell-bridge: answered {request} with {allow}");
+                Ok(())
+            }
+            Err(e) => {
+                warn!("ely-shell-bridge: answer {request}: {e}");
+                print(&json!({ "answerRefused": { "request": request, "error": error_name(&e) } }))
             }
         },
     }

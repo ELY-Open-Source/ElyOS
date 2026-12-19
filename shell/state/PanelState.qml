@@ -1,6 +1,6 @@
 pragma Singleton
 
-// controlCenterOpen and controlView are written only by control-center, aiPanelOpen and aiView only by ai-panel, sessionOpen and sessionView only by session (docs/design.md section 2.1); the bar's popout shows the three views.
+// controlCenterOpen and controlView are written only by control-center, aiPanelOpen, aiView, confirmOpen and confirmView only by ai-panel, sessionOpen and sessionView only by session (docs/design.md section 2.1); the bar's popout shows the four views.
 import QtQuick
 import Quickshell
 
@@ -11,6 +11,8 @@ Singleton {
     property Item controlView: null
     property bool sessionOpen: false
     property Item sessionView: null
+    property bool confirmOpen: false
+    property Item confirmView: null
 
     // Requests from another module in this shell (the bar, the launcher); only the module that owns the state handles them.
     signal aiPanelToggleRequested
@@ -20,4 +22,6 @@ Singleton {
     signal controlCenterCloseRequested
     signal sessionToggleRequested
     signal sessionCloseRequested
+    // The popout left the confirmation popup: the request shown is denied (TASKS.md D63 (4)).
+    signal confirmCloseRequested
 }

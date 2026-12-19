@@ -60,6 +60,7 @@ PanelWindow {
             chat: chatContent,
             control: controlContent,
             session: sessionContent,
+            confirm: confirmContent,
             window: windowContent,
             tray: trayContent,
             weather: weatherContent,
@@ -76,14 +77,16 @@ PanelWindow {
     // The item the popout belongs to is still on the bar, and the window title still has a window: a hidden or removed item, or a title left without one, takes its popout away. The open popout holds the keys, so Hyprland focuses no other window when the focused one closes.
     readonly property bool anchorShown: anchor !== null && anchor.visible && (current !== "window" || bar.title.focused !== null)
     readonly property list<SystemTrayItem> folded: bar.trayArea.items.slice(bar.trayArea.shown)
-    // The ai-panel's, the control center's or the session menu's view is shown here, open; that module closes with it (docs/design.md sections 10, 11 and 13).
+    // The ai-panel's, the control center's, the session menu's or the confirmation's view is shown here, open; that module closes with it (docs/design.md sections 10, 11 and 13).
     readonly property bool chatting: open && current === "chat"
     readonly property bool controlling: open && current === "control"
     readonly property bool sessioning: open && current === "session"
+    readonly property bool confirming: open && current === "confirm"
     readonly property var views: ({
             chat: PanelState.aiView,
             control: PanelState.controlView,
-            session: PanelState.sessionView
+            session: PanelState.sessionView,
+            confirm: PanelState.confirmView
         })
     // How long a motion waits for the surface to present a frame at its size before it gives up with an error.
     readonly property int surfaceWait: 1000
@@ -256,7 +259,8 @@ PanelWindow {
         anchor = ({
                 chat: bar.aiEntry,
                 control: bar.status,
-                session: bar.sessionButton
+                session: bar.sessionButton,
+                confirm: bar.aiEntry
             })[key];
         trayItem = null;
         current = key;
@@ -321,6 +325,15 @@ PanelWindow {
         Qt.callLater(() => {
             if (!sessioning && PanelState.sessionOpen)
                 PanelState.sessionCloseRequested();
+        });
+    }
+    onConfirmingChanged: {
+        if (confirming || !PanelState.confirmOpen)
+            return;
+        console.info(`bar: popout left the confirmation for ${current === "" || !open ? "closed" : current}, denying it`);
+        Qt.callLater(() => {
+            if (!confirming && PanelState.confirmOpen)
+                PanelState.confirmCloseRequested();
         });
     }
     onPinnedElsewhereChanged: {
@@ -394,6 +407,13 @@ PanelWindow {
             if (PanelState.sessionOpen && Hyprland.focusedMonitor?.name === popout.modelData.name)
                 popout.showView("session");
             else if (!PanelState.sessionOpen && popout.sessioning)
+                popout.close();
+        }
+
+        function onConfirmOpenChanged(): void {
+            if (PanelState.confirmOpen && Hyprland.focusedMonitor?.name === popout.modelData.name)
+                popout.showView("confirm");
+            else if (!PanelState.confirmOpen && popout.confirming)
                 popout.close();
         }
     }
@@ -566,6 +586,24 @@ PanelWindow {
                 property: "maxWidth"
                 value: popout.roomWidth
                 when: sessionContent.holds
+            }
+
+            ViewSlot {
+                id: confirmContent
+
+                shown: popout.current === "confirm"
+                view: popout.views.confirm
+                maxHeight: popout.roomHeight
+                pointer: hover.hovered ? hover.point.position : Qt.point(-1, -1)
+                settled: popout.confirming && popout.resting
+            }
+
+            // The confirmation is as wide as a preview, and no wider than the room.
+            Binding {
+                target: PanelState.confirmView
+                property: "maxWidth"
+                value: popout.roomWidth
+                when: confirmContent.holds
             }
 
             PopoutContent {

@@ -247,9 +247,10 @@ pub async fn done(
     audited.and(concluded)
 }
 
-/// `Agent.RequestPermission`: a permission outside a run's manifest needs the user's confirmation, which goes to the registered shell (T60); without one the request is refused and audited (docs/elyd.md section 3).
-pub fn request(
-    elyd: &Elyd,
+/// `Agent.RequestPermission`: a permission outside a run's manifest needs the user's confirmation in the registered shell; the answer is audited (docs/elyd.md section 3, TASKS.md D63).
+pub async fn request(
+    elyd: &std::sync::Arc<Elyd>,
+    connection: &zbus::Connection,
     header: &Header<'_>,
     id: &str,
     permission: &str,
@@ -260,16 +261,33 @@ pub fn request(
         let reason = format!("{agent} was not handed run {id}");
         return Err(elyd.deny(&caller, "Agent.RequestPermission", id, reason));
     };
+    let permissions = [permission.to_owned()];
+    let allowed = match crate::confirm::ask(elyd, connection, &skill, "beyond", &permissions).await
+    {
+        Ok(allowed) => allowed,
+        Err(e) => {
+            let detail =
+                serde_json::json!({ "run": id, "permission": permission, "error": e.to_string() });
+            elyd.audit(
+                &caller,
+                "Agent.RequestPermission",
+                &skill,
+                &detail.to_string(),
+            )?;
+            return Err(e);
+        }
+    };
     let detail = serde_json::json!({ "run": id, "permission": permission });
+    let decision = crate::confirm::decision(allowed);
     elyd.append(
         &caller,
         "Agent.RequestPermission",
         &skill,
-        "refused",
+        decision,
         &detail.to_string(),
     )?;
-    info!("elyd: refused {permission} to run {id} of {skill}: no shell confirms it");
-    Ok(false)
+    info!("elyd: {decision} {permission} to run {id} of {skill}");
+    Ok(allowed)
 }
 
 #[cfg(test)]

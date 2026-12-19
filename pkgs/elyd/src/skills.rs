@@ -43,14 +43,16 @@ fn declared() -> Result<BTreeMap<String, Declared>, Error> {
     serde_json::from_str(&text).map_err(|e| Error::failed(format!("{SYSTEM}: {e}")))
 }
 
-/// The NAR of `files` on a read-only descriptor of a memory file.
-fn nar(files: BTreeMap<String, File>) -> Result<File, String> {
+/// The NAR `write` writes, on a read-only descriptor of a memory file.
+fn nar(
+    write: impl FnOnce(&mut std::io::BufWriter<&File>) -> Result<(), String>,
+) -> Result<File, String> {
     let memory = File::from(
         memfd_create(c"ely-skill", MFdFlags::MFD_CLOEXEC)
             .map_err(|e| format!("creating a memory file: {e}"))?,
     );
     let mut out = std::io::BufWriter::new(&memory);
-    crate::nar::write(files, &mut out)?;
+    write(&mut out)?;
     out.flush().map_err(|e| format!("writing the NAR: {e}"))?;
     drop(out);
     File::open(format!("/proc/self/fd/{}", memory.as_raw_fd()))
@@ -258,13 +260,39 @@ impl Skills {
         let started = self
             .start(&caller, &header, connection, &name, &input, &cwd)
             .await;
-        if let Err(e) = &started {
+        // A user Skill refused or failing its check is Denied, with the row start wrote.
+        if let Some(e) = started
+            .as_ref()
+            .err()
+            .filter(|e| !matches!(e, Error::Denied(_)))
+        {
             let detail = serde_json::json!({ "input": input, "cwd": cwd, "error": e.to_string() });
             self.0
                 .audit(&caller, "Skills.Run", &name, &detail.to_string())?;
         }
         started
     }
+
+    /// The user's answer to a confirmation this shell was asked for (TASKS.md D63).
+    async fn answer(
+        &self,
+        request: String,
+        allow: bool,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<(), Error> {
+        crate::confirm::answer(&self.0, &header, &request, allow).await
+    }
+
+    /// Asks the registered shell to confirm `permissions` of `skill`: its first run, or a permission beyond its manifest; elyd refuses it itself after `seconds` (TASKS.md D63).
+    #[zbus(signal)]
+    pub async fn confirm_requested(
+        emitter: &SignalEmitter<'_>,
+        request: &str,
+        skill: &str,
+        kind: &str,
+        permissions: &[String],
+        seconds: u32,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     pub async fn run_finished(
@@ -300,17 +328,20 @@ impl Skills {
                 "cwd {cwd:?} is not an absolute path"
             )));
         }
-        let skill = declared()?
-            .remove(name)
-            .ok_or_else(|| Error::NotFound(format!("no system Skill {name}")))?;
-        let files = opened(&skill).map_err(|reason| {
-            Error::failed(format!("the system Skill {name} does not load: {reason}"))
-        })?;
+        let (nar, manifest) = match declared()?.remove(name) {
+            Some(skill) => {
+                let files = opened(&skill).map_err(|reason| {
+                    Error::failed(format!("the system Skill {name} does not load: {reason}"))
+                })?;
+                let nar = nar(|out| crate::nar::write(files, out)).map_err(Error::failed)?;
+                (nar, skill.permissions)
+            }
+            None => self.user(caller, connection, name, input, cwd).await?,
+        };
         let agent = (self.0.runs.registered("ely-agent"))
             .ok_or_else(|| Error::failed("no ely-agent is registered".to_owned()))?;
-        let nar = nar(files).map_err(Error::failed)?;
         let id = run_id().map_err(Error::failed)?;
-        let permissions = serde_json::to_string(&skill.permissions)
+        let permissions = serde_json::to_string(&manifest)
             .map_err(|e| Error::failed(format!("the manifest of {name}: {e}")))?;
         let asking = header
             .sender()
@@ -328,7 +359,7 @@ impl Skills {
                 agent: agent.clone(),
                 input: input.to_owned(),
                 cwd: cwd.to_owned(),
-                scopes: runs::scopes(&skill.permissions),
+                scopes: runs::scopes(&manifest),
             },
         )?;
         let sent = match SignalEmitter::new(connection, crate::chat::PATH)
@@ -359,6 +390,56 @@ impl Skills {
             },
         }
         Ok(id)
+    }
+
+    /// The NAR and manifest of the user Skill `name`, once the user allowed its first run (TASKS.md D63 (3)).
+    async fn user(
+        &self,
+        caller: &Caller,
+        connection: &zbus::Connection,
+        name: &str,
+        input: &str,
+        cwd: &str,
+    ) -> Result<(File, Permissions), Error> {
+        let root = &self.0.root;
+        let keys =
+            user_skills::keys(Path::new(user_skills::OFFICIAL), root).map_err(Error::failed)?;
+        let skill = match user_skills::runnable(root, &keys, name, now_ms()) {
+            Ok(Some(skill)) => skill,
+            Ok(None) => return Err(Error::NotFound(format!("no system or user Skill {name}"))),
+            Err(Error::Denied(reason)) => {
+                let error = format!("the user Skill {name} does not load: {reason}");
+                error!("elyd: {error}");
+                let detail = serde_json::json!({ "input": input, "cwd": cwd, "error": error });
+                self.0
+                    .append(caller, "Skills.Run", name, "denied", &detail.to_string())?;
+                return Err(Error::Denied(error));
+            }
+            Err(e) => return Err(e),
+        };
+        if !skill.confirmed {
+            let permissions = crate::confirm::listed(&skill.permissions);
+            let allowed =
+                crate::confirm::ask(&self.0, connection, name, "first-run", &permissions).await?;
+            let detail =
+                serde_json::json!({ "input": input, "cwd": cwd, "permissions": permissions });
+            let decision = crate::confirm::decision(allowed);
+            self.0
+                .append(caller, "Skills.Run", name, decision, &detail.to_string())?;
+            if !allowed {
+                info!("elyd: the first run of the user Skill {name} is refused");
+                return Err(Error::Denied(format!(
+                    "the user did not allow the first run of {name}"
+                )));
+            }
+            user_skills::confirm_first_run(root, name, &skill.sha256, now_ms())?;
+        }
+        let nar = nar(|out| {
+            out.write_all(&skill.nar)
+                .map_err(|e| format!("writing the NAR: {e}"))
+        })
+        .map_err(Error::failed)?;
+        Ok((nar, skill.permissions))
     }
 }
 
