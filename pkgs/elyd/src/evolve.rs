@@ -182,6 +182,7 @@ impl Evolver {
         let (cases, proposals, current, known) = {
             let _gate = self.step(since).await?;
             remember::duplicates(root, now_ms())?;
+            crate::profile::propose(root, now_ms())?;
             let mut conn = open(root)?;
             scan(&journal, &mut conn)?;
             let current = current(&conn)?;

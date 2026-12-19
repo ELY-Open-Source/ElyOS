@@ -66,7 +66,7 @@ fn normal(text: &str) -> String {
 }
 
 /// The bodies of the pending proposals.
-fn pending(conn: &Connection) -> Result<Vec<Value>, Error> {
+pub fn pending(conn: &Connection) -> Result<Vec<Value>, Error> {
     let bodies: Vec<String> = conn
         .prepare("SELECT body FROM proposals WHERE status = 'pending'")
         .and_then(|mut statement| statement.query_map([], |row| row.get(0))?.collect())
@@ -79,7 +79,7 @@ fn pending(conn: &Connection) -> Result<Vec<Value>, Error> {
 }
 
 /// Each change of `bodies`, as `(target, after)`.
-fn changes(bodies: &[Value]) -> impl Iterator<Item = (&str, &Value)> {
+pub fn changes(bodies: &[Value]) -> impl Iterator<Item = (&str, &Value)> {
     bodies
         .iter()
         .filter_map(|body| body.get("changes").and_then(Value::as_array))
@@ -87,10 +87,11 @@ fn changes(bodies: &[Value]) -> impl Iterator<Item = (&str, &Value)> {
         .filter_map(|change| Some((change.get("target")?.as_str()?, change.get("after")?)))
 }
 
-fn insert(conn: &Connection, body: &Value, now: i64) -> Result<i64, Error> {
+/// Writes a pending proposal of `layer`; its ID.
+pub fn insert(conn: &Connection, layer: &str, body: &Value, now: i64) -> Result<i64, Error> {
     conn.query_row(
-        "INSERT INTO proposals (created_at, layer, body, status) VALUES (?1, 'L1', ?2, 'pending') RETURNING id",
-        params![now, body.to_string()],
+        "INSERT INTO proposals (created_at, layer, body, status) VALUES (?1, ?2, ?3, 'pending') RETURNING id",
+        params![now, layer, body.to_string()],
         |row| row.get(0),
     )
     .map_err(sql)
@@ -124,7 +125,7 @@ pub fn propose(root: &Path, drawn: &[Drawn], user: &str, now: i64) -> Result<Vec
             continue;
         }
         let body = json!({"summary": text, "changes": [{"target": "memory", "after": {"kind": drawn.kind, "scope": SCOPE, "text": text, "source_kind": "conversation", "source_ref": user}}]});
-        proposed.push(insert(&tx, &body, now)?);
+        proposed.push(insert(&tx, "L1", &body, now)?);
     }
     tx.commit().map_err(sql)?;
     Ok(proposed)
@@ -221,7 +222,7 @@ pub fn duplicates(root: &Path, now: i64) -> Result<Vec<i64>, Error> {
             continue;
         }
         let body = json!({"summary": texts[&id], "changes": [{"target": target, "after": null}]});
-        proposed.push(insert(&tx, &body, now)?);
+        proposed.push(insert(&tx, "L1", &body, now)?);
     }
     tx.commit().map_err(sql)?;
     if !proposed.is_empty() {

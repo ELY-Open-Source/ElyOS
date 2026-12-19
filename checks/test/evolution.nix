@@ -1,4 +1,4 @@
-# AI generations (PRD 3, T61, TASKS.md D64): the owner's feedback on a reply becomes an evaluation case; Evolve scores each pending proposal on a copy of the memory store, discards one that scores lower than the current generation, makes no generation of proposals that score lower together, and commits the rest as a generation; Rollback restores an ancestor; layers switch proposals on and off; a nightly timer calls Evolve, and a wipe stops an evolution under way. L1 (T62, D66): a turn's own words become memory proposals, and Evolve proposes deleting duplicates.
+# AI generations (PRD 3, T61, TASKS.md D64): the owner's feedback on a reply becomes an evaluation case; Evolve scores each pending proposal on a copy of the memory store, discards one that scores lower than the current generation, makes no generation of proposals that score lower together, and commits the rest as a generation; Rollback restores an ancestor; layers switch proposals on and off; a nightly timer calls Evolve, and a wipe stops an evolution under way. L1 (T62, D66): a turn's own words become memory proposals, and Evolve proposes deleting duplicates; L2 (T62a): Evolve proposes the profile the journal gives.
 { pkgs, self, ... }:
 let
   hold = "/run/ely-inference/hold";
@@ -142,6 +142,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
         machine.wait_for_file("${nodes.machine.ely.ai.socket}")
         machine.wait_for_unit("user@1000.service")
 
+        # Profile proposals stay out until the subtest about them.
+        status, output = call("Settings", "Evolution", "SetLayer", "sb", "L2", "false")
+        assert status == 0, output
+
         with subtest("Feedback on a finished turn of the same connection is a signal naming its reply; another connection's is NotFound and an unknown signal Invalid, all audited"):
             request, result = chat("s1", "what do I drink", "adopted")
             assert result == "ok", result
@@ -165,7 +169,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             good = propose("L1", "remember tea", memory("The user drinks tea", ("conversation", reply)))
             bad = propose("L1", "remember the bad answer", memory("ely-evolve-bad"))
             later = propose("L4", "remember coffee", memory("The user drinks coffee"))
-            broken = propose("L2", "change a skill", {"target": "skill:a", "after": None})
+            broken = propose("L1", "change a skill", {"target": "skill:a", "after": None})
             unsourced = propose("L1", "remember from nowhere", memory("The user hikes", ("conversation", "test")))
             assert evolve() == 2
             found = proposals()
@@ -203,7 +207,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             status, output = call("Settings", "Evolution", "SetLayer", "sb", "L4", "true")
             assert status == 0, output
             status, output = call("Settings", "Evolution", "Layers")
-            assert json.loads(output)["data"][0] == {"L1": True, "L2": True, "L3": True, "L4": True}, output
+            assert json.loads(output)["data"][0] == {"L1": True, "L2": False, "L3": True, "L4": True}, output
             status, output = call("Settings", "Evolution", "SetLayer", "sb", "L5", "true")
             assert status != 0 and "L5 is not one of L1 to L4" in output, output
             assert evolve() == 3
@@ -293,6 +297,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert result == "ok", result
             machine.wait_until_succeeds("journalctl --no-pager -o cat -u elyd.service --grep 'L1 is off; no memories are drawn'")
             assert evolution("SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'") == [{"n": 0}]
+
+        with subtest("With L2 on after the wipe, Evolve commits the profile the journal gives: local replies to easy questions adopted, the hours of the turns"):
+            profile = {row["key"]: row["value"] for row in evolution("SELECT key, value FROM profile")}
+            assert json.loads(profile.pop("route")) == {"easy": {"local": 1.0}}, profile
+            hours = [int(hour) for hour in profile.pop("hours").split(",")]
+            assert profile == {} and 1 <= len(hours) <= 3 and all(0 <= hour < 24 for hour in hours), (profile, hours)
       '';
   }
 else

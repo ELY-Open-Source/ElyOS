@@ -496,6 +496,26 @@ if pkgs.stdenv.hostPlatform.isLinux then
             status, lines = turn("s-memory-none", "What is my cat called?", {"memory": True})
             assert status == 3 and lines[0]["error"] == "org.elyos.Ely.Error.Denied", lines
 
+        with subtest("Suggest gives local to an easy turn and cloud to a hard one without a profile, local to one that recalls memories, of a session that did, or under local only, starts no turn, and is audited with its suggestion"):
+            def suggest(session, text, *options, unit=CHAT):
+                status, output = ely_call(unit, "Chat", "Suggest", "ssa{sv}", session, text, len(options) // 3, *options)
+                assert status == 0, output
+                return json.loads(output)["data"][0]
+
+            count = len(requests())
+            HARD = "fix this: ```let x = 1;```"
+            assert suggest("s-suggest", "what time is it") == "local"
+            assert suggest("s-suggest", HARD) == "cloud"
+            assert suggest("s-suggest", HARD, "memory", "b", "true") == "local"
+            assert suggest("s-memory", HARD, unit=NOTES) == "local"
+            local_only(True)
+            assert suggest("s-suggest", HARD) == "local"
+            local_only(False)
+            refused("no option provider", CHAT, "Chat", "Suggest", "ssa{sv}", "s-suggest", HARD, 1, "provider", "s", "stub")
+            assert len(requests()) == count
+            suggested = [row[1:] for row in query("ely", VIEWER, action="Chat.Suggest")]
+            assert [row[2:] for row in suggested] == [("s-suggest", "allowed", "local"), ("s-suggest", "allowed", "cloud"), ("s-suggest", "allowed", "local"), ("s-memory", "allowed", "local"), ("s-suggest", "allowed", "local"), ("s-suggest", "allowed", "org.elyos.Ely.Error.Invalid: no option provider")], suggested
+
         with subtest("A change to a memory of a scope the application only reads is denied before its text counts, a missing or out-of-range ID is not found, and a memory without a vector gets one when searched"):
             FRIDAYS = "Ships on Fridays"
             machine.succeed(f"sqlite3 /ely/memory/memory.sqlite \"INSERT INTO memories (kind, scope, text, source_kind, source_ref, created_at, updated_at, generation) VALUES ('fact', 'work', '{FRIDAYS}', 'user', 'user', 1, 1, 1); INSERT INTO memories_fts (rowid, text) VALUES (last_insert_rowid(), '{FRIDAYS}')\"")

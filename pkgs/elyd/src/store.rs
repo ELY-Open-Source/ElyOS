@@ -583,6 +583,52 @@ pub fn session_entries(
     Ok(found)
 }
 
+/// One entry of the journal as the L2 profile reads it (docs/ely-data.md section 4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Logged {
+    pub reference: String,
+    pub ts: i64,
+    pub app: String,
+    pub session: String,
+    pub kind: String,
+    pub route: Option<String>,
+    pub body: String,
+}
+
+/// The `user`, `assistant`, `signal` and `terminal` entries, in shard and ID order.
+pub fn logged(journal: &Path) -> Result<Vec<Logged>, String> {
+    let mut found = Vec::new();
+    let mut kept = kept_shard()?;
+    for (_, path) in shards(journal)? {
+        let date = shard_date(&path)?;
+        let conn = connection(&mut kept, &path)?;
+        let context = |e: rusqlite::Error| format!("{}: {e}", path.display());
+        let mut statement = conn
+            .prepare(
+                "SELECT id, ts, app, session, kind, route, body FROM entries \
+                 WHERE kind IN ('user', 'assistant', 'signal', 'terminal') ORDER BY id",
+            )
+            .map_err(context)?;
+        for row in statement
+            .query_map([], |row| {
+                Ok(Logged {
+                    reference: format!("{date}/{}", row.get::<_, i64>(0)?),
+                    ts: row.get(1)?,
+                    app: row.get(2)?,
+                    session: row.get(3)?,
+                    kind: row.get(4)?,
+                    route: row.get(5)?,
+                    body: row.get(6)?,
+                })
+            })
+            .map_err(context)?
+        {
+            found.push(row.map_err(context)?);
+        }
+    }
+    Ok(found)
+}
+
 /// The current AI generation, which every memory written now records (docs/ely-data.md sections 5 and 8).
 pub fn current_generation(root: &Path, now: i64) -> Result<i64, String> {
     let path = EVOLUTION.path(root, now)?;

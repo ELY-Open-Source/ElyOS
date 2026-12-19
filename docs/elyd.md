@@ -56,6 +56,7 @@
 - `Cancel(s request)`：只能结束本连接开始、仍在进行的对话，别的（含已结束的、已被别的调用结束的）为 `NotFound`；成功即由这次调用结束，返回前已发出 `Failed(request, "cancelled")`。审计写不了时 `Cancel` 返回 `Failed`（第 2 节，每次调用先审计），这一轮照常进行到自己结束。
 - `Feedback(s request, s signal)`：用户对这次回复的反应，`signal` 为 `adopted`、`edited` 或 `rejected`（`docs/ely-data.md` 第 4 节），别的为 `Invalid`；进化的观察步骤与 L2 画像用它（PRD 3，T61、T62）。`request` 须是本连接开始、回复已完整写进 journal 的一轮，否则为 `NotFound`；elyd 记着每个连接的这些轮，连接离开总线时忘掉。写一条 `signal` 条目，`entry` 指向这一轮的 `assistant` 条目，`app`、`session` 同这一轮；同一轮可多次反馈，取评测例时以最后一条为准。
 - `LocalOnly() → b`（`chat`）：是否“只用本地”，存在 `evolution.sqlite` 的 `meta`（`docs/ely-data.md` 第 8 节）；`SetLocalOnly(b)` 要 `evolution.manage`。为真时不向任何云端提供方发请求；设为真时先结束所有进行中的云端对话，各发 `Failed(request, "cancelled")`，再返回。信号 `LocalOnlyChanged(b enabled)` 在每次 `SetLocalOnly` 后广播，只带这个开关值；广播失败时 `SetLocalOnly` 返回 `Failed`，开关已改。`SetLocalOnly` 之间、`SetLocalOnly` 与 `Start` 的“读开关到登记这轮对话”之间互斥，所以广播的顺序就是开关改动的顺序，开关打开后不会再有云端对话开始。用方法而不是 D-Bus 属性：属性读取的错误只能是标准错误名，给不出 `Denied`。
+- `Suggest(s session, s text, a{sv} options) → s`（`chat`，T62a，TASKS.md D66 (5)）：给这一轮该走哪里的建议，`local` 或 `cloud`，不开始对话、不写 journal。`options` 只收布尔 `memory`（同 `Start`），别的键或不是布尔为 `Invalid`。“只用本地”为真、`memory` 为真、这个 `session` 回忆过记忆（第 5 节）、或没有声明 `kind = "cloud"` 的提供方时给 `local`；否则按难度：`text` 长于 400 个字符或含 ```` ``` ```` 为难，易给 `local`；难给 `cloud`，除非 `docs/ely-data.md` 第 8 节画像 `route` 里难题本地与云端的采纳比例都有、且本地不低于云端，这时给 `local`。建议只是建议：调用方仍用 `Start` 选提供方并带凭据。
 
 ### `org.elyos.Ely.Memory`
 
@@ -137,6 +138,7 @@
 | `cloud.send` | 提供方名 | 允许时是发出的完整请求体（JSON，PRD 4.6），先写审计再发送；`LocalOnly` 拒绝时 `decision = 'denied'`、`detail` 为 `local only` |
 | `Chat.Start` | `session` | 空 |
 | `Chat.SetLocalOnly` | `true` 或 `false` | 空 |
+| `Chat.Suggest` | `session` | 建议（`local` 或 `cloud`）；通过授权后失败的为错误 |
 | `Evolution.Evolve` | 新代 ID，没有成代为空 | `{"cases", "accepted", "discarded"}`：评测例数，通过与丢弃的提议 ID 列表；失败为 `{"error"}` |
 | `evolution.commit`、`Evolution.Rollback`、`evolution.rollback` | 代 ID | 摘要；回滚失败为 `{"error"}` |
 | `Evolution.SetLayer` | 层 | `true` 或 `false` |
@@ -225,3 +227,4 @@
 | 16 | 第 2 节：`ely-evolve` 应用；第 3 节：`Chat.Feedback` 的信号、来源与 `NotFound`，`Evolution.Evolve`（结束时的清除检查）与每晚的定时器，`Rollback`、`SetLayer` 的错误；第 4 节：`Evolution.Evolve`、`Evolution.SetLayer`、`Chat.Feedback` 的审计（T61，D64）。 |
 | 17 | 第 3 节：开机菜单的 AI 代——elyd 发布能回到的代，`ely-boot-entries` 写引导项，启动时按 `ely.generation` 回滚；第 4 节：elyd 自己的 `evolution.rollback`（T61b，D65）。 |
 | 18 | 第 3 节：一轮对话后的记忆抽取（T62，D66）。 |
+| 19 | 第 3 节：`Chat.Suggest`；第 4 节：`Chat.Suggest` 的审计（T62a，D66）。 |

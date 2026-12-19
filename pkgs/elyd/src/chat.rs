@@ -379,6 +379,40 @@ pub struct Chat {
 }
 
 impl Chat {
+    /// What `Suggest` answers for a turn of `session` asking `text`.
+    fn suggested(
+        &self,
+        app: &str,
+        session: &str,
+        text: &str,
+        mut options: HashMap<String, OwnedValue>,
+    ) -> Result<&'static str, Error> {
+        let memory = options
+            .remove("memory")
+            .map(|value| {
+                bool::try_from(value)
+                    .map_err(|_| Error::Invalid("the option memory is not a boolean".to_owned()))
+            })
+            .transpose()?
+            .unwrap_or(false);
+        if let Some(key) = options.keys().next() {
+            return Err(Error::Invalid(format!("no option {key}")));
+        }
+        let entries = store::session_entries(&self.elyd.root.join("journal"), app, session)
+            .map_err(Error::failed)?;
+        let local = memory
+            || recalled(&entries)
+            || store::local_only(&self.elyd.root, now_ms()).map_err(Error::failed)?;
+        let cloud = self
+            .providers
+            .providers
+            .values()
+            .any(|found| found.kind == Kind::Cloud);
+        let route = crate::generations::open(&self.elyd.root)
+            .and_then(|conn| crate::profile::value_of(&conn, "route"))?;
+        crate::profile::suggest(text, local, cloud, route.as_deref())
+    }
+
     /// Neither client follows redirects: a turn goes only to the endpoint it was routed and audited to.
     pub fn new(
         elyd: Arc<Elyd>,
@@ -723,6 +757,29 @@ impl Chat {
         }
         info!("elyd: chat turn {id} of {} goes {label}", caller.app);
         Ok(id)
+    }
+
+    /// Suggests `local` or `cloud` for a turn of `session` asking `text`, without starting it (TASKS.md D66 (5)); audited with the suggestion or the error.
+    async fn suggest(
+        &self,
+        session: String,
+        text: String,
+        options: HashMap<String, OwnedValue>,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<String, Error> {
+        let _gate = self.elyd.gate.read().await;
+        let caller = self.elyd.caller(&header);
+        self.elyd.check(&caller, "chat", "Chat.Suggest", &session)?;
+        let suggested = self.suggested(&caller.app, &session, &text, options);
+        let detail = match &suggested {
+            Ok(suggested) => (*suggested).to_owned(),
+            Err(e) => e.to_string(),
+        };
+        self.elyd
+            .audit(&caller, "Chat.Suggest", &session, &detail)?;
+        let suggested = suggested?;
+        info!("elyd: suggested {suggested} to {}", caller.app);
+        Ok(suggested.to_owned())
     }
 
     /// Records the user's reaction `signal` to the caller's finished turn `request` as a `signal` entry pointing at its reply.
