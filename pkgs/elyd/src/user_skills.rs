@@ -32,7 +32,7 @@ const LARGEST_SIGNATURE: u64 = 64 * 1024;
 
 /// A trusted minisign public key and its key ID as `minisign` shows it.
 pub struct Key {
-    id: String,
+    pub id: String,
     key: PublicKey,
 }
 
@@ -75,7 +75,7 @@ pub fn keys(official: &Path, root: &Path) -> Result<Vec<Key>, String> {
 }
 
 /// A public key from the text of a minisign `.pub` file.
-fn key(text: &str) -> Result<Key, String> {
+pub fn key(text: &str) -> Result<Key, String> {
     let key = PublicKey::decode(text).map_err(|e| format!("not a minisign public key: {e}"))?;
     let bytes = (text.lines().nth(1))
         .map(|line| base64::engine::general_purpose::STANDARD.decode(line.trim()))
@@ -293,7 +293,7 @@ pub fn archive(dir: &Path) -> Result<Vec<u8>, Error> {
 }
 
 /// Checks `dir` against `signature`: its NAR verifies with a trusted key, and its `SKILL.md` declares the name, version and manifest the signature vouches for; returns what it vouches for, the manifest and the NAR.
-fn checked(
+pub fn checked(
     keys: &[Key],
     dir: &Path,
     signature: &str,

@@ -75,7 +75,6 @@ pub struct Evolver {
     pub elyd: Arc<Elyd>,
     pub recall: Recall,
     pub chat_model: String,
-    pub running: tokio::sync::Mutex<()>,
 }
 
 impl Evolver {

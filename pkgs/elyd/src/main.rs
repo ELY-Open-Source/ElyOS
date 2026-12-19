@@ -19,6 +19,7 @@ mod models;
 mod nar;
 mod permissions;
 mod profile;
+mod promote;
 mod remember;
 mod runs;
 mod skills;
@@ -96,6 +97,7 @@ fn run() -> Result<Infallible, String> {
         runs: runs::Runs::default(),
         confirmations: confirm::Confirmations::default(),
         answers: chat::Answers::default(),
+        generating: tokio::sync::Mutex::new(()),
     });
     let cmdline = std::fs::read_to_string(CMDLINE).map_err(|e| format!("{CMDLINE}: {e}"))?;
     if let Err(e) = boot::at_start(&elyd, &cmdline) {
@@ -120,7 +122,6 @@ fn run() -> Result<Infallible, String> {
             elyd: Arc::clone(&elyd),
             recall: chat.recall(),
             chat_model: models.chat.sha256.clone(),
-            running: tokio::sync::Mutex::new(()),
         },
         models,
     };

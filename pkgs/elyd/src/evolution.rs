@@ -53,7 +53,7 @@ impl Evolution {
             let _gate = self.elyd.gate.read().await;
             self.elyd.check(&caller, SCOPE, ACTION, "")?;
         }
-        let _running = self.evolver.running.lock().await;
+        let _running = self.elyd.generating.lock().await;
         info!("elyd: {} starts an evolution", caller.app);
         let (evolved, _gate) = self.evolver.evolve().await;
         let cleaned = self.evolver.clean();
@@ -116,7 +116,7 @@ impl Evolution {
             let _gate = self.elyd.gate.read().await;
             self.elyd.check(&caller, SCOPE, ACTION, &target)?;
         }
-        let _running = self.evolver.running.lock().await;
+        let _running = self.elyd.generating.lock().await;
         let _gate = self.elyd.gate.read().await;
         let to = i64::try_from(generation)
             .map_err(|_| Error::NotFound(format!("no generation {generation}")));

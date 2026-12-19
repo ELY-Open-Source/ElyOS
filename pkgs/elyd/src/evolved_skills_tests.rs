@@ -209,7 +209,7 @@ fn a_repeated_flow_is_drafted_once_into_the_trial_area_and_lists_and_runs_while_
     SKILLS
         .open(&SKILLS.path(root.path(), 8).unwrap())
         .unwrap()
-        .execute("UPDATE skills SET state = 'active'", [])
+        .execute("UPDATE skills SET state = 'disabled'", [])
         .unwrap();
     assert!(list(root.path(), 9, none).unwrap().is_empty());
     assert!(

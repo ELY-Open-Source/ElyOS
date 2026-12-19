@@ -14,7 +14,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// Under `/ely`: the trial area (docs/ely-data.md section 7).
-const TRIAL: &str = "skills/evolved/trial";
+pub const TRIAL: &str = "skills/evolved/trial";
 const STAGING: &str = "skills/evolved";
 const VERSION: &str = "0.1.0";
 /// A flow is 2 to 5 commands, each at most `GAP` milliseconds after the one before.
@@ -229,43 +229,50 @@ fn dir(root: &Path, name: &str) -> PathBuf {
     root.join(TRIAL).join(name)
 }
 
-/// Checks the trial Skill `recorded` again: its directory packs to the recorded NAR and its `SKILL.md` declares its name and the recorded manifest; returns its manifest and NAR.
-fn load(root: &Path, recorded: &Recorded) -> Result<(Permissions, Vec<u8>), Error> {
-    let dir = dir(root, &recorded.name);
-    let nar = archive(&dir)?;
+/// Checks the evolved Skill `recorded` again and returns its manifest and NAR: a trial one's directory packs to the recorded NAR and its `SKILL.md` declares its name and the recorded manifest; an accepted one's also verifies with the local key (docs/skills.md section 5).
+pub fn load(root: &Path, recorded: &Recorded) -> Result<(Permissions, Vec<u8>), Error> {
+    let (name, nar, permissions, manifest) = if recorded.state == "active" {
+        let key = crate::promote::local_key(root)?
+            .ok_or_else(|| Error::Denied("there is no local key".to_owned()))?;
+        let accepted = root.join(crate::promote::ACCEPTED);
+        let signature = utf8(&accepted.join(format!("{}.minisig", recorded.name)))?;
+        let (vouched, manifest, nar) =
+            user_skills::checked(&[key], &accepted.join(&recorded.name), &signature)?;
+        (vouched.name, nar, vouched.permissions, manifest)
+    } else {
+        let dir = dir(root, &recorded.name);
+        let nar = archive(&dir)?;
+        let declared = declared(&utf8(&dir.join("SKILL.md"))?).map_err(Error::Denied)?;
+        (declared.name, nar, declared.sha256, declared.permissions)
+    };
     let measured = hex(&Sha256::digest(&nar));
-    let declared = declared(&utf8(&dir.join("SKILL.md"))?).map_err(Error::Denied)?;
-    if declared.name != recorded.name
+    if name != recorded.name
         || measured != recorded.nar_sha256
-        || declared.sha256 != recorded.permissions
+        || permissions != recorded.permissions
     {
         return Err(Error::Denied(format!(
-            "it is {} with NAR sha256 {measured} and permissions {}, not the recorded {}, {} and {}",
-            declared.name,
-            declared.sha256,
-            recorded.name,
-            recorded.nar_sha256,
-            recorded.permissions
+            "it is {name} with NAR sha256 {measured} and permissions {permissions}, not the recorded {}, {} and {}",
+            recorded.name, recorded.nar_sha256, recorded.permissions
         )));
     }
-    Ok((declared.permissions, nar))
+    Ok((manifest, nar))
 }
 
-/// The recorded evolved Skills in the trial area, `name`'s alone when given.
-fn trial(root: &Path, now: i64, name: Option<&str>) -> Result<Vec<Recorded>, Error> {
+/// The recorded evolved Skills on trial or accepted, `name`'s alone when given.
+pub fn recorded(root: &Path, now: i64, name: Option<&str>) -> Result<Vec<Recorded>, Error> {
     let mut recorded = user_skills::recorded(root, now, "evolved", name)?;
-    recorded.retain(|recorded| recorded.state == "trial");
+    recorded.retain(|recorded| ["trial", "active"].contains(&recorded.state.as_str()));
     Ok(recorded)
 }
 
-/// `(name, layer, state, first_run_confirmed, system)` of each trial Skill that checks out again; one that does not is left out, logged and passed to `denied` with the reason.
+/// `(name, layer, state, first_run_confirmed, system)` of each trial or accepted Skill that checks out again; one that does not is left out, logged and passed to `denied` with the reason.
 pub fn list(
     root: &Path,
     now: i64,
     mut denied: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<Row>, Error> {
     let mut listed = Vec::new();
-    for recorded in trial(root, now, None)? {
+    for recorded in recorded(root, now, None)? {
         match load(root, &recorded) {
             Ok(_) => listed.push((
                 recorded.name,
@@ -287,9 +294,9 @@ pub fn list(
     Ok(listed)
 }
 
-/// The trial Skill `name`, `None` when there is none; one that does not check out again is `Denied`.
+/// The trial or accepted Skill `name`, `None` when there is none; one that does not check out again is `Denied`.
 pub fn runnable(root: &Path, name: &str, now: i64) -> Result<Option<Runnable>, Error> {
-    let Some(recorded) = trial(root, now, Some(name))?.pop() else {
+    let Some(recorded) = recorded(root, now, Some(name))?.pop() else {
         return Ok(None);
     };
     let (permissions, nar) = load(root, &recorded)?;

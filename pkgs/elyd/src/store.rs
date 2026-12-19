@@ -595,7 +595,7 @@ pub struct Logged {
     pub body: String,
 }
 
-/// The `user`, `assistant`, `signal` and `terminal` entries, in shard and ID order.
+/// The `user`, `assistant`, `signal`, `terminal` and `skill_run` entries, in shard and ID order.
 pub fn logged(journal: &Path) -> Result<Vec<Logged>, String> {
     let mut found = Vec::new();
     let mut kept = kept_shard()?;
@@ -606,7 +606,7 @@ pub fn logged(journal: &Path) -> Result<Vec<Logged>, String> {
         let mut statement = conn
             .prepare(
                 "SELECT id, ts, app, session, kind, route, body FROM entries \
-                 WHERE kind IN ('user', 'assistant', 'signal', 'terminal') ORDER BY id",
+                 WHERE kind IN ('user', 'assistant', 'signal', 'terminal', 'skill_run') ORDER BY id",
             )
             .map_err(context)?;
         for row in statement

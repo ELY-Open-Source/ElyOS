@@ -47,6 +47,8 @@ pub struct Elyd {
     pub confirmations: crate::confirm::Confirmations,
     /// The finished turns `Chat.Feedback` can name (docs/elyd.md section 3).
     pub answers: crate::chat::Answers,
+    /// Held by an evolution, a rollback or a promotion while it makes or undoes generations.
+    pub generating: tokio::sync::Mutex<()>,
 }
 
 /// A caller as far as the bus and `/proc` tell, with the scopes its application or Skill run holds: a failed lookup leaves the UID unknown or the application `unknown`, and is denied and audited like any refusal.

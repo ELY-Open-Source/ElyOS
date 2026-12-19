@@ -19,6 +19,7 @@ log.workspace = true
 nix = { version = "0.32", features = ["fanotify", "fs", "ioctl", "process", "socket", "time", "user"] }
 nix-nar = "0.6"
 minisign-verify = "0.3"
+minisign = "0.11"
 serde-saphyr = "3"
 base64 = "0.22"
 landlock = "0.4"
@@ -39,7 +40,6 @@ icalendar = { version = "0.17.17", features = ["chrono-tz"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
-minisign = "0.11"
 proptest = "1"
 rusqlite = { version = "0.44", features = ["hooks"] }
 tempfile = "3"

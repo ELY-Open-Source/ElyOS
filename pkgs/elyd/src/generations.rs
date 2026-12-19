@@ -727,6 +727,9 @@ pub fn restore(root: &Path, to: i64, undone: &[i64], restored: &[Undo]) -> Resul
                 .map_err(|e| Error::failed(format!("the change of {target}: {e}")))?;
             restore_profile(&tx, key, before.as_ref())?;
         }
+        if let Some(name) = target.strip_prefix("skill:") {
+            crate::promote::restore(root, name, before.as_deref(), to)?;
+        }
     }
     for generation in undone {
         tx.execute(

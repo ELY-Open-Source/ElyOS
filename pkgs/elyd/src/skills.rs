@@ -246,6 +246,48 @@ impl Skills {
         }
     }
 
+    /// Promotes the trial Skill `name` once a run of it succeeded: signs it with the local key, moves it to the accepted area and commits it as a generation (TASKS.md D67 (6)).
+    async fn promote(&self, name: String, #[zbus(header)] header: Header<'_>) -> Result<(), Error> {
+        const ACTION: &str = "Skills.Promote";
+        let caller = self.0.caller(&header);
+        {
+            let _gate = self.0.gate.read().await;
+            self.0.check(&caller, "skills.manage", ACTION, &name)?;
+        }
+        let _generating = self.0.generating.lock().await;
+        let _gate = self.0.gate.read().await;
+        let promoted = crate::promote::promote(
+            &self.0.root,
+            &name,
+            |generation, summary, vouched| {
+                let detail = serde_json::json!({ "signer": vouched.signer, "permissions": vouched.permissions });
+                self.0.audit(&caller, ACTION, &name, &detail.to_string())?;
+                self.0.audit(
+                    &caller,
+                    "evolution.commit",
+                    &generation.to_string(),
+                    summary,
+                )
+            },
+        );
+        match promoted {
+            Ok(_) => {
+                crate::boot::announce(&self.0.root);
+                Ok(())
+            }
+            Err(e) => {
+                info!(
+                    "elyd: did not promote the Skill {name:?} for {}: {e}",
+                    caller.app
+                );
+                let detail = serde_json::json!({ "error": e.to_string() });
+                self.0
+                    .append(&caller, ACTION, &name, "allowed", &detail.to_string())?;
+                Err(e)
+            }
+        }
+    }
+
     /// Hands a run of the system Skill `name` to the registered `ely-agent`: `input` is the command line as a JSON string array, `cwd` the manifest's `$CWD`; `RunFinished` tells the caller how it ended (TASKS.md D61).
     async fn run(
         &self,

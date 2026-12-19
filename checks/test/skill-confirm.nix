@@ -1,4 +1,4 @@
-# Confirmations (PRD 2.2, 3, T60, TASKS.md D63): a signed user Skill's first run waits for the popup in the bar's popout under the AI entry; Esc refuses and nothing runs, Allow runs it and later runs ask no more; a program outside the manifest is asked for, allowed once by keyboard and denied once by click; every answer and decision is audited, with screenshots of both kinds. L3 (T63, D67): a terminal flow repeated three times is drafted into the trial area, listed, and runs after its first run is allowed.
+# Confirmations (PRD 2.2, 3, T60, TASKS.md D63): a signed user Skill's first run waits for the popup in the bar's popout under the AI entry; Esc refuses and nothing runs, Allow runs it and later runs ask no more; a program outside the manifest is asked for, allowed once by keyboard and denied once by click; every answer and decision is audited, with screenshots of both kinds. L3 (T63, D67): a terminal flow repeated three times is drafted into the trial area, listed, and runs after its first run is allowed; promoted (T63a) it is signed into the accepted area as a generation, and a rollback puts it on trial again.
 {
   pkgs,
   lib,
@@ -84,6 +84,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${desktop.pointerHelpers}
       ${desktop.imageHelpers}
 
+      import base64
       import hashlib
 
       STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
@@ -297,6 +298,33 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert [flow, "evolved", "trial", True, False] in listed(), listed()
           machine.succeed(busctl("Settings", "org.elyos.Ely.Evolution Evolve"))
           assert len(query("skills.draft")) == 1
+
+      with subtest("Promoted after its succeeded run, the trial Skill is signed with the local key into the accepted area as a generation and runs from there; rolling that generation back puts it on trial again"):
+          def generations():
+              return {row[0]: row[6] for row in json.loads(machine.succeed(busctl("Settings", "org.elyos.Ely.Evolution Generations")))["data"][0]}
+          before = next(id for id, state in generations().items() if state == "current")
+          machine.succeed(busctl("Skills", f"org.elyos.Ely.Skills Promote s {flow}"))
+          generation = max(generations())
+          assert generations()[generation] == "current" and generations()[before] == "past", generations()
+          row = query("Skills.Promote")[-1]
+          assert (row[1], row[3], row[4], json.loads(row[5])) == ("org.example.Skills", flow, "allowed", {"signer": "%016X" % int.from_bytes(base64.b64decode(machine.succeed("sed -n 2p /ely/skills/keys/local-skills.pub"))[2:10], "little"), "permissions": hashlib.sha256(json.dumps(PERMISSIONS, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}), row
+          committed = query("evolution.commit")[-1]
+          assert (committed[1], committed[3], committed[5]) == ("org.example.Skills", str(generation), f"skill {flow}"), committed
+          accepted = f"/ely/skills/evolved/accepted/{flow}"
+          machine.succeed(f"nix-store --dump {accepted} > /tmp/accepted.nar", f"minisign -V -p /ely/skills/keys/local-skills.pub -m /tmp/accepted.nar -x {accepted}.minisig")
+          assert machine.succeed(f"stat -c '%a %U' /ely/skills/keys/local-skills.key {accepted}.minisig").split() == ["600", "elyd", "600", "elyd"]
+          machine.fail(f"test -e /ely/skills/evolved/trial/{flow}")
+          assert [flow, "evolved", "active", True, False] in listed(), listed()
+          result = finished(start(["scripts/run"], flow, "/srv/w"))
+          assert result["exit"] == 0 and result["output"] == "made\n", result
+          machine.succeed(busctl("Settings", f"org.elyos.Ely.Evolution Rollback t {before}"))
+          assert generations()[before] == "current" and generations()[generation] == "rolled_back", generations()
+          machine.succeed(f"test -d /ely/skills/evolved/trial/{flow}")
+          machine.fail(f"test -e {accepted}")
+          machine.fail(f"test -e {accepted}.minisig")
+          assert [flow, "evolved", "trial", True, False] in listed(), listed()
+          result = finished(start(["scripts/run"], flow, "/srv/w"))
+          assert result["exit"] == 0 and result["output"] == "made\n", result
 
       assert_shell_kept(machine)
     '';
