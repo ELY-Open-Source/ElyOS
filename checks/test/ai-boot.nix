@@ -1,9 +1,5 @@
 # The boot menu's AI generations (PRD 3, T61b, TASKS.md D64 (8), D65): elyd publishes the generations it can go back to, systemd-boot gets one entry for each, and booting an older one's entry takes /ely back to it.
-{
-  pkgs,
-  lib,
-  self,
-}:
+{ pkgs, self, ... }:
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
     name = "ai-boot";

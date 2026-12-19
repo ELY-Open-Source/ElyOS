@@ -1,4 +1,5 @@
-"""A stub of the inference service on its Unix socket (argv[1]). A streamed chat completion answers one chunk; a memories request (one with response_format whose system message asks for "memories") answers the memories whose marker its last message holds; an intents request (another with response_format) answers the intents whose marker its last message holds (ely-intent-bad: an intent whose due is a string), waiting while the file argv[2] exists; a whole chat completion (an evaluation, docs/ely-data.md section 8) answers as the streamed one does unless its messages hold ely-evolve-bad or both ely-pair-a and ely-pair-b or its model is a line of the file bad-models beside argv[2], waiting while argv[2] exists too; both kinds print the model they name; an embedding is a fixed vector of the test models' dimension, or with argv[3] "hashed" one counting the text's character trigrams, so like texts score near 1."""
+"""A stub of the inference service on its Unix socket (argv[1]). A streamed chat completion answers one chunk; a memories request (one with response_format whose system message asks for "memories") answers the memories whose marker its last message holds and prints that message's sha256; an intents request (another with response_format) answers the intents whose marker its last message holds (ely-intent-bad: an intent whose due is a string), waiting while the file argv[2] exists; a whole chat completion (an evaluation, docs/ely-data.md section 8) answers as the streamed one does unless its messages hold ely-evolve-bad or both ely-pair-a and ely-pair-b or its model is a line of the file bad-models beside argv[2], waiting while argv[2] exists too; both kinds print the model they name; an embedding is a fixed vector of the test models' dimension, or with argv[3] "hashed" one counting the text's character trigrams, so like texts score near 1."""
+import hashlib
 import json
 import os
 import socketserver
@@ -64,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/v1/chat/completions" and "response_format" in request and '"memories"' in request["messages"][0]["content"]:
             text = request["messages"][-1]["content"]
             found = [memory for marker, memories in MEMORIES.items() if marker in text for memory in memories]
-            print(f"answered a memories request for {json.dumps(text)} with {len(found)}", flush=True)
+            print(f"answered a memories request for {hashlib.sha256(text.encode()).hexdigest()} with {len(found)}", flush=True)
             self.reply("application/json", json.dumps({"choices": [{"message": {"content": json.dumps({"memories": found})}}]}))
         elif self.path == "/v1/chat/completions" and "response_format" in request:
             text = request["messages"][-1]["content"]

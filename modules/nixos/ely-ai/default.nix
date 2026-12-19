@@ -68,7 +68,15 @@ in
     };
     models = {
       chat = lib.mkOption {
-        type = lib.types.submodule { options = modelOptions; };
+        type = lib.types.submodule {
+          options = modelOptions // {
+            base = lib.mkOption {
+              type = lib.types.nullOr lib.types.package;
+              default = null;
+              description = "The Hugging Face directory (config, tokenizer and safetensors weights) the chat model was converted from; L4 trains its LoRA adapters on it, and without it trains none (TASKS.md D68 (4)).";
+            };
+          };
+        };
         description = "The local chat model.";
       };
       embedding = lib.mkOption {
@@ -112,6 +120,11 @@ in
       default = { };
       description = "Chat providers by name, handed to elyd as /etc/ely/providers.json; a turn naming none goes to the local inference service.";
     };
+    finetune.minCases = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 50;
+      description = "The evaluation cases L4 needs before it trains a LoRA adapter (TASKS.md D68 (4)).";
+    };
     collect.enable = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -150,10 +163,13 @@ in
     environment.etc = {
       "ely/apps.json".text = builtins.toJSON (lib.mapAttrs (_: app: app.scopes) cfg.apps);
       "ely/models.json".text = builtins.toJSON {
-        chat = declared cfg.models.chat;
+        chat = declared cfg.models.chat // {
+          base = if cfg.models.chat.base == null then null else "${cfg.models.chat.base}";
+        };
         embedding = declared cfg.models.embedding // {
           inherit (cfg.models.embedding) dim;
         };
+        finetune = { inherit (cfg.finetune) minCases; };
       };
       "ely/providers.json".text = builtins.toJSON {
         inherit (cfg) socket providers;
@@ -193,6 +209,10 @@ in
             config.environment.etc."ely/providers.json".source
           ];
           unitConfig.RequiresMountsFor = "/ely";
+          # elyd runs it by name (finetune::PROGRAM).
+          path = lib.optional (cfg.models.chat.base != null) (
+            pkgs.callPackage ../../../pkgs/ely-finetune { llama-cpp = config.services.llama-cpp.package; }
+          );
           serviceConfig = {
             Type = "dbus";
             BusName = busName;

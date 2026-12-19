@@ -166,11 +166,15 @@ fn setup_installs_records_and_sizes_for_the_declared_models() {
     let root = ely();
     let source = tempfile::tempdir().unwrap();
     let models = Models {
-        chat: declared(source.path(), b"chat", "gguf"),
+        chat: Chat {
+            model: declared(source.path(), b"chat", "gguf"),
+            base: None,
+        },
         embedding: Embedding {
             model: declared(source.path(), b"embedding", "gguf"),
             dim: 3,
         },
+        finetune: Finetune { min_cases: 1 },
     };
     setup(root.path(), &models, 7).unwrap();
     let conn = store::MODELS
@@ -183,7 +187,7 @@ fn setup_installs_records_and_sizes_for_the_declared_models() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    let chat = &models.chat.sha256;
+    let chat = &models.chat.model.sha256;
     let embedding = &models.embedding.model.sha256;
     assert_eq!(
         active,
@@ -216,14 +220,18 @@ fn the_presets_hold_both_models_and_the_chat_models_adapters_and_a_turn_names_th
     let root = ely();
     let source = tempfile::tempdir().unwrap();
     let models = Models {
-        chat: declared(source.path(), b"chat", "gguf"),
+        chat: Chat {
+            model: declared(source.path(), b"chat", "gguf"),
+            base: None,
+        },
         embedding: Embedding {
             model: declared(source.path(), b"embedding", "gguf"),
             dim: 3,
         },
+        finetune: Finetune { min_cases: 1 },
     };
     setup(root.path(), &models, 7).unwrap();
-    let (chat, embedding) = (&models.chat.sha256, &models.embedding.model.sha256);
+    let (chat, embedding) = (&models.chat.model.sha256, &models.embedding.model.sha256);
     let dir = root.path().join("models");
     let path = |sha256: &str| dir.join(format!("{sha256}.gguf")).display().to_string();
     let both = format!(

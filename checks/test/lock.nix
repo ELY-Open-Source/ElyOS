@@ -1,4 +1,4 @@
-# Boots ely.desktop and checks the lock screen (docs/design.md section 5), a process of its own: the blurred wallpaper, the square that opens into the three-column card and closes back on the unlock, the capsule narrowing while PAM checks and the clock (K1–K7); locking over IPC as Hyprland sees it with one lock process however often it is asked, no other lock client while locked, a wrong then a right password typed on the keyboard, input kept from the desktop while locked, PAM that asks twice, hangs (leaving a program running until the unlock, beside a new attempt) or explains itself, each attempt it abandons with no PAM helper left, PAM missing, the unread count, the shell killed or reloaded while locked, two Hyprland instances locked at once, an unlock hyprctl cannot confirm or cannot be started for, the lock process killed, idle locking, the delivery host, and that neither the password nor PAM's diagnostic is logged or on a command line.
+# Boots ely.desktop and checks the lock screen (docs/design.md section 5), a process of its own: the blurred wallpaper, the square that opens into the three-column card and closes back on the unlock, the capsule narrowing while PAM checks and the clock (K1–K7); locking over IPC as Hyprland sees it with one lock process however often it is asked, no other lock client while locked, a wrong then a right password typed on the keyboard, input kept from the desktop while locked, PAM that asks twice, hangs (leaving a program running until the unlock, beside a new attempt) or explains itself, each attempt it abandons with no PAM helper left, PAM missing, the unread count, the shell killed or reloaded while locked, two Hyprland instances locked at once, an unlock hyprctl cannot confirm or cannot be started for, the lock process killed, idle locking and logind's idle hint, the delivery host, and that neither the password nor PAM's diagnostic is logged or on a command line.
 {
   pkgs,
   lib,
@@ -417,6 +417,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       # Run one VM at a time so 4-vCPU hosts do not contend across three simultaneous desktops.
       machine.start()
       wait_for_shell(machine)
+      wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: [line.split("qml: ", 1)[1] for line in log.splitlines() if "qml: idle: " in line] == ["idle: setting logind's idle hint to false"])
 
       with subtest("Hyprland keeps misc:allow_session_lock_restore off"):
           restore_option(False)
@@ -894,7 +895,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       idle.start()
       wait_for_shell(idle)
 
-      with subtest("With idleSeconds set, the session locks itself once input stops, also after an unlock"):
+      with subtest("With idleSeconds set, the session locks itself once input stops, also after an unlock; its idle monitor sets the logind idle hint elyd's L4 gate reads (TASKS.md D68 (4))"):
           wait_locked(idle, True)
           state = lock_state(idle, shown)
           assert shell_state(idle, lambda state: True)["idle"]["timeout"] == 5
@@ -908,6 +909,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
                   idle.log(idle.succeed(user_shell("env -u QS_CONFIG_PATH " + qs_line("log", "--no-color", path))))
               raise
           lock_state(idle, shown)
+          wait_for_output(idle, "busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager IdleHint", lambda output: output == "b true\n")
+          assert (hints := [line.split("qml: ", 1)[1] for line in idle.succeed(user_shell(qs_line("log", "--no-color"))).splitlines() if "qml: idle: " in line])[:4] == [f"idle: setting logind's idle hint to {value}" for value in ["false", "true", "false", "true"]] and all(hint.startswith("idle: setting logind's idle hint to ") for hint in hints), hints
 
       with subtest("An unlock that outlasts idleSeconds with no input after the password locks the session again once it completes, also while something keeps the ended lock unit loaded, and the password unlocks it"):
           idle.succeed(f"mkfifo -m 666 {PAM_GATE}")

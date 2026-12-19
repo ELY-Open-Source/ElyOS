@@ -7,7 +7,7 @@ use crate::collect_wire;
 use crate::evolve::Evolver;
 use crate::generations::{self, Generation};
 use crate::intents;
-use crate::models::{self, Models};
+use crate::models;
 use crate::store;
 use log::{error, info};
 use std::collections::HashMap;
@@ -20,7 +20,6 @@ use zbus::object_server::SignalEmitter;
 pub struct Evolution {
     pub elyd: Arc<Elyd>,
     pub turns: Turns,
-    pub models: Models,
     pub evolver: Evolver,
 }
 
@@ -190,7 +189,7 @@ impl Evolution {
         let now = now_ms();
         let wiped = store::wipe(root)
             .and_then(|()| store::open_all(root, now))
-            .and_then(|()| models::setup(root, &self.models, now))
+            .and_then(|()| models::setup(root, &self.evolver.models, now))
             .and_then(|()| store::set_local_only(root, now, local_only))
             .map_err(Error::failed);
         if wiped.is_ok() {

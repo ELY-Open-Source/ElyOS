@@ -10,6 +10,7 @@ mod confirm;
 mod evolution;
 mod evolve;
 mod evolved_skills;
+mod finetune;
 mod generations;
 mod identity;
 mod index;
@@ -107,7 +108,7 @@ fn run() -> Result<Infallible, String> {
     let chat = chat::Chat::new(
         Arc::clone(&elyd),
         providers,
-        models.chat.sha256.clone(),
+        models.chat.model.sha256.clone(),
         models.embedding.model.sha256.clone(),
     )?;
     let memory = memory::Memory(chat.recall());
@@ -121,9 +122,8 @@ fn run() -> Result<Infallible, String> {
         evolver: evolve::Evolver {
             elyd: Arc::clone(&elyd),
             recall: chat.recall(),
-            chat_model: models.chat.sha256.clone(),
+            models,
         },
-        models,
     };
     let terminal = terminal::Terminal(Arc::clone(&elyd), chat.drawing());
     let intents = intents::Intents(chat.recall());

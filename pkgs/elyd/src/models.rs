@@ -27,11 +27,27 @@ pub struct Embedding {
     pub dim: u32,
 }
 
+/// The chat model and the Hugging Face directory its LoRA adapters are trained on, if declared (TASKS.md D68 (4)).
+#[derive(Deserialize)]
+pub struct Chat {
+    #[serde(flatten)]
+    pub model: Declared,
+    pub base: Option<PathBuf>,
+}
+
+/// When L4 trains an adapter (TASKS.md D68 (4)).
+#[derive(Deserialize)]
+pub struct Finetune {
+    #[serde(rename = "minCases")]
+    pub min_cases: usize,
+}
+
 /// The contents of `/etc/ely/models.json`.
 #[derive(Deserialize)]
 pub struct Models {
-    pub chat: Declared,
+    pub chat: Chat,
     pub embedding: Embedding,
+    pub finetune: Finetune,
 }
 
 /// The inference service's model presets, under `/ely` (TASKS.md D68 (1)).
@@ -42,7 +58,7 @@ pub fn setup(root: &Path, models: &Models, now: i64) -> Result<(), String> {
     let generation = store::current_generation(root, now)?;
     let mut records = store::MODELS.open(&store::MODELS.path(root, now)?)?;
     for (role, model) in [
-        ("chat", &models.chat),
+        ("chat", &models.chat.model),
         ("embedding", &models.embedding.model),
     ] {
         let (file, bytes) = install(&root.join("models"), model)?;
@@ -165,6 +181,50 @@ pub fn record(
     tx.commit().map_err(context)
 }
 
+/// Adds the LoRA adapter `model` of the chat model `chat`, inactive.
+pub fn record_adapter(
+    conn: &Connection,
+    model: &Declared,
+    (file, bytes): (&str, u64),
+    chat: &str,
+    generation: i64,
+    now: i64,
+) -> Result<(), String> {
+    let context = |e: String| format!("recording {}: {e}", model.name);
+    let bytes = i64::try_from(bytes).map_err(|e| context(e.to_string()))?;
+    conn.execute(
+        "INSERT INTO models (sha256, file, role, name, base, bytes, license, added_at, generation)
+         VALUES (?1, ?2, 'lora', ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            model.sha256,
+            file,
+            model.name,
+            chat,
+            bytes,
+            model.license,
+            now,
+            generation
+        ],
+    )
+    .map(drop)
+    .map_err(|e| context(e.to_string()))
+}
+
+/// Has the inference service read the presets again.
+pub async fn reload(client: &reqwest::Client) -> Result<(), String> {
+    let response = client
+        .get("http://localhost/models?reload=1")
+        .send()
+        .await
+        .map_err(|e| format!("reloading the presets: {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("reloading the presets: {status}"));
+    }
+    info!("elyd: the inference service read the presets again");
+    Ok(())
+}
+
 /// The model a request names: the chat model `chat`, or its section with the LoRA adapter `adapter`.
 pub fn served(chat: &str, adapter: Option<&str>) -> String {
     match adapter {
@@ -276,7 +336,7 @@ pub fn put_active(conn: &Connection, sha256: &str, active: bool) -> Result<(), S
 /// Writes the presets: the chat and embedding models, and a section for the chat model with each of its LoRA adapters.
 pub fn preset(root: &Path, models: &Models, conn: &Connection) -> Result<(), String> {
     let dir = root.join("models");
-    let (chat, embedding) = (&models.chat.sha256, &models.embedding.model.sha256);
+    let (chat, embedding) = (&models.chat.model.sha256, &models.embedding.model.sha256);
     let path = |sha256: &str| dir.join(format!("{sha256}.gguf"));
     let mut text = format!(
         "version = 1\n\n[{chat}]\nmodel = {}\n\n[{embedding}]\nmodel = {}\nembeddings = true\n",

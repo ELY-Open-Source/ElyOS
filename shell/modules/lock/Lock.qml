@@ -21,6 +21,8 @@ Scope {
     onUnreadChanged: unreadFile.setText(String(unread))
     Component.onCompleted: {
         unreadFile.setText(String(unread));
+        // A new shell's monitor is not idle, or off, so a hint an earlier shell left is reset (TASKS.md D68 (4)).
+        hinter.running = true;
         if (config !== null)
             adopter.running = true;
     }
@@ -190,6 +192,41 @@ Scope {
         }
     }
 
+    // logind's idle hint of this session follows the idle monitor; elyd trains L4 only while every session is idle (TASKS.md D68 (4)).
+    Process {
+        id: hinter
+
+        property bool idle: false
+        property bool began: false
+
+        command: ["busctl", "--system", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetIdleHint", "b", String(idle)]
+        stderr: StdioCollector {
+            onStreamFinished: {
+                if (text !== "")
+                    console.error(`idle: SetIdleHint: ${text.trim()}`);
+            }
+        }
+        onStarted: {
+            began = true;
+            console.info(`idle: setting logind's idle hint to ${idle}`);
+        }
+        onExited: (code, status) => {
+            if (code !== 0)
+                console.error(`idle: busctl exited with ${code} (${status})`);
+        }
+        onRunningChanged: {
+            if (running)
+                return;
+            if (!began)
+                console.error("idle: cannot start busctl");
+            began = false;
+            if (idle === idleMonitor.isIdle)
+                return;
+            idle = idleMonitor.isIdle;
+            running = true;
+        }
+    }
+
     IdleMonitor {
         id: idleMonitor
 
@@ -197,6 +234,10 @@ Scope {
         enabled: (root.config?.idleSeconds ?? null) !== null
         Component.onCompleted: timeout = root.config?.idleSeconds ?? 0
         onIsIdleChanged: {
+            if (!hinter.running) {
+                hinter.idle = isIdle;
+                hinter.running = true;
+            }
             if (!isIdle) {
                 console.info("lock: input resumed");
                 return;

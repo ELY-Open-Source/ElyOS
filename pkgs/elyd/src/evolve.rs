@@ -2,12 +2,13 @@
 
 use crate::bus::{Caller, Elyd, Error, now_ms};
 use crate::chat::RECALLED;
+use crate::finetune;
 use crate::generations::{
     Applied, Case, Edit, Passing, apply_memory, cases, commit, cosine, current, discard, edits,
     mean, on, open, open_memory, pending, scan, snapshot, sourced, sql,
 };
 use crate::memory::{self, Recall, Row};
-use crate::models;
+use crate::models::{self, Models};
 use crate::remember;
 use crate::store::{MEMORY, MODELS};
 use log::{info, warn};
@@ -75,7 +76,7 @@ pub struct Outcome {
 pub struct Evolver {
     pub elyd: Arc<Elyd>,
     pub recall: Recall,
-    pub chat_model: String,
+    pub models: Models,
 }
 
 /// The active LoRA adapter after `edits`, starting from `adapter` (TASKS.md D68 (3)).
@@ -112,14 +113,99 @@ impl Evolver {
             .map_err(Error::failed)?;
         for edit in edits {
             if let Edit::Model(sha256, _) = edit
-                && !models::adapts(&conn, sha256, &self.chat_model).map_err(Error::failed)?
+                && !models::adapts(&conn, sha256, &self.models.chat.model.sha256)
+                    .map_err(Error::failed)?
             {
                 return Err(Error::Invalid(format!(
                     "model:{sha256} is no LoRA adapter of the chat model"
                 )));
             }
         }
-        models::active_adapter(&conn, &self.chat_model).map_err(Error::failed)
+        models::active_adapter(&conn, &self.models.chat.model.sha256).map_err(Error::failed)
+    }
+
+    /// Has the inference service read the presets again.
+    async fn reload(&self) -> Result<(), Error> {
+        let client = self.recall.inference.clone();
+        self.recall
+            .runtime
+            .spawn(async move { models::reload(&client).await })
+            .await
+            .map_err(|e| Error::failed(format!("reloading the presets ended abnormally: {e}")))?
+            .map_err(Error::failed)
+    }
+
+    /// Whether logind counts every session idle.
+    fn idle(&self) -> Result<bool, String> {
+        zbus::blocking::Proxy::new(
+            self.elyd.lookups.inner().connection(),
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+        )
+        .and_then(|logind| logind.get_property("IdleHint"))
+        .map_err(|e| format!("reading logind's IdleHint: {e}"))
+    }
+
+    /// Trains a LoRA adapter on `cases`, records it and proposes activating it, when TASKS.md D68 (4) allows; without the gate while it trains.
+    async fn finetune(&self, since: i64, cases: &[Case]) -> Result<(), Error> {
+        let root = &self.elyd.root;
+        let base = {
+            let _gate = self.step(since).await?;
+            let unmet = finetune::unmet(
+                &open(root)?,
+                &self.models,
+                Path::new(finetune::POWER),
+                cases.len(),
+                || self.idle(),
+            )?;
+            match (unmet, &self.models.chat.base) {
+                (None, Some(base)) => base.clone(),
+                (unmet, _) => {
+                    info!(
+                        "elyd: no LoRA adapter is trained: {}",
+                        unmet.unwrap_or_default()
+                    );
+                    return Ok(());
+                }
+            }
+        };
+        let work = std::env::temp_dir().join(format!("ely-finetune-{}", now_ms()));
+        std::fs::create_dir(&work)
+            .map_err(|e| Error::failed(format!("{}: {e}", work.display())))?;
+        info!(
+            "elyd: training a LoRA adapter on {} cases in {}",
+            cases.len(),
+            work.display()
+        );
+        let (data, dir) = (finetune::data(cases), work.clone());
+        let trained = self
+            .recall
+            .runtime
+            .spawn_blocking(move || finetune::train(&base, &data, &dir))
+            .await
+            .map_err(|e| Error::failed(format!("training ended abnormally: {e}")))
+            .and_then(|trained| trained.map_err(Error::failed));
+        let recorded = match trained {
+            Ok(path) => match self.step(since).await {
+                Ok(_gate) => finetune::record(root, &self.models, &path, now_ms())
+                    .map_err(Error::failed)
+                    .map(|sha256| (sha256, _gate)),
+                Err(cancelled) => Err(cancelled),
+            },
+            Err(e) => Err(e),
+        };
+        std::fs::remove_dir_all(&work)
+            .map_err(|e| Error::failed(format!("{}: {e}", work.display())))?;
+        let (sha256, gate) = recorded?;
+        let Some(sha256) = sha256 else {
+            return Ok(());
+        };
+        let id = remember::insert(&open(root)?, "L4", &finetune::proposal(&sha256), now_ms())?;
+        drop(gate);
+        self.reload().await?;
+        info!("elyd: trained the LoRA adapter {sha256}; proposal {id} activates it");
+        Ok(())
     }
 
     async fn layer_on(&self, since: i64, layer: &str) -> Result<bool, Error> {
@@ -217,7 +303,7 @@ impl Evolver {
             let _gate = self.step(since).await?;
             self.recall.revector_all().await?;
         }
-        let (cases, proposals, current, known, adapter) = {
+        let (cases, current, known, adapter) = {
             let _gate = self.step(since).await?;
             remember::duplicates(root, now_ms())?;
             crate::profile::propose(root, now_ms())?;
@@ -237,16 +323,18 @@ impl Evolver {
                 })
                 .map_err(sql)?;
             let adapter = self.adapter(&[])?;
-            (
-                cases(&journal, &conn)?,
-                pending(&conn)?,
-                current,
-                known,
-                adapter,
-            )
+            (cases(&journal, &conn)?, current, known, adapter)
+        };
+        self.finetune(since, &cases).await?;
+        let proposals = {
+            let _gate = self.step(since).await?;
+            pending(&open(root)?)?
         };
         let serving = |edits: Vec<&Edit>| {
-            models::served(&self.chat_model, adapted(adapter.clone(), edits).as_deref())
+            models::served(
+                &self.models.chat.model.sha256,
+                adapted(adapter.clone(), edits).as_deref(),
+            )
         };
         let mut outcome = Outcome {
             cases: cases.len(),
