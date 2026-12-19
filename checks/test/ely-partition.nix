@@ -17,6 +17,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       imports = [
         self.inputs.impermanence.nixosModules.impermanence
         ../../modules/nixos/ely-ai
+        ../../modules/nixos/ely-mcp
         ../../modules/nixos/ely-storage
       ];
       # ely-storage reads ely.ai.enable; elyd stays off, so ely.storage alone brings /ely's owners and modes.

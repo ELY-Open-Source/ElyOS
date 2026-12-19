@@ -160,6 +160,7 @@ in
       (lib.mkIf cfg.collect.enable { ely-agent.scopes = [ "index.write" ]; })
       { ely-evolve.scopes = [ "evolution.manage" ]; }
     ];
+    ely.mcp.servers.ely.command = "${elyPackages.elyd}/bin/ely-mcp";
     environment.etc = {
       "ely/apps.json".text = builtins.toJSON (lib.mapAttrs (_: app: app.scopes) cfg.apps);
       "ely/models.json".text = builtins.toJSON {

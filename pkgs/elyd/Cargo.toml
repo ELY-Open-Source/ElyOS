@@ -12,6 +12,7 @@ async-openai = { version = "0.43", default-features = false, features = ["chat-c
 bytes = "1"
 eventsource-stream = "0.2"
 futures = "0.3"
+rmcp = { version = "3.16", default-features = false, features = ["server", "transport-io"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 env_logger.workspace = true

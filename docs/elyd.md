@@ -190,7 +190,7 @@
 
 ## 7. MCP
 
-- `elyd mcp`：stdio 上的 MCP 服务，由 MCP 客户端（如 Claude Code）启动；它以其进程的应用 ID（第 2 节）调第 3 节的接口，权限是该应用的 scope。
+- `ely-mcp`（elyd 包里的程序，TASKS.md D69）：stdio 上的 MCP 服务，由 MCP 客户端（如 Claude Code）启动，stdin 关闭时退出；它以其进程的应用 ID（第 2 节）调第 3 节的接口，权限是该应用的 scope。
 - 工具清单：
 
 | 工具 | 对应 |
@@ -206,7 +206,10 @@
 | `skills_list` | `Skills.List` |
 | `skill_run` | `Skills.Run` |
 
-- 系统 MCP 注册表（T65）：`ely.mcp.servers.<名> = { command; args; }` 在系统构建时生成 `/etc/ely/mcp.json`，格式为 `{"mcpServers": {"<名>": {"command": ..., "args": [...]}}}`，含 elyd 自己的 `ely` 条目。
+- 参数与对应方法的参数同名（camelCase）；可省的是 `memory_search` 的 `scopes`、`intents_list` 的 `statuses`（空数组）、`intent_add` 的 `detail`（空串）、`due` 与 `parent`（0），以及 `intent_update` 的 `status`（给了在 `Update` 之后调 `SetStatus`）。`skill_run` 的 `input` 是字符串数组，`ely-mcp` 编成 JSON 交给 `Run`，等到该 `run` 的 `RunFinished` 才返回。
+- 结果是一个 JSON 对象，同时作为 `structuredContent` 与一段文本：`memory_search` 为 `{"hits": [{"id", "scope", "kind", "text", "updatedAt"}]}`，`intents_list` 为 `{"intents": [{"id", "title", "status", "detail", "due", "createdAt"}]}`，`skills_list` 为 `{"skills": [{"name", "layer", "state", "firstRunConfirmed", "system"}]}`，`memory_add`、`intent_add` 与 `intents_current` 为 `{"id"}`，`skill_run` 为 `{"run", "exit", "output"}`，其余为 `{}`。elyd 的错误是 `isError` 为真的结果，文本为 `<错误名>: <信息>`；参数不合输入模式、未知工具是 JSON-RPC 错误 `-32602`。
+
+- 系统 MCP 注册表（T65）：`ely.mcp.servers.<名> = { command; args ? []; }`（`modules/nixos/ely-mcp`）在系统构建时生成 `/etc/ely/mcp.json`，格式为 `{"mcpServers": {"<名>": {"command": ..., "args": [...]}}}`；`ely.ai` 开着时含 elyd 自己的 `ely` 条目（`ely-mcp`）。没有条目时不生成。
 
 ## 8. 版本记录
 
@@ -235,3 +238,4 @@
 | 21 | 第 3 节：`Skills.Promote`，`Skills.List`、`Skills.Run` 的已转正进化 Skill；第 4 节：`Skills.Promote` 的审计（T63a，D67 (6)）。 |
 | 22 | 第 1 节：elyd 写推理服务的模型预设；第 5 节：启用的 LoRA 适配器所在的模型名（T64，D68）。 |
 | 23 | 第 1 节：`models.json` 的 `chat.base`、`finetune.minCases`，记下适配器后预设的重读；第 3 节：`Evolve` 中训练 L4 适配器（T64a，D68 (4)(5)）。 |
+| 24 | 第 7 节：MCP 服务为 `ely-mcp`，工具的参数、结果与错误，注册表的模块（T65，D69）。 |
