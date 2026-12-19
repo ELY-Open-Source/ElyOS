@@ -7,6 +7,7 @@ use crate::generations::{
     mean, on, open, open_memory, pending, scan, snapshot, sourced, sql,
 };
 use crate::memory::{self, Recall, Row};
+use crate::remember;
 use crate::store::MEMORY;
 use log::{info, warn};
 use rusqlite::{TransactionBehavior, params};
@@ -173,8 +174,14 @@ impl Evolver {
     async fn run(&self, since: i64) -> Result<Outcome, Error> {
         let root = &self.elyd.root;
         let journal = root.join("journal");
+        // The copies then hold a vector for every memory, as the store a turn recalls from does, and duplicates are found by them.
+        {
+            let _gate = self.step(since).await?;
+            self.recall.revector_all().await?;
+        }
         let (cases, proposals, current, known) = {
             let _gate = self.step(since).await?;
+            remember::duplicates(root, now_ms())?;
             let mut conn = open(root)?;
             scan(&journal, &mut conn)?;
             let current = current(&conn)?;
@@ -199,11 +206,6 @@ impl Evolver {
                 proposals.len()
             );
             return Ok(outcome);
-        }
-        // The copies then hold a vector for every memory, as the store a turn recalls from does.
-        {
-            let _gate = self.step(since).await?;
-            self.recall.revector_all().await?;
         }
         let missing: Vec<&Case> = cases
             .iter()

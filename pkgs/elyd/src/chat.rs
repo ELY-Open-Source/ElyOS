@@ -628,7 +628,10 @@ impl Chat {
             connection.clone(),
         );
         written.push(entry(ts, "user", text, memory.then_some(label)));
-        store::append_entries(&journal, &written).map_err(Error::failed)?;
+        let user = store::append_entries(&journal, &written)
+            .map_err(Error::failed)?
+            .pop()
+            .ok_or_else(|| Error::failed("the turn's user entry has no reference".to_owned()))?;
         let id = format!("{}-{}", now_ms(), self.next.fetch_add(1, Ordering::Relaxed));
         let assistant = entry(0, "assistant", String::new(), Some(label));
         let (stop, stopped) = oneshot::channel();
@@ -692,6 +695,7 @@ impl Chat {
                             source,
                             app,
                             text: format!("{asked}\n{reply}"),
+                            asked: Some((asked, user)),
                             wiped,
                             connection,
                         });

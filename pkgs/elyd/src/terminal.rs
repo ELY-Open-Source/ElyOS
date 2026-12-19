@@ -63,6 +63,7 @@ impl Terminal {
             source: ("terminal", format!("{}@{ts}", caller.app)),
             app: caller.app,
             text: format!("{cwd}$ {command}\nexit {exit}"),
+            asked: None,
             wiped: self.0.wiped.load(std::sync::atomic::Ordering::SeqCst),
             connection: connection.clone(),
         });

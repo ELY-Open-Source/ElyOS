@@ -71,6 +71,7 @@
 - `Add(s title, s detail, x due, t parent) → t id`（`parent` 为 0 表示无）、`Update(t id, s title, s detail, x due)`、`SetStatus(t id, s status)`（`intents.write`）。标题去掉首尾空白后存；为空、标题或详情含 NUL（D-Bus 字符串不能含 NUL）、`due` 小于 0 为 `Invalid`。`Add` 的意图为 `open`，来源 `user`；`parent` 不存在为 `NotFound`。新意图没有子意图，挂到父意图下不会成环。`Update`、`SetStatus` 的 ID 不存在为 `NotFound`。`NotFound` 审计记 `denied`，`detail` 为错误信息；其余失败同 `Memory`：审计行在提交之前写，写不了则不生效，通过授权后失败的调用另写一行 `allowed`，`detail` 为错误。
 - 属性 `Current`（t，0 表示无），变化时发 `PropertiesChanged`；只带 ID，标题由有 `intents.read` 的调用方再查。当前意图的标题、详情或 `due` 被 `Update`、`CalendarPut` 改了，也发一次；`Evolution.Wipe` 之后发 0。每次发出的值是发出时库里的当前意图，各次依次发出，所以最后一次是最后提交的值。`Update`、`SetStatus`、`CalendarPut`、`CalendarRemove` 的改动提交后通知失败时，调用返回 `Failed`，另写一行 `allowed`，`detail` 为错误，以 `the change is made, but` 开头：改动仍然有效。抽取没有调用方，通知失败记警告，监听方停在旧值，直到下一次变化。读 `Current` 要 `intents.read`，审计 `Intents.Current`。`SetStatus` 设为 `doing` 的意图成为当前意图；当前意图改成别的状态后没有当前意图。当前意图总是 `doing`。
 - 抽取（D58）：一轮对话的回答写进 journal 后（随后发 `Done`），elyd 把这一问与回答；每次 `Terminal.Event` 写进 journal 后，把 `<cwd>$ <command>` 与退出码，排进一个后台队列（至多 64 个，满了丢弃并记警告）。一个任务依次处理：只问本地推理服务的对话模型（非流式 `/chat/completions`，`response_format` 为 `json_object`），回答必须是 `{"intents": [{"title", "detail", "due"}]}`（`detail`、`due` 可省，`due` 为毫秒，0 表示无），每条意图是 JSON 对象；不是这个形式或其中一条无效，记警告（只写错误种类与位置，不写回答的文字），什么都不存。每条意图：有标题相同的 `open` 或 `doing` 意图就取它，否则新建，来源 `conversation`（`source_ref` 为请求 ID）或 `terminal`（`<应用 ID>@<ts>`）；都设为 `doing`，最后一条成为当前意图，变化时发 `PropertiesChanged`。排队时记下最近一次清除的时刻，写入前在读锁下再比较，不同就丢弃：清除之前的对话与命令不进清除之后的库。日志只写意图 ID 与来源种类，不写标题与文字。
+- 记忆抽取（T62，TASKS.md D66）：同一个任务在抽取一轮对话的意图之前，L1 开着时只把用户这一轮自己的话（不含回答、回忆的记忆、索引片段）发给本地对话模型，回答必须是 `{"memories": [{"kind", "text"}]}`，`kind` 取 `docs/ely-data.md` 第 5 节的四种，`text` 不为空；不是这个形式整份丢弃，记警告（同意图，不写回答的文字）。每条记忆写成一个待评的 L1 提议（`docs/ely-data.md` 第 8 节），夜间进化评测后才成代；清除的比较同意图。终端事件不抽记忆。日志只写提议 ID 与条数。
 
 ### `org.elyos.Ely.Skills`
 
@@ -223,3 +224,4 @@
 | 15 | 第 3 节：`ConfirmRequested` 加 `kind` 与 `seconds`、`permissions` 改为列表，写明谁结束确认、`Answer` 的来源与错误；`Skills.Run` 运行用户层 Skill，首次运行先确认；第 4 节：`Skills.Run` 的确认行、`Agent.RequestPermission` 的 `decision`、`Skills.Answer` 的 `target` 与 `detail`（T60，D63）。 |
 | 16 | 第 2 节：`ely-evolve` 应用；第 3 节：`Chat.Feedback` 的信号、来源与 `NotFound`，`Evolution.Evolve`（结束时的清除检查）与每晚的定时器，`Rollback`、`SetLayer` 的错误；第 4 节：`Evolution.Evolve`、`Evolution.SetLayer`、`Chat.Feedback` 的审计（T61，D64）。 |
 | 17 | 第 3 节：开机菜单的 AI 代——elyd 发布能回到的代，`ely-boot-entries` 写引导项，启动时按 `ely.generation` 回滚；第 4 节：elyd 自己的 `evolution.rollback`（T61b，D65）。 |
+| 18 | 第 3 节：一轮对话后的记忆抽取（T62，D66）。 |

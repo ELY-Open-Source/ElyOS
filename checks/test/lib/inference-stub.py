@@ -1,4 +1,4 @@
-"""A stub of the inference service on its Unix socket (argv[1]). A streamed chat completion answers one chunk; an intents request (one with response_format) answers the intents whose marker its last message holds (ely-intent-bad: an intent whose due is a string), waiting while the file argv[2] exists; a whole chat completion (an evaluation, docs/ely-data.md section 8) answers as the streamed one does unless its messages hold ely-evolve-bad or both ely-pair-a and ely-pair-b, waiting while argv[2] exists too; an embedding is a fixed vector of the test models' dimension, or with argv[3] "hashed" one counting the text's character trigrams, so like texts score near 1."""
+"""A stub of the inference service on its Unix socket (argv[1]). A streamed chat completion answers one chunk; a memories request (one with response_format whose system message asks for "memories") answers the memories whose marker its last message holds; an intents request (another with response_format) answers the intents whose marker its last message holds (ely-intent-bad: an intent whose due is a string), waiting while the file argv[2] exists; a whole chat completion (an evaluation, docs/ely-data.md section 8) answers as the streamed one does unless its messages hold ely-evolve-bad or both ely-pair-a and ely-pair-b, waiting while argv[2] exists too; an embedding is a fixed vector of the test models' dimension, or with argv[3] "hashed" one counting the text's character trigrams, so like texts score near 1."""
 import json
 import os
 import socketserver
@@ -13,6 +13,9 @@ DIM = 384
 INTENTS = {
     "ely-intent-chat": {"title": "Plan the trip", "detail": "Book the trains", "due": 0},
     "make release": {"title": "Ship the release", "detail": "", "due": 0},
+}
+MEMORIES = {
+    "ely-remember-tea": [{"kind": "preference", "text": "The user drinks tea"}, {"kind": "preference", "text": " the user DRINKS tea"}],
 }
 
 
@@ -56,6 +59,11 @@ class Handler(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/v1/embeddings":
             self.reply("application/json", json.dumps({"data": [{"embedding": embedding(request["input"])}]}))
+        elif self.path == "/v1/chat/completions" and "response_format" in request and '"memories"' in request["messages"][0]["content"]:
+            text = request["messages"][-1]["content"]
+            found = [memory for marker, memories in MEMORIES.items() if marker in text for memory in memories]
+            print(f"answered a memories request for {json.dumps(text)} with {len(found)}", flush=True)
+            self.reply("application/json", json.dumps({"choices": [{"message": {"content": json.dumps({"memories": found})}}]}))
         elif self.path == "/v1/chat/completions" and "response_format" in request:
             text = request["messages"][-1]["content"]
             hold("an intents request")

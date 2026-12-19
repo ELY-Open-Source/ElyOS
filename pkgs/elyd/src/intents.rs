@@ -528,11 +528,12 @@ async fn ask(client: &reqwest::Client, model: &str, text: &str) -> Result<Vec<Dr
     drafts(&crate::stream::complete(client, &body).await?)
 }
 
-/// Something to draw intents from: the source kind and reference, the application it came from, its text, `Elyd::wiped` when it was written, and the bus connection that announces the current intent.
+/// Something to draw intents from: the source kind and reference, the application it came from, its text, for a conversation the owner's own words and their `user` entry to draw memories from, `Elyd::wiped` when it was written, and the bus connection that announces the current intent.
 pub struct Job {
     pub source: (&'static str, String),
     pub app: String,
     pub text: String,
+    pub asked: Option<(String, String)>,
     pub wiped: i64,
     pub connection: zbus::Connection,
 }
@@ -547,6 +548,12 @@ impl Drawing {
         let recall = recall.clone();
         recall.runtime.clone().spawn(async move {
             while let Some(job) = jobs.recv().await {
+                if let Some((asked, user)) = &job.asked
+                    && let Err(e) =
+                        crate::remember::draw(&recall, &chat_model, (asked, user), job.wiped).await
+                {
+                    warn!("elyd: drawing memories: {e}");
+                }
                 if let Err(e) = draw(&recall, &chat_model, job).await {
                     warn!("elyd: drawing intents: {e}");
                 }

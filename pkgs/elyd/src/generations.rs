@@ -17,7 +17,7 @@ pub fn sql(e: rusqlite::Error) -> Error {
     Error::failed(format!("evolution.sqlite: {e}"))
 }
 
-fn memory_sql(e: rusqlite::Error) -> Error {
+pub fn memory_sql(e: rusqlite::Error) -> Error {
     Error::failed(format!("memory.sqlite: {e}"))
 }
 

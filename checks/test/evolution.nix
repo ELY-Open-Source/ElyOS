@@ -1,4 +1,4 @@
-# AI generations (PRD 3, T61, TASKS.md D64): the owner's feedback on a reply becomes an evaluation case; Evolve scores each pending proposal on a copy of the memory store, discards one that scores lower than the current generation, makes no generation of proposals that score lower together, and commits the rest as a generation; Rollback restores an ancestor; layers switch proposals on and off; a nightly timer calls Evolve, and a wipe stops an evolution under way.
+# AI generations (PRD 3, T61, TASKS.md D64): the owner's feedback on a reply becomes an evaluation case; Evolve scores each pending proposal on a copy of the memory store, discards one that scores lower than the current generation, makes no generation of proposals that score lower together, and commits the rest as a generation; Rollback restores an ancestor; layers switch proposals on and off; a nightly timer calls Evolve, and a wipe stops an evolution under way. L1 (T62, D66): a turn's own words become memory proposals, and Evolve proposes deleting duplicates.
 { pkgs, self, ... }:
 let
   hold = "/run/ely-inference/hold";
@@ -60,6 +60,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             "org.example.Notes".scopes = [
               "chat"
               "memory.read:personal"
+              "memory.write:personal"
             ];
             "org.example.Viewer".scopes = [ "chat" ];
             "org.example.Settings".scopes = [ "evolution.manage" ];
@@ -265,6 +266,33 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.wait_until_succeeds("grep -q cancelled /tmp/failed.out")
             details = [json.loads(row[3]) for row in audited("Evolution.Evolve")]
             assert len(details) == 1 and list(details[0]) == ["error"] and "cancelled" in details[0]["error"], details
+
+        with subtest("A turn's own words become one pending L1 proposal from its user entry, which Evolve commits; a kept memory is not proposed again, the newer of two memories that say the same is proposed for deletion, and nothing is drawn while L1 is off"):
+            _, result = chat("s5", "ely-remember-tea what goes with it", "adopted")
+            assert result == "ok", result
+            machine.wait_until_succeeds("journalctl --no-pager -o cat -u elyd.service --grep 'proposed memories \\[[0-9]+\\] of 2 drawn'")
+            machine.succeed("journalctl --no-pager -o cat -u llama-cpp.service --grep 'answered a memories request for \"ely-remember-tea what goes with it\" with 2$'")
+            user = [f"{date}/{row['id']}" for date, row in journal("SELECT id FROM entries WHERE kind = 'user' AND session = 's5'")]
+            drawn = [json.loads(row["body"]) for row in evolution("SELECT body FROM proposals WHERE status = 'pending' AND layer = 'L1'")]
+            assert drawn == [{"summary": "The user drinks tea", "changes": [{"target": "memory", "after": {"kind": "preference", "scope": "personal", "text": "The user drinks tea", "source_kind": "conversation", "source_ref": user[0]}}]}], (drawn, user)
+            generation = evolve()
+            assert memories() == [("The user drinks tea", generation)], memories()
+            _, result = chat("s6", "ely-remember-tea and with cake", "adopted")
+            assert result == "ok", result
+            machine.wait_until_succeeds("journalctl --no-pager -o cat -u elyd.service --grep 'proposed memories \\[\\] of 2 drawn'")
+            status, output = call("Notes", "Memory", "Add", "sss", "personal", "preference", "'the user DRINKS TEA'")
+            assert status == 0, output
+            added = json.loads(output)["data"][0]
+            assert evolve() == generation + 1
+            assert memories() == [("The user drinks tea", generation)], memories()
+            deleted = [(json.loads(row["body"]), row["status"]) for row in evolution("SELECT body, status FROM proposals WHERE instr(body, 'DRINKS TEA') > 0")]
+            assert deleted == [({"summary": "the user DRINKS TEA", "changes": [{"target": f"memory:{added}", "after": None}]}, "accepted")], deleted
+            status, output = call("Settings", "Evolution", "SetLayer", "sb", "L1", "false")
+            assert status == 0, output
+            _, result = chat("s7", "ely-remember-tea once more", "adopted")
+            assert result == "ok", result
+            machine.wait_until_succeeds("journalctl --no-pager -o cat -u elyd.service --grep 'L1 is off; no memories are drawn'")
+            assert evolution("SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'") == [{"n": 0}]
       '';
   }
 else

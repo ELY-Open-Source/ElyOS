@@ -17,6 +17,7 @@ mod memory;
 mod models;
 mod nar;
 mod permissions;
+mod remember;
 mod runs;
 mod skills;
 mod store;
