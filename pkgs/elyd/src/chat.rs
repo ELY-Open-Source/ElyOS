@@ -522,7 +522,7 @@ impl Chat {
             Ok(Route::Inference) => (
                 "http://localhost/v1".to_owned(),
                 self.inference.clone(),
-                self.chat_model.clone(),
+                crate::models::serving(&self.elyd.root, &self.chat_model).map_err(Error::failed)?,
                 false,
             ),
             Ok(Route::Provider(_, found)) => (

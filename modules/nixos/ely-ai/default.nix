@@ -26,8 +26,6 @@ let
       hashAlgo = "sha256";
       toHashFormat = "base16";
     };
-  # docs/ely-data.md section 7 names a model file by its digest.
-  modelPath = model: "/ely/models/${sha256 model}.gguf";
   declared = model: {
     inherit (model) name license;
     file = "${model.file}";
@@ -47,18 +45,6 @@ let
       description = "A fixed-output GGUF file, such as pkgs.fetchurl gives; its hash names the file in /ely/models.";
     };
   };
-  preset = pkgs.writeText "ely-models.ini" (
-    lib.generators.toINIWithGlobalSection { } {
-      globalSection.version = 1;
-      sections = {
-        ${sha256 cfg.models.chat}.model = modelPath cfg.models.chat;
-        ${sha256 cfg.models.embedding} = {
-          model = modelPath cfg.models.embedding;
-          embeddings = true;
-        };
-      };
-    }
-  );
 in
 {
   options.ely.ai = {
@@ -178,7 +164,8 @@ in
         enable = true;
         settings = {
           host = cfg.socket;
-          models-preset = preset;
+          # elyd writes it at start and after recording a LoRA adapter (TASKS.md D68 (1), models::PRESET).
+          models-preset = "/ely/models/models.ini";
         };
       };
       dbus.packages = [

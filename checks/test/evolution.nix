@@ -1,4 +1,4 @@
-# AI generations (PRD 3, T61, TASKS.md D64): the owner's feedback on a reply becomes an evaluation case; Evolve scores each pending proposal on a copy of the memory store, discards one that scores lower than the current generation, makes no generation of proposals that score lower together, and commits the rest as a generation; Rollback restores an ancestor; layers switch proposals on and off; a nightly timer calls Evolve, and a wipe stops an evolution under way. L1 (T62, D66): a turn's own words become memory proposals, and Evolve proposes deleting duplicates; L2 (T62a): Evolve proposes the profile the journal gives.
+# AI generations (PRD 3, T61, TASKS.md D64): the owner's feedback on a reply becomes an evaluation case; Evolve scores each pending proposal on a copy of the memory store, discards one that scores lower than the current generation, makes no generation of proposals that score lower together, and commits the rest as a generation; Rollback restores an ancestor; layers switch proposals on and off; a nightly timer calls Evolve, and a wipe stops an evolution under way. L1 (T62, D66): a turn's own words become memory proposals, and Evolve proposes deleting duplicates; L2 (T62a): Evolve proposes the profile the journal gives. L4 (T64, D68): a proposal activating a LoRA adapter is evaluated with its preset section, and turns name the active one.
 { pkgs, self, ... }:
 let
   hold = "/run/ely-inference/hold";
@@ -80,6 +80,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript =
       { nodes, ... }:
       ''
+        import hashlib
         import json
         import shlex
 
@@ -303,6 +304,49 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert json.loads(profile.pop("route")) == {"easy": {"local": 1.0}}, profile
             hours = [int(hour) for hour in profile.pop("hours").split(",")]
             assert profile == {} and 1 <= len(hours) <= 3 and all(0 <= hour < 24 for hour in hours), (profile, hours)
+
+        def last_reply(model):
+            machine.wait_until_succeeds(f"journalctl --no-pager -o cat -u llama-cpp.service --grep 'streamed a reply with' | tail -1 | grep -qx 'streamed a reply with {model}'")
+
+        with subtest("L4: a proposal activating a LoRA adapter of the chat model is evaluated with its preset section and becomes a generation that turns then name; a worse adapter and one of another model are discarded; a rollback goes back to the chat model"):
+            declared = json.loads(machine.succeed("cat /etc/ely/models.json"))
+            chat_model, embedding = declared["chat"]["sha256"], declared["embedding"]["sha256"]
+            assert machine.succeed("stat -c '%a %U %G' /ely/models/models.ini").split() == ["640", "elyd", "ely-inference"]
+            adapters = {}
+            for name, base in [("good", chat_model), ("bad", chat_model), ("other", embedding)]:
+                sha256 = hashlib.sha256(f"{name} adapter".encode()).hexdigest()
+                adapters[name] = sha256
+                machine.succeed(f"printf '{name} adapter' | runuser -u elyd -- tee /ely/models/{sha256}.gguf > /dev/null")
+                rows("/ely/models/models.sqlite", f"INSERT INTO models VALUES ('{sha256}', '{sha256}.gguf', 'lora', '{name}', '{base}', 11, 'Apache-2.0', 0, 1)")
+            machine.succeed("systemctl restart elyd.service")
+            machine.wait_for_unit("elyd.service")
+            machine.wait_for_file("${nodes.machine.ely.ai.socket}")
+            preset = machine.succeed("cat /ely/models/models.ini")
+            for name in ["good", "bad"]:
+                assert f"[{chat_model}-{adapters[name]}]\nmodel = /ely/models/{chat_model}.gguf\nlora = /ely/models/{adapters[name]}.gguf\n" in preset, preset
+            assert adapters["other"] not in preset, preset
+            machine.succeed(f"echo {chat_model}-{adapters['bad']} > /run/ely-inference/bad-models")
+            status, output = call("Settings", "Evolution", "SetLayer", "sb", "L4", "true")
+            assert status == 0, output
+            activate = lambda name: {"target": f"model:{adapters[name]}", "after": {"active": True}}
+            good = propose("L4", "good adapter", activate("good"))
+            bad = propose("L4", "bad adapter", activate("bad"))
+            other = propose("L4", "other adapter", activate("other"))
+            before = next(generation[0] for generation in generations() if generation[5] == "current")
+            made = evolve()
+            found = proposals()
+            assert found[good][0] == "accepted" and found[bad][0] == "discarded" and found[other] == ("discarded", None), found
+            assert generations()[-1][:3] == (made, before, "good adapter"), generations()
+            assert evolution(f"SELECT target, before, after FROM changes WHERE generation = {made}") == [{"target": f"model:{adapters['good']}", "before": '{"active":false}', "after": '{"active":true}'}]
+            assert rows("/ely/models/models.sqlite", "SELECT sha256 FROM active WHERE role = 'lora'") == [{"sha256": adapters["good"]}]
+            machine.succeed(f"journalctl --no-pager -o cat -u llama-cpp.service --grep 'evaluated with {chat_model}-{adapters['good']}'")
+            chat("s9", "hello again", "adopted")
+            last_reply(f"{chat_model}-{adapters['good']}")
+            status, output = call("Settings", "Evolution", "Rollback", "t", str(before))
+            assert status == 0, output
+            assert rows("/ely/models/models.sqlite", "SELECT sha256 FROM active WHERE role = 'lora'") == []
+            chat("s9", "and once more", "adopted")
+            last_reply(chat_model)
       '';
   }
 else

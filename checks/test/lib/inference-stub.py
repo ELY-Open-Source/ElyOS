@@ -1,4 +1,4 @@
-"""A stub of the inference service on its Unix socket (argv[1]). A streamed chat completion answers one chunk; a memories request (one with response_format whose system message asks for "memories") answers the memories whose marker its last message holds; an intents request (another with response_format) answers the intents whose marker its last message holds (ely-intent-bad: an intent whose due is a string), waiting while the file argv[2] exists; a whole chat completion (an evaluation, docs/ely-data.md section 8) answers as the streamed one does unless its messages hold ely-evolve-bad or both ely-pair-a and ely-pair-b, waiting while argv[2] exists too; an embedding is a fixed vector of the test models' dimension, or with argv[3] "hashed" one counting the text's character trigrams, so like texts score near 1."""
+"""A stub of the inference service on its Unix socket (argv[1]). A streamed chat completion answers one chunk; a memories request (one with response_format whose system message asks for "memories") answers the memories whose marker its last message holds; an intents request (another with response_format) answers the intents whose marker its last message holds (ely-intent-bad: an intent whose due is a string), waiting while the file argv[2] exists; a whole chat completion (an evaluation, docs/ely-data.md section 8) answers as the streamed one does unless its messages hold ely-evolve-bad or both ely-pair-a and ely-pair-b or its model is a line of the file bad-models beside argv[2], waiting while argv[2] exists too; both kinds print the model they name; an embedding is a fixed vector of the test models' dimension, or with argv[3] "hashed" one counting the text's character trigrams, so like texts score near 1."""
 import json
 import os
 import socketserver
@@ -8,6 +8,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler
 
 SOCKET, HOLD = sys.argv[1], sys.argv[2]
+BAD = os.path.join(os.path.dirname(HOLD), "bad-models")
 HASHED = sys.argv[3:] == ["hashed"]
 DIM = 384
 INTENTS = {
@@ -29,9 +30,10 @@ def embedding(text):
     return vector
 
 
-def evaluated(messages):
+def evaluated(messages, model):
     said = " ".join(message["content"] for message in messages)
-    if "ely-evolve-bad" in said or ("ely-pair-a" in said and "ely-pair-b" in said):
+    bad = open(BAD).read().split() if os.path.exists(BAD) else []
+    if "ely-evolve-bad" in said or ("ely-pair-a" in said and "ely-pair-b" in said) or model in bad:
         return "a wrong answer"
     return "ok"
 
@@ -77,9 +79,11 @@ class Handler(BaseHTTPRequestHandler):
             if "ely-evolve-fail" in " ".join(message["content"] for message in request["messages"]):
                 self.send_error(500)
                 return
-            answer = {"choices": [{"index": 0, "message": {"role": "assistant", "content": evaluated(request["messages"])}, "finish_reason": "stop"}]}
+            print(f"evaluated with {request['model']}", flush=True)
+            answer = {"choices": [{"index": 0, "message": {"role": "assistant", "content": evaluated(request["messages"], request["model"])}, "finish_reason": "stop"}]}
             self.reply("application/json", json.dumps(answer))
         elif self.path == "/v1/chat/completions":
+            print(f"streamed a reply with {request['model']}", flush=True)
             chunk = {"id": "stub", "object": "chat.completion.chunk", "created": 0, "model": "stub", "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": None}]}
             self.reply("text/event-stream", f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
         else:

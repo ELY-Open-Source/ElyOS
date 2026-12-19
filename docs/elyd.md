@@ -14,7 +14,7 @@
 
 - Rust，D-Bus 用 zbus。总线策略只允许 `elyd` 用户占用 `org.elyos.Ely`，只允许 root 占用 `org.elyos.Config`；授权由两个服务自己做。
 - 推理服务对外只有 Unix 套接字 `/run/ely-inference/llama.sock`（`ely.ai.socket`），目录 0750、属组 `ely-inference`；这个组是 `ely-inference` 的主组，附加成员只有 `elyd`。服务在自己的网络命名空间里（`PrivateNetwork`），路由进程与各模型子进程之间的本机回环 TCP 只在其中，外面连不到。它只读模型目录、读不到 `/ely` 的其余部分（权限见 `docs/ely-data.md` 第 1 节）。请求的 `model` 是模型的 sha256。
-- elyd 启动时按 `/etc/ely/models.json`（`ely.ai.models`）把对话与嵌入模型复制进 `/ely/models`，以内容摘要命名并核对声明的摘要，写进 `models.sqlite` 并设为 `active`；嵌入模型的摘要或维度变了，就重建 `memories_vec` 与 `chunks_vec`（`docs/ely-data.md` 第 5 节）。
+- elyd 启动时按 `/etc/ely/models.json`（`ely.ai.models`）把对话与嵌入模型复制进 `/ely/models`，以内容摘要命名并核对声明的摘要，写进 `models.sqlite` 并设为 `active`，再写推理服务的模型预设 `/ely/models/models.ini`（`docs/ely-data.md` 第 7 节；清除后同样重写）；嵌入模型的摘要或维度变了，就重建 `memories_vec` 与 `chunks_vec`（`docs/ely-data.md` 第 5 节）。
 - 采集（D57）：`ely-collect` 在 `/`、`/nix/store` 与主人家目录所在的文件系统上加 fanotify 文件系统标记（`FAN_OPEN`、`FAN_OPEN_EXEC`），只转发主人 UID 的进程打开普通文件的事件，每个事件一行 JSON `{"event": "exec" | "open", "cgroup", "path", "group"}`：带 `FAN_OPEN_EXEC` 的是 `exec`；`group` 是它建 fanotify 组之前取的 `CLOCK_MONOTONIC` 纳秒数（`pkgs/elyd/src/collect_wire.rs`），组里的事件都不早于它；`cgroup` 是该进程的 `/proc/<PID>/cgroup`，进程已退出为空；路径不是 UTF-8 的不发。它连 elyd 的 `/run/elyd/collect.sock`（目录 0700、属 `elyd`；root 没有 `CAP_DAC_OVERRIDE`，靠 `CAP_DAC_READ_SEARCH` 进目录，socket 文件因此是 0666），elyd 只接受 root 的连接（`SO_PEERCRED`）；连接断了 `ely-collect` 退出，由 systemd 重启。`Evolution.Wipe` 拿到写锁时用同一时钟记下清除时刻；elyd 取到 `group` 不晚于最近一次清除时刻的行（过滤之前判断，追加前在读锁下再判断一次），关掉这条连接、不记它和其后未读的行，`ely-collect` 写失败退出，systemd 重启后是新组。清除前的事件因此不进新 journal；清除后到新组建立之间的事件不记。`ely.ai.collect.enable` 关闭时 elyd 不带 `--collect` 启动，不开这个 socket，`Agent` 的 `Index*`、`Calendar*` 一律 `Denied`（信息为 `collection is off`），`ely-agent` 不带 `--index`、只运行 Skill。elyd 过滤：丢掉 `ely-agent` 单元里的进程的事件（它读文件建索引）；`open` 只留主人家目录下、往下没有一段以 `.` 开头的路径；同一事件同一路径 60 秒内只记一次（elyd 进程内一份，跨连接共用，清除后清空）。留下的写成 journal 的 `activity` 条目（`docs/ely-data.md` 第 4 节）。两者的日志都不写路径。
 - 给单个调用方的信号（回复片段、确认请求、运行请求）都是单播（指定 destination），不广播；只带开关值的 `LocalOnlyChanged` 广播。
 
@@ -155,7 +155,7 @@
 
 ## 5. 模型路由
 
-- 提供方配置：`ely.ai.providers.<名> = { kind = "local" | "cloud"; endpoint; model; }`，是唯一的提供方配置：AI 面板从生成的 `/etc/ely/ai.json` 读它们，另加 elyd 自带的对话模型（面板里名为 `builtin`，`Start` 不带 `provider`）（T50）。elyd 读 `/etc/ely/providers.json`：`{"socket": <推理服务的套接字>, "providers": {"<名>": {"kind", "endpoint", "model"}}}`。本地或云端由 `kind` 给出，不按地址猜（D5）。请求按 OpenAI 兼容接口流式发到 `<endpoint>/chat/completions`，不跟随重定向；推理服务经 `socket`，模型是 `active` 的对话模型的 sha256。
+- 提供方配置：`ely.ai.providers.<名> = { kind = "local" | "cloud"; endpoint; model; }`，是唯一的提供方配置：AI 面板从生成的 `/etc/ely/ai.json` 读它们，另加 elyd 自带的对话模型（面板里名为 `builtin`，`Start` 不带 `provider`）（T50）。elyd 读 `/etc/ely/providers.json`：`{"socket": <推理服务的套接字>, "providers": {"<名>": {"kind", "endpoint", "model"}}}`。本地或云端由 `kind` 给出，不按地址猜（D5）。请求按 OpenAI 兼容接口流式发到 `<endpoint>/chat/completions`，不跟随重定向；推理服务经 `socket`，模型是 `active` 的对话模型的 sha256；有为它启用的 LoRA 适配器时为 `<对话模型 sha256>-<适配器 sha256>`（T64，TASKS.md D68 (1)），意图与记忆抽取仍用对话模型。
 - 路由：请求带的 `provider` 优先；没有时用推理服务。云端只在请求指定了 `kind = "cloud"` 的提供方、带了凭据且 `LocalOnly` 为假时使用；凭据只给云端提供方（第 3 节）。
 - 敏感数据强制本地：一轮对话里放进上下文的记忆、索引片段、终端记录、意图都算敏感；含任何一项时只走本地，指定了云端提供方则返回 `Denied` 并审计（`cloud.send`、`denied`，`detail` 为放进上下文的种类，记忆为 `memory`）（PRD 2.2、4.6）。记忆由 `Start` 的 `memory` 放进上下文（T51），一旦要求回忆，不论取到几条都只走本地；这一轮的 `user` 条目记下 `route`（`docs/ely-data.md` 第 4 节），此后同一 `session` 的各轮带着它的回答作历史，也只走本地，指定云端同样 `Denied` 并审计 `memory`。按难度选云端由 L2 的路由偏好（`profile`，T62）给出建议，最终仍受这一条约束。
 - 注入边界：索引片段、网页与文件内容放进上下文时包在标明“数据”的段里，模型输出不能直接写成记忆或 Skill；记忆只从对话、终端与用户输入抽取（PRD 3 边界）。
@@ -233,3 +233,4 @@
 | 19 | 第 3 节：`Chat.Suggest`；第 4 节：`Chat.Suggest` 的审计（T62a，D66）。 |
 | 20 | 第 3 节：`Skills.List`、`Skills.Run` 的进化层试用区；第 4 节：elyd 自己的 `skills.draft`（T63，D67）。 |
 | 21 | 第 3 节：`Skills.Promote`，`Skills.List`、`Skills.Run` 的已转正进化 Skill；第 4 节：`Skills.Promote` 的审计（T63a，D67 (6)）。 |
+| 22 | 第 1 节：elyd 写推理服务的模型预设；第 5 节：启用的 LoRA 适配器所在的模型名（T64，D68）。 |

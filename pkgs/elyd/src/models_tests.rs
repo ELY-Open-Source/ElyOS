@@ -210,3 +210,74 @@ fn setup_installs_records_and_sizes_for_the_declared_models() {
         assert_eq!(dim, "3");
     }
 }
+
+#[test]
+fn the_presets_hold_both_models_and_the_chat_models_adapters_and_a_turn_names_the_active_one() {
+    let root = ely();
+    let source = tempfile::tempdir().unwrap();
+    let models = Models {
+        chat: declared(source.path(), b"chat", "gguf"),
+        embedding: Embedding {
+            model: declared(source.path(), b"embedding", "gguf"),
+            dim: 3,
+        },
+    };
+    setup(root.path(), &models, 7).unwrap();
+    let (chat, embedding) = (&models.chat.sha256, &models.embedding.model.sha256);
+    let dir = root.path().join("models");
+    let path = |sha256: &str| dir.join(format!("{sha256}.gguf")).display().to_string();
+    let both = format!(
+        "version = 1\n\n[{chat}]\nmodel = {}\n\n[{embedding}]\nmodel = {}\nembeddings = true\n",
+        path(chat),
+        path(embedding)
+    );
+    let preset_path = root.path().join(PRESET);
+    assert_eq!(fs::read_to_string(&preset_path).unwrap(), both);
+    assert_eq!(fs::metadata(&preset_path).unwrap().mode() & 0o777, 0o640);
+    let conn = store::MODELS
+        .open(&store::MODELS.path(root.path(), 0).unwrap())
+        .unwrap();
+    for (sha256, base) in [("a1", chat.as_str()), ("a2", chat), ("b1", embedding)] {
+        conn.execute(
+            "INSERT INTO models VALUES (?1, ?1 || '.gguf', 'lora', 'l', ?2, 1, 'MIT', 0, 1)",
+            [sha256, base],
+        )
+        .unwrap();
+    }
+    preset(root.path(), &models, &conn).unwrap();
+    let section = |adapter: &str| {
+        format!(
+            "\n[{chat}-{adapter}]\nmodel = {}\nlora = {}\n",
+            path(chat),
+            dir.join(format!("{adapter}.gguf")).display()
+        )
+    };
+    assert_eq!(
+        fs::read_to_string(&preset_path).unwrap(),
+        both + &section("a1") + &section("a2")
+    );
+    assert_eq!(serving(root.path(), chat).unwrap(), *chat);
+    assert!(adapts(&conn, "a1", chat).unwrap() && !adapts(&conn, "b1", chat).unwrap());
+    let state = |active: bool| Some(format!("{{\"active\":{active}}}"));
+    assert_eq!(
+        activate(&conn, "a1", true).unwrap(),
+        vec![("model:a1".to_owned(), state(false), state(true))]
+    );
+    assert_eq!(serving(root.path(), chat).unwrap(), format!("{chat}-a1"));
+    assert_eq!(
+        activate(&conn, "a2", true).unwrap(),
+        vec![
+            ("model:a1".to_owned(), state(true), state(false)),
+            ("model:a2".to_owned(), state(false), state(true))
+        ]
+    );
+    assert_eq!(
+        activate(&conn, "a1", false).unwrap(),
+        vec![("model:a1".to_owned(), state(false), state(false))]
+    );
+    assert_eq!(serving(root.path(), chat).unwrap(), format!("{chat}-a2"));
+    activate(&conn, "a2", false).unwrap();
+    assert_eq!(serving(root.path(), chat).unwrap(), *chat);
+    activate(&conn, "b1", true).unwrap();
+    assert_eq!(serving(root.path(), chat).unwrap(), *chat);
+}

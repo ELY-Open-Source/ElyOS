@@ -3,7 +3,7 @@
 use crate::store::{self, VEC};
 use log::info;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{Read, Write};
@@ -34,7 +34,10 @@ pub struct Models {
     pub embedding: Embedding,
 }
 
-/// Installs and records both models, then sizes the vector tables for the embedding model.
+/// The inference service's model presets, under `/ely` (TASKS.md D68 (1)).
+pub const PRESET: &str = "models/models.ini";
+
+/// Installs and records both models, writes the presets, then sizes the vector tables for the embedding model.
 pub fn setup(root: &Path, models: &Models, now: i64) -> Result<(), String> {
     let generation = store::current_generation(root, now)?;
     let mut records = store::MODELS.open(&store::MODELS.path(root, now)?)?;
@@ -45,6 +48,7 @@ pub fn setup(root: &Path, models: &Models, now: i64) -> Result<(), String> {
         let (file, bytes) = install(&root.join("models"), model)?;
         record(&mut records, role, model, &file, bytes, generation, now)?;
     }
+    preset(root, models, &records)?;
     for (vec_store, table, sql) in VEC {
         let mut conn = vec_store.open(&vec_store.path(root, now)?)?;
         size_vectors(
@@ -159,6 +163,140 @@ pub fn record(
     )
     .map_err(context)?;
     tx.commit().map_err(context)
+}
+
+/// The model a request names: the chat model `chat`, or its section with the LoRA adapter `adapter`.
+pub fn served(chat: &str, adapter: Option<&str>) -> String {
+    match adapter {
+        Some(adapter) => format!("{chat}-{adapter}"),
+        None => chat.to_owned(),
+    }
+}
+
+/// The file of each LoRA adapter recorded for the chat model `chat`, by digest.
+fn adapters(conn: &Connection, chat: &str) -> Result<Vec<(String, String)>, String> {
+    let context = |e: rusqlite::Error| format!("listing the LoRA adapters of {chat}: {e}");
+    let mut statement = conn
+        .prepare(
+            "SELECT sha256, file FROM models WHERE role = 'lora' AND base = ?1 ORDER BY sha256",
+        )
+        .map_err(context)?;
+    let rows = statement
+        .query_map([chat], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(context)?;
+    rows.collect::<Result<_, _>>().map_err(context)
+}
+
+/// The model a local chat turn names: the chat model `chat` with its active LoRA adapter, if any.
+pub fn serving(root: &Path, chat: &str) -> Result<String, String> {
+    let conn = store::MODELS.open(&store::MODELS.path(root, crate::bus::now_ms())?)?;
+    Ok(served(chat, active_adapter(&conn, chat)?.as_deref()))
+}
+
+/// Whether `sha256` is a LoRA adapter recorded for the chat model `chat`.
+pub fn adapts(conn: &Connection, sha256: &str, chat: &str) -> Result<bool, String> {
+    Ok(adapters(conn, chat)?
+        .iter()
+        .any(|(found, _)| found == sha256))
+}
+
+/// The active LoRA adapter of the chat model `chat`, if any.
+pub fn active_adapter(conn: &Connection, chat: &str) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT active.sha256 FROM active JOIN models USING (sha256) WHERE active.role = 'lora' AND models.base = ?1",
+        [chat],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|e| format!("reading the active LoRA adapter of {chat}: {e}"))
+}
+
+/// What a `model:<sha256>` change records of a LoRA adapter (TASKS.md D68 (2)).
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Active {
+    pub active: bool,
+}
+
+fn recorded(active: bool) -> Result<String, String> {
+    serde_json::to_string(&Active { active }).map_err(|e| format!("a model change: {e}"))
+}
+
+/// Makes the LoRA adapter `sha256` the active one or no longer; the changes as `(target, before, after)`, the adapter it replaces first.
+pub fn activate(
+    conn: &Connection,
+    sha256: &str,
+    active: bool,
+) -> Result<Vec<crate::generations::Undo>, String> {
+    let context = |e: rusqlite::Error| format!("activating the LoRA adapter {sha256}: {e}");
+    let current: Option<String> = conn
+        .query_row("SELECT sha256 FROM active WHERE role = 'lora'", [], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(context)?;
+    let mut changes = Vec::new();
+    if let Some(replaced) = current
+        .as_deref()
+        .filter(|found| active && *found != sha256)
+    {
+        changes.push((
+            format!("model:{replaced}"),
+            Some(recorded(true)?),
+            Some(recorded(false)?),
+        ));
+    }
+    put_active(conn, sha256, active)?;
+    changes.push((
+        format!("model:{sha256}"),
+        Some(recorded(current.as_deref() == Some(sha256))?),
+        Some(recorded(active)?),
+    ));
+    Ok(changes)
+}
+
+/// Makes the LoRA adapter `sha256` the active one, or not the active one.
+pub fn put_active(conn: &Connection, sha256: &str, active: bool) -> Result<(), String> {
+    let context = |e: rusqlite::Error| format!("activating the LoRA adapter {sha256}: {e}");
+    if active {
+        conn.execute(
+            "INSERT INTO active (role, sha256) VALUES ('lora', ?1) ON CONFLICT (role) DO UPDATE SET sha256 = excluded.sha256",
+            [sha256],
+        )
+    } else {
+        conn.execute(
+            "DELETE FROM active WHERE role = 'lora' AND sha256 = ?1",
+            [sha256],
+        )
+    }
+    .map(drop)
+    .map_err(context)
+}
+
+/// Writes the presets: the chat and embedding models, and a section for the chat model with each of its LoRA adapters.
+pub fn preset(root: &Path, models: &Models, conn: &Connection) -> Result<(), String> {
+    let dir = root.join("models");
+    let (chat, embedding) = (&models.chat.sha256, &models.embedding.model.sha256);
+    let path = |sha256: &str| dir.join(format!("{sha256}.gguf"));
+    let mut text = format!(
+        "version = 1\n\n[{chat}]\nmodel = {}\n\n[{embedding}]\nmodel = {}\nembeddings = true\n",
+        path(chat).display(),
+        path(embedding).display()
+    );
+    for (adapter, file) in adapters(conn, chat)? {
+        text.push_str(&format!(
+            "\n[{}]\nmodel = {}\nlora = {}\n",
+            served(chat, Some(&adapter)),
+            path(chat).display(),
+            dir.join(file).display()
+        ));
+    }
+    let target = root.join(PRESET);
+    let partial = dir.join(".models.ini.partial");
+    fs::write(&partial, text)
+        .and_then(|()| fs::set_permissions(&partial, Permissions::from_mode(0o640)))
+        .map_err(io(&partial))?;
+    fs::rename(&partial, &target).map_err(io(&target))
 }
 
 /// Recreates `table` from `sql` with `dim` dimensions unless `meta` already names the model `sha256` and `dim`; returns whether it did.

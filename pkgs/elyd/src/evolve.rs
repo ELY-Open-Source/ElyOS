@@ -7,8 +7,9 @@ use crate::generations::{
     mean, on, open, open_memory, pending, scan, snapshot, sourced, sql,
 };
 use crate::memory::{self, Recall, Row};
+use crate::models;
 use crate::remember;
-use crate::store::MEMORY;
+use crate::store::{MEMORY, MODELS};
 use log::{info, warn};
 use rusqlite::{TransactionBehavior, params};
 use std::collections::HashMap;
@@ -77,6 +78,21 @@ pub struct Evolver {
     pub chat_model: String,
 }
 
+/// The active LoRA adapter after `edits`, starting from `adapter` (TASKS.md D68 (3)).
+fn adapted<'a>(
+    mut adapter: Option<String>,
+    edits: impl IntoIterator<Item = &'a Edit>,
+) -> Option<String> {
+    for edit in edits {
+        match edit {
+            Edit::Model(sha256, true) => adapter = Some(sha256.clone()),
+            Edit::Model(sha256, false) if adapter.as_ref() == Some(sha256) => adapter = None,
+            _ => {}
+        }
+    }
+    adapter
+}
+
 impl Evolver {
     /// The gate for the next step, unless `/ely` was wiped since `since`.
     async fn step(&self, since: i64) -> Result<RwLockReadGuard<'_, ()>, Error> {
@@ -86,6 +102,24 @@ impl Evolver {
             return Err(Error::Failed("cancelled".to_owned()));
         }
         Ok(gate)
+    }
+
+    /// The chat model's active LoRA adapter; refuses as `Invalid` a model edit of `edits` that names no adapter of the chat model.
+    fn adapter(&self, edits: &[Edit]) -> Result<Option<String>, Error> {
+        let conn = MODELS
+            .path(&self.elyd.root, now_ms())
+            .and_then(|path| MODELS.open(&path))
+            .map_err(Error::failed)?;
+        for edit in edits {
+            if let Edit::Model(sha256, _) = edit
+                && !models::adapts(&conn, sha256, &self.chat_model).map_err(Error::failed)?
+            {
+                return Err(Error::Invalid(format!(
+                    "model:{sha256} is no LoRA adapter of the chat model"
+                )));
+            }
+        }
+        models::active_adapter(&conn, &self.chat_model).map_err(Error::failed)
     }
 
     async fn layer_on(&self, since: i64, layer: &str) -> Result<bool, Error> {
@@ -105,8 +139,13 @@ impl Evolver {
         Ok(vectors)
     }
 
-    /// How close the local chat model, recalling from the memory store at `memories`, answers `case` to its expected reply.
-    async fn score(&self, since: i64, memories: &Path, case: &Case) -> Result<f64, Error> {
+    /// How close the local chat model `model`, recalling from the memory store at `memories`, answers `case` to its expected reply.
+    async fn score(
+        &self,
+        since: i64,
+        (memories, model): (&Path, &str),
+        case: &Case,
+    ) -> Result<f64, Error> {
         let caller = Caller {
             uid: Some(self.elyd.owner),
             app: case.app.clone(),
@@ -123,7 +162,7 @@ impl Evolver {
             memory::search(&conn, &case.input, &vector, &scopes, RECALLED)?
         };
         let body = serde_json::json!({
-            "model": self.chat_model,
+            "model": model,
             "messages": [
                 {"role": "system", "content": crate::chat::memories(hits)},
                 {"role": "user", "content": case.input},
@@ -149,12 +188,12 @@ impl Evolver {
     async fn scores(
         &self,
         since: i64,
-        memories: &Path,
+        evaluated: (&Path, &str),
         cases: &[&Case],
     ) -> Result<Vec<f64>, Error> {
         let mut scores = Vec::with_capacity(cases.len());
         for case in cases {
-            scores.push(self.score(since, memories, case).await?);
+            scores.push(self.score(since, evaluated, case).await?);
         }
         Ok(scores)
     }
@@ -178,7 +217,7 @@ impl Evolver {
             let _gate = self.step(since).await?;
             self.recall.revector_all().await?;
         }
-        let (cases, proposals, current, known) = {
+        let (cases, proposals, current, known, adapter) = {
             let _gate = self.step(since).await?;
             remember::duplicates(root, now_ms())?;
             crate::profile::propose(root, now_ms())?;
@@ -197,7 +236,17 @@ impl Evolver {
                         .collect()
                 })
                 .map_err(sql)?;
-            (cases(&journal, &conn)?, pending(&conn)?, current, known)
+            let adapter = self.adapter(&[])?;
+            (
+                cases(&journal, &conn)?,
+                pending(&conn)?,
+                current,
+                known,
+                adapter,
+            )
+        };
+        let serving = |edits: Vec<&Edit>| {
+            models::served(&self.chat_model, adapted(adapter.clone(), edits).as_deref())
         };
         let mut outcome = Outcome {
             cases: cases.len(),
@@ -221,7 +270,9 @@ impl Evolver {
                 let _gate = self.step(since).await?;
                 copy(root, &[], current)?
             };
-            let scores = self.scores(since, &path, &missing).await?;
+            let scores = self
+                .scores(since, (&path, &serving(Vec::new())), &missing)
+                .await?;
             let _gate = self.step(since).await?;
             let conn = open(root)?;
             for (case, score) in missing.iter().zip(scores) {
@@ -248,7 +299,9 @@ impl Evolver {
             let checked = match edits(&body) {
                 Ok((summary, edits)) => {
                     let _gate = self.step(since).await?;
-                    sourced(&journal, &edits).map(|()| (summary, edits))
+                    sourced(&journal, &edits)
+                        .and_then(|()| self.adapter(&edits))
+                        .map(|_| (summary, edits))
                 }
                 Err(reason) => Err(Error::Invalid(reason)),
             };
@@ -279,7 +332,9 @@ impl Evolver {
                 }
                 Err(e) => return Err(e),
             };
-            let scores = self.scores(since, &path, &all).await?;
+            let scores = self
+                .scores(since, (&path, &serving(edits.iter().collect())), &all)
+                .await?;
             let score = mean(&scores);
             let _gate = self.step(since).await?;
             let mut conn = open(root)?;
@@ -326,7 +381,10 @@ impl Evolver {
             copy(root, &together, current)
         };
         let (base_memories, scores) = match path {
-            Ok((path, base)) => (base, Some(self.scores(since, &path, &all).await?)),
+            Ok((path, base)) => {
+                let model = serving(passing.iter().flat_map(|passed| &passed.3).collect());
+                (base, Some(self.scores(since, (&path, &model), &all).await?))
+            }
             Err(Error::NotFound(reason)) => {
                 warn!("elyd: proposals {ids:?} do not apply together: {reason}");
                 (Vec::new(), None)

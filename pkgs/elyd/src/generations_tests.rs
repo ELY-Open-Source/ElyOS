@@ -8,9 +8,17 @@ use tempfile::TempDir;
 fn root() -> TempDir {
     store::register_vec().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for sub in ["memory", "evolution", "journal"] {
+    for sub in ["memory", "evolution", "journal", "models"] {
         std::fs::create_dir(dir.path().join(sub)).unwrap();
     }
+    MODELS
+        .open(&dir.path().join("models/models.sqlite"))
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO models VALUES ('c', 'c.gguf', 'chat', 'c', NULL, 1, 'MIT', 0, 1);
+             INSERT INTO models VALUES ('a0', 'a0.gguf', 'lora', 'a', 'c', 1, 'MIT', 0, 1), ('a1', 'a1.gguf', 'lora', 'a', 'c', 1, 'MIT', 0, 1), ('a2', 'a2.gguf', 'lora', 'a', 'c', 1, 'MIT', 0, 1);",
+        )
+        .unwrap();
     MEMORY
         .open(&dir.path().join("memory/memory.sqlite"))
         .unwrap()
@@ -39,6 +47,7 @@ fn a_body_gives_its_summary_and_edits_and_any_other_is_no_proposal() {
         {"target": "memory:3", "after": null},
         {"target": "profile:tone", "after": {"value": "short"}},
         {"target": "profile:tone", "after": null},
+        {"target": format!("model:{}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), "after": {"active": true}},
     ]});
     assert_eq!(
         edits(&body.to_string()).unwrap(),
@@ -49,6 +58,10 @@ fn a_body_gives_its_summary_and_edits_and_any_other_is_no_proposal() {
                 Edit::Memory(Some(3), None),
                 Edit::Profile("tone".to_owned(), Some("short".to_owned())),
                 Edit::Profile("tone".to_owned(), None),
+                Edit::Model(
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+                    true
+                ),
             ]
         )
     );
@@ -67,6 +80,11 @@ fn a_body_gives_its_summary_and_edits_and_any_other_is_no_proposal() {
         serde_json::json!(["s", [{"target": "memory:1", "after": null}]]),
         serde_json::json!({"summary": "s", "changes": [{"target": "memory", "after": ["fact", "personal", "t", "user", "user"]}]}),
         serde_json::json!({"summary": "s", "changes": [{"target": "profile:a", "after": ["v"]}]}),
+        serde_json::json!({"summary": "s", "changes": [{"target": "model:abc", "after": {"active": true}}]}),
+        serde_json::json!({"summary": "s", "changes": [{"target": format!("model:{}", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), "after": {"active": true}}]}),
+        serde_json::json!({"summary": "s", "changes": [{"target": format!("model:{}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), "after": null}]}),
+        serde_json::json!({"summary": "s", "changes": [{"target": format!("model:{}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), "after": {"active": "yes"}}]}),
+        serde_json::json!({"summary": "s", "changes": [{"target": format!("model:{}", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), "after": {"active": true, "x": 1}}]}),
         memory("kind", "x"),
         memory("source_kind", "web"),
         memory("text", ""),
@@ -154,8 +172,12 @@ fn cosine_of_unlike_lengths_or_a_zero_vector_is_an_error() {
     assert!(cosine(&[0.0, 0.0], &[1.0, 0.0]).is_err());
 }
 
-/// What the memory and profile hold: every memory's row, and every profile key's value and generation.
-type State = (BTreeMap<i64, Row>, BTreeMap<String, (String, i64)>);
+/// What the memory, profile and models hold: every memory's row, every profile key's value and generation, and the active LoRA adapter.
+type State = (
+    BTreeMap<i64, Row>,
+    BTreeMap<String, (String, i64)>,
+    Option<String>,
+);
 
 fn state(root: &Path) -> State {
     let memories = open_memory(root).unwrap();
@@ -196,7 +218,15 @@ fn state(root: &Path) -> State {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    (rows, profile)
+    let adapter = MODELS
+        .open(&root.join("models/models.sqlite"))
+        .unwrap()
+        .query_row("SELECT sha256 FROM active WHERE role = 'lora'", [], |row| {
+            row.get(0)
+        })
+        .optional()
+        .unwrap();
+    (rows, profile, adapter)
 }
 
 /// One change a generated proposal makes; a memory is picked by its place among those there are.
@@ -207,6 +237,7 @@ enum Step {
     Delete(usize),
     Set(u8, String),
     Unset(u8),
+    Model(u8, bool),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -216,6 +247,7 @@ fn step() -> impl Strategy<Value = Step> {
         any::<usize>().prop_map(Step::Delete),
         (0u8..3, "[a-z]{1,6}").prop_map(|(key, value)| Step::Set(key, value)),
         (0u8..3).prop_map(Step::Unset),
+        (0u8..3, any::<bool>()).prop_map(|(adapter, active)| Step::Model(adapter, active)),
     ]
 }
 
@@ -235,6 +267,7 @@ fn proposal(root: &Path, steps: &[Step]) -> Vec<Edit> {
             }
             Step::Set(key, value) => Some(Edit::Profile(format!("k{key}"), Some(value.clone()))),
             Step::Unset(key) => Some(Edit::Profile(format!("k{key}"), None)),
+            Step::Model(adapter, active) => Some(Edit::Model(format!("a{adapter}"), *active)),
             _ => None,
         })
         .collect()
@@ -335,15 +368,17 @@ proptest! {
     }
 }
 
-/// The memories of `root` by content, IDs left out, and its profile.
-fn contents(root: &Path) -> (Vec<String>, BTreeMap<String, (String, i64)>) {
-    let (rows, profile) = state(root);
+type Contents = (Vec<String>, BTreeMap<String, (String, i64)>, Option<String>);
+
+/// The memories of `root` by content, IDs left out, its profile and active LoRA adapter.
+fn contents(root: &Path) -> Contents {
+    let (rows, profile, adapter) = state(root);
     let mut rows: Vec<String> = rows
         .values()
         .map(|row| serde_json::to_string(row).unwrap())
         .collect();
     rows.sort();
-    (rows, profile)
+    (rows, profile, adapter)
 }
 
 proptest! {
@@ -369,7 +404,7 @@ proptest! {
             }
         }
         let (pick, first) = (pick % (seen.len() - 1), first % (seen.len() - 1));
-        let (to, (mut rows, profile)) = seen[pick.min(first)].clone();
+        let (to, (mut rows, profile, adapter)) = seen[pick.min(first)].clone();
         rows.extend(
             added
                 .iter()
@@ -381,7 +416,7 @@ proptest! {
             rollback(root, seen[pick.max(first)].0).unwrap();
         }
         rollback(root, to).unwrap();
-        prop_assert_eq!(contents(root), (rows, profile));
+        prop_assert_eq!(contents(root), (rows, profile, adapter));
     }
 }
 

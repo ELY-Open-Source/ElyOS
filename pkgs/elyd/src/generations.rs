@@ -2,7 +2,8 @@
 
 use crate::bus::{Error, now_ms};
 use crate::memory::{self, Row};
-use crate::store::{self, EVOLUTION, MEMORY};
+use crate::models;
+use crate::store::{self, EVOLUTION, MEMORY, MODELS};
 use log::{info, warn};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
@@ -19,6 +20,17 @@ pub fn sql(e: rusqlite::Error) -> Error {
 
 pub fn memory_sql(e: rusqlite::Error) -> Error {
     Error::failed(format!("memory.sqlite: {e}"))
+}
+
+fn open_models(root: &Path) -> Result<Connection, Error> {
+    MODELS
+        .path(root, now_ms())
+        .and_then(|path| MODELS.open(&path))
+        .map_err(Error::failed)
+}
+
+fn models_sql(e: rusqlite::Error) -> Error {
+    Error::failed(format!("models.sqlite: {e}"))
 }
 
 pub fn open(root: &Path) -> Result<Connection, Error> {
@@ -151,11 +163,12 @@ struct Value {
     value: String,
 }
 
-/// One change of a proposal: a memory (`None`: a new one) and what it becomes (`None`: deleted), or a profile key and its value.
+/// One change of a proposal: a memory (`None`: a new one) and what it becomes (`None`: deleted), a profile key and its value, or a LoRA adapter and whether it is the active one.
 #[derive(Debug, PartialEq)]
 pub enum Edit {
     Memory(Option<i64>, Option<Written>),
     Profile(String, Option<String>),
+    Model(String, bool),
 }
 
 /// `value` as `T` when it is a JSON object; serde would also take an array for a struct.
@@ -232,6 +245,16 @@ pub fn edits(body: &str) -> Result<(String, Vec<Edit>), String> {
                     key.to_owned(),
                     after::<Value>(target, change.after)?.map(|value| value.value),
                 )),
+                Some(("model", sha256))
+                    if sha256.len() == 64
+                        && sha256
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) =>
+                {
+                    let active: models::Active =
+                        object(&format!("the change of {target}"), change.after)?;
+                    Ok(Edit::Model(sha256.to_owned(), active.active))
+                }
                 _ => Err(format!("{target} is no target a proposal can change")),
             }
         })
@@ -302,7 +325,7 @@ fn json<T: serde::Serialize>(value: &T) -> Result<String, Error> {
     serde_json::to_string(value).map_err(|e| Error::failed(format!("a change as JSON: {e}")))
 }
 
-/// Applies the memory edits of `edits` to `conn` stamped `(now, generation)`, each with its vector from `vectors`; the profile edits are left `None`.
+/// Applies the memory edits of `edits` to `conn` stamped `(now, generation)`, each with its vector from `vectors`; the profile and model edits are left `None`.
 pub fn apply_memory(
     conn: &Connection,
     edits: &[Edit],
@@ -714,6 +737,24 @@ pub fn restore(root: &Path, to: i64, undone: &[i64], restored: &[Undo]) -> Resul
         }
     }
     tx.commit().map_err(memory_sql)?;
+    let mut models_conn = open_models(root)?;
+    let modeled = models_conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(models_sql)?;
+    for (target, before, ..) in restored {
+        if let Some(sha256) = target.strip_prefix("model:") {
+            let before: models::Active = before
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|e| Error::failed(format!("the change of {target}: {e}")))?
+                .ok_or_else(|| {
+                    Error::failed(format!("the change of {target} has no state before it"))
+                })?;
+            models::put_active(&modeled, sha256, before.active).map_err(Error::failed)?;
+        }
+    }
+    modeled.commit().map_err(models_sql)?;
     let mut conn = open(root)?;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -761,7 +802,7 @@ pub fn restore(root: &Path, to: i64, undone: &[i64], restored: &[Undo]) -> Resul
     Ok(summary)
 }
 
-/// Writes `passing` as the new generation after `current`, with `(cases, scores, whole)`, unless a layer of theirs is off now (`None`) or the memories are no longer `base`, the ones evaluated; its ID and summary. Both transactions are open before either commits, `memory.sqlite` first.
+/// Writes `passing` as the new generation after `current`, with `(cases, scores, whole)`, unless a layer of theirs is off now (`None`) or the memories are no longer `base`, the ones evaluated; its ID and summary. The transactions are all open before any commits: `memory.sqlite`, `models.sqlite`, then `evolution.sqlite`.
 pub fn commit(
     root: &Path,
     current: i64,
@@ -800,6 +841,10 @@ pub fn commit(
         .iter()
         .map(|(_, _, _, edits, vectors)| apply_memory(&written, edits, vectors, (now, next)))
         .collect::<Result<Vec<_>, _>>()?;
+    let mut models_conn = open_models(root)?;
+    let modeled = models_conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(models_sql)?;
     let summary = passing
         .iter()
         .map(|passed| passed.2.as_str())
@@ -817,18 +862,23 @@ pub fn commit(
     .map_err(sql)?;
     for ((id, layer, _, edits, _), recorded) in passing.iter().zip(recorded) {
         for (edit, change) in edits.iter().zip(recorded) {
-            let (target, before, after) = match (edit, change) {
-                (_, Some(change)) => change,
+            let made = match (edit, change) {
+                (_, Some(change)) => vec![change],
                 (Edit::Profile(key, value), None) => {
-                    apply_profile(&tx, key, value.as_deref(), next)?
+                    vec![apply_profile(&tx, key, value.as_deref(), next)?]
+                }
+                (Edit::Model(sha256, active), None) => {
+                    models::activate(&modeled, sha256, *active).map_err(Error::failed)?
                 }
                 (Edit::Memory(..), None) => unreachable!("every memory edit is recorded"),
             };
-            tx.execute(
-                "INSERT INTO changes (generation, layer, target, before, after) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![next, layer, target, before, after],
-            )
-            .map_err(sql)?;
+            for (target, before, after) in made {
+                tx.execute(
+                    "INSERT INTO changes (generation, layer, target, before, after) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![next, layer, target, before, after],
+                )
+                .map_err(sql)?;
+            }
         }
         tx.execute(
             "UPDATE proposals SET status = 'accepted' WHERE id = ?1",
@@ -844,6 +894,7 @@ pub fn commit(
         .map_err(sql)?;
     }
     written.commit().map_err(memory_sql)?;
+    modeled.commit().map_err(models_sql)?;
     tx.commit().map_err(sql)?;
     Ok(Some((next, summary)))
 }
