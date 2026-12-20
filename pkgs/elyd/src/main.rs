@@ -6,6 +6,7 @@ mod chat;
 mod chunk;
 mod collect;
 mod collect_wire;
+mod config;
 mod confirm;
 mod evolution;
 mod evolve;
@@ -147,6 +148,7 @@ fn run() -> Result<Infallible, String> {
     let owners = zbus::blocking::fdo::DBusProxy::new(&connection)
         .and_then(|bus| bus.receive_name_owner_changed())
         .map_err(|e| format!("watching the bus's names: {e}"))?;
+    config::follow(Arc::clone(&watching), &connection)?;
     connection
         .request_name("org.elyos.Ely")
         .map_err(|e| format!("taking org.elyos.Ely: {e}"))?;

@@ -1403,7 +1403,10 @@
   - 实现：`ely-configd`（elyd 包的程序，root，`org.elyos.Config`）：`Upgrade() → t id`（只收 root，`Busy` 串行；worktree 里 `nix flake update elyos`，没变返回 0；提交 `proposal <id>`，发 `Proposed`，后台 `nix build`、发 `Built`，`test` → profile → `boot` 切换，`main` 快进并写 note，发 `Applied`；失败恢复上一代、发 `Failed`）；启动时 `main` 按 note 跟随运行中的系统，发 `RolledBack`。`modules/nixos/ely-config`：`ely.config.enable`、总线策略、`ely-upgrade` 服务与每天的定时器。规范：`docs/elyd.md` 第 6 节，版本 26。
   - 测试：`test-upgrade`（输入没变返回 0、非 root 被拒、定时器的服务升级并切换、激活失败的一代不改系统与 `main`、回退后 `main` 跟随）。
   - 审查：第 1 轮 PASS。
-- [ ] T69a elyd 订阅配置通道的结果信号（PRD 3 边界，`docs/elyd.md` 第 4、6 节，`docs/ely-data.md` 第 8 节）：发送方须是 `org.elyos.Config` 的持有者；`Proposed` 建 `config_proposals` 行、其余改状态，各写 `config.<结果>` 审计。VM 测试：`Upgrade` 的提议在 elyd 里成为 `applied`、`failed`。
+- [x] T69a elyd 订阅配置通道的结果信号（PRD 3 边界，`docs/elyd.md` 第 4、6 节，`docs/ely-data.md` 第 8 节）：发送方须是 `org.elyos.Config` 的持有者；`Proposed` 建 `config_proposals` 行、其余改状态，各写 `config.<结果>` 审计。VM 测试：`Upgrade` 的提议在 elyd 里成为 `applied`、`failed`。
+  - 实现：`pkgs/elyd/src/config.rs`：匹配规则 `sender=org.elyos.Config` 的信号在自己的线程里逐个处理，持清除的读锁写 `config_proposals`（`Proposed` 建行、`Built` 不改、其余改状态，缺行记错误日志）并写 elyd 自己的 `config.*` 审计；elyd 在占用总线名之前订阅。规范：`docs/elyd.md` 第 4、6 节，版本 27。
+  - 测试：`test-upgrade` 加 elyd（成功的提议 `applied` 并有 proposed、built、applied 三行审计；激活失败的 `failed`；回退后原提议 `failed`，`config.rolled_back` 带日志）；`config::tests`。
+  - 审查：第 1 轮 PASS。
 - [ ] T69b `test-boot` 交接截图在负载下失败（第 2 次，按 AGENTS.md 自进化另开）：8831ba1 的整套 verify 中交接比对 `raw-00218.ppm` 与启动画面 59972 个像素有 57940 个不同（最大差 223），单跑 b9e8f27 通过；上一次见 T53 的观察。先在并行负载下复现、定位截图与“首帧已换上”“卡片打开”的时间对应在负载下错在哪里，再改测试或代码的根因；完成标准同 T36 的修复：负载下改前失败、改后通过，无负载与有负载各 5 次通过。
 - [ ] T70 非 Nix 二进制（PRD 4.3）：默认 `programs.nix-ld`、Flatpak（Flathub 远端）、Distrobox。VM 测试 nix-ld 运行非 Nix 程序、远端已配置。
 - [ ] T71 ElyOffice 纳入（PRD 4.4 第 1、4、5、6 条）：flake input，设为默认文档应用；ElyAgent 作 elyd 图形前端的接线（查不到接口写“不知道”）。VM 打开 odt 截图。

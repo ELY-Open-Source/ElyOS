@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 26。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 27。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -146,7 +146,7 @@
 | `skills.draft` | 起草的 Skill 名 | `{"commands", "permissions"}`：流程的命令与清单 |
 | `Evolution.SetLayer` | 层 | `true` 或 `false` |
 | `Chat.Feedback` | `request` | 信号 |
-| `config.proposed`、`config.built`、`config.applied`、`config.rejected`、`config.failed`、`config.rolled_back` | 提议 ID | 补丁或日志摘要 |
+| `config.proposed`、`config.built`、`config.applied`、`config.rejected`、`config.failed`、`config.rolled_back` | 提议 ID | `config.proposed` 为补丁，`config.built` 为构建出的系统路径，`config.failed`、`config.rolled_back` 为日志，其余为空（T69a） |
 | `Evolution.Wipe` | `/ely` | 空 |
 
 `Evolution.Wipe` 的这一行写在清除之后新建的 journal 分片里（`docs/ely-data.md` 第 9 节）。
@@ -181,7 +181,7 @@
 - `Apply(t id, s closure)`：`closure` 必须等于该提议 `Built` 给出的路径，否则 `Invalid`。polkit 动作 `org.elyos.config.apply`，规则 `auth_admin`（每次都要认证，不保留），认证对话框的说明含提议 ID 与 `closure`。通过后把系统切换到 `closure`：先 `switch-to-configuration test`，再把系统 profile 设为它，再 `switch-to-configuration boot`；切换成功后 `main` 才快进到 `proposal/<id>` 并写上 note，删 worktree 与分支，发 `Applied(t id)`。
 - `Reject(t id)`：删 worktree 与分支，发 `Rejected(t id)`。
 - 后台自动更新（T69，TASKS.md D73）：`Upgrade() → t id` 只接受 root 的调用（定时器 `ely-upgrade.timer` 每天一次，`Persistent`，其服务 `ely-upgrade` 以 root 调用），同时只有一次，正在进行时返回 `Busy`。它建新提议的 worktree，`nix flake update elyos`；`flake.lock` 没变时删去 worktree 与分支，返回 0，不发信号；变了就提交（信息为 `proposal <id>`、空行、`upgrade`），发 `Proposed(id, "ely-upgrade", "", "[]")`（`patch` 为空的 JSON Patch：`ely-settings.json` 没变），返回 `id`；随后在后台 Build、Apply（不经 polkit，`Built` 的 `settings_diff` 为 `[]`）。返回之前的失败作为错误 `Failed` 返回给调用方；之后的失败发 `Failed`，删 worktree 与分支。`flake.lock` 与 `ely-settings.json` 一样，只在 Apply 成功后进入 `main`。错误名前缀 `org.elyos.Config.Error.`：`Denied`、`Busy`、`Failed`、`Invalid`。
-- 结果信号 `Proposed`、`Built`、`Applied`、`Rejected`、`Failed`、`RolledBack` 是广播；elyd 订阅它们（发送方必须是 `org.elyos.Config` 的持有者），据此更新 `config_proposals` 的状态并审计（第 4 节）。
+- 结果信号 `Proposed`、`Built`、`Applied`、`Rejected`、`Failed`、`RolledBack` 是广播；elyd 订阅它们（匹配规则的 `sender` 为 `org.elyos.Config`，总线只送来该名持有者发的），据此更新 `config_proposals` 的状态并审计（第 4 节，T69a）：`Proposed` 在没有这一行时建行（`created_at` 为收到的时刻），`Built` 不改状态，其余改状态；要改状态的行不在时记错误日志，审计照写；每个信号都持清除的读锁。
 
 ### 失败回滚
 
@@ -249,3 +249,4 @@
 | 24 | 第 7 节：MCP 服务为 `ely-mcp`，工具的参数、结果与错误，注册表的模块（T65，D69）。 |
 | 25 | 第 8 节：SDK（T66，D70）；版本记录改为第 9 节。 |
 | 26 | 第 6 节：主机 flake 的 `elyos` input；`main` 的 note 记下每个提交构建出的系统，取代 `system.configurationRevision`；Build 用 `nix build`；Apply 的切换步骤与失败时的恢复；`Upgrade() → t id` 的提议、信号与错误；启动时 `main` 按 note 跟随运行中的系统（T69，D73，T45 未解决 (3)）。 |
+| 27 | 第 4、6 节：elyd 订阅配置通道的结果信号，`config.*` 审计的 `detail`（T69a）。 |

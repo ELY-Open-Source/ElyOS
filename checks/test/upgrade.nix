@@ -1,14 +1,29 @@
-# Background upgrade through the configuration channel (PRD 4.6, T69, TASKS.md D73): ely-upgrade calls Upgrade, which updates the host flake's ElyOS input in a proposal's worktree, builds it, switches to it and moves main; a generation that fails to activate leaves the system and main where they were; after a boot falls back, main follows the running system. The ElyOS input is a local stand-in whose systems are this machine's specialisations (no build inside the VM).
+# Background upgrade through the configuration channel (PRD 4.6, T69, TASKS.md D73): ely-upgrade calls Upgrade, which updates the host flake's ElyOS input in a proposal's worktree, builds it, switches to it and moves main; a generation that fails to activate leaves the system and main where they were; after a boot falls back, main follows the running system; elyd follows each proposal's results into config_proposals and audits them (T69a). The ElyOS input is a local stand-in whose systems are this machine's specialisations (no build inside the VM).
 { pkgs, self, ... }:
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
     name = "upgrade";
     node.specialArgs = { inherit self; };
     nodes.machine =
-      { self, lib, ... }:
+      {
+        self,
+        lib,
+        config,
+        ...
+      }:
       {
         imports = [ self.nixosModules.default ];
-        ely.config.enable = true;
+        ely = {
+          config.enable = true;
+          kernel.enable = true;
+          ai = {
+            enable = true;
+            owner = "alice";
+            models = import ./lib/models.nix { inherit pkgs; };
+          };
+        };
+        systemd.services.llama-cpp.serviceConfig.ExecStart =
+          lib.mkForce "${pkgs.python3.interpreter} ${./lib/inference-stub.py} ${config.ely.ai.socket} /run/ely-inference/hold";
         nix = {
           enable = true;
           settings = {
@@ -22,6 +37,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         environment.systemPackages = [
           pkgs.git
           pkgs.dbus
+          pkgs.sqlite
         ];
         users.users.alice.isNormalUser = true;
         specialisation = {
@@ -39,6 +55,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         inherit (nodes.machine.specialisation) upgraded broken;
       in
       ''
+        import json
         import shlex
 
         original = "${nodes.machine.system.build.toplevel}"
@@ -72,12 +89,23 @@ if pkgs.stdenv.hostPlatform.isLinux then
                     found[-1].append(line.strip())
             return [s for s in found if s is not None]
 
+        # Read as elyd, so no file of /ely comes to belong to root.
+        def rows(path, sql):
+            return json.loads(machine.succeed(f"runuser -u elyd -- sqlite3 -cmd '.timeout 5000' -json {path} {shlex.quote(sql)}") or "[]")
+
+        def proposal(id):
+            return rows("/ely/evolution/evolution.sqlite", f"SELECT app, reason, patch, status FROM config_proposals WHERE id = {id}")
+
+        def audited(id):
+            return [(row["app"], row["action"], row["decision"], row["detail"]) for shard in machine.succeed("ls /ely/journal/*.sqlite").split() for row in rows(shard, f"SELECT app, action, decision, detail FROM audit WHERE action LIKE 'config.%' AND target = '{id}' ORDER BY id")]
+
         def no_proposal_left():
             assert machine.succeed("git -C /etc/nixos worktree list").count("\n") == 1
             assert machine.succeed("git -C /etc/nixos branch --list 'proposal/*'").strip() == ""
 
         # Without the installer's /etc/nixos ely-configd fails to start.
         machine.wait_until_succeeds("systemctl is-failed ely-configd.service")
+        machine.wait_for_unit("elyd.service")
         machine.succeed("systemd-run --unit=config-signals dbus-monitor --system \"type='signal',sender='org.elyos.Config'\"")
 
         with subtest("The installer's host flake: main locks the stand-in at this system and is noted with it"):
@@ -113,6 +141,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert members[1][1:3] == ["uint64 2", 'string "[]"'] and members[2][1:] == ["uint64 2"], members
             no_proposal_left()
             upgraded_main = main()
+            machine.wait_until_succeeds("runuser -u elyd -- sqlite3 -cmd '.timeout 5000' /ely/evolution/evolution.sqlite \"SELECT status FROM config_proposals WHERE id = 2\" | grep -qx applied")
+            assert proposal(2) == [{"app": "ely-upgrade", "reason": "", "patch": "[]", "status": "applied"}], proposal(2)
+            assert audited(2) == [("elyd", "config.proposed", "allowed", "[]"), ("elyd", "config.built", "allowed", upgraded), ("elyd", "config.applied", "allowed", "")], audited(2)
 
         with subtest("A generation that fails to activate leaves the system, its profile and main as they were"):
             release(broken)
@@ -128,6 +159,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert machine.succeed("readlink -f /nix/var/nix/profiles/system").strip() == upgraded
             assert main() == upgraded_main and noted() == upgraded
             no_proposal_left()
+            machine.wait_until_succeeds("runuser -u elyd -- sqlite3 -cmd '.timeout 5000' /ely/evolution/evolution.sqlite \"SELECT status FROM config_proposals WHERE id = 3\" | grep -qx failed")
+            assert [action for _, action, _, _ in audited(3)] == ["config.proposed", "config.built", "config.failed"], audited(3)
 
         with subtest("After a boot falls back to the installed system, main follows it and the upgrade is rolled back"):
             machine.succeed(f"{original}/bin/switch-to-configuration test")
@@ -137,6 +170,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert rolled_back[:2] == ["RolledBack", "uint64 2"], rolled_back
             assert main() == installed and noted() == original
             assert machine.succeed("git -C /etc/nixos status --porcelain").strip() == ""
+            machine.wait_until_succeeds("runuser -u elyd -- sqlite3 -cmd '.timeout 5000' /ely/evolution/evolution.sqlite \"SELECT status FROM config_proposals WHERE id = 2\" | grep -qx failed")
+            assert audited(2)[-1][1] == "config.rolled_back" and f"running {original}" in audited(2)[-1][3], audited(2)
       '';
   }
 else
