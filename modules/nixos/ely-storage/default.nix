@@ -63,6 +63,8 @@ in
           # docs/elyd.md section 6
           "/etc/nixos"
           "/var/lib/ely-configd"
+          # ely.boot.secureBoot's keys (TASKS.md D71)
+          "/var/lib/sbctl"
         ];
         files = [ "/etc/machine-id" ];
       };

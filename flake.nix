@@ -17,6 +17,15 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     impermanence.url = "github:nix-community/impermanence";
+    # v1.2.0, the release D45 names.
+    lanzaboote = {
+      url = "github:nix-community/lanzaboote/v1.2.0";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        crane.follows = "crane";
+        rust-overlay.follows = "rust-overlay";
+      };
+    };
     # ELYTerminal v0.2.10, the release on the GPUI and component revs pkgs/Cargo.toml pins (D29 (2)).
     elyterminal = {
       url = "github:ELY-Open-Source/ELYTerminal/ae0ff9e452b5884900e3a764b7e6fb94fed37fd7";
@@ -33,6 +42,7 @@
       crane,
       disko,
       impermanence,
+      lanzaboote,
       elyterminal,
     }:
     let
@@ -88,7 +98,9 @@
             home-manager.nixosModules.home-manager
             disko.nixosModules.disko
             impermanence.nixosModules.impermanence
+            lanzaboote.nixosModules.lanzaboote
             ./modules/nixos/ely-ai
+            ./modules/nixos/ely-boot
             ./modules/nixos/ely-desktop
             ./modules/nixos/ely-kernel
             ./modules/nixos/ely-mcp
