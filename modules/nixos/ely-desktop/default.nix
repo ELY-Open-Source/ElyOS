@@ -27,6 +27,7 @@ in
     ./fonts.nix
     ./services.nix
     ./binaries.nix
+    ./office.nix
   ];
 
   options.ely.desktop = {

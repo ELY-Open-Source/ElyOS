@@ -35,6 +35,27 @@
         "type": "github"
       }
     },
+    "elyoffice": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797754723,
+        "narHash": "sha256-jhqbd4AGC8X1Ezgk9KfiFi/c7rzIXXdnmQHqAvZr2NI=",
+        "owner": "ELY-Open-Source",
+        "repo": "ElyOffice",
+        "rev": "83ed693fef47dc1c69b66e766ad029d50193bd5e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ELY-Open-Source",
+        "repo": "ElyOffice",
+        "rev": "83ed693fef47dc1c69b66e766ad029d50193bd5e",
+        "type": "github"
+      }
+    },
     "elyterminal": {
       "flake": false,
       "locked": {
@@ -215,6 +236,7 @@
       "inputs": {
         "crane": "crane",
         "disko": "disko",
+        "elyoffice": "elyoffice",
         "elyterminal": "elyterminal",
         "home-manager": "home-manager",
         "impermanence": "impermanence",

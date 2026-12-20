@@ -1,0 +1,80 @@
+# ElyOffice (TASKS.md T71): its document apps are the defaults for the types ElyOffice lists for them, and opening an ODT file in the session opens it in ElyDoc, which loads it and draws it.
+{ pkgs, self, ... }:
+let
+  desktop = import ./lib/desktop.nix {
+    inherit pkgs self;
+    user = "alice";
+  };
+  office = self.packages.${pkgs.stdenv.hostPlatform.system}.ely-office or null;
+  # The smallest ODF text document: the uncompressed mimetype first, the manifest and one paragraph.
+  odt = pkgs.runCommand "plan.odt" { nativeBuildInputs = [ pkgs.zip ]; } ''
+    mkdir META-INF
+    printf %s application/vnd.oasis.opendocument.text > mimetype
+    cat > META-INF/manifest.xml <<'EOF'
+    <?xml version="1.0" encoding="UTF-8"?>
+    <manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">
+      <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+      <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+    </manifest:manifest>
+    EOF
+    cat > content.xml <<'EOF'
+    <?xml version="1.0" encoding="UTF-8"?>
+    <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">
+      <office:body><office:text><text:p>ElyOS</text:p></office:text></office:body>
+    </office:document-content>
+    EOF
+    zip -X -0 $out mimetype
+    zip -X -r $out META-INF content.xml
+  '';
+in
+if office != null then
+  pkgs.testers.runNixOSTest {
+    name = "office";
+    nodes.machine = {
+      imports = [ desktop.node ];
+      environment.systemPackages = [ pkgs.xdg-utils ];
+    };
+    extraPythonPackages = python: [ python.pillow ];
+    testScript = ''
+      ${desktop.pythonHelpers}
+      ${desktop.ipcHelpers}
+      ${desktop.pointerHelpers}
+      ${desktop.imageHelpers}
+
+      DOCUMENT_APPS = ["ely-doc", "ely-table", "ely-show", "ely-pdf", "ely-mark"]
+      TYPES = [line.split("\t") for line in open("${office.types}").read().splitlines() if line]
+
+      machine.start()
+      wait_for_shell(machine)
+
+      with subtest("Each type ElyOffice lists for a document app opens in that app by default"):
+          for app, _, mime in TYPES:
+              chosen = machine.succeed(user_shell(f"xdg-mime query default {mime}")).strip()
+              if app in DOCUMENT_APPS:
+                  assert chosen == f"{app}.desktop", (mime, chosen)
+
+      with subtest("Opening an ODT file opens it in ElyDoc, which loads it and draws it"):
+          machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote('hl.config({ animations = { enabled = false } })')}"))
+          output = machine.succeed(user_shell(f"{QS} ipc call background toggle 2>&1"))
+          assert output == "", repr(output)
+          wait_for_output(machine, user_shell(f"{QS} ipc call background pausedScreens"), lambda output: output.strip() != "")
+          screen = monitor()
+          corner = (1, round(screen["height"] / screen["scale"]) - 1)
+          pointer_at(*corner)
+          baseline = screenshot("baseline")
+          machine.succeed(user_shell("cp ${odt} ~/plan.odt && chmod u+w ~/plan.odt"))
+          machine.succeed(user_shell("setsid -f xdg-open ~/plan.odt > /tmp/ely-office.log 2>&1"))
+          clients = wait_json("hyprctl -i 0 -j clients", lambda clients: any(c["class"] == "ely-doc" and c["mapped"] for c in clients))
+          client = next(c for c in clients if c["class"] == "ely-doc")
+          machine.log(f"ElyDoc's window: {client['title']!r} at {client['at']}, {client['size']}")
+          (x, y), (width, height) = client["at"], client["size"]
+          opening = wait_for_drawn(baseline, (x, y, width, height))
+          # ElyOffice's crates/ely-office/src/open.rs logs this once the engine has loaded the file into a tab.
+          log = wait_for_output(machine, "cat /tmp/ely-office.log", lambda output: "ely-doc: opened plan.odt as tab" in output)
+          machine.log(log)
+          picture = wait_for_drawn(opening, (x, y, width, height))
+          picture.save(os.path.join(machine.out_dir, "office.png"))
+    '';
+  }
+else
+  null

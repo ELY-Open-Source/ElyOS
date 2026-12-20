@@ -31,6 +31,11 @@
       url = "github:ELY-Open-Source/ELYTerminal/ae0ff9e452b5884900e3a764b7e6fb94fed37fd7";
       flake = false;
     };
+    # ElyOffice's default branch on 2026-12-20; its flake wraps the v0.1.16 release AppImages, x86_64 only (TASKS.md T71).
+    elyoffice = {
+      url = "github:ELY-Open-Source/ElyOffice/83ed693fef47dc1c69b66e766ad029d50193bd5e";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -44,6 +49,7 @@
       impermanence,
       lanzaboote,
       elyterminal,
+      elyoffice,
     }:
     let
       inherit (nixpkgs) lib;
@@ -73,7 +79,7 @@
           };
         }
       );
-      # The Rust workspace in pkgs/ (D29 (3), D36); Linux only, as its programs run on ElyOS.
+      # The Rust workspace in pkgs/ (D29 (3), D36); Linux only, as its programs run on ElyOS. ely-office is ElyOffice's own package, with the types its apps open (D77).
       packages =
         lib.genAttrs
           [
@@ -88,6 +94,11 @@
                 overlays = [ rust-overlay.overlays.default ];
               };
               inherit crane elyterminal;
+            }
+            // lib.optionalAttrs (elyoffice.packages ? ${system}) {
+              ely-office = elyoffice.packages.${system}.ely-office.overrideAttrs {
+                passthru.types = "${elyoffice}/packaging/types.tsv";
+              };
             }
           );
       formatter = lib.genAttrs systems (system: nixpkgs.legacyPackages.${system}.nixfmt);
