@@ -1,4 +1,4 @@
-# Secure Boot (PRD 1, 4.2, T67, TASKS.md D71): with ely.boot.secureBoot, on lanzaboote's test image (its UEFI firmware without enrolled keys), the first boot makes the keys and hands them to systemd-boot and reboots; systemd-boot enrolls them, so the second boot runs under Secure Boot from a signed unified kernel image, with the loaders and the stub signed and the keys kept.
+# Secure Boot (PRD 1, 4.2, T67, TASKS.md D71): with ely.boot.secureBoot, on lanzaboote's test image (its UEFI firmware without enrolled keys), the first boot makes the keys and hands them to systemd-boot and reboots; systemd-boot enrolls them, so the second boot runs under Secure Boot from a signed unified kernel image, with the loaders and the stub signed and the keys kept; the generation boots counted (T68, D72) and is marked good.
 { pkgs, self, ... }:
 let
   common = "${self.inputs.lanzaboote}/nix/tests/lanzaboote/common";
@@ -30,6 +30,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.connect()
             machine.connected = False
             machine.connect()
+
+        with subtest("The generation boots counted and is marked good"):
+            # The first boot may mark it good before its reboot; systemd-bless-boot runs only on a counted boot.
+            machine.wait_until_succeeds("journalctl -u systemd-bless-boot.service -o cat | grep -q '^Finished'")
+            uki = machine.succeed("ls /boot/EFI/Linux/").split()
+            assert len(uki) == 1 and "+" not in uki[0], uki
 
         with subtest("The second boot runs under Secure Boot from a signed unified kernel image"):
             status = machine.succeed("bootctl status")

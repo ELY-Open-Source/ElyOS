@@ -79,7 +79,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           created = evolution("SELECT created_at FROM generations WHERE id = 1")[0]["created_at"]
           machine.wait_until_succeeds(f"test -e {ENTRIES}/ely-ai-generation-1.conf")
           assert published() == [{"id": 1, "created_at": created}], published()
-          default = machine.succeed("sed -n 's/^default //p' /boot/loader/loader.conf").strip()
+          # With boot counting (T68) loader.conf names the entry as preferred; once the boot is good its file has no counter.
+          machine.wait_for_unit("systemd-bless-boot.service")
+          default = machine.succeed("sed -n 's/^preferred //p' /boot/loader/loader.conf").strip()
           template = machine.succeed(f"cat {ENTRIES}/{default}").splitlines()
           entry = machine.succeed(f"cat {ENTRIES}/ely-ai-generation-1.conf").splitlines()
           date = datetime.datetime.fromtimestamp(created / 1000, datetime.timezone.utc).strftime("%Y-%m-%d")

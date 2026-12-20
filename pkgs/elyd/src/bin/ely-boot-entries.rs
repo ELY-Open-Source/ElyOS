@@ -54,7 +54,17 @@ fn write(published: &Path, boot: &Path) -> Result<(), String> {
     let generations: Vec<Published> =
         serde_json::from_str(&generations).map_err(|e| format!("{}: {e}", published.display()))?;
     let entries = boot.join("loader/entries");
-    let default = default_entry(&read(&boot.join("loader/loader.conf"))?)?;
+    let names = std::fs::read_dir(&entries)
+        .and_then(|found| {
+            found
+                .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+                .collect::<std::io::Result<Vec<_>>>()
+        })
+        .map_err(|e| format!("{}: {e}", entries.display()))?;
+    let default = entry_file(
+        &default_entry(&read(&boot.join("loader/loader.conf"))?)?,
+        names,
+    )?;
     let template = read(&entries.join(&default))?;
     let mut kept = Vec::new();
     for generation in generations.iter().take(SHOWN) {
@@ -83,17 +93,34 @@ fn write(published: &Path, boot: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The entry `default` names in `loader.conf`; a pattern or a path is refused.
+/// The entry `loader.conf` names: `preferred`, which NixOS writes with boot counting, else `default`; a pattern or a path is refused.
 fn default_entry(loader: &str) -> Result<String, String> {
-    let name = loader
-        .lines()
-        .find_map(|line| line.strip_prefix("default "))
-        .map(str::trim)
+    let named = |key: &str| {
+        loader
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .map(str::trim)
+    };
+    let name = named("preferred ")
+        .or_else(|| named("default "))
         .ok_or("loader.conf names no default entry")?;
     if name.is_empty() || name.contains(['/', '*', '?', '[']) || !name.ends_with(".conf") {
         return Err(format!("loader.conf's default {name:?} is no entry file"));
     }
     Ok(name.to_owned())
+}
+
+/// The file of entry `id` among `names`, which has a boot counter `+<left>[-<done>]` before `.conf` until the entry boots well.
+fn entry_file(id: &str, names: impl IntoIterator<Item = String>) -> Result<String, String> {
+    let stem = id.strip_suffix(".conf").unwrap_or(id);
+    names
+        .into_iter()
+        .find(|name| {
+            name.strip_suffix(".conf")
+                .map(|name| name.split_once('+').map_or(name, |(name, _)| name))
+                == Some(stem)
+        })
+        .ok_or_else(|| format!("no file of the default entry {id}"))
 }
 
 /// `template` with the title of `generation`, its sort key after the template's, and `ely.generation=<id>` on its options.
@@ -175,6 +202,10 @@ mod tests {
             default_entry("timeout 5\ndefault nixos-generation-3.conf\n").unwrap(),
             "nixos-generation-3.conf"
         );
+        assert_eq!(
+            default_entry("timeout 5\npreferred nixos-abc.conf\ndefault nixos-*\n").unwrap(),
+            "nixos-abc.conf"
+        );
         for bad in [
             "timeout 5\n",
             "default ../x.conf\n",
@@ -182,6 +213,19 @@ mod tests {
             "default x\n",
         ] {
             assert!(default_entry(bad).is_err(), "{bad}");
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn an_entry_is_found_with_or_without_its_boot_counter(stem in "nixos-[a-z0-9]{1,12}", left in 0u32..9, done in proptest::option::of(0u32..9)) {
+            let id = format!("{stem}.conf");
+            let counter = done.map_or(format!("+{left}"), |done| format!("+{left}-{done}"));
+            let counted = format!("{stem}{counter}.conf");
+            let other = format!("{stem}x+{left}.conf");
+            proptest::prop_assert_eq!(entry_file(&id, [other.clone(), counted.clone()]).unwrap(), counted);
+            proptest::prop_assert_eq!(entry_file(&id, [other.clone(), id.clone()]).unwrap(), id.clone());
+            proptest::prop_assert!(entry_file(&id, [other]).is_err());
         }
     }
 }
