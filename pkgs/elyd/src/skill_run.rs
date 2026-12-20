@@ -1,7 +1,7 @@
 //! ely-agent's Skill runs (docs/skills.md section 3, TASKS.md D61): each `RunRequested` unpacks the Skill's NAR, starts the unit `ely-skill-<run>.service` that runs the command in bubblewrap under the Skill's manifest, and answers `RunDone` with its exit code and output.
 
 use crate::permissions::Permissions;
-use crate::{AgentProxyBlocking, RunRequestedIterator};
+use ely_sdk::agent::{AgentProxyBlocking, RunRequestedIterator};
 use log::{error, info, warn};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -64,12 +64,12 @@ pub fn serve(
             .and_then(OwnedFd::try_from)
             .map_err(|e| format!("taking run {}'s NAR: {e}", args.run()))?;
         let request = Request {
-            run: args.run().clone(),
-            skill: args.skill().clone(),
+            run: (*args.run()).to_owned(),
+            skill: (*args.skill()).to_owned(),
             nar,
-            input: args.input().clone(),
-            cwd: args.cwd().clone(),
-            permissions: args.permissions().clone(),
+            input: (*args.input()).to_owned(),
+            cwd: (*args.cwd()).to_owned(),
+            permissions: (*args.permissions()).to_owned(),
         };
         let (elyd, home, dir) = (elyd.clone(), home.to_owned(), runs.join(&request.run));
         std::thread::spawn(move || answer(&elyd, request, &home, &dir));

@@ -1,0 +1,23 @@
+{
+  "name": "@elyos/sdk",
+  "version": "0.1.0",
+  "description": "TypeScript client of elyd's org.elyos.Ely interfaces on the system bus (docs/elyd.md section 3).",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "org.elyos.Ely.xml"
+  ],
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "dbus-next": "0.10.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2"
+  }
+}

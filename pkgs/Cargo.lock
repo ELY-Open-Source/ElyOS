@@ -2191,6 +2191,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ely-sdk"
+version = "0.1.0"
+dependencies = [
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "ely-settings"
 version = "0.2.0"
 source = "git+https://github.com/ELY-Open-Source/Ely-GPUI-Components.git?rev=98fbb441ca33d20cd74b4721cb48458aad52ba0d#98fbb441ca33d20cd74b4721cb48458aad52ba0d"
@@ -2242,6 +2249,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "chrono",
+ "ely-sdk",
  "env_logger",
  "eventsource-stream",
  "futures",

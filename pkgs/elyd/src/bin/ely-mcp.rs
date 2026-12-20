@@ -14,50 +14,9 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-/// A memory as `Memory.Search` gives it: `(id, scope, kind, text, updated_at)`.
-type Hit = (u64, String, String, String, i64);
-/// An intent as `Intents.List` gives it: `(id, title, status, detail, due, created_at)`.
-type Intent = (u64, String, String, String, i64, i64);
-/// A Skill as `Skills.List` gives it: `(name, layer, state, first_run_confirmed, system)`.
-type Skill = (String, String, String, bool, bool);
-
-#[zbus::proxy(
-    interface = "org.elyos.Ely.Memory",
-    default_service = "org.elyos.Ely",
-    default_path = "/org/elyos/Ely"
-)]
-trait Memory {
-    fn add(&self, scope: &str, kind: &str, text: &str) -> zbus::Result<u64>;
-    fn search(&self, query: &str, scopes: &[&str], limit: u32) -> zbus::Result<Vec<Hit>>;
-    fn edit(&self, id: u64, text: &str) -> zbus::Result<()>;
-    fn forget(&self, id: u64) -> zbus::Result<()>;
-}
-
-#[zbus::proxy(
-    interface = "org.elyos.Ely.Intents",
-    default_service = "org.elyos.Ely",
-    default_path = "/org/elyos/Ely"
-)]
-trait Intents {
-    fn list(&self, statuses: &[&str]) -> zbus::Result<Vec<Intent>>;
-    fn add(&self, title: &str, detail: &str, due: i64, parent: u64) -> zbus::Result<u64>;
-    fn update(&self, id: u64, title: &str, detail: &str, due: i64) -> zbus::Result<()>;
-    fn set_status(&self, id: u64, status: &str) -> zbus::Result<()>;
-    #[zbus(property)]
-    fn current(&self) -> zbus::Result<u64>;
-}
-
-#[zbus::proxy(
-    interface = "org.elyos.Ely.Skills",
-    default_service = "org.elyos.Ely",
-    default_path = "/org/elyos/Ely"
-)]
-trait Skills {
-    fn list(&self) -> zbus::Result<Vec<Skill>>;
-    fn run(&self, name: &str, input: &str, cwd: &str) -> zbus::Result<String>;
-    #[zbus(signal)]
-    fn run_finished(&self, run: &str, exit: i32, output: &str) -> zbus::Result<()>;
-}
+use ely_sdk::intents::IntentsProxy;
+use ely_sdk::memory::MemoryProxy;
+use ely_sdk::skills::SkillsProxy;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

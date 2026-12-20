@@ -78,6 +78,8 @@ in
       meta.mainProgram = "elyd";
     }
   );
+  ely-sdk-python = pkgs.callPackage ./ely-sdk/python { };
+  ely-sdk-typescript = pkgs.callPackage ./ely-sdk/typescript { };
   ely-terminal = import ./ely-terminal {
     inherit
       lib

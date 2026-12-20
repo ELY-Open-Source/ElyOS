@@ -10,55 +10,10 @@ use serde_json::{Value, json};
 use zbus::message::Message;
 use zbus::zvariant;
 
-#[zbus::proxy(
-    interface = "org.elyos.Ely.Chat",
-    default_service = "org.elyos.Ely",
-    default_path = "/org/elyos/Ely"
-)]
-trait Chat {
-    fn start(
-        &self,
-        session: &str,
-        text: &str,
-        options: HashMap<&str, zvariant::Value<'_>>,
-    ) -> zbus::Result<String>;
-    fn cancel(&self, request: &str) -> zbus::Result<()>;
-    fn local_only(&self) -> zbus::Result<bool>;
-    fn set_local_only(&self, enabled: bool) -> zbus::Result<()>;
-    fn feedback(&self, request: &str, signal: &str) -> zbus::Result<()>;
-}
-
-#[zbus::proxy(
-    interface = "org.elyos.Ely.Skills",
-    default_service = "org.elyos.Ely",
-    default_path = "/org/elyos/Ely"
-)]
-trait Skills {
-    fn answer(&self, request: &str, allow: bool) -> zbus::Result<()>;
-}
-
-#[zbus::proxy(
-    interface = "org.elyos.Ely.Agent",
-    default_service = "org.elyos.Ely",
-    default_path = "/org/elyos/Ely"
-)]
-trait Agent {
-    fn register(&self) -> zbus::Result<()>;
-}
-
-/// An intent as `Intents.List` gives it: `(id, title, status, detail, due, created_at)`.
-type Intent = (u64, String, String, String, i64, i64);
-
-#[zbus::proxy(
-    interface = "org.elyos.Ely.Intents",
-    default_service = "org.elyos.Ely",
-    default_path = "/org/elyos/Ely"
-)]
-trait Intents {
-    fn list(&self, statuses: &[&str]) -> zbus::Result<Vec<Intent>>;
-    #[zbus(property)]
-    fn current(&self) -> zbus::Result<u64>;
-}
+use ely_sdk::agent::AgentProxy;
+use ely_sdk::chat::ChatProxy;
+use ely_sdk::intents::IntentsProxy;
+use ely_sdk::skills::SkillsProxy;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -261,6 +216,7 @@ async fn command(
             if let Some(credential) = &credential {
                 options.insert("credential", zvariant::Value::from(credential.as_str()));
             }
+            let options = options.iter().map(|(key, value)| (*key, value)).collect();
             match chat.start(&session, &text, options).await {
                 Ok(request) => {
                     info!("ely-shell-bridge: start {tag} is request {request}");

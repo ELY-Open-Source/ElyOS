@@ -7,6 +7,7 @@ mod permissions;
 mod skill_run;
 
 use chunk::CHUNK;
+use ely_sdk::agent::AgentProxyBlocking;
 use log::{debug, error, info, warn};
 use nix::errno::Errno;
 use nix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
@@ -19,40 +20,6 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
-
-#[zbus::proxy(
-    interface = "org.elyos.Ely.Agent",
-    default_service = "org.elyos.Ely",
-    default_path = "/org/elyos/Ely"
-)]
-trait Agent {
-    fn index_put(
-        &self,
-        path: &str,
-        kind: &str,
-        mtime: i64,
-        sha256: &str,
-        chunks: &[String],
-    ) -> zbus::Result<()>;
-    fn index_remove(&self, path: &str) -> zbus::Result<()>;
-    fn index_list(&self) -> zbus::Result<Vec<(String, i64, String)>>;
-    fn calendar_put(&self, path: &str, uid: &str, ics: &str) -> zbus::Result<()>;
-    fn calendar_remove(&self, path: &str, uid: &str) -> zbus::Result<()>;
-    fn calendar_list(&self) -> zbus::Result<Vec<(String, String)>>;
-    fn register(&self) -> zbus::Result<()>;
-    fn run_done(&self, run: &str, exit: i32, output: &str) -> zbus::Result<()>;
-    fn request_permission(&self, run: &str, permission: &str) -> zbus::Result<bool>;
-    #[zbus(signal)]
-    fn run_requested(
-        &self,
-        run: String,
-        skill: String,
-        nar: zbus::zvariant::Fd<'_>,
-        input: String,
-        cwd: String,
-        permissions: String,
-    ) -> zbus::Result<()>;
-}
 
 /// How often the home is scanned (docs/elyd.md section 3).
 const EVERY: Duration = Duration::from_secs(15 * 60);
@@ -186,7 +153,9 @@ fn scan(elyd: &AgentProxyBlocking, home: &Path) -> Result<(), String> {
             tally.skipped += 1;
             continue;
         };
-        match elyd.index_put(path, kind, mtime, &sha256, &chunks(&text)) {
+        let chunks = chunks(&text);
+        let chunks: Vec<&str> = chunks.iter().map(String::as_str).collect();
+        match elyd.index_put(path, kind, mtime, &sha256, &chunks) {
             Ok(()) => {
                 present.insert(path.to_owned());
                 tally.sent += 1;

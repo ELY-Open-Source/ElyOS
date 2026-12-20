@@ -11,6 +11,7 @@ publish.workspace = true
 async-openai = { version = "0.43", default-features = false, features = ["chat-completion-types"] }
 bytes = "1"
 eventsource-stream = "0.2"
+ely-sdk = { path = "../ely-sdk/rust" }
 futures = "0.3"
 rmcp = { version = "3.16", default-features = false, features = ["server", "transport-io"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }

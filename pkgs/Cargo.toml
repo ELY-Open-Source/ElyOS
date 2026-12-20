@@ -1,5 +1,5 @@
 [workspace]
-members = ["ely-gpui-probe", "elyd"]
+members = ["ely-gpui-probe", "ely-sdk/rust", "elyd"]
 resolver = "3"
 
 [workspace.package]

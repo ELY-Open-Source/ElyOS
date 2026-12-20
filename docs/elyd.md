@@ -211,7 +211,15 @@
 
 - 系统 MCP 注册表（T65）：`ely.mcp.servers.<名> = { command; args ? []; }`（`modules/nixos/ely-mcp`）在系统构建时生成 `/etc/ely/mcp.json`，格式为 `{"mcpServers": {"<名>": {"command": ..., "args": [...]}}}`；`ely.ai` 开着时含 elyd 自己的 `ely` 条目（`ely-mcp`）。没有条目时不生成。
 
-## 8. 版本记录
+## 8. SDK
+
+- 契约是 `pkgs/ely-sdk/org.elyos.Ely.xml`，即 elyd 的内省去掉注释；接口改了就重抓它（TASKS.md D70）。
+- Rust：crate `ely-sdk`，每个接口一个模块，内有 `zbus-xmlgen` 生成的异步代理与阻塞代理（`MemoryProxy`、`MemoryProxyBlocking` 等），服务名与路径已是 elyd 的。
+- Python：模块 `ely_sdk`，每个接口一个 jeepney 消息生成器类（`Memory`、`Intents` 等），用 jeepney 的连接发送；属性用 `jeepney.Properties` 读。
+- TypeScript：npm 包 `@elyos/sdk`，`connect(bus?)` 返回 dbus-next 的代理对象，`getInterface("org.elyos.Ely.<接口>")` 取各接口的方法与信号，`org.freedesktop.DBus.Properties` 读属性；默认连系统总线。
+- 授权与身份照第 2 节：SDK 进程的应用 ID 与 scope 取自它所在的单元。
+
+## 9. 版本记录
 
 | 规范版本 | 变化 |
 | --- | --- |
@@ -239,3 +247,4 @@
 | 22 | 第 1 节：elyd 写推理服务的模型预设；第 5 节：启用的 LoRA 适配器所在的模型名（T64，D68）。 |
 | 23 | 第 1 节：`models.json` 的 `chat.base`、`finetune.minCases`，记下适配器后预设的重读；第 3 节：`Evolve` 中训练 L4 适配器（T64a，D68 (4)(5)）。 |
 | 24 | 第 7 节：MCP 服务为 `ely-mcp`，工具的参数、结果与错误，注册表的模块（T65，D69）。 |
+| 25 | 第 8 节：SDK（T66，D70）；版本记录改为第 9 节。 |

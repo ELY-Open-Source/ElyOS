@@ -1,0 +1,258 @@
+
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.elyos.Ely.Agent">
+    <method name="IndexPut">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="kind" type="s" direction="in"/>
+      <arg name="mtime" type="x" direction="in"/>
+      <arg name="sha256" type="s" direction="in"/>
+      <arg name="chunks" type="as" direction="in"/>
+    </method>
+    <method name="IndexRemove">
+      <arg name="path" type="s" direction="in"/>
+    </method>
+    <method name="IndexList">
+      <arg type="a(sxs)" direction="out"/>
+    </method>
+    <method name="CalendarPut">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="uid" type="s" direction="in"/>
+      <arg name="ics" type="s" direction="in"/>
+    </method>
+    <method name="CalendarRemove">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="uid" type="s" direction="in"/>
+    </method>
+    <method name="CalendarList">
+      <arg type="a(ss)" direction="out"/>
+    </method>
+    <method name="Register">
+    </method>
+    <method name="RunDone">
+      <arg name="run" type="s" direction="in"/>
+      <arg name="exit" type="i" direction="in"/>
+      <arg name="output" type="s" direction="in"/>
+    </method>
+    <method name="RequestPermission">
+      <arg name="run" type="s" direction="in"/>
+      <arg name="permission" type="s" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
+    <signal name="RunRequested">
+      <arg name="run" type="s"/>
+      <arg name="skill" type="s"/>
+      <arg name="nar" type="h"/>
+      <arg name="input" type="s"/>
+      <arg name="cwd" type="s"/>
+      <arg name="permissions" type="s"/>
+    </signal>
+  </interface>
+  <interface name="org.elyos.Ely.Audit">
+    <method name="Query">
+      <arg name="since" type="x" direction="in"/>
+      <arg name="until" type="x" direction="in"/>
+      <arg name="app" type="s" direction="in"/>
+      <arg name="action" type="s" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg type="a(xsssss)" direction="out"/>
+    </method>
+  </interface>
+  <interface name="org.elyos.Ely.Chat">
+    <method name="Start">
+      <arg name="session" type="s" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="Suggest">
+      <arg name="session" type="s" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="Feedback">
+      <arg name="request" type="s" direction="in"/>
+      <arg name="signal" type="s" direction="in"/>
+    </method>
+    <method name="Cancel">
+      <arg name="request" type="s" direction="in"/>
+    </method>
+    <method name="LocalOnly">
+      <arg type="b" direction="out"/>
+    </method>
+    <method name="SetLocalOnly">
+      <arg name="enabled" type="b" direction="in"/>
+    </method>
+    <signal name="Delta">
+      <arg name="request" type="s"/>
+      <arg name="text" type="s"/>
+    </signal>
+    <signal name="Done">
+      <arg name="request" type="s"/>
+      <arg name="route" type="s"/>
+      <arg name="model" type="s"/>
+    </signal>
+    <signal name="Failed">
+      <arg name="request" type="s"/>
+      <arg name="error" type="s"/>
+    </signal>
+    <signal name="LocalOnlyChanged">
+      <arg name="enabled" type="b"/>
+    </signal>
+  </interface>
+  <interface name="org.elyos.Ely.Evolution">
+    <method name="Evolve">
+      <arg type="t" direction="out"/>
+    </method>
+    <method name="Generations">
+      <arg type="a(ttxsbds)" direction="out"/>
+    </method>
+    <method name="Rollback">
+      <arg name="generation" type="t" direction="in"/>
+    </method>
+    <method name="SetLayer">
+      <arg name="layer" type="s" direction="in"/>
+      <arg name="enabled" type="b" direction="in"/>
+    </method>
+    <method name="Layers">
+      <arg type="a{sb}" direction="out"/>
+    </method>
+    <method name="Wipe">
+    </method>
+  </interface>
+  <interface name="org.elyos.Ely.Intents">
+    <method name="List">
+      <arg name="statuses" type="as" direction="in"/>
+      <arg type="a(tsssxx)" direction="out"/>
+    </method>
+    <method name="Add">
+      <arg name="title" type="s" direction="in"/>
+      <arg name="detail" type="s" direction="in"/>
+      <arg name="due" type="x" direction="in"/>
+      <arg name="parent" type="t" direction="in"/>
+      <arg type="t" direction="out"/>
+    </method>
+    <method name="Update">
+      <arg name="id" type="t" direction="in"/>
+      <arg name="title" type="s" direction="in"/>
+      <arg name="detail" type="s" direction="in"/>
+      <arg name="due" type="x" direction="in"/>
+    </method>
+    <method name="SetStatus">
+      <arg name="id" type="t" direction="in"/>
+      <arg name="status" type="s" direction="in"/>
+    </method>
+    <property name="Current" type="t" access="read"/>
+  </interface>
+  <interface name="org.elyos.Ely.Memory">
+    <method name="Add">
+      <arg name="scope" type="s" direction="in"/>
+      <arg name="kind" type="s" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
+      <arg type="t" direction="out"/>
+    </method>
+    <method name="Search">
+      <arg name="query" type="s" direction="in"/>
+      <arg name="scopes" type="as" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg type="a(tsssx)" direction="out"/>
+    </method>
+    <method name="Edit">
+      <arg name="id" type="t" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
+    </method>
+    <method name="Forget">
+      <arg name="id" type="t" direction="in"/>
+    </method>
+    <method name="List">
+      <arg name="scope" type="s" direction="in"/>
+      <arg name="offset" type="u" direction="in"/>
+      <arg name="limit" type="u" direction="in"/>
+      <arg type="a(tssssx)" direction="out"/>
+    </method>
+  </interface>
+  <interface name="org.elyos.Ely.Skills">
+    <method name="List">
+      <arg type="a(sssbb)" direction="out"/>
+    </method>
+    <method name="Install">
+      <arg name="nar" type="h" direction="in"/>
+      <arg name="signature" type="h" direction="in"/>
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="Promote">
+      <arg name="name" type="s" direction="in"/>
+    </method>
+    <method name="Run">
+      <arg name="name" type="s" direction="in"/>
+      <arg name="input" type="s" direction="in"/>
+      <arg name="cwd" type="s" direction="in"/>
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="Answer">
+      <arg name="request" type="s" direction="in"/>
+      <arg name="allow" type="b" direction="in"/>
+    </method>
+    <signal name="ConfirmRequested">
+      <arg name="request" type="s"/>
+      <arg name="skill" type="s"/>
+      <arg name="kind" type="s"/>
+      <arg name="permissions" type="as"/>
+      <arg name="seconds" type="u"/>
+    </signal>
+    <signal name="RunFinished">
+      <arg name="run" type="s"/>
+      <arg name="exit" type="i"/>
+      <arg name="output" type="s"/>
+    </signal>
+  </interface>
+  <interface name="org.elyos.Ely.Terminal">
+    <method name="Event">
+      <arg name="cwd" type="s" direction="in"/>
+      <arg name="command" type="s" direction="in"/>
+      <arg name="exit" type="i" direction="in"/>
+      <arg name="ts" type="x" direction="in"/>
+    </method>
+    <method name="AuthorizeCtl">
+      <arg name="pid" type="u" direction="in"/>
+      <arg name="action" type="s" direction="in"/>
+      <arg name="session" type="s" direction="in"/>
+      <arg type="b" direction="out"/>
+    </method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Introspectable">
+    <method name="Introspect">
+      <arg type="s" direction="out"/>
+    </method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Peer">
+    <method name="Ping">
+    </method>
+    <method name="GetMachineId">
+      <arg type="s" direction="out"/>
+    </method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Properties">
+    <method name="Get">
+      <arg name="interface_name" type="s" direction="in"/>
+      <arg name="property_name" type="s" direction="in"/>
+      <arg type="v" direction="out"/>
+    </method>
+    <method name="Set">
+      <arg name="interface_name" type="s" direction="in"/>
+      <arg name="property_name" type="s" direction="in"/>
+      <arg name="value" type="v" direction="in"/>
+    </method>
+    <method name="GetAll">
+      <arg name="interface_name" type="s" direction="in"/>
+      <arg type="a{sv}" direction="out"/>
+    </method>
+    <signal name="PropertiesChanged">
+      <arg name="interface_name" type="s"/>
+      <arg name="changed_properties" type="a{sv}"/>
+      <arg name="invalidated_properties" type="as"/>
+    </signal>
+  </interface>
+</node>
