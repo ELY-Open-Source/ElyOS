@@ -37,18 +37,24 @@ let
     echo "ely-greeter: quickshell exited with $status, ending the login Hyprland"
     exec ${lib.getExe' hyprland "hyprctl"} dispatch 'hl.dsp.exit()'
   '';
-  # Each screen gets the scale S of docs/design.md section 2.6 from its mode's pixel height; no animations, so the first frame is the handoff frame.
+  # Each screen gets the scale S of docs/design.md section 2.6 from its mode's pixel height; no animations, so the first frame is the handoff frame. Black until the greeter's surface opens, so the screen stays black apart from the pointer from the takeover to the handoff frame; color.wallpaper.base after, under the greeter's fade out.
   hyprlandConfig = pkgs.writeText "greeter-hyprland.lua" ''
     hl.config({
       misc = {
         disable_hyprland_logo = true,
         disable_splash_rendering = true,
-        background_color = ${lua "rgba(${lib.toLower (lib.removePrefix "#" tokens.color.wallpaper.base)}ff)"},
+        background_color = ${lua "rgba(000000ff)"},
       },
       animations = { enabled = false },
     })
     hl.on("monitor.added", function(monitor)
       hl.monitor({ output = monitor.name, mode = "preferred", position = "auto", scale = monitor.height >= 1440 and "2" or "1" })
+    end)
+    hl.on("layer.opened", function(layer)
+      if layer.namespace == "ely-greeter" then
+        hl.config({ misc = { background_color = ${lua "rgba(${lib.toLower (lib.removePrefix "#" tokens.color.wallpaper.base)}ff)"} } })
+        print("greeter: its surface opened, the background turns color.wallpaper.base")
+      end
     end)
     hl.on("hyprland.start", function()
       hl.exec_cmd(${lua "${config.systemd.package}/bin/systemd-cat --identifier=ely-greeter ${run}"})

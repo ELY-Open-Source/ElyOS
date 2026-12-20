@@ -193,14 +193,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
       assert frames[-1][0] > stop_after[0], (frames[-1][0], stop_after[0])
       machine.log(f"handoff starts at {handoff_at:.3f} s, the greeter's first frame at {drawn_at:.3f} s, the login screen ready at {stop_after[0]:.3f} s")
 
-      # The test clock against the guest's uptime (10 ms steps): the shortest of ten round trips.
+      # The test clock against the guest's uptime (10 ms steps): the shortest of 50 round trips.
       trips = []
-      for _ in range(10):
+      for _ in range(50):
           asked = time.monotonic() - start
           uptime = float(machine.succeed("cut -d ' ' -f1 /proc/uptime"))
           trips.append((time.monotonic() - start - asked, asked, uptime))
       trip, asked, uptime = min(trips)
-      machine.log(f"uptime {uptime:.2f} s read between {asked:.3f} and {asked + trip:.3f} s")
+      machine.log(f"uptime {uptime:.2f} s read between {asked:.3f} and {asked + trip:.3f} s, the shortest of 50 round trips, their median {sorted(trips)[len(trips) // 2][0]:.3f} s")
       machine.succeed("systemctl stop drm-probe.service")
       assert machine.succeed("systemctl show -p Result --value drm-probe.service").strip() == "success"
 
@@ -221,13 +221,17 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       kinds = {}
       seen = {}
+      # Each distinct picture by the order it first showed, to follow the handoff frame by frame in the log.
+      pictures = {}
       for at, path in guest:
           width, height, pixels = read_ppm(path)
           if pixels not in seen:
               colours = {pixels[i:i + 3] for i in range(0, len(pixels), 3)}
               seen[pixels] = "black" if colours == {bytes(3)} else "console" if colours <= console_colours else "picture"
           kinds[path] = seen[pixels]
-          machine.log(f"{at:8.3f} {os.path.basename(path)} {width}x{height} {kinds[path]}")
+          if kinds[path] == "picture":
+              pictures.setdefault(pixels, len(pictures))
+          machine.log(f"{at:8.3f} {os.path.basename(path)} {width}x{height} {kinds[path]} {pictures.get(pixels, "")}")
       splash = {read_ppm(path)[2] for at, path in guest if at < handoff_at and kinds[path] == "picture"}
       assert len(splash) >= 2, f"{len(splash)} distinct splash frames"
       # Before the splash's first frame the screen may be black, never the console.
@@ -253,22 +257,25 @@ if pkgs.stdenv.hostPlatform.isLinux then
       runs = "".join("b" if kind == "black" else "p" for kind in after)
       black = [(began[path], at) for at, path in guest[drawn:] if kinds[path] == "black"]
       assert runs.count("pb") <= 1 and not runs.endswith("b"), f"black frames from the splash on: {black}"
-      # Each black frame, mapped to the guest's uptime, meets the probe's login Hyprland black stretch (its outer bounds); the slack is the round trip, the uptime step, the screendump and the wider of the probe's two sample gaps at the stretch's ends, at most one capture interval.
+      # Each black frame, mapped to the guest's uptime, lies inside the probe's login Hyprland black stretch between its first and last black samples, or else meets it (its outer bounds) with a slack, the round trip, the uptime step, the screendump and the wider of the probe's two sample gaps at the stretch's ends, of at most one capture interval.
       if black:
           assert ("Hyprland", "black") in handover, black
           lines = probe[splash_from:]
           stretch = next(line for line in lines if line[5] == "black")
           drawn_again = lines[lines.index(stretch) + 1]
           low, high = float(stretch[0]), float(drawn_again[1])
+          sampled = float(stretch[1]), float(drawn_again[0])
           for begun, ended in black:
               since, until = begun + uptime - (asked + trip), ended + uptime + 0.01 - asked
               slack = trip + 0.01 + (ended - begun) + max(float(stretch[1]) - float(stretch[0]), float(drawn_again[1]) - float(drawn_again[0]))
-              machine.log(f"black frame {begun:.3f}-{ended:.3f} s is uptime {since:.3f}-{until:.3f} s, the stretch {low:.3f}-{high:.3f} s, slack {slack:.3f} s")
+              machine.log(f"black frame {begun:.3f}-{ended:.3f} s is uptime {since:.3f}-{until:.3f} s, the stretch {low:.3f}-{high:.3f} s, black samples {sampled[0]:.3f}-{sampled[1]:.3f} s, slack {slack:.3f} s")
+              if sampled[0] <= since and until <= sampled[1]:
+                  continue
               assert slack <= interval, f"slack {slack:.3f} s over {interval} s"
               assert until >= low and since <= high, (since, until, low, high)
       machine.log(f"black frames from the splash on: {len(black)}")
 
-      # Section 2.6: inside the halo's circle at the screen's centre (S = 1 on this 800 px high screen), clear of the login Hyprland's pointer, every capture of the greeter's first frames, from its first swap until the card opens, is within HANDOFF_TOLERANCE per channel of the splash's last frame in each pixel's 3 x 3 neighbourhood: the two renderers anti-alias the ring and the dot up to a pixel apart.
+      # Section 2.6: inside the halo's circle at the screen's centre (S = 1 on this 800 px high screen), clear of the login Hyprland's pointer, every capture of the greeter's first frames, from the first capture after the probe saw the login Hyprland's framebuffer that is more than black and the pointer (the login Hyprland's background is black until the greeter's surface opens) until the card opens, is within HANDOFF_TOLERANCE per channel of the splash's last frame in each pixel's 3 x 3 neighbourhood: the two renderers anti-alias the ring and the dot up to a pixel apart.
       def monotonic(pattern):
           line = machine.succeed(f"journalctl -o short-monotonic --no-pager -g {shlex.quote(pattern)} | head -1")
           return float(line.split("]")[0].strip("[ "))
@@ -276,23 +283,35 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def uptimes(at, path):
           return began[path] + uptime - (asked + trip), at + uptime + 0.01 - asked
 
-      takeover = float(next(line for line in probe[splash_from:] if line[3] != "plymouthd")[0])
+      handed = next(line for line in probe[splash_from:] if line[3] != "plymouthd")
+      takeover, taken = float(handed[0]), float(handed[1])
       swapped, opens = monotonic("greeter: first frame swapped"), monotonic("greeter: the card opens")
       last = [path for at, path in guest if kinds[path] == "picture" and uptimes(at, path)[1] < takeover][-1]
-      firsts = [path for at, path in guest if kinds[path] == "picture" and uptimes(at, path)[0] > swapped and uptimes(at, path)[1] < opens]
-      machine.log(f"handoff: the splash's last capture {os.path.basename(last)}, the greeter's first frames {[os.path.basename(path) for path in firsts]} (uptime {swapped:.3f}-{opens:.3f} s)")
-      assert firsts, (swapped, opens)
       width, height, splash_pixels = read_ppm(last)
       radius = TOKENS["size"]["boot"]["halo"] / 2
-      # The pointer's image, from its hotspot: the 24 px cursor theme's arrow, with a margin.
+      # The pointer's image, from its hotspot: the cursor theme's arrow, drawn up to 42 px tall on the login Hyprland's first frames, with a margin.
       px, py = (round(float(n)) for n in machine.succeed(greeter_shell("hyprctl -i 0 cursorpos")).split(","))
-      pointer = lambda x, y: px - 8 <= x < px + 32 and py - 8 <= y < py + 32
+      left_x, right_x, top_y, bottom_y = max(0, px - 8), min(width, px + 48), max(0, py - 8), min(height, py + 48)
+      pointer = lambda x, y: left_x <= x < right_x and top_y <= y < bottom_y
+
+      def blank(pixels):
+          outside = bytearray(pixels)
+          for y in range(top_y, bottom_y):
+              outside[3 * (y * width + left_x) : 3 * (y * width + right_x)] = bytes(3 * (right_x - left_x))
+          return outside.count(0) == len(outside)
+
+      later = [(at, path) for at, path in guest if uptimes(at, path)[0] > taken]
+      shown_at, shown = next((at, path) for at, path in later if kinds[path] == "picture" and not blank(read_ppm(path)[2]))
+      firsts = [path for at, path in later if began[path] >= began[shown] and uptimes(at, path)[1] < opens]
+      machine.log(f"handoff: the splash's last capture {os.path.basename(last)}, the first after the takeover more than black and the pointer {os.path.basename(shown)} (uptime from {uptimes(shown_at, shown)[0]:.3f} s), the greeter's first swap logged at {swapped:.3f} s, the card opens logged at {opens:.3f} s: the greeter's first frames {[os.path.basename(path) for path in firsts]}")
+      assert firsts, (shown, opens)
       circle = [3 * (y * width + x) for y in range(height) for x in range(width) if (x + 0.5 - width / 2) ** 2 + (y + 0.5 - height / 2) ** 2 <= radius ** 2 and not pointer(x, y)]
       around = [3 * (dy * width + dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
       for path in firsts:
           pixels = read_ppm(path)[2]
           deltas = [max(max(0, min(splash_pixels[i + a + c] for a in around) - pixels[i + c], pixels[i + c] - max(splash_pixels[i + a + c] for a in around)) for c in range(3)) for i in circle]
-          machine.log(f"handoff: {os.path.basename(path)} against the splash, pointer at {px},{py} left out: largest channel difference {max(deltas)}, pixels over 0 {sum(d > 0 for d in deltas)} of {len(circle)}")
+          since, until = uptimes(*next(frame for frame in guest if frame[1] == path))
+          machine.log(f"handoff: {os.path.basename(path)} (picture {pictures[pixels]}, uptime {since:.3f}-{until:.3f} s) against the splash, pointer at {px},{py} left out: largest channel difference {max(deltas)}, pixels over 0 {sum(d > 0 for d in deltas)} of {len(circle)}")
           assert max(deltas) <= HANDOFF_TOLERANCE, path
 
       picks = sorted({round(i * (len(guest) - 1) / 11) for i in range(12)})
