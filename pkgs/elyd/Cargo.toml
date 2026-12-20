@@ -18,7 +18,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "s
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 env_logger.workspace = true
 log.workspace = true
-nix = { version = "0.32", features = ["fanotify", "fs", "ioctl", "process", "socket", "time", "user"] }
+nix = { version = "0.32", features = ["fanotify", "fs", "hostname", "ioctl", "process", "socket", "time", "user"] }
 nix-nar = "0.6"
 minisign-verify = "0.3"
 minisign = "0.11"

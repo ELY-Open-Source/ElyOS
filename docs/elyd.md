@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 16。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 26。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -168,25 +168,25 @@
 
 ### 写到哪里
 
-- 装好的系统用主机 flake `/etc/nixos`（安装器写出，T89）：以 flake input 引用 ElyOS，并把同目录的 `ely-settings.json` 读成一个 NixOS 模块的配置值（`builtins.fromJSON (builtins.readFile ./ely-settings.json)`）。`system.configurationRevision` 设为该 flake 的提交。
+- 装好的系统用主机 flake `/etc/nixos`（安装器写出，T89）：以名为 `elyos` 的 flake input 引用 ElyOS，输出 `nixosConfigurations.<主机名>`，并把同目录的 `ely-settings.json` 读成一个 NixOS 模块的配置值（`builtins.fromJSON (builtins.readFile ./ely-settings.json)`）。
 - `ely-settings.json` 只含 `ely.*` 选项。装软件用 `ely.packages`（nixpkgs 属性路径列表，如 `["blender"]`），ElyOS 模块把它映射到 `environment.systemPackages`。可写的键与类型由构建时从选项生成的 `/etc/ely/settings-schema.json` 给出。
-- `/etc/nixos` 是 git 仓库，`main` 分支是当前配置。`/etc/nixos` 与 `/var/lib/ely-configd` 在 impermanence 的保留项里（T46）。
+- `/etc/nixos` 是 git 仓库，`main` 分支是当前配置，签出在 `/etc/nixos`。`main` 上每个应用过的提交带一条 git note（`refs/notes/ely-system`），内容是它构建出的系统的存储路径（解析了符号链接）；安装器给第一个提交写上。提议的提交信息首行为 `proposal <id>`。`/etc/nixos` 与 `/var/lib/ely-configd` 在 impermanence 的保留项里（T46）。
 
 ### 谁以什么权限
 
 `ely-configd`（root，系统 D-Bus 名 `org.elyos.Config`，对象 `/org/elyos/Config`）是唯一改 `/etc/nixos`、构建和切换系统的程序。
 
-- `Propose(s patch, s reason) → t id`：`patch` 是对 `ely-settings.json` 的 JSON Patch（RFC 6902），按 schema 校验，不合法返回 `Invalid`。只接受主人与 `elyd` 的调用。ely-configd 在 `/var/lib/ely-configd/proposals/<id>/` 建 `/etc/nixos` 的 git worktree（分支 `proposal/<id>`），写入补丁后提交（提交信息含提议 ID），发 `Proposed(t id, s app, s reason, s patch)`。
-- `Build(t id)`：在该 worktree 上 `nixos-rebuild build --flake`，构建的正是提议的配置；完成发 `Built(t id, s settings_diff, s closure_diff, s closure)`：JSON 差异、`nix store diff-closures` 输出、结果的存储路径，供界面展示（PRD 4.3）；失败发 `Failed(t id, s log)`。
-- `Apply(t id, s closure)`：`closure` 必须等于该提议 `Built` 给出的路径，否则 `Invalid`。polkit 动作 `org.elyos.config.apply`，规则 `auth_admin`（每次都要认证，不保留），认证对话框的说明含提议 ID 与 `closure`。通过后把系统切换到 `closure`；切换成功后 `main` 才快进到 `proposal/<id>`，发 `Applied(t id)`。
+- `Propose(s patch, s reason) → t id`：`patch` 是对 `ely-settings.json` 的 JSON Patch（RFC 6902），按 schema 校验，不合法返回 `Invalid`。只接受主人与 `elyd` 的调用。ely-configd 在 `/var/lib/ely-configd/proposals/<id>/` 建 `/etc/nixos` 的 git worktree（分支 `proposal/<id>`），写入补丁后提交，发 `Proposed(t id, s app, s reason, s patch)`。
+- `Build(t id)`：`nix build <worktree>#nixosConfigurations.<主机名>.config.system.build.toplevel`，结果链接放在 worktree 的 `result`（构建结果的 GC 根），构建的正是提议的配置；完成发 `Built(t id, s settings_diff, s closure_diff, s closure)`：JSON 差异、`nix store diff-closures` 输出、结果的存储路径，供界面展示（PRD 4.3）；失败发 `Failed(t id, s log)`。
+- `Apply(t id, s closure)`：`closure` 必须等于该提议 `Built` 给出的路径，否则 `Invalid`。polkit 动作 `org.elyos.config.apply`，规则 `auth_admin`（每次都要认证，不保留），认证对话框的说明含提议 ID 与 `closure`。通过后把系统切换到 `closure`：先 `switch-to-configuration test`，再把系统 profile 设为它，再 `switch-to-configuration boot`；切换成功后 `main` 才快进到 `proposal/<id>` 并写上 note，删 worktree 与分支，发 `Applied(t id)`。
 - `Reject(t id)`：删 worktree 与分支，发 `Rejected(t id)`。
-- 后台自动更新（T69）：`Upgrade()` 只接受 root 与 systemd 定时器的调用，在新提议的 worktree 里更新 `flake.lock` 的 ElyOS input，然后 Build、Apply（不经 polkit）；失败同下。`flake.lock` 与 `ely-settings.json` 一样，只在 Apply 成功后进入 `main`。
+- 后台自动更新（T69，TASKS.md D73）：`Upgrade() → t id` 只接受 root 的调用（定时器 `ely-upgrade.timer` 每天一次，`Persistent`，其服务 `ely-upgrade` 以 root 调用），同时只有一次，正在进行时返回 `Busy`。它建新提议的 worktree，`nix flake update elyos`；`flake.lock` 没变时删去 worktree 与分支，返回 0，不发信号；变了就提交（信息为 `proposal <id>`、空行、`upgrade`），发 `Proposed(id, "ely-upgrade", "", "[]")`（`patch` 为空的 JSON Patch：`ely-settings.json` 没变），返回 `id`；随后在后台 Build、Apply（不经 polkit，`Built` 的 `settings_diff` 为 `[]`）。返回之前的失败作为错误 `Failed` 返回给调用方；之后的失败发 `Failed`，删 worktree 与分支。`flake.lock` 与 `ely-settings.json` 一样，只在 Apply 成功后进入 `main`。错误名前缀 `org.elyos.Config.Error.`：`Denied`、`Busy`、`Failed`、`Invalid`。
 - 结果信号 `Proposed`、`Built`、`Applied`、`Rejected`、`Failed`、`RolledBack` 是广播；elyd 订阅它们（发送方必须是 `org.elyos.Config` 的持有者），据此更新 `config_proposals` 的状态并审计（第 4 节）。
 
 ### 失败回滚
 
-- 不变量：切换成功之前 `main` 不动；切换中任何一步失败，系统与 `main` 都停在上一代，发 `Failed(t id, s log)`，日志写两代的存储路径与失败的步骤。恢复上一代的具体步骤由 T85 定稿并回写本节。
-- 新一代启动失败，启动计数回到上一代（T68）。ely-configd 每次启动比较 `nixos-version --configuration-revision` 与 `main` 的提交：不同就把 `main` 退回运行中那一代的提交，并按被退回提交的提交信息取出提议 ID，发 `RolledBack(t id, s log)`。这样下一次构建不会继续用失败的配置或输入。
+- 不变量：切换成功之前 `main` 不动；切换中任何一步失败，系统与 `main` 都停在上一代，发 `Failed(t id, s log)`，日志写两代的存储路径与失败的步骤。恢复上一代（T69 起）：`test` 失败时运行上一代的 `switch-to-configuration test`；设 profile 之后失败时先 `nix-env --rollback` 系统 profile，再运行上一代的 `boot` 与 `test`。T85 可再定稿并回写本节。`main` 已快进、写 note 失败时系统已是新一代，`Failed` 的日志写明。ely-configd 的单元不随切换重启（`restartIfChanged = false`），新版本在下次开机启动。
+- 新一代启动失败，启动计数回到上一代（T68）。ely-configd 每次启动、占用总线名之前比较 `/run/current-system`（解析符号链接）与 `main` 的 note：不同就沿 `main` 的第一父提交往回找 note 等于运行中系统的最新提交，`git reset --hard` 把 `main` 退回到它，按被退回提交首行的 `proposal <id>` 逐个发 `RolledBack(t id, s log)`（日志写运行中的系统、原 note 与退回到的提交）。`main` 没有 note 时不动；找不到这样的提交时记错误日志，`main` 不动。这样下一次构建不会继续用失败的配置或输入。
 
 ## 7. MCP
 
@@ -248,3 +248,4 @@
 | 23 | 第 1 节：`models.json` 的 `chat.base`、`finetune.minCases`，记下适配器后预设的重读；第 3 节：`Evolve` 中训练 L4 适配器（T64a，D68 (4)(5)）。 |
 | 24 | 第 7 节：MCP 服务为 `ely-mcp`，工具的参数、结果与错误，注册表的模块（T65，D69）。 |
 | 25 | 第 8 节：SDK（T66，D70）；版本记录改为第 9 节。 |
+| 26 | 第 6 节：主机 flake 的 `elyos` input；`main` 的 note 记下每个提交构建出的系统，取代 `system.configurationRevision`；Build 用 `nix build`；Apply 的切换步骤与失败时的恢复；`Upgrade() → t id` 的提议、信号与错误；启动时 `main` 按 note 跟随运行中的系统（T69，D73，T45 未解决 (3)）。 |

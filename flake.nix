@@ -101,6 +101,7 @@
             lanzaboote.nixosModules.lanzaboote
             ./modules/nixos/ely-ai
             ./modules/nixos/ely-boot
+            ./modules/nixos/ely-config
             ./modules/nixos/ely-desktop
             ./modules/nixos/ely-kernel
             ./modules/nixos/ely-mcp
