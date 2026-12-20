@@ -1425,7 +1425,14 @@
   - 实现：flake 输入 `elyoffice`（`83ed693`，nixpkgs 跟随本仓）；`packages.x86_64-linux.ely-office` 即其包，`passthru.types` 指向它的 `packaging/types.tsv`；`modules/nixos/ely-desktop/office.nix` 在 `ely.desktop.enable` 且有该包时安装，并按表把五个文档应用设为其类型的默认应用。
   - 测试：`test-office`——表里五个文档应用的每个类型 `xdg-mime query default` 都是该应用的桌面文件；alice 在会话里 `xdg-open` 一个 ODT，ElyDoc 窗口出现，等到它的日志 `ely-doc: opened plan.odt as tab`（`crates/ely-office/src/open.rs`）后再等窗口重画，截图 `docs/screenshots/office.png` 显示正文 “ElyOS”。第一版只等窗口画出，截到的是 “Opening plan.odt...”，改为等载入日志。
   - verify：第 1 次 `lint-format` 报 `flake.nix` 未格式化，`nix fmt` 后重跑；第 2 次只有 `test-e2e` 失败（第 6 步 `send_chars("foot")` 后启动器的查询是 `ffoot`，已设 `repeat_delay = 2000`；同时日志有抽屉 1508 ms 未出帧），单跑 `test-e2e` 通过；见 T71a。第 3 次整套 `verify: ok`（退出 0）。
-- [ ] T71a 整套 verify 负载下的 VM 测试失败（第 2 次，按 AGENTS.md 自进化另开）：T69b 的整套 verify 中 `test-lock` K3 录制只录到 1 帧倾斜，T71 的整套 verify 中 `test-e2e` 打字 `foot` 变成 `ffoot`；两者单跑都通过。先在并行负载下复现、找出各自的根因（`ffoot` 是按键重复还是重复投递，K3 录制为何丢帧），改代码或测试的根因；能机械查的写成 verify 的检查。完成标准同 T69b：负载下改前失败、改后通过，无负载与有负载各 5 次通过。
+- [x] T71a 整套 verify 负载下的 VM 测试失败（第 2 次，按 AGENTS.md 自进化另开）：T69b 的整套 verify 中 `test-lock` K3 录制只录到 1 帧倾斜，T71 的整套 verify 中 `test-e2e` 打字 `foot` 变成 `ffoot`；两者单跑都通过。先在并行负载下复现、找出各自的根因（`ffoot` 是按键重复还是重复投递，K3 录制为何丢帧），改代码或测试的根因；能机械查的写成 verify 的检查。完成标准同 T69b：负载下改前失败、改后通过，无负载与有负载各 5 次通过。
+  - 复现：负载为 5 个同一测试的构建并行，外加 16 个 `stress-ng --cpu`（`.cache` 下的临时脚本，用完删）。`test-e2e` 5 次里 1 次 `ffoot`，`test-lock` 5 次里 1 次 K3 失败（录到的首个方块帧已转到约 13°）。
+  - `ffoot` 根因：在虚拟机里用 `evtest` 看内核输入事件，`f` 只按下、松开各一次（相隔 12 ms）；外壳的 `Keys.onPressed` 收到 `f` 后 3.36 s 才处理下一个事件，先收到一对 `isAutoRepeat` 为真的释放与按下，再收到真正的释放。Wayland 的按键重复在客户端做（Hyprland 只发 `repeat_info`），Qt 的重复计时器在主线程卡住超过重复延迟（已设到上限 2000 ms）时先于松开事件触发。不是重复投递。修法：测试会话把 `input:repeat_rate` 设为 0（协议规定 0 即不重复；Hyprland 对 0 不做按键重复、绑定也不重复），常量 `NO_KEY_REPEAT` 只在 `checks/test/lib/desktop.nix` 写一处，取代原来 4 处的 `repeat_delay = 2000`；`test-launcher` 断言 `input:repeat_rate` 为 0。
+  - K3 根因：方块的转正在锁屏表面创建时（`Component.onCompleted`）就开始，而 Hyprland 在每块屏的锁屏表面上屏后才确认锁定（`WlSessionLock.secure`），确认前屏上不是锁屏表面。失败那次外壳日志的转动帧从 35° 起、确认锁定时已到约 13°，录制里方块的第一帧就是 308 px 宽。修法：入场（模糊、压暗、方块转正）改在确认锁定时开始（`LockSurface.secure`、`enter()`）；docs/design.md 第 5 节入场一句写明起点。
+  - 机械检查：两个根因都是时序，lint 与现有工具查不了，不加检查。
+  - 验证：改前负载下 `test-e2e` 5 次 1 次 `ffoot`、`test-lock` 5 次 1 次 K3 失败；改后负载下两者各 5 次通过，无负载下（每轮两者各 1 个并行）各 5 次通过。
+  - verify：第 1、2 次在 WSL 里用 nixpkgs 的 node 直接跑 `tools/verify.mjs`，前面各环节都过，`preview-selftest` 两次都等 180 s 没等到 QML 重载（改动走 `/mnt/e` 时 WSL 里的 `fs.watch` 收不到）；按 D3 从 Windows 跑 `node tools/verify.mjs`，`verify: ok`（退出 0，首次重载 8980 ms）。
+  - 审查：reviewer 第 1 轮 PASS。
 - [ ] T72 ElyOffice 源码构建与 aarch64（PRD 4.4 第 1、2 条，4.6）：本仓 crane 构建，链接 nixpkgs 的 libreoffice，GPUI 统一到 D29 (2) 的版本；做不到的部分如实记录。
 - [ ] T73 ELY 应用跟随系统主题（PRD 4.4 第 6 条、4.5）：令牌生成 `follow_omarchy` 能读的主题文件，不改组件库源码。VM 截图核对背景色等于 `color.bg`。
 - [ ] T74 图标 `ely-icons`（PRD 4.5、D33）：按 D33、D42 构建并设为系统图标主题；命名与尺寸由脚本检查；按 T42 的对应比例写明回退范围。VM 截图。

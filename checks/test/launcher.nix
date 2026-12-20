@@ -424,9 +424,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       start_all()
       wait_for_shell(machine)
-      # Under load a QEMU key release can arrive after the default 600 ms repeat delay (2000 ms is the maximum); queries must not gain repeated characters.
-      machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote('hl.config({ input = { repeat_delay = 2000 } })')}"))
-      assert json.loads(machine.succeed(user_shell("hyprctl -i 0 -j getoption input:repeat_delay")))["int"] == 2000
+      machine.succeed(user_shell(NO_KEY_REPEAT))
+      assert json.loads(machine.succeed(user_shell("hyprctl -i 0 -j getoption input:repeat_rate")))["int"] == 0
       foot_name = next(line[len("Name="):] for line in machine.succeed("cat /run/current-system/sw/share/applications/foot.desktop").splitlines() if line.startswith("Name="))
 
       with subtest("A single SUPER press opens the launcher and another closes it; SUPER with another key does not (L2, H6)"):

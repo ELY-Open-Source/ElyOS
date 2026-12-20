@@ -248,7 +248,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("3. Desktop session starts as ely with top bar and wallpaper"):
           wait_for_shell(machine)
           machine.fail(GREETER)
-          machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote('hl.config({ input = { repeat_delay = 2000 } })')}"))
+          machine.succeed(user_shell(NO_KEY_REPEAT))
           bar = wait_bar(lambda b: b["edge"] == BAR_HEIGHT and b["ai"]["label"] != "")
           ns = layer_namespaces()
           assert "ely-background" in ns and "ely-bar" in ns, ns

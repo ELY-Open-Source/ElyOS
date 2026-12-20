@@ -20,13 +20,15 @@ WlSessionLockSurface {
     required property int unread
     // The name of the screen Hyprland has focused.
     required property string focusedScreen
+    // The compositor has confirmed the lock, which it does once every lock surface is on the screen.
+    required property bool secure
     // A new process gets Hyprland's monitor list after its surfaces exist; going through the list makes this follow it.
     readonly property string screenMonitor: Hyprland.monitors.values.find(monitor => monitor === Hyprland.monitorFor(screen))?.name ?? ""
     // The first monitor found stays: Qt moves a removed screen's surface onto another screen before the surface goes.
     property string monitorName: ""
     readonly property bool focused: focusedScreen !== "" && monitorName === focusedScreen
     readonly property bool leaving: auth.phase === "unlocking"
-    // False until the first frame, so the blur and the dimming play their entrance.
+    // False until the lock is confirmed, so the blur, the dimming and the square play their entrance on the screen.
     property bool entered: false
     // The card's entrance has started on this surface.
     property bool opening: false
@@ -91,8 +93,15 @@ WlSessionLockSurface {
         });
     }
 
+    function enter(): void {
+        if (!secure || entered)
+            return;
+        entered = true;
+        open();
+    }
+
     function open(): void {
-        if (!focused || opening || leaving)
+        if (!entered || !focused || opening || leaving)
             return;
         opening = true;
         console.info(`lock: the card opens on ${monitorName}`);
@@ -123,14 +132,14 @@ WlSessionLockSurface {
             monitorName = screenMonitor;
     }
     onFocusedChanged: open()
+    onSecureChanged: enter()
     onLeavingChanged: {
         if (leaving)
             close();
     }
     Component.onCompleted: {
         monitorName = screenMonitor;
-        entered = true;
-        open();
+        enter();
     }
 
     // Drawn itself while the blurred backdrop fades in at lock and while the scene fades out on unlock.

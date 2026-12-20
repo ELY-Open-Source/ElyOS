@@ -544,7 +544,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_state(lambda found: not found["aiPanelOpen"] and not found["settled"])
           wait_bar(lambda found: found["popout"]["item"] == "")
           requests = stub_state("local")["requests"]
-          hypr(f"eval {shlex.quote('hl.config({ input = { repeat_delay = 2000 } })')}")
+          machine.succeed(user_shell(NO_KEY_REPEAT))
           ipc_void("launcher", "open")
           wait_ipc(lambda output: json.loads(output)["shown"] and json.loads(output)["settled"], "launcher", "state")
           machine.send_chars("?ask in process")

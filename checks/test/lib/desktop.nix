@@ -85,6 +85,8 @@
     HYPRLAND = "pgrep -f '^([^ ]*/)?Hyprland( |$)'"
     QUICKSHELL = "pgrep -f '^[^ ]*/bin/quickshell( |$)'"
     QS = "${pkgs.lib.getExe' pkgs.quickshell "qs"}"
+    # Under load a client's main thread can stall past any repeat delay, so Qt's own repeat timer fires before it reads the release; typing tests turn repeat off.
+    NO_KEY_REPEAT = "hyprctl -i 0 eval " + shlex.quote("hl.config({ input = { repeat_rate = 0 } })")
 
     ${builtins.readFile ./elapse.py}
 
@@ -352,8 +354,8 @@
         return state["ui"] == "submit" and state["settled"] and state["card"] is not None and state["card"]["focused"]
 
     def greeter_type(node, text):
-        """Type text into the login screen; under load a QEMU key release can arrive after the default 600 ms repeat delay (2000 ms is the maximum), so it is raised first in the login Hyprland, which a greeter restart starts anew."""
-        node.succeed(greeter_shell(f"hyprctl -i 0 eval {shlex.quote('hl.config({ input = { repeat_delay = 2000 } })')}"))
+        """Type text into the login screen with key repeat off in the login Hyprland, which a greeter restart starts anew."""
+        node.succeed(greeter_shell(NO_KEY_REPEAT))
         node.send_chars(text)
 
     def greeter_login(node, password):

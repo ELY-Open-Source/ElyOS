@@ -112,6 +112,7 @@ Scope {
             auth: pam
             unread: root.unread
             focusedScreen: root.focusedScreen
+            secure: session.secure
             onFadedChanged: root.release()
             Component.onCompleted: root.surfaces.push(this)
             Component.onDestruction: {
