@@ -1,4 +1,4 @@
-# ElyOffice (TASKS.md T71): its document apps are the defaults for the types ElyOffice lists for them, and opening an ODT file in the session opens it in ElyDoc, which loads it and draws it.
+# ElyOffice (TASKS.md T71, T72): its document apps are the defaults for the types ElyOffice lists for them, and opening an ODT file in the session opens it in ElyDoc, which loads it and draws it; a new document has a Documents folder to save into.
 { pkgs, self, ... }:
 let
   desktop = import ./lib/desktop.nix {
@@ -74,6 +74,11 @@ if office != null then
           machine.log(log)
           picture = wait_for_drawn(opening, (x, y, width, height))
           picture.save(os.path.join(machine.out_dir, "office.png"))
+
+      with subtest("A new document has the Documents folder user-dirs.dirs names to save into"):
+          # ElyOffice's crates/ely-office/src/save/paths.rs takes it from directories::UserDirs, which reads only this file on Linux.
+          documents = machine.succeed(user_shell('. ~/.config/user-dirs.dirs && test -d "$XDG_DOCUMENTS_DIR" && echo "$XDG_DOCUMENTS_DIR"')).strip()
+          assert documents == "/home/alice/Documents", documents
     '';
   }
 else

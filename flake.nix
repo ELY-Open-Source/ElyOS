@@ -31,9 +31,9 @@
       url = "github:ELY-Open-Source/ELYTerminal/ae0ff9e452b5884900e3a764b7e6fb94fed37fd7";
       flake = false;
     };
-    # ElyOffice's default branch on 2026-12-20; its flake wraps the v0.1.16 release AppImages, x86_64 only (TASKS.md T71).
+    # ElyOffice's own flake on its default branch, which wraps its release AppImages (x86_64 only); `nix flake update elyoffice` takes its latest (TASKS.md D78).
     elyoffice = {
-      url = "github:ELY-Open-Source/ElyOffice/83ed693fef47dc1c69b66e766ad029d50193bd5e";
+      url = "github:ELY-Open-Source/ElyOffice";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };

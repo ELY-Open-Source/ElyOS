@@ -42,17 +42,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1797754723,
-        "narHash": "sha256-jhqbd4AGC8X1Ezgk9KfiFi/c7rzIXXdnmQHqAvZr2NI=",
+        "lastModified": 1797787046,
+        "narHash": "sha256-OKjfvmxTrcaL7wOS/04XODtXj+7ZtuwRad6xjtcbW00=",
         "owner": "ELY-Open-Source",
         "repo": "ElyOffice",
-        "rev": "83ed693fef47dc1c69b66e766ad029d50193bd5e",
+        "rev": "0c3133a4cc8d2bfb2f37f13dd1039acb0b300ba9",
         "type": "github"
       },
       "original": {
         "owner": "ELY-Open-Source",
         "repo": "ElyOffice",
-        "rev": "83ed693fef47dc1c69b66e766ad029d50193bd5e",
         "type": "github"
       }
     },

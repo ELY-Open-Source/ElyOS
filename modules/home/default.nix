@@ -7,4 +7,9 @@
   ];
 
   home.stateVersion = osConfig.system.stateVersion;
+  # Apps find Documents and the other user folders only through user-dirs.dirs (TASKS.md D78).
+  xdg.userDirs = {
+    enable = true;
+    createDirectories = true;
+  };
 }
