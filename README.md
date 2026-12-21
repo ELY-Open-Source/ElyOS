@@ -5,7 +5,7 @@
 ## 已实现
 
 - **系统集成与模块（`modules/nixos/ely-desktop/`）**：单一 flake 入口锁定最新稳定版 NixOS 与 Hyprland，提供 `ely.desktop.*` 选项；主 shell 由监管脚本 `ely-shell` 托管（崩溃自动拉起）；锁屏由 `ely-lock` 作为独立 systemd 用户单元 `ely-lock-<实例>-<UUID>.service` 启动，不随主 shell 重载或崩溃解锁。
-- **设计令牌与主题（`design/tokens.json`、`modules/nixos/ely-desktop/apps-theme.nix`）**：单一令牌源生成 QML `Theme` 单例、Hyprland 配置（边框、圆角、投影、窗口动效）、Plymouth 主题与 GTK3/GTK4/Qt（`qt6ct` Fusion）深色配色；统一 Inter + Noto Sans CJK SC + JetBrains Mono + Material Symbols Rounded 字体，以及由令牌换色的 `ely-cursors` 光标（`design/cursor.nix`，Hyprcursor 与 XCursor）。
+- **设计令牌与主题（`design/tokens.json`、`modules/nixos/ely-desktop/apps-theme.nix`）**：单一令牌源生成 QML `Theme` 单例、Hyprland 配置（边框、圆角、投影、窗口动效）、Plymouth 主题与 GTK3/GTK4/Qt（`qt6ct` Fusion）深色配色；统一 Inter + Noto Sans CJK SC + JetBrains Mono + Material Symbols Rounded 字体，以及由令牌换色的 `ely-cursors` 光标（`design/cursor.nix`，Hyprcursor 与 XCursor）、图标主题 `ely-icons`（`pkgs/ely-icons`，缺的名字回退 Adwaita）和由令牌合成的声音主题 `ely-sounds`（`design/sound.nix`，通知与音量变化时播放）。
 - **开机动画（`boot/plymouth/`）**：Plymouth `ely` 主题，纯底色上呈现品牌光晕与环点循环动效；支持 LUKS 磁盘加密密码提示（锁图标与圆点、多盘切换与输错两周抖动、1x/`@2x` 缩放与窄屏动态圆点上限），并与登录界面衔接。
 - **登录界面（`greeter/`）**：基于 `greetd` + 独立登录 Hyprland 会话；居中卡片（标志、时钟、日期、六边形头像、多用户切换、密码输入与胶囊校验动效）、右下角按意图显出的电源/重启按钮与错误提示。
 - **锁屏（`lock/`）**：基于 `ext-session-lock` 与 PAM 的独立进程；模糊压暗壁纸、旋转展开三栏大卡（左栏媒体空态、中栏时钟/头像/密码输入、右栏仅显示未读通知数，无嵌套卡片）、空闲自动锁定。
@@ -22,7 +22,7 @@
 
 按项目范围决定（`TASKS.md` D9、D11、D18、D27 及已登记项）：
 
-- **已延期，不在本次范围（D9）**：完整图形设置中心（将 `ely.*` NixOS 选项映射为图形开关）、自研 freedesktop 图标主题 `ely-icons`（当前使用 Adwaita 回退）、声音主题、引导菜单主题、图形安装器、首次开机向导，以及 `elyd` 守护进程与 `/ely` 记忆/技能/自进化后端。
+- **已延期，不在本次范围（D9）**：完整图形设置中心（将 `ely.*` NixOS 选项映射为图形开关）、引导菜单主题、图形安装器、首次开机向导，以及 `elyd` 守护进程与 `/ely` 记忆/技能/自进化后端。
 - **未在真机硬件验证（D11、D18、D27）**：
   - 亮度与蓝牙：虚拟机无真实背光与蓝牙硬件，测试仅验证无设备时的禁用/占位呈现及模拟背光路径；真实笔记本背光调节与蓝牙设备连接未在实机验证。
   - 开机动画交接黑帧时长（D18）：VM 软件渲染下 Hyprland 首次接管帧缓冲约有 1 s 黑帧，真机 GPU 下的时长未在实机验证。

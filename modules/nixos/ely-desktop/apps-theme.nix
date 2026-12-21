@@ -1,4 +1,4 @@
-# GTK 3, GTK 4 (design/gtk.nix) and Qt (qt6ct) apps get the token colours, the design font, and the cursor and icon themes of docs/design.md section 15.
+# GTK 3, GTK 4 (design/gtk.nix) and Qt (qt6ct) apps get the token colours, the design font, and the cursor, icon and sound themes of docs/design.md section 15.
 {
   config,
   elyPackages,
@@ -23,6 +23,11 @@ let
     }/theme/colors.toml";
   };
   iconTheme = icons.themeName;
+  sounds = import ../../../design/sound.nix {
+    inherit pkgs;
+    inherit (cfg) tokens;
+  };
+  soundTheme = sounds.themeName;
   # GTK and Qt size fonts in points, 72 to 96 px.
   fontSize = lib.strings.floatToString (cfg.tokens.font.size.md * 0.75);
   fontName = "${cfg.tokens.font.family.sans} ${fontSize}";
@@ -36,6 +41,7 @@ let
       gtk-theme-name = "Ely";
       gtk-icon-theme-name = iconTheme;
       gtk-cursor-theme-name = cursorTheme;
+      gtk-sound-theme-name = soundTheme;
       gtk-font-name = fontName;
       gtk-application-prefer-dark-theme = true;
     };
@@ -103,6 +109,7 @@ in
         gtkTheme
         cursors
         icons
+        sounds
         pkgs.adwaita-icon-theme
       ];
       pathsToLink = [ "/share/licenses" ];
@@ -124,12 +131,15 @@ in
     };
     programs.dconf.profiles.user.databases = [
       {
-        settings."org/gnome/desktop/interface" = {
-          gtk-theme = "Ely";
-          icon-theme = iconTheme;
-          cursor-theme = cursorTheme;
-          font-name = fontName;
-          color-scheme = "prefer-dark";
+        settings = {
+          "org/gnome/desktop/interface" = {
+            gtk-theme = "Ely";
+            icon-theme = iconTheme;
+            cursor-theme = cursorTheme;
+            font-name = fontName;
+            color-scheme = "prefer-dark";
+          };
+          "org/gnome/desktop/sound".theme-name = soundTheme;
         };
       }
     ];

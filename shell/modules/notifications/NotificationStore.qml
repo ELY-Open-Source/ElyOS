@@ -8,6 +8,7 @@ import Quickshell.Io
 import Quickshell.Services.Notifications
 import Ely.Generated
 import qs
+import qs.components
 import qs.state
 
 Singleton {
@@ -156,6 +157,21 @@ Singleton {
         });
     }
 
+    // The sender's sound hints come before the urgency's sound (notification spec, hints).
+    function playSound(key: int): void {
+        const notification = root.live[key];
+        // Closed since its bubble was made.
+        if (!notification)
+            return;
+        const hints = notification.hints;
+        if (hints["suppress-sound"] === true)
+            return;
+        if (hints["sound-file"])
+            sound.playFile(hints["sound-file"]);
+        else
+            sound.playEvent(hints["sound-name"] || (notification.urgency === NotificationUrgency.Critical ? "dialog-warning" : "message-new-instant"));
+    }
+
     function popupAllowed(data: var): bool {
         return !NotificationState.dnd || data.critical;
     }
@@ -168,6 +184,8 @@ Singleton {
             closing: false,
             leaving: false
         }, data));
+        // A replacement signals each property on its own, and QML reads hints as they were until their own signal, so the sound is chosen once all have changed.
+        Qt.callLater(() => root.playSound(key));
     }
 
     // An action whose text alone changes emits only its own textChanged. Quickshell deletes the actions it replaced right after actionsChanged, which drops their connections, so only the current ones are kept.
@@ -405,10 +423,17 @@ Singleton {
         actionsSupported: true
         imageSupported: true
         persistenceSupported: true
+        extraHints: ["sound"]
 
         onNotification: notification => root.receive(notification)
         // Emitted once the server is live, after it has tried to take the bus name.
         onTrackedNotificationsChanged: root.checkOwner()
+    }
+
+    Sound {
+        id: sound
+
+        player: "notifications"
     }
 
     Process {

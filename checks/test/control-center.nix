@@ -694,6 +694,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           tab_to("volume")
           warnings = module_warnings()
           sink = machine.succeed(user_shell(f"{WPCTL} inspect @DEFAULT_AUDIO_SINK@")).split(",")[0].removeprefix("id ")
+          # The Pulse server, started by the first event sound, would put a dummy sink in its place (module-always-sink).
+          machine.succeed(user_shell("systemctl --user stop pipewire-pulse.socket pipewire-pulse.service"))
           machine.succeed(user_shell(f"{PW_CLI} destroy {sink}"))
           wait_state(lambda found: found["volume"]["available"] is False and found["focused"] == "")
           machine.send_key("right")

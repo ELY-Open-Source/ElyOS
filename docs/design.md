@@ -4,7 +4,7 @@
 
 ## 0. 约定
 
-- **令牌引用**：正文里用反引号写的 `color.*`、`font.*`、`radius.*`、`space.*`、`border.*`、`shadow.*`、`blur.*`、`motion.*`、`opacity.*`、`size.*` 都是 `design/tokens.json` 里的路径，实现时只能从令牌取值，不写字面量。
+- **令牌引用**：正文里用反引号写的 `color.*`、`font.*`、`radius.*`、`space.*`、`border.*`、`shadow.*`、`blur.*`、`motion.*`、`opacity.*`、`size.*`、`sound.*` 都是 `design/tokens.json` 里的路径，实现时只能从令牌取值，不写字面量。
 - **单位**：长度是逻辑像素（Hyprland 缩放前），时长是毫秒。颜色令牌都是不透明的 `#RRGGBB`；需要半透明时另取 `opacity.*`。这样 QML（`#AARRGGBB`）、Hyprland（`rgba(RRGGBBAA)`）、GTK（`rgba()`）、Plymouth（0–1 浮点）由各自的生成器拼接，不会把通道顺序弄错。
 - **曲线**：`motion.curve.*` 是三次贝塞尔的 `[x1, y1, x2, y2]`。QML 用 `Easing.BezierSpline`，`easing.bezierCurve: [x1, y1, x2, y2, 1, 1]`；Hyprland 0.57.2 只读 Lua 配置（`hyprland.lua`），曲线写成 `hl.curve("<名>", { type = "bezier", points = { {x1, y1}, {x2, y2} } })`，动画写成 `hl.animation({ leaf = "<叶子>", enabled = true, speed = <毫秒 / 100>, bezier = "<名>" })`（`speed` 单位是 100 ms）。本稿所有 Hyprland 写法都核对自锁定的 nixos-26.11 里 `hyprland` 0.57.2 的源码（`example/hyprland.lua`、`src/config/`），不用旧版 hyprlang 关键字。
 - **阴影**：`shadow.*` 是图层数组，每层 `{x, y, blur, opacity}`，颜色一律是 `color.shadow`。QML 用 `MultiEffect`（`shadowEnabled`）逐层叠加；做不到多层时只取最后一层。
@@ -355,6 +355,22 @@ caelestia 的圆角（观察）：边框内圈和抽屉外角都是 25（README�
 缩放到 `size.mark.boot`、`size.mark.greeter`、`size.mark.bar` 时等比缩放，描边宽随之缩放，但在 `size.mark.bar` 下描边不小于 `size.mark.minStroke`（2）。
 
 T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT）；T8、T16 在 QML 里用 `Shape` + `PathArc` 按上述几何直接画，不用位图。
+
+### 1.11 声音
+
+系统提示音〔ElyOS〕由 `sound.*` 令牌合成，不用采样素材。每个声音是一到三个音，音高写在 `sound.notes`（赫兹），后一个音比前一个晚 `sound.stagger`；每个音在 `sound.attack` 内升到最响，之后按时间常数 `sound.decay` 指数衰减，带一个强度为 `sound.overtone` 的二次谐波；峰值是 `sound.level`。上行表示完成或接入，下行表示警告、错误或断开。
+
+`design/sound.nix` 生成 freedesktop 声音主题 `ely-sounds`，事件名与声音的对应只写在该文件；主题没有的事件回退到 `freedesktop` 主题。
+
+外壳播放的事件：
+
+| 时机 | 事件 |
+| --- | --- |
+| 普通和低优先级通知弹出 | `message-new-instant` |
+| 紧急通知弹出 | `dialog-warning` |
+| 音量变化让 OSD 出现或停留 | `audio-volume-change` |
+
+每个新气泡出声一次：替换（`replaces_id`）让通知重新弹出时按替换后的提示播放，在原气泡里更新时不播。不弹出的通知（勿扰）不出声。发送方的 `suppress-sound`、`sound-file`、`sound-name` 提示优先于上表。通知和 OSD 各自一次只播一个声音，播放期间的新请求丢弃并记日志。
 
 ## 2. 全局约定
 
@@ -1597,6 +1613,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | Hyprland 0.57.2（T5，Lua：`hl.config`、`hl.curve`、`hl.animation`、`hl.layer_rule`、`hl.bind`） | 按 2.9：`border.width.window` → `general.border_size`；`color.focus` 到 `color.focusSubtle` 的渐变 → `general.col.active_border`；`color.border` → `general.col.inactive_border`；`radius.xl` → `decoration.rounding`；`size.window.gapsIn` / `size.window.gapsOut` → `general.gaps_in` / `general.gaps_out`；`decoration.blur.enabled = false`；`color.focus` 与 `size.window.glow` → `decoration.shadow`（`color`、`range`），`decoration.shadow.color_inactive` 全透明；`motion.duration.*` 与 `motion.curve.*` → 2.9 的动画叶子（`windowsIn`、`windowsOut`、`windowsMove`、`workspaces`、`fade`、`border`、`borderangle`）；1.7 的 `ely-no-anim` 图层规则。`blur.*` 不再使用。选项名核对自锁定版本 `src/config/values/ConfigValues.cpp`（该文件里的选项名是冒号形式，如 `decoration:rounding`、`general:col.active_border`；T5 的 test-theme 用 `hyprctl getoption` 按这个名字读回验证） |
 | Plymouth（T17、T37） | `color.wallpaper.base`、`color.fg`、`color.fgSubtle`、`color.ai.local`、`color.wallpaper.glowLocal`、`size.mark.boot`、`size.boot.dot`、`size.boot.halo`、`size.icon.lg`、`space.sm`、`space.md`、`space.lg`、`space.xxxl`、`opacity.boot.haloMin`、`opacity.boot.haloMax`、`motion.duration.bootLoop`、`motion.duration.handoff`、`motion.duration.slow`、`motion.curve.standard`、`motion.curve.decelerate`、`motion.distance.nudge` |
 | GTK3/GTK4/Qt（T18） | `color.bg`（窗口背景）、`color.surface`（视图、卡片）、`color.sunken`（输入框）、`color.fg`、`color.fgMuted`、`color.fgDisabled`、`color.border`、`color.focus`（选中与焦点）、`color.onAccent`、`color.danger`、`color.warning`、`color.success`、`radius.md`（只用于 GTK；Qt 用 Fusion 的固定圆角，D19）、`font.family.sans`、`font.size.md` |
+| freedesktop 声音主题（T76） | `sound.*`（1.11） |
 
 **新增与修改的令牌（T23，只列出，不改 `design/tokens.json`）**：
 
@@ -1667,6 +1684,8 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | Material Symbols Rounded | `material-symbols` | Apache-2.0 | 外壳图标字形（`font.family.icon`），包内文件 `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf` |
 | phinger-cursors（`phinger-cursors-dark`，换色为 `ely-cursors`） | `phinger-cursors` | CC-BY-SA-4.0 | 光标主题（T75、D81）：`design/cursor.nix` 把它的 SVG 换成令牌颜色，生成 Hyprcursor 与 XCursor 两种格式；换色版仍以 CC-BY-SA-4.0 发布，许可证与署名装在 `share/licenses/ely-cursors/` |
 | OmaPixIcon（渲染为 `ely-icons`） | 非 nixpkgs：flake 输入 `omapixicon`（用户仓库） | MIT | 系统图标主题（T74、D80）：其 `engine/render.py` 按令牌生成的 `colors.toml` 渲染，许可证装在 `share/licenses/ely-icons/` |
+| freedesktop 声音主题 | `sound-theme-freedesktop` | 多许可证（CC-BY-3.0、CC-BY-SA-2.5、GPL-2.0 等，按文件） | `ely-sounds` 缺的事件回退到它（`Inherits=freedesktop`）；NixOS 的 `xdg.sounds` 默认安装，不修改 |
+| canberra-gtk-play | `libcanberra-gtk3` | LGPL-2.0-or-later | 外壳用它按事件名播放声音主题 |
 | Adwaita 图标主题 | `adwaita-icon-theme` | CC-BY-SA-3.0 | `ely-icons` 缺的名字回退到它（`Inherits=Adwaita,hicolor`），也是 GTK 的默认回退主题 |
 | Plymouth（`script` 插件） | `plymouth` | GPL-2.0-or-later | 运行开机动画的程序；ElyOS 只提供主题文件（MIT，原创），不修改、不链接 Plymouth |
 | rsvg-convert | `librsvg` | LGPL-2.0-or-later | 构建时把开机动画的原创 SVG 渲染成 PNG；只在构建时运行，不随系统分发其产物以外的东西 |

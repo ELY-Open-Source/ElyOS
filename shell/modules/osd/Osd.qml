@@ -9,6 +9,7 @@ import Quickshell.Services.Pipewire
 import Quickshell.Wayland
 import Ely.Generated
 import qs
+import qs.components
 import qs.state
 import qs.modules.bar
 import "../bar/format.mjs" as Format
@@ -70,6 +71,8 @@ Scope {
         holdUntil = Date.now() + Theme.motion.duration.osdHold;
         hold.start();
         console.info(`osd: ${what} changed, ${shown ? "holding" : "opening"}`);
+        if (what === "volume")
+            sound.playEvent("audio-volume-change");
         if (shown)
             return;
         shown = true;
@@ -213,6 +216,12 @@ Scope {
                 exclusiveZone: window.exclusiveZone
             });
         }
+    }
+
+    Sound {
+        id: sound
+
+        player: "osd"
     }
 
     PwObjectTracker {
