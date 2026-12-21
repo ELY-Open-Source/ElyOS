@@ -1657,7 +1657,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 ## 15. 素材清单
 
-只用 nixpkgs 里已有、许可证可随 MIT 项目一同分发的包。许可证以 `node tools/nix.mjs eval --raw nixpkgs#<包>.meta.license.spdxId` 的输出为准（2026-12-07 用本仓库 `flake.lock` 锁定的 nixos-26.11，nixpkgs `26.11.20261203.dd3cfca`，以 `node tools/nix.mjs eval --raw --inputs-from . nixpkgs#<包>.meta.license.spdxId` 查证；`qt6.qtshadertools` 是多许可证列表，用 `--json ... meta.license --apply` 列出）。
+只用 nixpkgs 里已有、许可证可随 MIT 项目一同分发的包；例外是用户自己的 OmaPixIcon（D33），作为 flake 输入锁定版本。许可证以 `node tools/nix.mjs eval --raw nixpkgs#<包>.meta.license.spdxId` 的输出为准（2026-12-07 用本仓库 `flake.lock` 锁定的 nixos-26.11，nixpkgs `26.11.20261203.dd3cfca`，以 `node tools/nix.mjs eval --raw --inputs-from . nixpkgs#<包>.meta.license.spdxId` 查证；`qt6.qtshadertools` 是多许可证列表，用 `--json ... meta.license --apply` 列出）。
 
 | 名称 | nixpkgs 包名 | 许可证 | 用途 |
 | --- | --- | --- | --- |
@@ -1666,7 +1666,8 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | JetBrains Mono | `jetbrains-mono` | OFL-1.1 | AI 回复中的代码（`font.family.mono`）；Ely 组件库同款 |
 | Material Symbols Rounded | `material-symbols` | Apache-2.0 | 外壳图标字形（`font.family.icon`），包内文件 `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf` |
 | phinger-cursors（`phinger-cursors-dark`） | `phinger-cursors` | CC-BY-SA-4.0 | 光标主题（T18）；深色变体与外壳一致 |
-| Adwaita 图标主题 | `adwaita-icon-theme` | CC-BY-SA-3.0 | 应用与文件类型图标主题（T18），也是 GTK 的默认回退主题 |
+| OmaPixIcon（渲染为 `ely-icons`） | 非 nixpkgs：flake 输入 `omapixicon`（用户仓库） | MIT | 系统图标主题（T74、D80）：其 `engine/render.py` 按令牌生成的 `colors.toml` 渲染，许可证装在 `share/licenses/ely-icons/` |
+| Adwaita 图标主题 | `adwaita-icon-theme` | CC-BY-SA-3.0 | `ely-icons` 缺的名字回退到它（`Inherits=Adwaita,hicolor`），也是 GTK 的默认回退主题 |
 | Plymouth（`script` 插件） | `plymouth` | GPL-2.0-or-later | 运行开机动画的程序；ElyOS 只提供主题文件（MIT，原创），不修改、不链接 Plymouth |
 | rsvg-convert | `librsvg` | LGPL-2.0-or-later | 构建时把开机动画的原创 SVG 渲染成 PNG；只在构建时运行，不随系统分发其产物以外的东西 |
 | qsb | `qt6.qtshadertools` | GPL-2.0-or-later / LGPL-3.0-or-later 等（多许可证） | 构建时把壁纸颗粒着色器编译成 `.qsb`；只在构建时运行 |

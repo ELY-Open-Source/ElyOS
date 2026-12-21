@@ -115,33 +115,34 @@ let
     } })
   '';
   popin = "popin ${toString (builtins.floor (motion.scale.window * 100 + 0.5))}%";
+  # The ansi token of a hue's bright variant: red -> brightRed.
+  bright =
+    hue: "bright${lib.toUpper (lib.substring 0 1 hue)}${lib.substring 1 (lib.stringLength hue) hue}";
+  hueKeys = [
+    "red"
+    "green"
+    "yellow"
+    "blue"
+    "magenta"
+    "cyan"
+  ];
   ansi =
     let
-      hues = [
-        "black"
-        "red"
-        "green"
-        "yellow"
-        "blue"
-        "magenta"
-        "cyan"
-        "white"
-      ];
+      hues = [ "black" ] ++ hueKeys ++ [ "white" ];
     in
-    map (name: color.ansi.${name}) (
-      hues
-      ++ map (
-        hue: "bright${lib.toUpper (lib.substring 0 1 hue)}${lib.substring 1 (lib.stringLength hue) hue}"
-      ) hues
-    );
+    map (name: color.ansi.${name}) (hues ++ map bright hues);
   indexed = lib.imap0 (index: value: { inherit index value; }) ansi;
-  # Every line ends in a newline: the components' reader drops a last line without one.
+  # Named keys, which both the components' reader and OmaPixIcon's render.py take; every line ends in a newline, as the components' reader drops a last line without one.
   colorsToml = pkgs.writeText "colors.toml" ''
     background = "${color.bg}"
     foreground = "${color.fg}"
     accent = "${color.focus}"
     selection = "${color.focusSubtle}"
-    ${lib.concatMapStrings ({ index, value }: "color${toString index} = \"${value}\"\n") indexed}'';
+    muted = "${color.ansi.brightBlack}"
+    bright_foreground = "${color.ansi.brightWhite}"
+    ${lib.concatMapStrings (hue: "${hue} = \"${color.ansi.${hue}}\"\n") hueKeys}${
+      lib.concatMapStrings (hue: "bright_${hue} = \"${color.ansi.${bright hue}}\"\n") hueKeys
+    }'';
   ghosttyConf = pkgs.writeText "ghostty.conf" ''
     background = ${color.bg}
     foreground = ${color.fg}

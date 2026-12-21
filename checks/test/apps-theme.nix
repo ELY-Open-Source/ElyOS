@@ -1,4 +1,4 @@
-# Opens a GTK 3, a GTK 4 and a Qt window in the session: each window's background and entry have the token colours, the pointer drawn over it is the module's cursor theme, the icon theme and font each toolkit uses are the module's, and the Qt palette is TASKS.md T18's table; after a switch to changed tokens, a new Qt window has the new ones.
+# Opens a GTK 3, a GTK 4 and a Qt window in the session: each window's background and entry have the token colours, the pointer drawn over it is the module's cursor theme, the icon theme and font each toolkit uses are the module's, ely-icons drawing an icon OmaPixIcon has and Adwaita one it lacks, and the Qt palette is TASKS.md T18's table; after a switch to changed tokens, a new Qt window has the new ones.
 {
   pkgs,
   lib,
@@ -42,6 +42,13 @@ let
     def write_report():
         settings = Gtk.Settings.get_default()
         values = {key: settings.get_property(key) for key in ["gtk-theme-name", "gtk-icon-theme-name", "gtk-cursor-theme-name", "gtk-font-name"]}
+        # The files an icon OmaPixIcon draws and one it lacks resolve to.
+        icons = ["folder", "text-x-generic"]
+        if gtk4:
+            theme = Gtk.IconTheme.get_for_display(window.get_display())
+            values["icons"] = {icon: theme.lookup_icon(icon, None, 64, 1, Gtk.TextDirection.NONE, 0).get_file().get_path() for icon in icons}
+        else:
+            values["icons"] = {icon: Gtk.IconTheme.get_default().lookup_icon(icon, 64, 0).get_filename() for icon in icons}
         if gtk4:
             found, bounds = entry.compute_bounds(window)
             assert found
@@ -255,10 +262,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
         monitors = json.loads(machine.succeed(user_shell("hyprctl -i 0 -j monitors")))
         assert len(monitors) == 1 and monitors[0]["scale"] == 1, monitors
 
-        with subtest("The cursor theme's license text and attribution are installed"):
+        with subtest("The cursor theme's license text and attribution, and the icon theme's license, are installed"):
             licenses = "/run/current-system/sw/share/licenses/phinger-cursors"
             machine.succeed(f"test -s {licenses}/CC-BY-SA-4.0.txt")
             machine.log(machine.succeed(f"cat {licenses}/ATTRIBUTION"))
+            machine.succeed("grep -q 'MIT License' /run/current-system/sw/share/licenses/ely-icons/LICENSE")
 
         for version, command in [("3", "${gtk3App}/bin/ely-test-gtk3"), ("4", "${gtk4App}/bin/ely-test-gtk4")]:
             with subtest(f"A GTK {version} window has the token colours, the module's theme, icons and font, and draws the module's cursor"):
@@ -267,6 +275,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
                 expected = SETTINGS[f"gtk-{version}.0"]
                 for key in ["gtk-theme-name", "gtk-icon-theme-name", "gtk-cursor-theme-name", "gtk-font-name"]:
                     assert values[key] == expected[key], f"{name}: {key} is {values[key]!r}, the module sets {expected[key]!r}"
+                assert "/share/icons/ely-icons/" in values["icons"]["folder"], values["icons"]
+                assert "/share/icons/Adwaita/" in values["icons"]["text-x-generic"], values["icons"]
                 colours(name, client, values["entry"], before)
                 cursor(name, client)
                 # A second window takes the focus; the first one's entry keeps the token colour in the backdrop state.

@@ -209,6 +209,23 @@
         "type": "github"
       }
     },
+    "omapixicon": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797313577,
+        "narHash": "sha256-KNbQ56k1MjSd7vnSG+3ylR5ApRl7FB2CAnVjEDi8GzI=",
+        "owner": "Raiden-MeixElysia",
+        "repo": "OmaPixIcon",
+        "rev": "c6372387874b3a9f591916670f69712dee508f78",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Raiden-MeixElysia",
+        "repo": "OmaPixIcon",
+        "rev": "c6372387874b3a9f591916670f69712dee508f78",
+        "type": "github"
+      }
+    },
     "pre-commit": {
       "inputs": {
         "flake-compat": "flake-compat",
@@ -241,6 +258,7 @@
         "impermanence": "impermanence",
         "lanzaboote": "lanzaboote",
         "nixpkgs": "nixpkgs_2",
+        "omapixicon": "omapixicon",
         "rust-overlay": "rust-overlay"
       }
     },

@@ -1,6 +1,7 @@
 # GTK 3, GTK 4 (design/gtk.nix) and Qt (qt6ct) apps get the token colours, the design font, and the cursor and icon themes of docs/design.md section 15.
 {
   config,
+  elyPackages,
   lib,
   pkgs,
   ...
@@ -8,7 +9,16 @@
 let
   cfg = config.ely.desktop;
   cursorTheme = "phinger-cursors-dark";
-  iconTheme = "Adwaita";
+  # Rendered in the palette of the tokens this system sets (D80).
+  icons = elyPackages.ely-icons.override {
+    colors = "${
+      (import ../../../design {
+        inherit pkgs lib;
+        inherit (cfg) tokens;
+      }).omarchyTheme
+    }/theme/colors.toml";
+  };
+  iconTheme = icons.themeName;
   # GTK and Qt size fonts in points, 72 to 96 px.
   fontSize = lib.strings.floatToString (cfg.tokens.font.size.md * 0.75);
   fontName = "${cfg.tokens.font.family.sans} ${fontSize}";
@@ -97,6 +107,7 @@ in
       systemPackages = [
         gtkTheme
         pkgs.phinger-cursors
+        icons
         pkgs.adwaita-icon-theme
         cursorLicense
       ];

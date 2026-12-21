@@ -36,6 +36,11 @@
       url = "github:ELY-Open-Source/ElyOffice";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # OmaPixIcon, the user's MIT pixel icon set, which ely-icons renders in ElyOS's palette (TASKS.md D33, D42).
+    omapixicon = {
+      url = "github:Raiden-MeixElysia/OmaPixIcon/c6372387874b3a9f591916670f69712dee508f78";
+      flake = false;
+    };
   };
 
   outputs =
@@ -50,6 +55,7 @@
       lanzaboote,
       elyterminal,
       elyoffice,
+      omapixicon,
     }:
     let
       inherit (nixpkgs) lib;
@@ -79,7 +85,7 @@
           };
         }
       );
-      # The Rust workspace in pkgs/ (D29 (3), D36); Linux only, as its programs run on ElyOS. ely-office is ElyOffice's own package, with the types its apps open (D77).
+      # The Rust workspace in pkgs/ (D29 (3), D36); Linux only, as its programs run on ElyOS. ely-icons in the default tokens' palette, which the desktop module re-renders in its own (D80); ely-office is ElyOffice's own package, with the types its apps open (D77).
       packages =
         lib.genAttrs
           [
@@ -88,12 +94,18 @@
           ]
           (
             system:
-            import ./pkgs {
+            let
               pkgs = import nixpkgs {
                 inherit system;
                 overlays = [ rust-overlay.overlays.default ];
               };
-              inherit crane elyterminal;
+            in
+            import ./pkgs { inherit pkgs crane elyterminal; }
+            // {
+              ely-icons = pkgs.callPackage ./pkgs/ely-icons {
+                src = omapixicon;
+                colors = "${(import ./design { inherit pkgs lib; }).omarchyTheme}/theme/colors.toml";
+              };
             }
             // lib.optionalAttrs (elyoffice.packages ? ${system}) {
               ely-office = elyoffice.packages.${system}.ely-office.overrideAttrs {
