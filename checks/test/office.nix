@@ -53,6 +53,11 @@ if office != null then
               if app in DOCUMENT_APPS:
                   assert chosen == f"{app}.desktop", (mime, chosen)
 
+      # What the machine ran short of while ElyDoc started, on success too, to compare a failure with.
+      def log_start():
+          for command in ["cat /tmp/ely-office.log", "grep . /proc/pressure/*", "free -m", "top -b -n 1 -w 200 | head -n 25"]:
+              machine.log(f"{command}: {machine.execute(command)[1]}")
+
       with subtest("Opening an ODT file opens it in ElyDoc, which loads it and draws it"):
           machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote('hl.config({ animations = { enabled = false } })')}"))
           output = machine.succeed(user_shell(f"{QS} ipc call background toggle 2>&1"))
@@ -64,7 +69,10 @@ if office != null then
           baseline = screenshot("baseline")
           machine.succeed(user_shell("cp ${odt} ~/plan.odt && chmod u+w ~/plan.odt"))
           machine.succeed(user_shell("setsid -f xdg-open ~/plan.odt > /tmp/ely-office.log 2>&1"))
-          clients = wait_json("hyprctl -i 0 -j clients", lambda clients: any(c["class"] == "ely-doc" and c["mapped"] for c in clients))
+          try:
+              clients = wait_json("hyprctl -i 0 -j clients", lambda clients: any(c["class"] == "ely-doc" and c["mapped"] for c in clients))
+          finally:
+              log_start()
           client = next(c for c in clients if c["class"] == "ely-doc")
           machine.log(f"ElyDoc's window: {client['title']!r} at {client['at']}, {client['size']}")
           (x, y), (width, height) = client["at"], client["size"]
