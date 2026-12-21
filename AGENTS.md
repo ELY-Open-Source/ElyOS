@@ -14,6 +14,7 @@ verify 的完整形态依次跑：格式和 lint、类型检查、构建、测�
 - 桌面外壳：Quickshell（QML），见 `shell/`。
 - Hyprland 插件：C++（`pkgs/ely-hyprland`，对系统的 Hyprland 构建，D59）。
 - 系统程序与自研应用：Rust（rust-overlay 按 `rust-toolchain.toml`，crane 构建）；有界面的用 GPUI + Ely-GPUI-Components。
+- 日常应用不自研：Omarchy 的应用（C++/Qt，自己打包）与 Google Chrome（D84）。
 - AI 层：elyd 系统服务独占 `/ely`，接口为 D-Bus 与 MCP（`docs/elyd.md`）。
 - SDK：`pkgs/ely-sdk`，Rust（zbus）、Python（jeepney）、TypeScript（Node，dbus-next，npm 依赖经 `buildNpmPackage` 锁定）三种，都从同一份 D-Bus 内省 XML 生成（`docs/elyd.md` 第 8 节）。
 
