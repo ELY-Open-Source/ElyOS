@@ -1,4 +1,4 @@
-# Starts the GPUI probe (pkgs/ely-gpui-probe) in the session of the software-rendered test VM: its window maps and shows the theme background it logs with the icon drawn over it (TASKS.md T41).
+# Starts the GPUI probe (pkgs/ely-gpui-probe) in the session of the software-rendered test VM: it follows ElyOS's theme, and its window maps and shows color.bg with the icon drawn over it (TASKS.md T41, T73).
 { pkgs, self, ... }:
 let
   desktop = import ./lib/desktop.nix {
@@ -51,6 +51,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           finally:
               machine.log(machine.succeed(f"cat {LOG}"))
           assert logged is not None, "the probe logged no background colour"
+          assert "omarchy: wearing elyos, Dark" in machine.succeed(f"cat {LOG}"), "the probe does not wear ElyOS's theme"
           background = logged.group(1)
           client = next(c for c in clients if c["class"] == "ely-gpui-probe")
           (x, y), (width, height) = client["at"], client["size"]
@@ -58,6 +59,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.log(f"window {client}: mapped {round(mapped - started, 1)} s and drawn {round(time.monotonic() - started, 1)} s after the start")
           picture.save(os.path.join(machine.out_dir, "gpui-probe.png"))
           expected = tuple(int(background[i:i + 2], 16) for i in (0, 2, 4))
+          assert expected == rgb("bg"), f"the probe's background #{background} is not color.bg"
 
           def at(px, py):
               return picture.getpixel((int(px * scale), int(py * scale)))

@@ -1,4 +1,4 @@
-# ELY Terminal is the session's default terminal: xdg-terminal-exec opens it, its shell takes typed input, and its window is drawn (TASKS.md T52).
+# ELY Terminal is the session's default terminal: xdg-terminal-exec opens it, its shell takes typed input, and its window is drawn in ElyOS's theme (TASKS.md T52, T73).
 { pkgs, self, ... }:
 let
   desktop = import ./lib/desktop.nix {
@@ -53,6 +53,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # Its Git panel runs git, which the package puts on its PATH.
           assert "did not start" not in output, output
           picture.save(os.path.join(machine.out_dir, "ely-terminal.png"))
+
+      with subtest("It wears ElyOS's theme from the folder it reads Omarchy's from"):
+          assert "omarchy: the theme follows /home/alice/.local/state/omarchy/current/theme/ghostty.conf" in output, output
+          # Inside the window, clear of Hyprland's border and rounded corner, below the last line of text.
+          corner = pixel(picture, x + width - 24, y + height - 24)
+          assert near(corner, rgb("bg")), f"the terminal shows {corner} near its corner, not color.bg {rgb('bg')}"
     '';
   }
 else

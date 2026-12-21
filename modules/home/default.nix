@@ -4,6 +4,7 @@
   imports = [
     ./hyprland.nix
     ./qt.nix
+    ./theme.nix
   ];
 
   home.stateVersion = osConfig.system.stateVersion;

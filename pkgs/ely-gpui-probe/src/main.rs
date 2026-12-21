@@ -1,7 +1,8 @@
-//! Opens one window drawn with Ely's components, to show that GPUI renders on ElyOS (TASKS.md T41).
+//! Opens one window drawn with Ely's components in ElyOS's theme, to show that GPUI renders on ElyOS (TASKS.md T41, T73).
 
 use ely_gpui_component::{
     Assets,
+    desktop::{follow_omarchy, omarchy_current_dir},
     primitives::{Icon, IconName},
     theme::ActiveTheme,
 };
@@ -37,6 +38,8 @@ fn main() {
         .with_assets(Assets)
         .run(|cx: &mut App| {
             ely_gpui_component::init(cx).expect("Ely failed to start");
+            let current = omarchy_current_dir().expect("ElyOS writes the theme folder Ely follows");
+            follow_omarchy(current, cx).expect("Ely failed to follow ElyOS's theme");
             let bg = Rgba::from(cx.theme().colors.bg);
             log::info!(
                 "{APP_ID}: background #{:02x}{:02x}{:02x}",

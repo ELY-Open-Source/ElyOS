@@ -115,6 +115,41 @@ let
     } })
   '';
   popin = "popin ${toString (builtins.floor (motion.scale.window * 100 + 0.5))}%";
+  ansi =
+    let
+      hues = [
+        "black"
+        "red"
+        "green"
+        "yellow"
+        "blue"
+        "magenta"
+        "cyan"
+        "white"
+      ];
+    in
+    map (name: color.ansi.${name}) (
+      hues
+      ++ map (
+        hue: "bright${lib.toUpper (lib.substring 0 1 hue)}${lib.substring 1 (lib.stringLength hue) hue}"
+      ) hues
+    );
+  indexed = lib.imap0 (index: value: { inherit index value; }) ansi;
+  # Every line ends in a newline: the components' reader drops a last line without one.
+  colorsToml = pkgs.writeText "colors.toml" ''
+    background = "${color.bg}"
+    foreground = "${color.fg}"
+    accent = "${color.focus}"
+    selection = "${color.focusSubtle}"
+    ${lib.concatMapStrings ({ index, value }: "color${toString index} = \"${value}\"\n") indexed}'';
+  ghosttyConf = pkgs.writeText "ghostty.conf" ''
+    background = ${color.bg}
+    foreground = ${color.fg}
+    cursor-color = ${color.focus}
+    cursor-text = ${color.bg}
+    selection-background = ${color.focusSubtle}
+    selection-foreground = ${color.fg}
+    ${lib.concatMapStrings ({ index, value }: "palette = ${toString index}=${value}\n") indexed}'';
 in
 {
   inherit tokens;
@@ -130,6 +165,14 @@ in
         cp ${shadersQml} $dir/Shaders.qml
         qsb --qt6 -o $dir/grain.frag.qsb ${../shell/modules/background/grain.frag}
       '';
+
+  # Omarchy's theme folder, which ELY apps follow (TASKS.md T73, D79): colors.toml for Ely's components, ghostty.conf for ELY Terminal.
+  omarchyTheme = pkgs.runCommand "ely-omarchy-theme" { } ''
+    mkdir -p $out/theme
+    cp ${colorsToml} $out/theme/colors.toml
+    cp ${ghosttyConf} $out/theme/ghostty.conf
+    echo elyos > $out/theme.name
+  '';
 
   hyprlandLua = ''
     hl.config({
