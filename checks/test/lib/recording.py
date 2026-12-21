@@ -11,7 +11,11 @@ def record(geometry, action, seconds, column=False, shell=user_shell):
     # A recording's timing depends on the host: its load and the VM's CPU time taken by it (steal, in ticks of 10 ms) while it ran.
     machine.log(f"recording: host load {os.getloadavg()}, VM steal {int(machine.succeed('head -1 /proc/stat').split()[8]) - stolen} ticks")
     md5 = machine.succeed(shell(f"pkill -INT -x wf-recorder; while pgrep -x wf-recorder >/dev/null; do sleep 0.05; done; cat {RECORDING}.log >&2; ffmpeg -v error -i {RECORDING} -fps_mode passthrough -f framemd5 -"))
-    frames = sum(1 for line in md5.splitlines() if line.startswith("0,"))
+    rows = [line.split(",") for line in md5.splitlines() if line.startswith("0,")]
+    frames = len(rows)
+    tb = re.search(r"^#tb 0: (\d+)/(\d+)$", md5, re.M)
+    assert tb is not None, md5[:500]
+    machine.log(f"recording: frames at {[round((int(row[2]) - int(rows[0][2])) * int(tb.group(1)) * 1000 / int(tb.group(2))) for row in rows]} ms")
     width, height = (int(n) for n in geometry.split()[1].split("x"))
     crop = f"1:{height}:0:0" if column else f"{width}:1:0:0"
     written = int(machine.succeed(shell(f"ffmpeg -v error -y -i {RECORDING} -fps_mode passthrough -vf crop={crop} -f rawvideo -pix_fmt rgb24 {RECORDING}.rgb; wc -c <{RECORDING}.rgb")))
