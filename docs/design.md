@@ -481,7 +481,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
    - 设了 `ely.desktop.autoLogin.user` 时开机不经过登录界面，以上交接不启用：Plymouth 按 NixOS 默认由 `plymouth-quit.service` 退出，greetd 等它退出后直接启动桌面会话（`checks/test/autologin.nix` 验证配置）。
    - `ely-boot-quit.service` 执行一次后保持 active 到关机，注销后新的登录界面再写这个文件不会再触发退出。
    - 原稿的顺序（先 `quit --retain-splash`，再由 greetd 启动 Hyprland）做不到：退出时 Plymouth 拆除设备，drm 渲染插件经 `ply_renderer_close` → `unmap_from_device` → `ply_renderer_buffer_free` 对正在扫描输出的缓冲调 `drmModeRmFB`（`src/plugins/renderers/drm/plugin.c`），内核随即关掉这个 CRTC；`--retain-splash` 只是不先清屏。只要 Plymouth 早于下一个 DRM 客户端退出，屏幕必然变黑，T17 的截帧里实测出现了纯黑帧和控制台光标。
-   - 文本控制台不进 tty1（启用登录界面时）：greetd 启动会话前把目标 VT 设为文本模式并清屏（greetd 的 `greetd/src/session/worker.rs`），tty1 若有 fbcon 就会在交接帧上画出整屏黑色，直到登录用 Hyprland 画出首帧（VM 实测约 10 s）。内核参数 `fbcon=vc:2-63` 让 fbcon 只接管 tty2 起的 VT，tty1 是 dummy 控制台。代价：tty1 上没有文字。登录用 Hyprland 起不来时画面停在开机画面，切到 tty2（Ctrl+Alt+F2）由 logind 起 getty 登录文本控制台（test-boot 验证）。开机失败进 emergency shell 时，它的 sulogin 用系统控制台 `/dev/console`，即前台的 tty1，屏幕上看不到，tty2 也没有 getty（logind 未启动）；恢复办法是在启动菜单里选上一代系统，或编辑这一项的内核参数去掉 `fbcon=vc:2-63`。
+   - 文本控制台不进 tty1（启用登录界面时）：greetd 启动会话前把目标 VT 设为文本模式并清屏（greetd 的 `greetd/src/session/worker.rs`），tty1 若有 fbcon 就会在交接帧上画出整屏黑色，直到登录用 Hyprland 画出首帧（VM 实测约 10 s）。内核参数 `fbcon=vc:2-63` 让 fbcon 只接管 tty2 起的 VT，tty1 是 dummy 控制台。代价：tty1 上没有文字。登录用 Hyprland 起不来时画面停在开机画面，切到 tty2（Ctrl+Alt+F2）由 logind 起 getty 登录文本控制台（test-boot 验证）。开机失败进 emergency shell 时，它的 sulogin 用系统控制台 `/dev/console`，即前台的 tty1，屏幕上看不到，tty2 也没有 getty（logind 未启动）；恢复办法是在启动菜单里选上一代系统，或编辑这一项的内核参数去掉 `fbcon=vc:2-63`（开 Secure Boot 时参数在签名之内，改不了，只能选上一代）。
    - Hyprland 接管显示的一段（D18）：登录用 Hyprland 首次设模式时，主平面换成它还没画的 swapchain 缓冲，屏幕纯黑，直到它画出首帧（VM 的软件渲染上约 1 s；真机上的时长未验证）。不改 Hyprland。登录用 Hyprland 在登录界面的面打开前背景为黑，收到命名空间 `ely-greeter` 的 `layer.opened` 后改为 `color.wallpaper.base`（登录界面淡出时露出的底色）：登录界面起来之前（VM 上 1–2 s）它画的帧除指针外纯黑，屏幕从接管到交接帧只有一段黑，不出现没有光晕的纯底色帧（T69b 实测曾出现）。
    - 验收（T17）：从来宾第一次出图起逐帧截图。主平面的帧缓冲仍属 Plymouth 时，无纯黑帧、无控制台文字；换成登录用 Hyprland 的之后、它第一张非黑帧之前，只允许一段连续的纯黑帧；之后不许再黑；控制台帧始终不许。test-boot 在来宾里逐次读主平面正在显示的帧缓冲（属主取自 DRM debugfs，像素经 `GETFB2` 映射读出）判前两条，宿主截帧判黑帧只成一段且只在来宾见到 Hyprland 黑缓冲时出现、控制台帧不出现。开机动画最后一帧与登录界面首帧在以显示器中心为圆心、直径 `size.boot.halo` × S 的区域内逐像素比对一致，这一项归 T33（登录界面外观返工），容差由 T33 定，判据按 D18 写。
 4. **登录界面一侧**：首帧逐项等于交接帧（登录界面用 QML 自己画同样的光晕、环、点，不读 Plymouth 的图片）。登录用的 Hyprland 给这块显示器设缩放 S（同一规则，由 H 算出），QML 里令牌值是逻辑像素，乘以 S 即第 1 条的物理尺寸；按物理高度设缩放的具体写法由 T16 实现并验证。首帧之后才开始过渡到登录界面自己的状态，按第 4 节“动效”的“交接”一段：正中的圆角方块转正并展开成大卡（锁屏入场的形态），标志随卡移到卡顶并缩到 `size.mark.greeter`，光晕淡出到 0，壁纸光团从 0 淡入。整个过程没有一帧是纯黑，也没有控制台文字。
@@ -632,6 +632,14 @@ T25a 删去了当时没有任何源码引用的 11 个 key（`control.media.*` 7
 | 锁屏 | `docs/screenshots/lock.png` | 通过 | D17(1) 无次要操作；D17(3) 小修 `lock/LockSurface.qml` 去掉大卡内左右栏的 `color.surface` 嵌套卡底并重导出截图，保留三栏布局靠对齐与留白区分，无嵌套卡片与分割线；D17(4)(5) 仅时钟、日期、头像首字、未读数、密码占位及 D4 空态/错误提示 |
 | 登录 | `docs/screenshots/greeter.png` | 通过 | D17(1) 右下角电源按钮平时隐藏、悬停或获焦点时淡入；多用户切换箭头在指针入卡、焦点在卡内（密码框或箭头）或切换动画期间显示，指针与焦点离卡后淡出；D17(3) 单居中卡无套卡与分割线；D17(4)(5) 仅标志、时钟、日期、头像、用户名与密码占位，错误条与无用户提示属 D4 |
 | 开机动画 | `docs/screenshots/boot-05.png`、`docs/screenshots/boot-password.png`、`docs/screenshots/boot-password-cleared.png` | 通过 | D17(1)(3)(4)(5) 纯底色上仅光晕、标志及 LUKS 锁图标与圆点，无文字、无框、无分割线 |
+
+### 2.11 引导菜单（T77）
+
+- 平时不显示，开机从固件画面直接进入开机动画。开机时按住上方向键显示菜单，方向键选择，回车启动。按住 `1`–`9` 或小写 `l` 不显示菜单，直接启动：数字是第几项，超出项数取最后一项；`l` 是从默认项起第一个 Linux 项，通常就是默认项。
+- 不开 Secure Boot（systemd-boot）：条目名为 `ElyOS`；有多代系统时 systemd-boot 自己在名字后加代号与构建日期。之后是 AI 代的条目（`docs/elyd.md` 第 3 节的开机菜单）。
+- 开 Secure Boot（lanzaboote）：条目名由 lanzaboote 写进签名的映像，只有一代时也是 `ElyOS <NixOS 代号> <版本> (Linux <内核版本>) (Generation <n>, <构建日期>)`；没有 AI 代的条目（T77a）。
+- 菜单由 systemd-boot 画在固件的文本控制台上，字体、布局不能改，颜色保持它的默认；能控制到的程度与理由见 TASKS.md D83。
+- 截图：`docs/screenshots/boot-menu.png`，不开 Secure Boot 时的菜单。
 
 ## 3. 开机动画（Plymouth）
 

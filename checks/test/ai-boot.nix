@@ -1,8 +1,9 @@
-# The boot menu's AI generations (PRD 3, T61b, TASKS.md D64 (8), D65): elyd publishes the generations it can go back to, systemd-boot gets one entry for each, and booting an older one's entry takes /ely back to it.
+# The boot menu's AI generations (PRD 3, T61b, TASKS.md D64 (8), D65): elyd publishes the generations it can go back to, systemd-boot gets one entry for each, and booting an older one's entry takes /ely back to it. The menu names ElyOS and shows only when a key is held (PRD 4.5, T77, D83).
 { pkgs, self, ... }:
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
     name = "ai-boot";
+    enableOCR = true;
     node.specialArgs = { inherit self; };
     nodes.machine =
       {
@@ -21,11 +22,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         };
         systemd.services.llama-cpp.serviceConfig.ExecStart =
           lib.mkForce "${pkgs.python3.interpreter} ${./lib/inference-stub.py} ${config.ely.ai.socket} /run/ely-inference/hold";
-        boot.loader = {
-          systemd-boot.enable = true;
-          # The one-shot entry the test picks still boots; the default one boots without waiting.
-          timeout = 0;
-        };
+        boot.loader.systemd-boot.enable = true;
         virtualisation = {
           useBootLoader = true;
           useEFIBoot = true;
@@ -38,7 +35,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       import datetime
       import json
       import shlex
+      import time
 
+      ${builtins.readFile ./lib/elapse.py}
       ENTRIES = "/boot/loader/entries"
       TEA = {"kind": "fact", "scope": "personal", "text": "The user drinks tea", "source_kind": "user", "source_ref": "user", "created_at": 5, "updated_at": 5, "generation": 2}
 
@@ -57,6 +56,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def published():
           return json.loads(machine.succeed("cat /run/elyd/generations.json"))
+
+      # The firmware writes the menu to the serial console too, whose log starts anew at each start; this is the menu's last entry.
+      def menu_shown():
+          return "Reboot Into Firmware Interface" in machine.get_console_log()
 
       def ours():
           return sorted(machine.succeed(f"ls {ENTRIES}").split())
@@ -90,11 +93,24 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert entry[1:] == expected, (entry, template)
           assert generations() == [(1, "past"), (2, "current")], generations()
 
-      with subtest("Booting the root generation's entry takes /ely back to it, audited as elyd's own rollback, and the menu drops the entry"):
-          machine.succeed("bootctl set-oneshot ely-ai-generation-1.conf")
+      with subtest("The menu stays hidden, and holding a key while the machine starts shows it: ElyOS and its AI generation"):
+          assert not menu_shown()
+          assert template[0] == "title ElyOS", template
           machine.shutdown()
           machine.start()
+          # The up key opens the menu and stays on the default entry.
+          for _ in range(100):
+              machine.send_key("up")
+              elapse(0.1)
+          # In the firmware's font OCR takes the I of AI for an l.
+          machine.wait_for_text("Generation 1")
+          machine.screenshot("boot-menu")
+
+      with subtest("Booting the root generation's entry takes /ely back to it, audited as elyd's own rollback, and the menu drops the entry"):
+          machine.send_key("down")
+          machine.send_key("ret")
           machine.wait_for_unit("elyd.service")
+          assert menu_shown()
           cmdline = machine.succeed("cat /proc/cmdline").split()
           assert "ely.generation=1" in cmdline, cmdline
           assert generations() == [(1, "current"), (2, "rolled_back")], generations()
@@ -105,10 +121,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert published() == [], published()
           machine.succeed("journalctl -b -u elyd.service --grep 'rolled back to generation 1'")
 
-      with subtest("The next boot is the default entry's and leaves /ely where it is"):
+      with subtest("The next boot is the default entry's, without a menu, and leaves /ely where it is"):
           machine.shutdown()
           machine.start()
           machine.wait_for_unit("elyd.service")
+          assert not menu_shown()
           assert "ely.generation=1" not in machine.succeed("cat /proc/cmdline").split()
           assert generations() == [(1, "current"), (2, "rolled_back")], generations()
     '';

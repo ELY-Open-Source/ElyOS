@@ -47,7 +47,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert machine.succeed("readlink -f /run/current-system").strip() == system
 
         def entry(generation):
-            return machine.succeed(f"grep -l 'version Generation {generation} NixOS' /boot/loader/entries/nixos-*.conf").strip()
+            return machine.succeed(f"grep -l 'version Generation {generation} ElyOS' /boot/loader/entries/nixos-*.conf").strip()
 
         machine.start(allow_reboot=True)
 

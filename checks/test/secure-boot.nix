@@ -26,6 +26,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       { nodes, ... }:
       (import "${common}/image-helper.nix" { inherit (nodes) machine; })
       + ''
+        import re
+
         with subtest("The first boot makes the keys, hands them to systemd-boot and reboots"):
             machine.connect()
             machine.connected = False
@@ -42,6 +44,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert "Secure Boot: enabled (user)" in status, status
             inspected = machine.succeed("bootctl kernel-inspect /boot/EFI/Linux/nixos-generation-1-*.efi")
             assert "Kernel Type: uki" in inspected, inspected
+            assert re.search(r"OS: ElyOS .*\(Generation 1, ", inspected), inspected
             # The stub checks the kernel and initrd under EFI/nixos by the hashes signed into it, so only the loaders and the stub are signed.
             signed = [line.split()[1] for line in machine.succeed("sbctl verify").splitlines() if line.startswith("✓")]
             assert sorted(signed) == sorted(machine.succeed("ls /boot/EFI/BOOT/BOOT${pkgs.lib.toUpper efiArch}.EFI /boot/EFI/systemd/systemd-boot${efiArch}.efi /boot/EFI/Linux/*.efi").split()), signed
