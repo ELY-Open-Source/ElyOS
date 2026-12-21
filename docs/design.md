@@ -1665,7 +1665,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | Noto Sans CJK SC | `noto-fonts-cjk-sans` | OFL-1.1 | 界面中文（`font.family.cjk`） |
 | JetBrains Mono | `jetbrains-mono` | OFL-1.1 | AI 回复中的代码（`font.family.mono`）；Ely 组件库同款 |
 | Material Symbols Rounded | `material-symbols` | Apache-2.0 | 外壳图标字形（`font.family.icon`），包内文件 `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf` |
-| phinger-cursors（`phinger-cursors-dark`） | `phinger-cursors` | CC-BY-SA-4.0 | 光标主题（T18）；深色变体与外壳一致 |
+| phinger-cursors（`phinger-cursors-dark`，换色为 `ely-cursors`） | `phinger-cursors` | CC-BY-SA-4.0 | 光标主题（T75、D81）：`design/cursor.nix` 把它的 SVG 换成令牌颜色，生成 Hyprcursor 与 XCursor 两种格式；换色版仍以 CC-BY-SA-4.0 发布，许可证与署名装在 `share/licenses/ely-cursors/` |
 | OmaPixIcon（渲染为 `ely-icons`） | 非 nixpkgs：flake 输入 `omapixicon`（用户仓库） | MIT | 系统图标主题（T74、D80）：其 `engine/render.py` 按令牌生成的 `colors.toml` 渲染，许可证装在 `share/licenses/ely-icons/` |
 | Adwaita 图标主题 | `adwaita-icon-theme` | CC-BY-SA-3.0 | `ely-icons` 缺的名字回退到它（`Inherits=Adwaita,hicolor`），也是 GTK 的默认回退主题 |
 | Plymouth（`script` 插件） | `plymouth` | GPL-2.0-or-later | 运行开机动画的程序；ElyOS 只提供主题文件（MIT，原创），不修改、不链接 Plymouth |
@@ -1681,11 +1681,11 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 - **再分发条件**：OFL-1.1 允许字体与任何软件一同再分发，条件是每份副本带版权声明和许可证文本（第 2 条），字体不得单独出售（第 1 条）；Apache-2.0 要求再分发时附许可证副本（第 4(a) 条）；CC-BY-SA-3.0 / 4.0 要求署名并附许可证或其链接，修改版以相同许可证发布；GPL-2.0 发布二进制时须按第 3 节随附对应源码或书面要约，GNU 的 GPL FAQ 说明“源码在别处能下载”不等于履行了这一义务。
 - **包内是否带许可证文本**（在锁定版本上对各包输出执行 `find <输出> -iname '*licen*' -o -iname 'OFL*' -o -iname 'copying*'`）：只有 `adwaita-icon-theme` 带，路径 `share/licenses/adwaita-icon-theme/COPYING`、`COPYING_CCBYSA3`、`COPYING_LGPL`。`inter`、`noto-fonts-cjk-sans`、`jetbrains-mono`、`material-symbols`、`phinger-cursors` 的输出里没有许可证文件（字体包由 nixpkgs 的 `installFonts` 只安装字体文件）。
 - **许可证文本在哪里**：上游源码（`<包>.src`）里有：`inter` 的 `LICENSE.txt`、`noto-fonts-cjk-sans` 的 `LICENSE`、`jetbrains-mono` 的 `OFL.txt`、`material-symbols` 的 `LICENSE`。`phinger-cursors.src` 是发布压缩包，其中没有许可证文件；其上游主页（`meta.homepage`）为 https://github.com/phisch/phinger-cursors 。nixpkgs 的 `spdx-license-list-data`（CC0-1.0）的 `text` 输出含各 SPDX 许可证标准文本，如 `text/CC-BY-SA-4.0.txt`、`text/Apache-2.0.txt`、`text/OFL-1.1.txt`。
-- **ElyOS 与这些包的关系**：ElyOS 不修改上述字体和主题，只按名字引用；Plymouth 主题文件和 QML 是 ElyOS 自己的文件（MIT），由 Plymouth、Quickshell 读取；ElyOS 不修改、不链接 Plymouth、librsvg、qtshadertools。
+- **ElyOS 与这些包的关系**：ElyOS 不修改上述字体和 Adwaita 图标主题，只按名字引用；phinger-cursors 只换颜色，署名文件写明改动；Plymouth 主题文件和 QML 是 ElyOS 自己的文件（MIT），由 Plymouth、Quickshell 读取；ElyOS 不修改、不链接 Plymouth、librsvg、qtshadertools。
 
 对实现任务的要求：
 
-- **T5（字体）与 T18（光标、图标）**：系统里随包装入许可证文本，放在 `share/licenses/<包名>/`；模块须把 `/share/licenses` 加进 `environment.pathsToLink`（系统环境按 `environment.pathsToLink` 生成链接，见 nixpkgs `nixos/modules/config/system-path.nix`；对锁定 nixpkgs 的最小 NixOS 配置求值，`environment.pathsToLink` 里既没有 `/share/licenses` 也没有 `/share`），并把装有这些文件的包放进 `environment.systemPackages`。验收：在虚拟机里 `/run/current-system/sw/share/licenses/<包名>/` 下能读到对应文件（T5 断言字体的，T18 断言光标的）。来源：`inter`、`noto-fonts-cjk-sans`、`jetbrains-mono`、`material-symbols` 用上面列出的 `<包>.src` 里的文件；`phinger-cursors` 用 `spdx-license-list-data.text` 的 `text/CC-BY-SA-4.0.txt`，并附一个署名文件写明主题名、作者与上游主页（取自上游主页）；`adwaita-icon-theme` 已自带，不重复。
+- **T5（字体）与 T18（光标、图标）**：系统里随包装入许可证文本，放在 `share/licenses/<包名>/`；模块须把 `/share/licenses` 加进 `environment.pathsToLink`（系统环境按 `environment.pathsToLink` 生成链接，见 nixpkgs `nixos/modules/config/system-path.nix`；对锁定 nixpkgs 的最小 NixOS 配置求值，`environment.pathsToLink` 里既没有 `/share/licenses` 也没有 `/share`），并把装有这些文件的包放进 `environment.systemPackages`。验收：在虚拟机里 `/run/current-system/sw/share/licenses/<包名>/` 下能读到对应文件（T5 断言字体的，T18 断言光标的）。来源：`inter`、`noto-fonts-cjk-sans`、`jetbrains-mono`、`material-symbols` 用上面列出的 `<包>.src` 里的文件；`phinger-cursors` 用 `spdx-license-list-data.text` 的 `text/CC-BY-SA-4.0.txt`，并附一个署名文件写明主题名、作者、上游主页（取自上游主页）与改动，随换色后的主题装在 `share/licenses/ely-cursors/`；`adwaita-icon-theme` 已自带，不重复。
 - **对外发布二进制时（ISO、二进制缓存；不在本次任务范围）**：发布方须为其中 GPL/LGPL 的包（含 Plymouth、librsvg、qtshadertools）按各自许可证提供对应源码，不能只依赖“nixpkgs 上可以找到”。本次任务只在本机构建和运行虚拟机，不对外发布。
 
 **考虑过但不选的 GPL 图标与光标主题**：`papirus-icon-theme`（GPL-3.0-only）、`morewaita-icon-theme`（GPL-3.0-only）、`tela-icon-theme`（GPL-3.0-only）、`fluent-icon-theme`（GPL-3.0-or-later）、`bibata-cursors`（GPL-3.0-only）。不选的理由：它们会让对外发布时多出一批需要提供源码的包；PRD 计划自研 `ely-icons` 并用 `Inherits` 回退到一个开源主题，回退主题用 CC-BY-SA 的 Adwaita 许可证边界更简单。

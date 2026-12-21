@@ -1,4 +1,4 @@
-# Opens a GTK 3, a GTK 4 and a Qt window in the session: each window's background and entry have the token colours, the pointer drawn over it is the module's cursor theme, the icon theme and font each toolkit uses are the module's, ely-icons drawing an icon OmaPixIcon has and Adwaita one it lacks, and the Qt palette is TASKS.md T18's table; after a switch to changed tokens, a new Qt window has the new ones.
+# Opens a GTK 3, a GTK 4 and a Qt window in the session: each window's background and entry have the token colours, the pointer drawn over it is the module's cursor theme, which Hyprland draws from its Hyprcursor files at a scale the XCursor ones have no size for, the icon theme and font each toolkit uses are the module's, ely-icons drawing an icon OmaPixIcon has and Adwaita one it lacks, and the Qt palette is TASKS.md T18's table; after a switch to changed tokens, a new Qt window has the new ones.
 {
   pkgs,
   lib,
@@ -14,6 +14,20 @@ let
     p.pyqt6
   ]);
   tokens = lib.importJSON ../../design/tokens.json;
+  cursors = import ../../design/cursor.nix { inherit pkgs tokens; };
+  # The Hyprcursor theme's pointer at 30 px, a size its XCursor theme lacks: 24 px at scale 1.25.
+  scaledPointer =
+    pkgs.runCommand "ely-test-pointer.png"
+      {
+        nativeBuildInputs = [
+          pkgs.librsvg
+          pkgs.unzip
+        ];
+      }
+      ''
+        unzip ${cursors}/share/icons/${cursors.themeName}/hyprcursors/default.hlc
+        rsvg-convert --width 30 --height 30 --output $out default.svg
+      '';
   # The specialisation's changed tokens: the window background and the font size.
   recoloured = lib.recursiveUpdate tokens {
     color.bg = "#2a3340";
@@ -226,12 +240,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
             samples = [matches(name, "background", picture, (w - 1 - INSET, h - 1 - INSET), "bg", color), matches(name, "entry", picture, (round(ex + ew) - ENTRY_INSET, round(ey + eh / 2)), "sunken", color)]
             assert all(samples), f"{name}: background or entry is not the token colour, see the log above"
 
-        def cursor(name, client):
+        def cursor(name, client, image, scale=1.0):
             """Puts the pointer over the window's bare background and compares the drawn pointer with the theme's own image over that background."""
             (x, y), (w, h) = client["at"], client["size"]
-            px, py = x + w // 2, y + h * 3 // 4
+            # Multiples of 4, so scale 1.25 puts the pointer on a whole pixel.
+            px, py = (x + w // 2) // 4 * 4, (y + h * 3 // 4) // 4 * 4
             dispatch(f"hl.dsp.cursor.move({{ x = {px}, y = {py} }})")
-            width, height, xhot, yhot, pixels = CURSOR_IMAGE
+            px, py = round(px * scale), round(py * scale)
+            width, height, xhot, yhot, pixels = image
             background = token_rgb("bg")
             expected = [tuple((p >> shift & 0xFF) + b * (255 - (p >> 24)) // 255 for shift, b in zip((16, 8, 0), background)) for p in pixels]
             path = os.path.join(machine.out_dir, f"cursor-{name}.png")
@@ -254,7 +270,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.succeed(f"kill {client['pid']}")
             wait_json("hyprctl -i 0 -j clients", lambda clients: all(c["pid"] != client["pid"] for c in clients))
 
-        CURSOR_IMAGE = xcursor(f"${pkgs.phinger-cursors}/share/icons/{CURSOR}/cursors/default", CURSOR_SIZE)
+        CURSOR_IMAGE = xcursor(f"${cursors}/share/icons/{CURSOR}/cursors/default", CURSOR_SIZE)
+        SCALED_POINTER = Image.open("${scaledPointer}").convert("RGBA").convert("RGBa")
+        # The pointer's hotspot is its top left corner at every size.
+        SCALED_IMAGE = (*SCALED_POINTER.size, 0, 0, [a << 24 | r << 16 | g << 8 | b for r, g, b, a in struct.iter_unpack("4B", SCALED_POINTER.tobytes())])
 
         machine.start()
         wait_for_shell(machine)
@@ -263,7 +282,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         assert len(monitors) == 1 and monitors[0]["scale"] == 1, monitors
 
         with subtest("The cursor theme's license text and attribution, and the icon theme's license, are installed"):
-            licenses = "/run/current-system/sw/share/licenses/phinger-cursors"
+            licenses = f"/run/current-system/sw/share/licenses/{CURSOR}"
             machine.succeed(f"test -s {licenses}/CC-BY-SA-4.0.txt")
             machine.log(machine.succeed(f"cat {licenses}/ATTRIBUTION"))
             machine.succeed("grep -q 'MIT License' /run/current-system/sw/share/licenses/ely-icons/LICENSE")
@@ -278,7 +297,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
                 assert "/share/icons/ely-icons/" in values["icons"]["folder"], values["icons"]
                 assert "/share/icons/Adwaita/" in values["icons"]["text-x-generic"], values["icons"]
                 colours(name, client, values["entry"], before)
-                cursor(name, client)
+                cursor(name, client, CURSOR_IMAGE)
                 # A second window takes the focus; the first one's entry keeps the token colour in the backdrop state.
                 other, _, before = open_window(f"{name}-other", f"{command} {name}-other")
                 wait_json("hyprctl -i 0 -j activewindow", lambda active: active.get("pid") == other["pid"])
@@ -318,7 +337,20 @@ if pkgs.stdenv.hostPlatform.isLinux then
             client, values, before = open_window("qt", "${qtApp} qt")
             assert_qt(values, TOKENS)
             colours("qt", client, values["entry"], before)
-            cursor("qt", client)
+            cursor("qt", client, CURSOR_IMAGE)
+
+        with subtest("At scale 1.25 the pointer is the Hyprcursor theme's drawing at 30 px, a size the XCursor theme lacks"):
+            def set_scale(scale):
+                lua = f'hl.monitor({{ output = "{monitors[0]["name"]}", mode = "preferred", position = "auto", scale = "{scale}" }})'
+                machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote(lua)}"))
+                wait_json("hyprctl -i 0 -j monitors", lambda screens: screens[0]["scale"] == scale)
+
+            before_size = client["size"]
+            set_scale(1.25)
+            clients = wait_json("hyprctl -i 0 -j clients", lambda clients: any(c["pid"] == client["pid"] and c["size"] != before_size for c in clients))
+            cursor("qt-scaled", next(c for c in clients if c["pid"] == client["pid"]), SCALED_IMAGE, 1.25)
+            machine.screenshot("apps-cursor")
+            set_scale(1.0)
             close(client)
 
         with subtest("After a system switch to changed tokens, a new Qt window has the new colours and font"):

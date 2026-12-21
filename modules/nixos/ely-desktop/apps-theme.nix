@@ -8,7 +8,11 @@
 }:
 let
   cfg = config.ely.desktop;
-  cursorTheme = "phinger-cursors-dark";
+  cursors = import ../../../design/cursor.nix {
+    inherit pkgs;
+    inherit (cfg) tokens;
+  };
+  cursorTheme = cursors.themeName;
   # Rendered in the palette of the tokens this system sets (D80).
   icons = elyPackages.ely-icons.override {
     colors = "${
@@ -85,15 +89,6 @@ let
     Fonts.general = ''"${cfg.tokens.font.family.sans},${fontSize}"'';
     Interface.stylesheets = "/etc/xdg/qt6ct/qss/ely.qss";
   };
-  # phinger-cursors ships no license file (docs/design.md section 15); author and name from the theme's index.theme.
-  cursorLicense = pkgs.runCommand "ely-cursor-license" { } ''
-    dir=$out/share/licenses/phinger-cursors
-    install -Dm444 ${pkgs.spdx-license-list-data.text}/text/CC-BY-SA-4.0.txt $dir/CC-BY-SA-4.0.txt
-    cat > $dir/ATTRIBUTION <<EOF
-    Phinger Cursors (dark), by Philipp Schaffrath (phisch): ${pkgs.phinger-cursors.meta.homepage}
-    Licensed under CC-BY-SA-4.0; used unmodified.
-    EOF
-  '';
 in
 {
   options.ely.desktop.appsTheme.enable =
@@ -106,10 +101,9 @@ in
     environment = {
       systemPackages = [
         gtkTheme
-        pkgs.phinger-cursors
+        cursors
         icons
         pkgs.adwaita-icon-theme
-        cursorLicense
       ];
       pathsToLink = [ "/share/licenses" ];
       etc = {
@@ -123,7 +117,8 @@ in
         QT_QPA_PLATFORMTHEME = "qt6ct";
         # Only the plugins: the qt6ct settings app is not installed, as the system owns the Qt appearance (D19).
         QT_PLUGIN_PATH = [ "${pkgs.qt6Packages.qt6ct}/${pkgs.qt6.qtbase.qtPluginPrefix}" ];
-        # Hyprland draws the cursor for clients that only name a cursor shape.
+        # Hyprland draws the cursor for clients that only name a cursor shape, from the Hyprcursor theme; the others load the XCursor one.
+        HYPRCURSOR_THEME = cursorTheme;
         XCURSOR_THEME = cursorTheme;
       };
     };
