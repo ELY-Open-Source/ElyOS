@@ -1,16 +1,18 @@
 # Screen recordings for the motion tests, after desktop.nix's helpers with RECORDING set to a guest path; the guest needs wf-recorder and ffmpeg.
 import math
 
-# One recording (the VM's scale is 1) of the screen area `geometry` ("x,y wxh") from 300 ms before `action` until `seconds` after it, through `shell` into the compositor: framemd5 text and each frame's first column (`column`) or first row as RGB pixels.
+# One recording (the VM's scale is 1) of the screen area `geometry` ("x,y wxh") from at least 300 ms before `action` until `seconds` after it, through `shell` into the compositor: framemd5 text and each frame's first column (`column`) or first row as RGB pixels.
 def record(geometry, action, seconds, column=False, shell=user_shell):
-    machine.succeed(shell(f"rm -f {RECORDING}; setsid -f wf-recorder -D -y -c rawvideo -g '{geometry}' -f {RECORDING} >{RECORDING}.log 2>&1 </dev/null"))
+    machine.succeed(shell(f"rm -f {RECORDING}; WAYLAND_DEBUG=1 setsid -f wf-recorder -D -y -c rawvideo -g '{geometry}' -f {RECORDING} >{RECORDING}.log 2>&1 </dev/null"))
+    # The recorder starts late on a loaded machine: its first frame has to be the screen at rest (TASKS.md T77b).
+    machine.succeed(f"timeout 60 sh -c 'until grep -q \"screencopy_frame.*[.]ready(\" {RECORDING}.log; do sleep 0.05; done'")
     stolen = int(machine.succeed("head -1 /proc/stat").split()[8])
     elapse(0.3)
     action()
     elapse(seconds)
     # A recording's timing depends on the host: its load and the VM's CPU time taken by it (steal, in ticks of 10 ms) while it ran.
     machine.log(f"recording: host load {os.getloadavg()}, VM steal {int(machine.succeed('head -1 /proc/stat').split()[8]) - stolen} ticks")
-    md5 = machine.succeed(shell(f"pkill -INT -x wf-recorder; while pgrep -x wf-recorder >/dev/null; do sleep 0.05; done; cat {RECORDING}.log >&2; ffmpeg -v error -i {RECORDING} -fps_mode passthrough -f framemd5 -"))
+    md5 = machine.succeed(shell(f"pkill -INT -x wf-recorder; while pgrep -x wf-recorder >/dev/null; do sleep 0.05; done; sed '/^\\[/d' {RECORDING}.log >&2; ffmpeg -v error -i {RECORDING} -fps_mode passthrough -f framemd5 -"))
     rows = [line.split(",") for line in md5.splitlines() if line.startswith("0,")]
     frames = len(rows)
     tb = re.search(r"^#tb 0: (\d+)/(\d+)$", md5, re.M)

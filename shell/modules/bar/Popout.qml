@@ -455,7 +455,7 @@ PanelWindow {
 
         property string kind
         property var paths: ({})
-        // Each drawn frame as [ms since the first, reach, left, right]: rule 6's timing for the liquid motion (docs/design.md 1.8).
+        // Each step as [ms since the first, reach, left, right]: rule 6's timing for the liquid motion (docs/design.md 1.8).
         property var frames: []
         // When the first frame of the motion was drawn: the motion starts there, so a slow first frame skips none of it.
         property double startedAt
