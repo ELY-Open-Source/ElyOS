@@ -26,6 +26,8 @@ jobs:
           node-version: 24
       # Also writes the udev rule that opens /dev/kvm to the runner user (enable_kvm defaults to true).
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # Ubuntu 24.04 denies unprivileged user namespaces their capabilities (TASKS.md T77h); test-secure-boot's image is built in one. The first command logs the runner's own value.
+      - run: sysctl kernel.apparmor_restrict_unprivileged_userns && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: node tools/verify.mjs
         env:
           ELY_VERIFY_NO_SKIP: "1"

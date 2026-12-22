@@ -1483,6 +1483,10 @@
   - 审查：第 2 轮 FAIL（1 阻断、1 待修），advisor 时刻 b（utyf4kx3isw076qkgwbfea47）判断已采纳：展开和移动只能在 `open` 为真时起，`open` 为假时在跑的只能是收回。(1) `showView` 排队的 `place` 不查 `open`，回调前关闭会再起一次展开：在 `place` 一处挡住。HEAD 就有这个缺陷，已展开时表现为小窗重新展开后突然消失。`test-control-center-race` 新用例：动作在跑时让 `hl.plugin.ely.ai()` 在一次调用里发两个事件，外壳在同一轮里打开又关闭 AI 面板，断言之后只有收回动作；两个事件偶尔分在两轮，那次不算，最多 5 次。只留这个用例：去掉 `place` 的检查 2 次都失败，加上后 2 次都通过。首帧未到（`reach` 为 0）的那种情形走同一处检查，没有单独的用例。(2) 停住 Hyprland 的用例只凭日志算命中：改为读完小窗状态后核对进程仍是 `T` 状态，改后 1 次通过。
   - 未裁剪的 `test-control-center-race` 在本机满载下跑 1 次，失败于前面一个已有用例：4 s 的淡出期间一次读取用了 4.5 s，读到时已淡完，没走到新用例。与本条无关，待 CI 或本机空闲时判。
   - 审查：第 3 轮 FAIL（1 待修），三轮未过，标 [!]；上两轮的问题 reviewer 确认已修。未解决：`test-control-center-race` 的新用例在小窗高度还是 0 时发事件，那时直接收掉、没有动作才对，用例却判失败。第 3 轮后已改为等小窗画出高度再发事件，并要求展开动作正被打断才算命中；去掉 `place` 的检查 1 次失败，加上 1 次通过。这处修改未经复审。
+- [ ] T77h CI 上 `test-secure-boot` 的镜像构建不出来（T77c (1) 拆出）。完成标准：CI 日志打印的原值为 1，`test-secure-boot` 在 CI 通过。
+  - 根因（推断，由 CI 日志证实）：nixpkgs 的 `repart-image.nix` 用 `unshare --map-root-user` 跑 systemd-repart，CI 报 `write failed /proc/self/uid_map: Operation not permitted`。Ubuntu 24.04 发行说明：默认的 AppArmor 限制让非特权程序能建用户命名空间，但在里面用不了任何能力。
+  - 修法：workflow 在 verify 之前打印 `kernel.apparmor_restrict_unprivileged_userns` 并置 0（发行说明给出的系统级做法）；runner 是一次性的虚拟机。
+  - 审查：reviewer 第 1 轮 PASS；整套 verify 或同一提交的 CI 全过后勾选。
 - [ ] T78 Qt 改 Kvantum（PRD 4.5、D35，替换 T18 的 Qt 部分）：按 T42 结论；`test-apps-theme` 改为 Kvantum 断言。
 - [ ] T79 aarch64 构建与 CI（PRD 4.6）：系统、一方包、VM 测试（按 T42 的 KVM 结论）在 ARM Linux 任务上跑。
 - [ ] T80 NVIDIA 专有驱动检测（PRD 4.6）：检测程序与一键启用选项，供安装器用。VM 测试用模拟 PCI 信息。
