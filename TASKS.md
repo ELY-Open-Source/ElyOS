@@ -1462,6 +1462,11 @@
   - 拆文件：`lock.nix` 原为 1000 行，加本条后 1011 行，`rule-file-size` 失败；读锁屏状态的一段函数原样移到 `checks/test/lib/lock-state.py`（同 `bar-state.py`），生成的测试脚本与移动前只差新文件的头注释。
   - verify：61 项全过，`verify: ok`（退出 0）。
   - 审查：reviewer 第 1 轮 PASS。
+- [ ] T77e `test-sdk`、`test-mcp` 不等推理服务就写记忆（T77c (2) 拆出：T77a 的 verify 中两项都因此失败，先做）。完成标准：满载下改前失败、改后通过；断言不变。
+  - 根因：两个测试只等 `elyd.service`；推理服务在 elyd 之后启动，套接字还不在时 `Memory.Add` 取向量失败（`error sending request for url (http://localhost/v1/embeddings)`）。CI 上 `test-sdk` 在最近 7 次里失败 3 次，同一原因。
+  - 修法：写记忆前等推理套接字出现，同 `test-ai-feedback`、`test-evolution` 的 `wait_for_file`。取套接字路径要用 `nodes`，`testScript` 改为函数，nixfmt 因此整段重新缩进；忽略空白后每个文件只多 4 行。
+  - 验证（宿主 CPU 占用约 100%）：改前两项各跑 1 次都失败，报错同上；改后各跑 1 次都通过。
+  - 审查：reviewer 第 1 轮 PASS；整套 verify 或同一提交的 CI 全过后勾选。
 - [ ] T78 Qt 改 Kvantum（PRD 4.5、D35，替换 T18 的 Qt 部分）：按 T42 结论；`test-apps-theme` 改为 Kvantum 断言。
 - [ ] T79 aarch64 构建与 CI（PRD 4.6）：系统、一方包、VM 测试（按 T42 的 KVM 结论）在 ARM Linux 任务上跑。
 - [ ] T80 NVIDIA 专有驱动检测（PRD 4.6）：检测程序与一键启用选项，供安装器用。VM 测试用模拟 PCI 信息。
