@@ -1,6 +1,7 @@
 //! elyd: the ElyOS AI service. It alone writes `/ely` and serves `org.elyos.Ely` on the system bus (docs/elyd.md).
 
 mod boot;
+mod boot_entry;
 mod bus;
 mod chat;
 mod chunk;
@@ -33,7 +34,7 @@ mod user_skills;
 use log::{error, info};
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -41,7 +42,6 @@ const ROOT: &str = "/ely";
 const APPS: &str = "/etc/ely/apps.json";
 const MODELS: &str = "/etc/ely/models.json";
 const PROVIDERS: &str = "/etc/ely/providers.json";
-const CMDLINE: &str = "/proc/cmdline";
 const USAGE: &str = "usage: elyd <owner's user name> [--collect]";
 
 fn main() -> ExitCode {
@@ -101,8 +101,9 @@ fn run() -> Result<Infallible, String> {
         answers: chat::Answers::default(),
         generating: tokio::sync::Mutex::new(()),
     });
-    let cmdline = std::fs::read_to_string(CMDLINE).map_err(|e| format!("{CMDLINE}: {e}"))?;
-    if let Err(e) = boot::at_start(&elyd, &cmdline) {
+    if boot::first_start(Path::new(boot::CHOSEN)).map_err(|e| e.to_string())?
+        && let Err(e) = boot::carry_out(&elyd)
+    {
         error!("elyd: going back to the generation the boot chose: {e}");
     }
     boot::announce(&elyd.root);

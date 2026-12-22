@@ -424,28 +424,21 @@ proptest! {
 fn a_boot_goes_back_to_the_generation_it_names_and_reports_a_value_it_cannot_go_back_to() {
     let dir = root();
     let root = dir.path();
-    assert!(crate::boot::go_back(root, "quiet").is_none());
     for bad in ["0", "-1", "x", ""] {
-        let found = crate::boot::go_back(root, &format!("quiet ely.generation={bad}"));
-        assert!(
-            matches!(&found, Some((value, Err(Error::Invalid(_)))) if value == bad),
-            "{found:?}"
-        );
+        let found = crate::boot::go_back(root, bad);
+        assert!(matches!(found, Err(Error::Invalid(_))), "{found:?}");
     }
-    let found = crate::boot::go_back(root, "ely.generation=1");
-    assert!(matches!(found, Some((_, Ok(None)))), "{found:?}");
+    let found = crate::boot::go_back(root, "1");
+    assert!(matches!(found, Ok(None)), "{found:?}");
     generation(root, 1, vec![Edit::Memory(None, Some(written("a")))]);
-    let found = crate::boot::go_back(root, "ely.generation=7 ely.generation=1");
+    let found = crate::boot::go_back(root, "1");
     assert!(
-        matches!(&found, Some((value, Ok(Some(summary)))) if value == "1" && summary.is_empty()),
+        matches!(&found, Ok(Some(summary)) if summary.is_empty()),
         "{found:?}"
     );
     assert_eq!(states(root)[&2], "rolled_back");
-    let found = crate::boot::go_back(root, "ely.generation=2");
-    assert!(
-        matches!(found, Some((_, Err(Error::Invalid(_))))),
-        "{found:?}"
-    );
+    let found = crate::boot::go_back(root, "2");
+    assert!(matches!(found, Err(Error::Invalid(_))), "{found:?}");
 }
 
 #[test]
@@ -460,10 +453,13 @@ fn the_boot_menu_gets_the_ancestors_of_the_current_generation_newest_first() {
     };
     crate::boot::publish(root, &published).unwrap();
     assert!(read().is_empty());
+    let changed = root.join("generations.changed");
+    std::fs::remove_file(&changed).unwrap();
     generation(root, 1, vec![Edit::Memory(None, Some(written("a")))]);
     generation(root, 2, vec![Edit::Memory(None, Some(written("b")))]);
     crate::boot::publish(root, &published).unwrap();
     assert_eq!(read(), vec![2, 1]);
+    assert!(changed.try_exists().unwrap());
     rollback(root, 2).unwrap();
     generation(root, 3, vec![Edit::Memory(None, Some(written("c")))]);
     crate::boot::publish(root, &published).unwrap();

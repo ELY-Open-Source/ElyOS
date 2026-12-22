@@ -637,7 +637,7 @@ T25a 删去了当时没有任何源码引用的 11 个 key（`control.media.*` 7
 
 - 平时不显示，开机从固件画面直接进入开机动画。开机时按住上方向键显示菜单，方向键选择，回车启动。按住 `1`–`9` 或小写 `l` 不显示菜单，直接启动：数字是第几项，超出项数取最后一项；`l` 是从默认项起第一个 Linux 项，通常就是默认项。
 - 不开 Secure Boot（systemd-boot）：条目名为 `ElyOS`；有多代系统时 systemd-boot 自己在名字后加代号与构建日期。之后是 AI 代的条目（`docs/elyd.md` 第 3 节的开机菜单）。
-- 开 Secure Boot（lanzaboote）：条目名由 lanzaboote 写进签名的映像，只有一代时也是 `ElyOS <NixOS 代号> <版本> (Linux <内核版本>) (Generation <n>, <构建日期>)`；没有 AI 代的条目（T77a）。
+- 开 Secure Boot（lanzaboote）：条目名由 lanzaboote 写进签名的映像，只有一代时也是 `ElyOS <NixOS 代号> <版本> (Linux <内核版本>) (Generation <n>, <构建日期>)`。之后是 AI 代的条目，标题同上。
 - 菜单由 systemd-boot 画在固件的文本控制台上，字体、布局不能改，颜色保持它的默认；能控制到的程度与理由见 TASKS.md D83。
 - 截图：`docs/screenshots/boot-menu.png`，不开 Secure Boot 时的菜单。
 

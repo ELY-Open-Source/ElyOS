@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 27。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 28。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64、D85。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -109,7 +109,7 @@
 - `Evolve() → t`：进行一次进化（`docs/ely-data.md` 第 8 节），返回新代的 `id`，没有成代时为 0。同一时间只进行一次，后来的调用等前一次结束。评测期间不持有清除的锁：每一步读写库之前查 `Evolution.Wipe` 是否发生过，发生过就停下，返回 `Failed("cancelled")`，已写的副本随清除删掉。进化结束时持锁查清除，持着锁写审计：期间发生过清除的，不论结果如何（含提交了的、评测请求失败的）都返回 `Failed("cancelled")`，新 journal 里只有这一行 `{"error"}`。补向量（`docs/ely-data.md` 第 8 节）持锁进行，同 `Memory.Search`。条件都满足时在评测之前训练 L4 适配器（`docs/ely-data.md` 第 8 节 L4 的训练，T64a），训练期间不持清除的锁，结束后查清除；训练或让推理服务重读预设失败时返回 `Failed`。删副本失败时返回 `Failed`，审计的 `detail` 为该错误。系统定时器 `ely-evolve.timer` 每天 03:00 触发 `ely-evolve.service`（`Persistent`，错过的开机后补），它以主人身份调 `Evolve`，不设超时。
 - `Generations() → a(ttxsbds)`：`(id, parent, created_at, summary, scored, score, state)`。代的 `id` 从 1 起，`parent` 为 0 表示根代；`scored` 为假时 `score` 无意义（填 0）。
 - `Rollback(t generation)`：只能回到当前代的祖先，规则见 `docs/ely-data.md` 第 8 节；不是祖先的为 `Invalid`，没有这一代为 `NotFound`。与 `Evolve` 互斥，等进行中的进化结束。
-- 开机菜单（PRD 3 提交，TASKS.md D65）：elyd 启动时、成代、回滚、清除之后，把能回到的代（`past` 的代，都是当前代的祖先）按 `id` 从新到旧写成 `/run/elyd/generations.json`（`[{"id", "created_at"}]`），写不了记错误日志、调用照常返回。用 systemd-boot 时，root 的 `ely-boot-entries` 在这个文件变了之后与每次安装引导器时，为其中最新的 5 代各写一个引导项 `ely-ai-generation-<id>.conf`：照抄当时的默认项，标题为 `ElyOS - AI Generation {generation} ({date})`（日期按 UTC），`sort-key` 接在默认项的之后，`options` 末尾加 `ely.generation=<id>`；不在其中的这类引导项删去；elyd 没在运行、文件不在时不动引导项。elyd 启动时、接受调用之前读 `/proc/cmdline`：有 `ely.generation=<id>`（多个取最后一个）且不是当前代时按 `Rollback` 的规则回到它，审计为 elyd 自己的 `evolution.rollback`（`target` 为参数的值）；回不去（不是祖先、没有这一代、值不是正整数）时这一行的 `detail` 为 `{"error"}`，并记错误日志，elyd 照常启动。
+- 开机菜单（PRD 3 提交，TASKS.md D65、D85）：elyd 启动时、成代、回滚、清除之后，把能回到的代（`past` 的代，都是当前代的祖先）按 `id` 从新到旧写成 `/run/elyd/generations.json`（`[{"id", "created_at"}]`），再建 `/run/elyd/generations.changed`，写不了记错误日志、调用照常返回。root 的 `ely-boot-entries.service` 在 `generations.changed` 存在时运行（这次开机的引导项记为好之后），先删掉它再读列表，运行期间的新发布在它结束后再触发一次；每次安装引导器时也运行同一程序，两者用 EFI 分区上的锁排队，拿到锁才读列表。它为其中最新的 5 代各写一个引导项 `ely-ai-generation-<id>.conf`，启动不作选择时会启动的那一项（首选的一代次数用尽后是上一代）：systemd-boot 时照抄它，lanzaboote 时用 `uki` 指向它的签名映像。标题为 `ElyOS - AI Generation {generation} ({date})`（日期按 UTC），`sort-key` 接在那一项的之后；不在其中的这类引导项删去；开机后 elyd 还没有写过这个文件时不动引导项。elyd 在一次开机里第一次启动时、接受调用之前建 `/run/elyd/boot-choice`，再读 EFI 变量 `LoaderEntrySelected`（systemd-boot 写的所选引导项）：是 `ely-ai-generation-<id>.conf` 且不是当前代时按 `Rollback` 的规则回到它，审计为 elyd 自己的 `evolution.rollback`（`target` 为 `<id>`）；`boot-choice` 已在时（这次开机里 elyd 再启动）不再执行，建不了时 elyd 不启动：放过它，之后的启动会撤销这期间成的代；回不去（不是祖先、没有这一代、值不是正整数）时这一行的 `detail` 为 `{"error"}`，并记错误日志，elyd 照常启动。
 - `SetLayer(s layer, b enabled)`、`Layers() → a{sb}`：`layer` 为 `L1` 到 `L4`，别的为 `Invalid`；`Layers` 总是给出四层，没设过的按默认（`docs/ely-data.md` 第 8 节）。
 - `Wipe()`：`docs/ely-data.md` 第 9 节。elyd 等进行中的调用结束、不再接受新调用，以 `Failed(request, "cancelled")` 结束全部对话（回复已读完、还没写进 journal 的也不再写），以 `RunFinished(run, -1, "cancelled")` 结束全部 Skill 运行（之后它们的 `RunDone` 为 `Denied`），清空六个目录、重建各库并重新安装声明的模型，把清除前的 `LocalOnly` 写回（D55），在新的 journal 分片里写审计，广播 `LocalOnlyChanged`（当时的值），然后照常接受调用。其中一步失败时：审计行照写，`detail` 为错误；已删的不恢复，之后的调用因库缺失而失败；审计行写不了时返回该错误并记错误日志；能读到 `LocalOnly` 就照样广播。广播 `LocalOnlyChanged` 或 `Current` 失败时，返回与审计同 `Current` 的通知失败。
 
@@ -250,3 +250,4 @@
 | 25 | 第 8 节：SDK（T66，D70）；版本记录改为第 9 节。 |
 | 26 | 第 6 节：主机 flake 的 `elyos` input；`main` 的 note 记下每个提交构建出的系统，取代 `system.configurationRevision`；Build 用 `nix build`；Apply 的切换步骤与失败时的恢复；`Upgrade() → t id` 的提议、信号与错误；启动时 `main` 按 note 跟随运行中的系统（T69，D73，T45 未解决 (3)）。 |
 | 27 | 第 4、6 节：elyd 订阅配置通道的结果信号，`config.*` 审计的 `detail`（T69a）。 |
+| 28 | 第 3 节：开机菜单的 AI 代——引导项启动不作选择时会启动的那一项，支持 lanzaboote；所选的代由 `LoaderEntrySelected` 得知，取代内核参数 `ely.generation`，一次开机只执行一次；`generations.changed` 触发写引导项（T77a，D85）。 |

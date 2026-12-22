@@ -1,4 +1,4 @@
-# The boot menu's AI generations (PRD 3, T61b, TASKS.md D64 (8), D65): elyd publishes the generations it can go back to, systemd-boot gets one entry for each, and booting an older one's entry takes /ely back to it. The menu names ElyOS and shows only when a key is held (PRD 4.5, T77, D83).
+# The boot menu's AI generations (PRD 3, T61b, TASKS.md D64 (8), D65, D85): elyd publishes the generations it can go back to, systemd-boot gets one entry for each, and booting an older one's entry takes /ely back to it. The menu names ElyOS and shows only when a key is held (PRD 4.5, T77, D83).
 { pkgs, self, ... }:
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
@@ -73,7 +73,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert published() == [], published()
           assert not [name for name in ours() if name.startswith("ely-ai-generation-")], ours()
 
-      with subtest("A second generation gives the root one an entry: the default entry with its title, a later sort key and ely.generation"):
+      with subtest("A second generation gives the root one an entry: the default entry with its title and a later sort key"):
           machine.succeed("systemctl stop elyd.service")
           rows("/ely/memory/memory.sqlite", "INSERT INTO memories (id, kind, scope, text, source_kind, source_ref, created_at, updated_at, generation) VALUES (1, 'fact', 'personal', 'The user drinks tea', 'user', 'user', 5, 5, 2); INSERT INTO memories_fts (rowid, text) VALUES (1, 'The user drinks tea')")
           after = json.dumps(TEA).replace("'", "'''")
@@ -89,7 +89,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           entry = machine.succeed(f"cat {ENTRIES}/ely-ai-generation-1.conf").splitlines()
           date = datetime.datetime.fromtimestamp(created / 1000, datetime.timezone.utc).strftime("%Y-%m-%d")
           assert entry[0] == f"title ElyOS - AI Generation 1 ({date})", entry
-          expected = [line + " ely.generation=1" if line.startswith("options ") else line + "-ely-ai" if line.startswith("sort-key ") else line for line in template if not line.startswith("title ")]
+          expected = [line + "-ely-ai" if line.startswith("sort-key ") else line for line in template if not line.startswith("title ")]
           assert entry[1:] == expected, (entry, template)
           assert generations() == [(1, "past"), (2, "current")], generations()
 
@@ -111,8 +111,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.send_key("ret")
           machine.wait_for_unit("elyd.service")
           assert menu_shown()
-          cmdline = machine.succeed("cat /proc/cmdline").split()
-          assert "ely.generation=1" in cmdline, cmdline
           assert generations() == [(1, "current"), (2, "rolled_back")], generations()
           assert memories() == [], memories()
           audited = [(row["app"], row["target"], row["decision"], row["detail"]) for shard in machine.succeed("ls /ely/journal/*.sqlite").split() for row in rows(shard, "SELECT app, target, decision, detail FROM audit WHERE action = 'evolution.rollback'")]
@@ -121,13 +119,39 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert published() == [], published()
           machine.succeed("journalctl -b -u elyd.service --grep 'rolled back to generation 1'")
 
+      with subtest("The boot's choice counts once: elyd starting again in the same boot leaves a later generation"):
+          machine.succeed("systemctl stop elyd.service")
+          evolution("UPDATE generations SET state = 'past' WHERE id = 1; INSERT INTO generations (id, parent, created_at, summary, score, state) VALUES (3, 1, 7, 'later', 1.0, 'current')")
+          machine.succeed("systemctl start elyd.service")
+          assert generations() == [(1, "past"), (2, "rolled_back"), (3, "current")], generations()
+
+      with subtest("Generations published while the entries are being written get theirs after it"):
+          DROPIN = "/run/systemd/system/ely-boot-entries.service.d"
+
+          # A restart of elyd as generation `id`, made current after `parent`, which publishes.
+          def grown(id, parent):
+              machine.succeed("systemctl stop elyd.service")
+              evolution(f"UPDATE generations SET state = 'past' WHERE id = {parent}; INSERT INTO generations (id, parent, created_at, summary, score, state) VALUES ({id}, {parent}, 8, 'later', 1.0, 'current')")
+              machine.succeed("systemctl start elyd.service")
+
+          machine.wait_until_succeeds(f"test -e {ENTRIES}/ely-ai-generation-1.conf")
+          machine.wait_until_succeeds("systemctl show -P ActiveState ely-boot-entries.service | grep -qx inactive")
+          # The service, its entries written, does not end until something writes to the pipe.
+          machine.succeed(f"mkfifo /run/ely-hold && mkdir -p {DROPIN} && printf '[Service]\nExecStartPost=/run/current-system/sw/bin/cat /run/ely-hold\n' > {DROPIN}/hold.conf && systemctl daemon-reload")
+          grown(4, 3)
+          machine.wait_until_succeeds("systemctl show -P SubState ely-boot-entries.service | grep -qx start-post")
+          grown(5, 4)
+          assert [row["id"] for row in published()] == [4, 3, 1], published()
+          assert "ely-ai-generation-4.conf" not in ours(), ours()
+          machine.succeed(f"rm -r {DROPIN} && systemctl daemon-reload && echo > /run/ely-hold")
+          machine.wait_until_succeeds(f"test -e {ENTRIES}/ely-ai-generation-4.conf", timeout=60)
+
       with subtest("The next boot is the default entry's, without a menu, and leaves /ely where it is"):
           machine.shutdown()
           machine.start()
           machine.wait_for_unit("elyd.service")
           assert not menu_shown()
-          assert "ely.generation=1" not in machine.succeed("cat /proc/cmdline").split()
-          assert generations() == [(1, "current"), (2, "rolled_back")], generations()
+          assert generations() == [(1, "past"), (2, "rolled_back"), (3, "past"), (4, "past"), (5, "current")], generations()
     '';
   }
 else

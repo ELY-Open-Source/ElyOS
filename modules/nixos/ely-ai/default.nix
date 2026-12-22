@@ -13,11 +13,12 @@ let
   systemdBoot = config.boot.loader.systemd-boot;
   # elyd's boot::PUBLISHED, in its RuntimeDirectory.
   published = "/run/elyd/generations.json";
-  bootEntries = "${elyPackages.elyd}/bin/ely-boot-entries ${published} ${
-    if systemdBoot.xbootldrMountPoint == null then
-      config.boot.loader.efi.efiSysMountPoint
-    else
-      systemdBoot.xbootldrMountPoint
+  # boot::publish leaves it.
+  changed = "/run/elyd/generations.changed";
+  secureBoot = config.boot.lanzaboote.enable;
+  esp = config.boot.loader.efi.efiSysMountPoint;
+  bootEntries = "${elyPackages.elyd}/bin/ely-boot-entries ${config.systemd.package}/bin/bootctl ${published} ${esp} ${
+    if systemdBoot.xbootldrMountPoint == null then esp else systemdBoot.xbootldrMountPoint
   }";
   sha256 =
     model:
@@ -156,6 +157,16 @@ in
           cfg.models.embedding
         ];
     boot.loader.systemd-boot.extraInstallCommands = lib.mkIf systemdBoot.enable bootEntries;
+    # lanzaboote has no hook after its install.
+    system.build.installBootLoader = lib.mkIf secureBoot (
+      lib.mkForce (
+        pkgs.writeShellScript "install-boot-loader" ''
+          set -e
+          ${config.boot.loader.external.installHook} "$@"
+          ${bootEntries}
+        ''
+      )
+    );
     ely.ai.apps = lib.mkMerge [
       (lib.mkIf cfg.collect.enable { ely-agent.scopes = [ "index.write" ]; })
       { ely-evolve.scopes = [ "evolution.manage" ]; }
@@ -228,6 +239,8 @@ in
             NoNewPrivileges = true;
             # Holds the socket ely-collect connects to (docs/elyd.md section 1).
             RuntimeDirectory = "elyd";
+            # Holds what elyd carried out in this boot (boot::CHOSEN).
+            RuntimeDirectoryPreserve = true;
             RuntimeDirectoryMode = "0700";
           };
         };
@@ -242,10 +255,14 @@ in
             ExecStart = "${config.systemd.package}/bin/busctl --system --timeout=infinity call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Evolution Evolve";
           };
         };
-        ely-boot-entries = lib.mkIf systemdBoot.enable {
+        ely-boot-entries = lib.mkIf (systemdBoot.enable || secureBoot) {
           description = "ElyOS AI generations in the boot menu";
+          # It renames the image the entries name (TASKS.md D85).
+          after = [ "systemd-bless-boot.service" ];
           serviceConfig = {
             Type = "oneshot";
+            # Before the generations are read, so a publication from then on starts it again.
+            ExecStartPre = "${pkgs.coreutils}/bin/rm -f ${changed}";
             ExecStart = bootEntries;
           };
         };
@@ -285,9 +302,10 @@ in
         };
       };
       # The boot menu's AI generations follow what elyd publishes (TASKS.md D65).
-      paths.ely-boot-entries = lib.mkIf systemdBoot.enable {
+      paths.ely-boot-entries = lib.mkIf (systemdBoot.enable || secureBoot) {
         wantedBy = [ "paths.target" ];
-        pathConfig.PathChanged = published;
+        # Checked again when the service ends; PathChanged loses what changes while it runs (TASKS.md D85).
+        pathConfig.PathExists = changed;
       };
       timers.ely-evolve = {
         wantedBy = [ "timers.target" ];
