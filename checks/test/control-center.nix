@@ -20,6 +20,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
     name = "control-center";
     nodes.machine = {
       imports = [ desktop.node ];
+      # An error stays past every read of the control center while it shows; on a loaded host those take longer than the token's 5 s (TASKS.md T77g).
+      ely.desktop.tokens = lib.mkForce (
+        lib.recursiveUpdate (lib.importJSON ../../design/tokens.json) {
+          motion.duration.errorHold = 30000;
+        }
+      );
       # The VM has no sound card; a null sink gives the control center a default sink.
       services.pipewire.extraConfig.pipewire."90-ely-test-sink"."context.objects" = [
         {

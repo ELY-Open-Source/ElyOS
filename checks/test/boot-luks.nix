@@ -141,9 +141,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert magic == b"P6" and depth == b"255", path
             return int(width), int(height), pixels
 
-        def dump(node, name):
+        def screendump(node, name):
             path = os.path.join(node.out_dir, f"{name}.ppm")
             node.send_monitor_command(f"screendump {path}")
+            return path
+
+        def dump(node, name):
+            path = screendump(node, name)
             return path, *read_ppm(path)
 
         def scale_for(height):
@@ -214,24 +218,26 @@ if pkgs.stdenv.hostPlatform.isLinux then
             out = os.path.join(machine.out_dir, f"{name}.png")
             subprocess.run(["pnmtopng", ppm_path], stdout=open(out, "wb"), check=True)
 
-        # Runs action() then captures rapid frames over duration s, returning (offsets, spans_list) on every 0-bullet prompt frame seen.
+        # Runs action(), waits up to 60 s for the first 0-bullet prompt frame and captures frames for duration s after it, read only then so that reading slows no capture; returns (offsets, spans_list) of every 0-bullet prompt frame.
         def capture_offsets(node, expected_size, scale, prefix, duration, action):
-            action()
-            offsets = []
-            all_spans = []
-            centre_x = expected_size[0] // 2
-            deadline = time.monotonic() + duration
-            tick = 0
-            while time.monotonic() < deadline:
-                path, w, h, px = dump(node, f"{prefix}-{tick:04d}")
-                found = row_spans(w, h, px, expected_size, scale)
-                if is_prompt(found, 0, scale):
-                    offsets.append(round((found[0][0] + found[0][1]) / 2 - centre_x))
-                    all_spans.append(found)
+            def prompt_spans(path):
+                spans = row_spans(*read_ppm(path), expected_size, scale)
                 os.remove(path)
-                tick += 1
-                elapse(0.02)
-            return offsets, all_spans
+                return spans if is_prompt(spans, 0, scale) else None
+
+            action()
+            first = None
+            limit = time.monotonic() + 60
+            while first is None and time.monotonic() < limit:
+                first = prompt_spans(screendump(node, prefix))
+            assert first is not None, f"{prefix}: no 0-bullet prompt in 60 s"
+            paths = []
+            end = time.monotonic() + duration
+            while time.monotonic() < end:
+                paths.append(screendump(node, f"{prefix}-{len(paths):04d}"))
+            node.log(f"{prefix}: {len(paths)} frames in {duration} s")
+            all_spans = [first] + [spans for spans in map(prompt_spans, paths) if spans is not None]
+            return [round((spans[0][0] + spans[0][1]) / 2 - expected_size[0] // 2) for spans in all_spans], all_spans
 
         def sign_runs(offsets, threshold=2):
             runs = []

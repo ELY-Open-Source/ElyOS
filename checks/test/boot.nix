@@ -139,6 +139,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ${desktop.ipcHelpers}
       ${desktop.greeterHelpers}
 
+      import math
       import subprocess
       import threading
 
@@ -193,14 +194,16 @@ if pkgs.stdenv.hostPlatform.isLinux then
       assert frames[-1][0] > stop_after[0], (frames[-1][0], stop_after[0])
       machine.log(f"handoff starts at {handoff_at:.3f} s, the greeter's first frame at {drawn_at:.3f} s, the login screen ready at {stop_after[0]:.3f} s")
 
-      # The test clock against the guest's uptime (10 ms steps): the shortest of 50 round trips.
-      trips = []
+      # The guest's uptime (10 ms steps) less the test clock: each of 50 round trips bounds it, and it is within all the bounds.
+      least, most, trips = -math.inf, math.inf, []
       for _ in range(50):
           asked = time.monotonic() - start
           uptime = float(machine.succeed("cut -d ' ' -f1 /proc/uptime"))
-          trips.append((time.monotonic() - start - asked, asked, uptime))
-      trip, asked, uptime = min(trips)
-      machine.log(f"uptime {uptime:.2f} s read between {asked:.3f} and {asked + trip:.3f} s, the shortest of 50 round trips, their median {sorted(trips)[len(trips) // 2][0]:.3f} s")
+          answered = time.monotonic() - start
+          least, most = max(least, uptime - answered), min(most, uptime + 0.01 - asked)
+          trips.append(answered - asked)
+      assert least <= most, (least, most)
+      machine.log(f"the guest's uptime is {least:.3f} to {most:.3f} s ahead of the test clock; 50 round trips, the shortest {min(trips):.3f} s, their median {sorted(trips)[len(trips) // 2]:.3f} s")
       machine.succeed("systemctl stop drm-probe.service")
       assert machine.succeed("systemctl show -p Result --value drm-probe.service").strip() == "success"
 
@@ -257,7 +260,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       runs = "".join("b" if kind == "black" else "p" for kind in after)
       black = [(began[path], at) for at, path in guest[drawn:] if kinds[path] == "black"]
       assert runs.count("pb") <= 1 and not runs.endswith("b"), f"black frames from the splash on: {black}"
-      # Each black frame, mapped to the guest's uptime, lies inside the probe's login Hyprland black stretch between its first and last black samples, or else meets it (its outer bounds) with a slack, the round trip, the uptime step, the screendump and the wider of the probe's two sample gaps at the stretch's ends, of at most one capture interval.
+      # Each black frame, mapped to the guest's uptime, lies inside the probe's login Hyprland black stretch between its first and last black samples, or else meets it (its outer bounds) with a slack, the width of the bounds on the clocks' difference, the screendump and the wider of the probe's two sample gaps at the stretch's ends, of at most one capture interval.
       if black:
           assert ("Hyprland", "black") in handover, black
           lines = probe[splash_from:]
@@ -266,8 +269,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           low, high = float(stretch[0]), float(drawn_again[1])
           sampled = float(stretch[1]), float(drawn_again[0])
           for begun, ended in black:
-              since, until = begun + uptime - (asked + trip), ended + uptime + 0.01 - asked
-              slack = trip + 0.01 + (ended - begun) + max(float(stretch[1]) - float(stretch[0]), float(drawn_again[1]) - float(drawn_again[0]))
+              since, until = begun + least, ended + most
+              slack = most - least + (ended - begun) + max(float(stretch[1]) - float(stretch[0]), float(drawn_again[1]) - float(drawn_again[0]))
               machine.log(f"black frame {begun:.3f}-{ended:.3f} s is uptime {since:.3f}-{until:.3f} s, the stretch {low:.3f}-{high:.3f} s, black samples {sampled[0]:.3f}-{sampled[1]:.3f} s, slack {slack:.3f} s")
               if sampled[0] <= since and until <= sampled[1]:
                   continue
@@ -281,7 +284,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           return float(line.split("]")[0].strip("[ "))
 
       def uptimes(at, path):
-          return began[path] + uptime - (asked + trip), at + uptime + 0.01 - asked
+          return began[path] + least, at + most
 
       handed = next(line for line in probe[splash_from:] if line[3] != "plymouthd")
       takeover, taken = float(handed[0]), float(handed[1])

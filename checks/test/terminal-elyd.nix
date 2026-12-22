@@ -64,7 +64,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def ask(unit, words):
           machine.succeed(f"echo {shlex.quote(json.dumps({'words': words}))} > /tmp/ely-request.json")
-          return json.loads(machine.succeed(as_unit(unit, f"sh -c 'socat - UNIX-CONNECT:{SOCKET} < /tmp/ely-request.json'")))
+          return json.loads(machine.succeed(as_unit(unit, f"sh -c 'socat -t 60 - UNIX-CONNECT:{SOCKET} < /tmp/ely-request.json'")))
 
       # The sqlite3 CLI waits for elyd's locks as elyd does (busy_timeout in pkgs/elyd/src/store.rs).
       def rows(sql):
