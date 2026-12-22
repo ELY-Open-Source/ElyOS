@@ -269,6 +269,25 @@ if pkgs.stdenv.hostPlatform.isLinux then
           else:
               raise AssertionError("no closing of 5 came before the first frame")
 
+      with subtest("Taken from the AI panel before anything of it was drawn, the opening popout stays under the control center's place (TASKS.md T77i)"):
+          for _ in range(5):
+              start = len(log_lines("bar: popout "))
+              machine.succeed(f"kill -STOP {compositor} && setsid -f sh -c 'sleep 20; kill -CONT {compositor}' >/dev/null 2>&1 </dev/null")
+              ipc_void("ai-panel", "open")
+              ipc_void("control-center", "open")
+              machine.succeed(f"kill -CONT {compositor}")
+              check_placed(wait_state(lambda found: found["open"] and found["settled"]))
+              motions = motions_since(start)
+              undrawn = motions[0] == ("open", "interrupted", [])
+              if undrawn:
+                  kind, how, frames = motions[1]
+                  assert (kind, how) == ("open", "ended") and len({tuple(frame[2:]) for frame in frames}) == 1, motions
+              close_gone()
+              if undrawn:
+                  break
+          else:
+              raise AssertionError("no opening of 5 was taken over before it was drawn")
+
       with subtest("A click opens the weather popout once a frame at the pinned size is presented; a move from it to the control center, without a new surface size, waits for none (D26)"):
           weather, status = bar_state()["rects"]["weather"], bar_state()["rects"]["status"]
           screen = monitor()

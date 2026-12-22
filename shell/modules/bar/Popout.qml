@@ -228,20 +228,17 @@ PanelWindow {
         if (!open)
             return;
         const at = targetLeft();
-        if (reach <= 0) {
+        const opening = reach <= 0;
+        if (opening) {
             left = at;
             right = at + targetSpan;
-            run("open", {
-                reach: targetReach,
-                neck: 1
-            });
-        } else
-            run("move", {
-                reach: targetReach,
-                left: at,
-                right: at + targetSpan,
-                neck: 1
-            });
+        }
+        run(opening ? "open" : "move", {
+            reach: targetReach,
+            left: at,
+            right: at + targetSpan,
+            neck: 1
+        });
     }
 
     // A click on an item opens its popout at once, pinned; a click on the open popout's item closes it (docs/design.md 2.8).
