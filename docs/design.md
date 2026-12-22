@@ -1620,7 +1620,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | QML `Theme` 单例（T5） | 全部令牌，按 JSON 路径生成同名属性（如 `Theme.color.surface`、`Theme.motion.duration.fast`） |
 | Hyprland 0.57.2（T5，Lua：`hl.config`、`hl.curve`、`hl.animation`、`hl.layer_rule`、`hl.bind`） | 按 2.9：`border.width.window` → `general.border_size`；`color.focus` 到 `color.focusSubtle` 的渐变 → `general.col.active_border`；`color.border` → `general.col.inactive_border`；`radius.xl` → `decoration.rounding`；`size.window.gapsIn` / `size.window.gapsOut` → `general.gaps_in` / `general.gaps_out`；`decoration.blur.enabled = false`；`color.focus` 与 `size.window.glow` → `decoration.shadow`（`color`、`range`），`decoration.shadow.color_inactive` 全透明；`motion.duration.*` 与 `motion.curve.*` → 2.9 的动画叶子（`windowsIn`、`windowsOut`、`windowsMove`、`workspaces`、`fade`、`border`、`borderangle`）；1.7 的 `ely-no-anim` 图层规则。`blur.*` 不再使用。选项名核对自锁定版本 `src/config/values/ConfigValues.cpp`（该文件里的选项名是冒号形式，如 `decoration:rounding`、`general:col.active_border`；T5 的 test-theme 用 `hyprctl getoption` 按这个名字读回验证） |
 | Plymouth（T17、T37） | `color.wallpaper.base`、`color.fg`、`color.fgSubtle`、`color.ai.local`、`color.wallpaper.glowLocal`、`size.mark.boot`、`size.boot.dot`、`size.boot.halo`、`size.icon.lg`、`space.sm`、`space.md`、`space.lg`、`space.xxxl`、`opacity.boot.haloMin`、`opacity.boot.haloMax`、`motion.duration.bootLoop`、`motion.duration.handoff`、`motion.duration.slow`、`motion.curve.standard`、`motion.curve.decelerate`、`motion.distance.nudge` |
-| GTK3/GTK4/Qt（T18） | `color.bg`（窗口背景）、`color.surface`（视图、卡片）、`color.sunken`（输入框）、`color.fg`、`color.fgMuted`、`color.fgDisabled`、`color.border`、`color.focus`（选中与焦点）、`color.onAccent`、`color.danger`、`color.warning`、`color.success`、`radius.md`（只用于 GTK；Qt 用 Fusion 的固定圆角，D19）、`font.family.sans`、`font.size.md` |
+| GTK3/GTK4（T18）、Qt（T78） | `color.bg`（窗口背景）、`color.surface`（视图、卡片）、`color.sunken`（输入框）、`color.fg`、`color.fgMuted`、`color.fgDisabled`、`color.border`、`color.focus`（选中与焦点）、`color.onAccent`、`color.danger`、`color.warning`、`color.success`、`radius.md`（只用于 GTK；Qt 用 Kvantum 底版的固定圆角，D86）、`font.family.sans`、`font.size.md` |
 | freedesktop 声音主题（T76） | `sound.*`（1.11） |
 
 **新增与修改的令牌（T23，只列出，不改 `design/tokens.json`）**：
@@ -1691,6 +1691,8 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | JetBrains Mono | `jetbrains-mono` | OFL-1.1 | AI 回复中的代码（`font.family.mono`）；Ely 组件库同款 |
 | Material Symbols Rounded | `material-symbols` | Apache-2.0 | 外壳图标字形（`font.family.icon`），包内文件 `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf` |
 | phinger-cursors（`phinger-cursors-dark`，换色为 `ely-cursors`） | `phinger-cursors` | CC-BY-SA-4.0 | 光标主题（T75、D81）：`design/cursor.nix` 把它的 SVG 换成令牌颜色，生成 Hyprcursor 与 XCursor 两种格式；换色版仍以 CC-BY-SA-4.0 发布，许可证与署名装在 `share/licenses/ely-cursors/` |
+| catppuccin-kvantum（`catppuccin-frappe-blue`，换色为 `Ely`） | `catppuccin-kvantum` | MIT | Qt 控件的 Kvantum 主题（T78、D86）：`design/kvantum.nix` 把它的 SVG 与配置换成令牌颜色，许可证装在 `share/licenses/ely-kvantum/` |
+| Kvantum | `qt6Packages.qtstyleplugin-kvantum` | GPL-3.0-or-later | 画 Qt 控件的样式插件；补一行，让调色板的 Accent 等于 Highlight（D86） |
 | OmaPixIcon（渲染为 `ely-icons`） | 非 nixpkgs：flake 输入 `omapixicon`（用户仓库） | MIT | 系统图标主题（T74、D80）：其 `engine/render.py` 按令牌生成的 `colors.toml` 渲染，许可证装在 `share/licenses/ely-icons/` |
 | freedesktop 声音主题 | `sound-theme-freedesktop` | 多许可证（CC-BY-3.0、CC-BY-SA-2.5、GPL-2.0 等，按文件） | `ely-sounds` 缺的事件回退到它（`Inherits=freedesktop`）；NixOS 的 `xdg.sounds` 默认安装，不修改 |
 | canberra-gtk-play | `libcanberra-gtk3` | LGPL-2.0-or-later | 外壳用它按事件名播放声音主题 |

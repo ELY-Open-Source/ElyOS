@@ -111,7 +111,7 @@ let
     #!${python.interpreter}
     import json, os, sys
     from PyQt6.QtCore import QPoint, Qt, QTimer
-    from PyQt6.QtGui import QIcon, QPalette
+    from PyQt6.QtGui import QColor, QIcon, QPalette
     from PyQt6.QtWidgets import QApplication, QCheckBox, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
     name, report = sys.argv[1:]
     app = QApplication([name])
@@ -131,15 +131,19 @@ let
     window.show()
 
     def roles(group):
-        return {role.name: app.palette().color(group, role).name() for role in QPalette.ColorRole if role.name not in ("NoRole", "NColorRoles")}
+        return {role.name: app.palette().color(group, role).name(QColor.NameFormat.HexArgb) for role in QPalette.ColorRole if role.name not in ("NoRole", "NColorRoles")}
 
     def shown():
         origin = entry.mapTo(window, QPoint(0, 0))
+        darker = app.palette().color(QPalette.ColorGroup.Active, QPalette.ColorRole.Highlight)
+        darker.setHsv(darker.hue(), darker.saturation(), darker.value() - 1)
         values = {
             "platform": app.platformName(),
+            "style": app.style().name(),
             "icon": QIcon.themeName(),
             "font": [app.font().family(), app.font().pointSizeF()],
             "palette": {group: roles(getattr(QPalette.ColorGroup, group)) for group in ["Active", "Inactive", "Disabled"]},
+            "darker": darker.name(QColor.NameFormat.HexArgb),
             "entry": [origin.x(), origin.y(), entry.width(), entry.height()],
         }
         with open(report + ".part", "w") as out:
@@ -183,9 +187,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
         ICONS = SETTINGS["gtk-3.0"]["gtk-icon-theme-name"]
         COLOR = TOKENS["color"]
         RECOLOURED = json.loads(${builtins.toJSON (builtins.toJSON recoloured)})
-        # TASKS.md T18's QPalette role to token table.
-        ACTIVE = {"WindowText": "fg", "Button": "surface", "Light": "hover", "Midlight": "overlay", "Dark": "sunken", "Mid": "border", "Text": "fg", "BrightText": "fg", "ButtonText": "fg", "Base": "surface", "Window": "bg", "Shadow": "shadow", "Highlight": "focus", "HighlightedText": "onAccent", "Link": "link", "LinkVisited": "link", "AlternateBase": "surface", "ToolTipBase": "tooltipBg", "ToolTipText": "tooltipFg", "PlaceholderText": "fgMuted", "Accent": "focus"}
-        DISABLED = ACTIVE | {role: "fgDisabled" for role in ["WindowText", "Text", "BrightText", "ButtonText", "HighlightedText", "PlaceholderText"]}
+        # TASKS.md T78's QPalette role to token table, with the alpha as in #AARRGGBB; Kvantum makes PlaceholderText 128/255 and the disabled HighlightedText 102/255 opaque.
+        ACTIVE = {role: ("#ff", token) for role, token in {"WindowText": "fg", "Button": "surface", "Light": "hover", "Midlight": "overlay", "Dark": "sunken", "Mid": "border", "Text": "fg", "BrightText": "fg", "ButtonText": "fg", "Base": "surface", "Window": "bg", "Shadow": "shadow", "Highlight": "focus", "HighlightedText": "onAccent", "Link": "link", "LinkVisited": "link", "AlternateBase": "surface", "ToolTipBase": "tooltipBg", "ToolTipText": "tooltipFg", "Accent": "focus"}.items()} | {"PlaceholderText": ("#80", "fg")}
+        DISABLED = ACTIVE | {role: ("#ff", "fgDisabled") for role in ["WindowText", "Text", "BrightText", "ButtonText"]} | {"HighlightedText": ("#66", "onAccent")}
         # Inset from the window's bottom-right corner, clear of the border and the rounded corner.
         INSET = 24
         # Inset from an entry's right end: inside its border, past its short text.
@@ -311,29 +315,37 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert values["icon"] == ICONS, values
             assert values["font"] == [tokens["font"]["family"]["sans"], tokens["font"]["size"]["md"] * 0.75], values
             color = tokens["color"]
-            expected = {group: {role: color[token] for role, token in table.items()} for group, table in [("Active", ACTIVE), ("Inactive", ACTIVE), ("Disabled", DISABLED)]}
+            assert values["style"] == "kvantum", values
+            expected = {group: {role: alpha + color[token][1:] for role, (alpha, token) in table.items()} for group, table in [("Active", ACTIVE), ("Inactive", ACTIVE), ("Disabled", DISABLED)]}
+            # Kvantum keeps the inactive highlight one step darker than the active one, for a Qt bug.
+            expected["Inactive"]["Highlight"] = values["darker"]
             assert values["palette"] == expected, f"palette {values['palette']}, expected {expected}"
 
-        # home-manager links the file through store links of its generation to the fixed system path.
-        def assert_qt_linked():
-            hops = [machine.succeed(user_shell("echo ~/.config/qt6ct/qt6ct.conf")).strip()]
-            while hops[-1].startswith("/nix/store/") or len(hops) == 1:
-                hops.append(machine.succeed(f"readlink {shlex.quote(hops[-1])}").strip())
-            assert hops[-1] == "/etc/xdg/qt6ct/qt6ct.conf", f"~/.config/qt6ct/qt6ct.conf links through {hops}"
+        QT_FILES = ["qt6ct/qt6ct.conf", "Kvantum/kvantum.kvconfig"]
 
-        with subtest("A file put in place of the Qt link is renamed to .pre-ely at the next boot, replacing an older backup, and the link is back (D38)"):
+        # home-manager links each file through store links of its generation to the fixed system path.
+        def assert_qt_linked():
+            for name in QT_FILES:
+                hops = [machine.succeed(user_shell(f"echo ~/.config/{name}")).strip()]
+                while hops[-1].startswith("/nix/store/") or len(hops) == 1:
+                    hops.append(machine.succeed(f"readlink {shlex.quote(hops[-1])}").strip())
+                assert hops[-1] == f"/etc/xdg/{name}", f"~/.config/{name} links through {hops}"
+
+        with subtest("A file put in place of a Qt link is renamed to .pre-ely at the next boot, replacing an older backup, and the link is back (D38)"):
             assert_qt_linked()
-            machine.succeed(user_shell("echo older > ~/.config/qt6ct/qt6ct.conf.pre-ely && rm ~/.config/qt6ct/qt6ct.conf && echo replaced > ~/.config/qt6ct/qt6ct.conf"))
+            for name in QT_FILES:
+                machine.succeed(user_shell(f"cd ~/.config && echo older > {name}.pre-ely && rm {name} && echo replaced > {name}"))
             machine.shutdown()
             machine.start()
             wait_for_shell(machine)
             hold_screen()
             machine.succeed(f"systemctl is-active home-manager-{USER}.service")
             assert_qt_linked()
-            backup = machine.succeed(user_shell("cat ~/.config/qt6ct/qt6ct.conf.pre-ely")).strip()
-            assert backup == "replaced", f"qt6ct.conf.pre-ely holds {backup!r}"
+            for name in QT_FILES:
+                backup = machine.succeed(user_shell(f"cat ~/.config/{name}.pre-ely")).strip()
+                assert backup == "replaced", f"{name}.pre-ely holds {backup!r}"
 
-        with subtest("A Qt window has the token colours, the module's icons and font, and draws the module's cursor"):
+        with subtest("A Qt window has Kvantum's style with the token colours, the module's icons and font, and draws the module's cursor"):
             client, values, before = open_window("qt", "${qtApp} qt")
             assert_qt(values, TOKENS)
             colours("qt", client, values["entry"], before)

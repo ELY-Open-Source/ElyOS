@@ -5,7 +5,7 @@
 ## 已实现
 
 - **系统集成与模块（`modules/nixos/ely-desktop/`）**：单一 flake 入口锁定最新稳定版 NixOS 与 Hyprland，提供 `ely.desktop.*` 选项；主 shell 由监管脚本 `ely-shell` 托管（崩溃自动拉起）；锁屏由 `ely-lock` 作为独立 systemd 用户单元 `ely-lock-<实例>-<UUID>.service` 启动，不随主 shell 重载或崩溃解锁。
-- **设计令牌与主题（`design/tokens.json`、`modules/nixos/ely-desktop/apps-theme.nix`）**：单一令牌源生成 QML `Theme` 单例、Hyprland 配置（边框、圆角、投影、窗口动效）、Plymouth 主题与 GTK3/GTK4/Qt（`qt6ct` Fusion）深色配色；统一 Inter + Noto Sans CJK SC + JetBrains Mono + Material Symbols Rounded 字体，以及由令牌换色的 `ely-cursors` 光标（`design/cursor.nix`，Hyprcursor 与 XCursor）、图标主题 `ely-icons`（`pkgs/ely-icons`，缺的名字回退 Adwaita）和由令牌合成的声音主题 `ely-sounds`（`design/sound.nix`，通知与音量变化时播放）。
+- **设计令牌与主题（`design/tokens.json`、`modules/nixos/ely-desktop/apps-theme.nix`）**：单一令牌源生成 QML `Theme` 单例、Hyprland 配置（边框、圆角、投影、窗口动效）、Plymouth 主题与 GTK3/GTK4/Qt（Kvantum）深色配色；统一 Inter + Noto Sans CJK SC + JetBrains Mono + Material Symbols Rounded 字体，以及由令牌换色的 `ely-cursors` 光标（`design/cursor.nix`，Hyprcursor 与 XCursor）、图标主题 `ely-icons`（`pkgs/ely-icons`，缺的名字回退 Adwaita）和由令牌合成的声音主题 `ely-sounds`（`design/sound.nix`，通知与音量变化时播放）。
 - **开机动画（`boot/plymouth/`）**：Plymouth `ely` 主题，纯底色上呈现品牌光晕与环点循环动效；支持 LUKS 磁盘加密密码提示（锁图标与圆点、多盘切换与输错两周抖动、1x/`@2x` 缩放与窄屏动态圆点上限），并与登录界面衔接。
 - **登录界面（`greeter/`）**：基于 `greetd` + 独立登录 Hyprland 会话；居中卡片（标志、时钟、日期、六边形头像、多用户切换、密码输入与胶囊校验动效）、右下角按意图显出的电源/重启按钮与错误提示。
 - **锁屏（`lock/`）**：基于 `ext-session-lock` 与 PAM 的独立进程；模糊压暗壁纸、旋转展开三栏大卡（左栏媒体空态、中栏时钟/头像/密码输入、右栏仅显示未读通知数，无嵌套卡片）、空闲自动锁定。
@@ -29,7 +29,6 @@
   - 壁纸首次淡入屏幕平滑度（D27）：VM 软件渲染录屏帧率受限，测试以 shell 帧日志判定，真机 GPU 下的视觉平滑度未在实机验证。
 - **已知实现边界**：
   - AI 回复中的 Markdown 代码块当前使用 Qt `TextEdit.MarkdownText` 默认等宽字族，未定制代码块底色、圆角与内边距（见 `TASKS.md` T13 登记）。
-  - Qt 应用保持 Fusion 风格固定圆角，不单独套用 `radius.md` QSS（`TASKS.md` D19）。
   - 媒体封面仅加载本地 `file://` 地址，不拉取远程 HTTP/HTTPS 封面（`TASKS.md` D24）。
 
 ## 预览
