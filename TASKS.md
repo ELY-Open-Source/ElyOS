@@ -1453,6 +1453,15 @@
   - 已否定的判据：(1) 位置不足 2 个时才看最长帧间隔能否解释，再重录：先看结果再找理由，等于重试（advisor 时刻 c，p86gex8z5a1nna8czs97rwqw），且第 5 次失败它也判不出（最长 48 ms，小于停留时间的一半 64.5 ms）。(2) 先按录屏节奏排除，中位间隔大于规则 6 的 20 ms 不可用：CI 上小窗的录屏平均就是 18–33 ms（运行 50802800953、50742542572、50718437411、50642917014，`test-bar` 都通过），会每次录满上限后失败。
   - 下一步：T77 推送后取 CI 日志里的每帧时刻，再定只看节奏、不看结果的判据；定不出就提案给人，不自行降低要求。
 - [ ] T77c CI 恢复全绿（T104 要求同一提交 CI 全绿）：最近 6 次 CI 都失败。(1) `test-secure-boot` 每次失败：镜像的 systemd-repart 报 `unshare: write failed /proc/self/uid_map: Operation not permitted`，推断是 `ubuntu-24.04` 默认限制普通用户的用户命名空间，开工时证实。(2) `test-sdk` 时有失败：记忆写入时推理服务还没有应答（`error sending request for url (http://localhost/v1/embeddings)`）。(3) `test-control-center` 时有失败：Wi-Fi 长错误的滚动用例超时 60 s；规则 6 在 100 次录制里不足 5 次可用。完成标准：同一提交 CI 三个任务全绿。
+- [x] T77d `test-lock` K3 录屏在大卡展开前结束（同类第 3 次：T69b、T71a 后又一次，根因不同，按 AGENTS.md 自进化另开；挡住 T77a 的整套 verify，先做）。完成标准：锁屏进程晚启动时改前失败、改后通过；断言不放宽；整套 verify 通过。
+  - 根因：录制在 `lock lock` 返回后固定录 3 s。T77a 的整套 verify 中锁屏进程 2.7 s 后才确认锁定，录屏停在方块转正处，没有录到展开，`assert_square_turn` 找不到变宽的一帧。与 T77a 的改动无关。
+  - 修法：录到日志出现 `lock: card expand ended` 再加 0.5 s。日志在虚拟机里用 `journalctl -f` 阻塞地等；第一版每秒导出整份日志，那次外壳 103–350 ms 没有出帧，屏上只录到 1 帧倾斜，同样失败，是否由导出引起未单独证实。取日志位置的一行原有一处，提成 `journal_mark` 共用。
+  - 验证：用临时的 systemd drop-in 让这次锁屏晚 3 s 启动（不进提交）。改前 1 次，失败于同一断言；改后 4 台并行，录制检查 4 次都过，屏上倾斜帧 6、5、5、3 个。
+  - 负载对比不作证据：16 个 `stress-ng` 加 5 台并行，改前 5 次全过，没有复现；第一版改后 5 次录制检查全过，但 3 台在未改的步骤失败（方块日志末帧仍差 1°、规则 6 在 30 次里不足 5 次可用、闲置锁屏一步超时），其余 2 台被停掉。改后那轮到达录制时已慢约 90 s，steal 最高 918 tick（改前 319），两轮负载不同，不能比较。
+  - 机械检查：时序问题，lint 与现有工具查不了，不加检查。
+  - 拆文件：`lock.nix` 原为 1000 行，加本条后 1011 行，`rule-file-size` 失败；读锁屏状态的一段函数原样移到 `checks/test/lib/lock-state.py`（同 `bar-state.py`），生成的测试脚本与移动前只差新文件的头注释。
+  - verify：61 项全过，`verify: ok`（退出 0）。
+  - 审查：reviewer 第 1 轮 PASS。
 - [ ] T78 Qt 改 Kvantum（PRD 4.5、D35，替换 T18 的 Qt 部分）：按 T42 结论；`test-apps-theme` 改为 Kvantum 断言。
 - [ ] T79 aarch64 构建与 CI（PRD 4.6）：系统、一方包、VM 测试（按 T42 的 KVM 结论）在 ARM Linux 任务上跑。
 - [ ] T80 NVIDIA 专有驱动检测（PRD 4.6）：检测程序与一键启用选项，供安装器用。VM 测试用模拟 PCI 信息。
