@@ -1447,7 +1447,7 @@
 - [x] T75 光标（PRD 4.5）：Hyprcursor 主题由令牌生成。VM 截图。
 - [x] T76 声音主题（PRD 4.5）：freedesktop 声音主题，系统提示音接入。VM 测试播放事件。
 - [x] T77 引导菜单（PRD 4.5）：systemd-boot/lanzaboote 能控制的项，查文档记明程度。VM 截图。
-- [ ] T77a Secure Boot 下的 AI 代引导项（PRD 3 提交、4.2；D71 (4)、D72 (3)）：开 lanzaboote 时菜单也列出能回到的代，选中后回到该代；首选的系统代被记为坏后，AI 代的引导项改抄实际会启动的那一项；一次开机的选择只执行一次。VM 测试覆盖三项。
+- [x] T77a Secure Boot 下的 AI 代引导项（PRD 3 提交、4.2；D71 (4)、D72 (3)）：开 lanzaboote 时菜单也列出能回到的代，选中后回到该代；首选的系统代被记为坏后，AI 代的引导项改抄实际会启动的那一项；一次开机的选择只执行一次。VM 测试覆盖三项。
   - 实现：D85。`pkgs/elyd/src/{boot,boot_entry}.rs` 读所选引导项、一次开机只执行一次；`ely-boot-entries` 按 `bootctl list` 取会启动的那一项；`modules/nixos/ely-ai` 接 lanzaboote。
   - 测试：`test-ai-boot`（同一次开机重启 elyd 不再回滚，改前失败）、`test-boot-counting`（坏代 3 次后 AI 代的引导项启动上一代；新一代没记为坏时启动它）、`test-secure-boot`（Secure Boot 下列出、安装引导器后重写、选中后回到该代）；单元测试覆盖引导项的选取与变量的解析。
   - 观察（不在本条范围）：第一次构建 `test-boot-counting` 的磁盘镜像时，做第二个镜像的虚拟机占满一个核 16 分钟没有结束，日志看不出卡在哪一步；停掉重跑一次正常。
@@ -1455,6 +1455,7 @@
   - 审查：第 1 轮 FAIL（2 阻断、1 待修），已修。(1) 回滚后写不了 `boot-choice` 时，同次开机重启 elyd 会撤销新代：改为执行之前先原子地建它，建不了 elyd 不启动；单元测试覆盖。(2) 写引导项期间的新发布会丢：改用 `generations.changed` 与 `PathExists`；`test-ai-boot` 加一段，旧的 `PathChanged` 下失败，改后通过。同时给 `ely-boot-entries` 加锁，安装引导器时的运行与服务不再交错。(3) 审计写不了时盖住回滚的错误：两个错误各记日志。
   - verify（2026-12-22）：本机 CPU 长时间 100%（非本项目的进程），整套 verify 跑不出计时类检查的有效录制。改为按检查逐项跑，同一份代码：lint、type、build 全过；43 项 VM 测试中 30 项通过；其余 13 项（`test-boot`、`test-bar`、`test-lock`、`test-control-center`、`test-control-center-race`、`test-ai-panel`、`test-launcher`、`test-osd-session`、`test-greeter`、`test-theme`、`test-notifications`、`test-notifications-race`、`test-e2e`）待负载下降或由 CI 判。过审后先推送、不勾选，整套 verify 通过后再勾选（T77e、T77g、T77h 同）。
   - 审查：reviewer 第 2 轮 PASS；勾选条件同上。
+  - CI（2026-12-22，运行 51121808044，提交 fac8e47）：三个分片全过，`verify: ok`。
 - [!] T77b `test-bar` 小窗关闭的录屏交叉核对偶发失败（第 2 次，按 AGENTS.md 自进化另开；第 1 次见 T53 后的观察）。完成标准：判据写明并分得开“整机变慢”与“节奏正常时跳变”；`test-bar` 连跑 5 次通过，写明各次排除几段录屏；CI 上 `test-bar` 通过。
   - 已查：T77 的整套 verify 失败 1 次；`record()` 加记每帧时刻后连跑 5 次，第 5 次失败。那次录屏取到了帧（相隔 37、29、34 ms），下沿停在 374 px 至少 29 ms 后直接到 0，外壳日志同期有 8 个中间位置；录屏在动作之前已变慢（26–48 ms），动作后回到 17 ms。30 段录像里另外 29 段有 2–11 个中间位置。变慢时虚拟机里固定的一段计算从约 0.14 s 变成 0.26 s，没有别的进程占 CPU；steal 不超过 2 tick，在这台 WSL2 上不反映宿主少给的 CPU；Windows 侧 CPU 占用 45–80%。
   - 根因（2026-12-22 查明）：外壳没有提交，不是合成器没换上。用 `WAYLAND_DEBUG` 记下外壳与 `wf-recorder` 的协议消息，满载下收回 16 次：约 140 ms 的动作里小窗表面只提交 1–3 帧，合成器也只交出 1–4 帧，屏上录到 0–2 个中间位置；外壳的帧日志同期有 4–12 步。帧日志记的是动画推进，不是上屏，拿它要求录屏至少有 2 个中间位置，机器一慢就误判。
@@ -1483,11 +1484,12 @@
   - 拆文件：`lock.nix` 原为 1000 行，加本条后 1011 行，`rule-file-size` 失败；读锁屏状态的一段函数原样移到 `checks/test/lib/lock-state.py`（同 `bar-state.py`），生成的测试脚本与移动前只差新文件的头注释。
   - verify：61 项全过，`verify: ok`（退出 0）。
   - 审查：reviewer 第 1 轮 PASS。
-- [ ] T77e `test-sdk`、`test-mcp` 不等推理服务就写记忆（T77c (2) 拆出：T77a 的 verify 中两项都因此失败，先做）。完成标准：满载下改前失败、改后通过；断言不变。
+- [x] T77e `test-sdk`、`test-mcp` 不等推理服务就写记忆（T77c (2) 拆出：T77a 的 verify 中两项都因此失败，先做）。完成标准：满载下改前失败、改后通过；断言不变。
   - 根因：两个测试只等 `elyd.service`；推理服务在 elyd 之后启动，套接字还不在时 `Memory.Add` 取向量失败（`error sending request for url (http://localhost/v1/embeddings)`）。CI 上 `test-sdk` 在最近 7 次里失败 3 次，同一原因。
   - 修法：写记忆前等推理套接字出现，同 `test-ai-feedback`、`test-evolution` 的 `wait_for_file`。取套接字路径要用 `nodes`，`testScript` 改为函数，nixfmt 因此整段重新缩进；忽略空白后每个文件只多 4 行。
   - 验证（宿主 CPU 占用约 100%）：改前两项各跑 1 次都失败，报错同上；改后各跑 1 次都通过。
   - 审查：reviewer 第 1 轮 PASS；整套 verify 或同一提交的 CI 全过后勾选。
+  - CI（2026-12-22，运行 51121808044，提交 fac8e47）：三个分片全过，`verify: ok`。
 - [!] T77f 机器很忙时栏小窗打不开（T29 第 3 轮未解决 1；T35 记过一次未复现；挡住 T77a 的整套 verify，先做）。完成标准：合成器迟迟不给表面出帧时，小窗在表面出帧后照常展开，改前失败、改后通过；`test-bar`、`test-control-center` 通过。
   - 根因：`Popout.qml` 等表面呈现第一帧满 1 s（`surfaceWait`）就停掉动作，`open`、`engaged` 不清。合成器随后显示这个表面，它没有内容却独占键盘、截获点击。2026-12-21、22 满载时 `test-bar` 2 次、`test-control-center` 2 次因此失败。
   - 修法：满 1 s 只记一次错误，动作继续等到这一帧再开始。启动器不改：它满 1 s 就开始动作，不会停住。
@@ -1497,18 +1499,20 @@
   - 审查：第 2 轮 FAIL（1 阻断、1 待修），advisor 时刻 b（utyf4kx3isw076qkgwbfea47）判断已采纳：展开和移动只能在 `open` 为真时起，`open` 为假时在跑的只能是收回。(1) `showView` 排队的 `place` 不查 `open`，回调前关闭会再起一次展开：在 `place` 一处挡住。HEAD 就有这个缺陷，已展开时表现为小窗重新展开后突然消失。`test-control-center-race` 新用例：动作在跑时让 `hl.plugin.ely.ai()` 在一次调用里发两个事件，外壳在同一轮里打开又关闭 AI 面板，断言之后只有收回动作；两个事件偶尔分在两轮，那次不算，最多 5 次。只留这个用例：去掉 `place` 的检查 2 次都失败，加上后 2 次都通过。首帧未到（`reach` 为 0）的那种情形走同一处检查，没有单独的用例。(2) 停住 Hyprland 的用例只凭日志算命中：改为读完小窗状态后核对进程仍是 `T` 状态，改后 1 次通过。
   - 未裁剪的 `test-control-center-race` 在本机满载下跑 1 次，失败于前面一个已有用例：4 s 的淡出期间一次读取用了 4.5 s，读到时已淡完，没走到新用例。与本条无关，待 CI 或本机空闲时判。
   - 审查：第 3 轮 FAIL（1 待修），三轮未过，标 [!]；上两轮的问题 reviewer 确认已修。未解决：`test-control-center-race` 的新用例在小窗高度还是 0 时发事件，那时直接收掉、没有动作才对，用例却判失败。第 3 轮后已改为等小窗画出高度再发事件，并要求展开动作正被打断才算命中；去掉 `place` 的检查 1 次失败，加上 1 次通过。这处修改未经复审。
-- [ ] T77g 测试窗口撑不住满载（挡住 T77a 的整套 verify，先做；含 T77c (3) 的滚动用例）。完成标准：满载下改前失败、改后通过；断言不放宽。
+- [x] T77g 测试窗口撑不住满载（挡住 T77a 的整套 verify，先做；含 T77c (3) 的滚动用例）。完成标准：满载下改前失败、改后通过；断言不放宽。
   - `test-boot`：黑帧压在探针黑区间的边上时，放宽量不得超过 0.1 s（D18）；满载下 3 次为 0.127–0.182 s，其中时钟往返约占一半。50 次往返原来只用最短的一次，改为取 50 个区间的交集：真实的时钟差落在每一个区间里，交集更窄且不放宽上限。
   - `test-terminal-elyd`：向终端的控制套接字提问用 `socat`，它在输入读完后默认只再等 0.5 s（socat 手册 `-t`），满载时终端答复更晚，得到空输出。改为等 60 s。
   - `test-boot-luks`：输入第一块盘的密码后固定截 2.5 s，第二块盘的提示更晚出现时一帧也截不到。改为从第一帧提示起算原来的时长，等它最多 60 s；等不到仍失败。改后窄屏的抖动又因取样太稀失败一次（满载下边截边分析，漏掉一次摆动），改为先截帧、录完再分析。
   - `test-boot-luks` 验证：用临时改动让第二块盘的提示晚 4 s 出现（不进提交）。改前 1 次，失败于同一断言（`[]`）；改后 1 次通过。
   - `test-control-center` 滚动用例：错误只保留 `motion.duration.errorHold`（5 s），满载时一次读取约 1.5 s，走完要 6–10 s，途中错误消失、内容变短，页面不再滚动。CI 上停在 `y=72` 的那次（运行 50742542572）失败时错误也已消失。改为测试节点把这个令牌设为 30 s。满载下改前 1 次失败，改后 2 次走到这个用例都通过。
   - 审查：reviewer 第 1 轮 PASS；整套 verify 或同一提交的 CI 全过后勾选。
-- [ ] T77h CI 上 `test-secure-boot` 的镜像构建不出来（T77c (1) 拆出）。完成标准：CI 日志打印的原值为 1，`test-secure-boot` 在 CI 通过。
+  - CI（2026-12-22，运行 51121808044，提交 fac8e47）：三个分片全过，`verify: ok`。
+- [x] T77h CI 上 `test-secure-boot` 的镜像构建不出来（T77c (1) 拆出）。完成标准：CI 日志打印的原值为 1，`test-secure-boot` 在 CI 通过。
   - 根因（推断，由 CI 日志证实）：nixpkgs 的 `repart-image.nix` 用 `unshare --map-root-user` 跑 systemd-repart，CI 报 `write failed /proc/self/uid_map: Operation not permitted`。Ubuntu 24.04 发行说明：默认的 AppArmor 限制让非特权程序能建用户命名空间，但在里面用不了任何能力。
   - 修法：workflow 在 verify 之前打印 `kernel.apparmor_restrict_unprivileged_userns` 并置 0（发行说明给出的系统级做法）；runner 是一次性的虚拟机。
   - 审查：reviewer 第 1 轮 PASS；整套 verify 或同一提交的 CI 全过后勾选。
   - CI 结果（2026-12-22，运行 51072857979 的 3/3 分片）：打印的原值为 1，改为 0 后 `test-secure-boot` 通过；推断证实。
+  - CI（2026-12-22，运行 51121808044，提交 fac8e47）：三个分片全过，`verify: ok`。
 - [ ] T77i 小窗还没画出来就换到另一项时，左右沿漂向前一项的位置再弹回来（T77b 试跑时发现：打开托盘小窗后立即点天气，动作从天气处开始，走到托盘处才换到天气处）。根因：`place` 在 `reach` 为 0 时只给下沿与颈部的目标，左右沿沿用被打断动作的目标。完成标准：`test-bar` 或 `test-control-center` 有会失败的用例，改后通过。
 - [ ] T78 Qt 改 Kvantum（PRD 4.5、D35，替换 T18 的 Qt 部分）：按 T42 结论；`test-apps-theme` 改为 Kvantum 断言。
 - [ ] T79 aarch64 构建与 CI（PRD 4.6）：系统、一方包、VM 测试（按 T42 的 KVM 结论）在 ARM Linux 任务上跑。
