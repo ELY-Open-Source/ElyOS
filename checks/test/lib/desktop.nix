@@ -198,6 +198,10 @@
     def ipc(target, *args):
         return one_line(machine.succeed(ipc_command(target, *args)))
 
+    # Rule 6 judges motion with the wallpaper paused (docs/design.md 1.8); `background toggle` does not tell which way it went.
+    def assert_wallpaper_paused():
+        assert ipc("background", "pausedScreens") != "", "rule 6 judges a motion while the wallpaper drifts"
+
     def ipc_prop(target, name):
         return one_line(machine.succeed(user_shell(qs_line("ipc", "prop", "get", "--", target, name))))
 
@@ -325,6 +329,7 @@
         return verdict, verdict["excluded"]
 
     def judge(recordings, **options):
+        assert_wallpaper_paused()
         return judge_frames("spring motion", "console.log(JSON.stringify(r.judgeSpring(recordings, { ...input.options, spring: input.spring })));", {"recordings": recordings, "options": options, "spring": TOKENS["motion"]["spring"]})
 
     def judge_curve(recordings, token, ranges, travel):

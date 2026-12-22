@@ -449,6 +449,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ipc_void("background", "toggle")
 
       with subtest("Opening and closing the launcher: the drawer's edge moves on the spring by rule 6 (L4)"):
+          ipc_void("background", "toggle")
           opens: list[list[list[int]]] = []
           closes: list[list[list[int]]] = []
           bound = monitor()["height"] - TOKENS["size"]["bar"]["height"] - CORNER
@@ -477,6 +478,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               if len(judged) == 2 or len(opens) >= 100:
                   break
           assert len(judged) == 2, f"fewer than 5 usable recordings in {len(opens)}: {judged}"
+          ipc_void("background", "toggle")
 
       with subtest("Esc while the drawer follows a filter turns it back from where it is at its velocity (L4)"):
           open_with_keys()

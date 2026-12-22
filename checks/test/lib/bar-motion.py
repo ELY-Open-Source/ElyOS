@@ -28,6 +28,7 @@ def bar_toggle_motion(kind):
 
 # Judges bar frame logs of one action by design.md 1.8 rule 6 with tools/lib/reference.mjs, on the driver's side; `ranges` names its export; the verdict, None when too few are usable, and the excluded count.
 def judge_bar(logs, token, rebound, ranges, travel):
+    assert_wallpaper_paused()
     motion = {"curve": MOTION["curve"][token], "ms": MOTION["duration"][token]}
     if rebound:
         motion["rebound"] = {"nudgePx": MOTION["distance"]["nudge"], "ms": MOTION["duration"]["fast"], "curve": MOTION["curve"]["decelerate"]}
@@ -106,6 +107,7 @@ def judged_edge(frames, bounds):
 
 # Judges the popout's frame logs of one action by design.md 1.8 rule 6 for the liquid motion (tools/lib/reference.mjs judgeSpring) on the edge judged_edge picks, on the driver's side; the verdict with its edge, None when too few are usable, and the excluded count.
 def judge_spring(name, logs, closing, bounds):
+    assert_wallpaper_paused()
     edge, room = judged_edge(logs[0], bounds)
     for frames in logs:
         machine.log(f"{name}: longest frame interval {max(b[0] - a[0] for a, b in zip(frames, frames[1:]))} ms: {frames}")

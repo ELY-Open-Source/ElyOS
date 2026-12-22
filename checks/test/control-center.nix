@@ -309,6 +309,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           park_pointer()
 
       with subtest("Opening and closing the control center: the popout's bottom edge moves on the spring by rule 6 (C7)"):
+          ipc_void("background", "toggle")
           opens: list[list[list[int]]] = []
           closes: list[list[list[int]]] = []
           screen = monitor()
@@ -336,6 +337,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               if len(judged) == 2 or len(opens) >= 100:
                   break
           assert len(judged) == 2, f"fewer than 5 usable recordings in {len(opens)}: {judged}"
+          ipc_void("background", "toggle")
 
       with subtest("Dragging the volume slider with the mouse sets the sink's volume as it moves, in whole percent"):
           machine.succeed(user_shell(f"{WPCTL} set-mute @DEFAULT_AUDIO_SINK@ 0 && {WPCTL} set-volume @DEFAULT_AUDIO_SINK@ 0.5"))
