@@ -88,7 +88,7 @@ PanelWindow {
             session: PanelState.sessionView,
             confirm: PanelState.confirmView
         })
-    // How long a motion waits for the surface to present a frame at its size before it gives up with an error.
+    // How long a motion waits for the surface to present a frame at its size before it logs an error; it goes on waiting (TASKS.md T77f).
     readonly property int surfaceWait: 1000
     // At the current content's size, no motion running: a view shown here has settled.
     readonly property bool resting: !motion.running && reach === targetReach && span === targetSpan
@@ -194,6 +194,7 @@ PanelWindow {
         motion.frames = [];
         motion.startedAt = 0;
         motion.requestedAt = Date.now();
+        motion.late = false;
         motion.restart();
     }
 
@@ -222,8 +223,10 @@ PanelWindow {
         });
     }
 
-    // Moves the drawer to the current content's size beside the anchor; from closed it only extends, its neck widening with it.
+    // Moves the drawer to the current content's size beside the anchor; from closed it only extends, its neck widening with it. A call queued before the popout closed starts nothing.
     function place(): void {
+        if (!open)
+            return;
         const at = targetLeft();
         if (reach <= 0) {
             left = at;
@@ -282,6 +285,14 @@ PanelWindow {
         console.info(`bar: popout closing from ${current}`);
         open = false;
         trayMenu.reset();
+        // Nothing is drawn yet, perhaps for want of the surface's first frame, which a close must not wait for (TASKS.md T77f).
+        if (reach <= 0) {
+            console.info("bar: popout closed before it was drawn");
+            motion.stop();
+            neck = 0;
+            engaged = false;
+            return;
+        }
         run("close", {
             reach: 0,
             neck: 0
@@ -449,6 +460,8 @@ PanelWindow {
         // When the first frame of the motion was drawn: the motion starts there, so a slow first frame skips none of it.
         property double startedAt
         property double requestedAt
+        // The wait has passed surfaceWait, and its error is logged.
+        property bool late
         // The surface's height in the last frame it presented, 0 while hidden: a surface shown is slow to present its first frame (50–90 ms in the VM, TASKS.md T29), so the clock starts once that frame is out.
         property real presentedHeight
 
@@ -464,12 +477,13 @@ PanelWindow {
                     implicitHeight: popout.implicitHeight,
                     presentedHeight: presentedHeight
                 })) {
-                    if (now - requestedAt > popout.surfaceWait) {
-                        console.error(`bar: popout ${kind} motion gives up after ${now - requestedAt} ms: the surface is at ${popout.height} of ${popout.implicitHeight} px, its last frame at ${presentedHeight} px`);
-                        stop();
+                    if (late)
                         return;
-                    }
-                    console.info(`bar: popout ${kind} motion waits for a frame at ${popout.implicitHeight} px; the surface is at ${popout.height} px, its last frame at ${presentedHeight} px`);
+                    late = now - requestedAt > popout.surfaceWait;
+                    if (late)
+                        console.error(`bar: popout ${kind} motion still waits for a frame after ${now - requestedAt} ms: the surface is at ${popout.height} of ${popout.implicitHeight} px, its last frame at ${presentedHeight} px`);
+                    else
+                        console.info(`bar: popout ${kind} motion waits for a frame at ${popout.implicitHeight} px; the surface is at ${popout.height} px, its last frame at ${presentedHeight} px`);
                     return;
                 }
                 console.info(`bar: popout ${kind} motion starts ${now - requestedAt} ms after it was asked for, once the surface was drawn at ${popout.height} px and presented a frame at ${presentedHeight} px`);

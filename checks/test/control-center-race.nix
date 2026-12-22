@@ -56,6 +56,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       };
     };
     testScript = ''
+      import re
+
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
       ${desktop.pointerHelpers}
@@ -153,6 +155,24 @@ if pkgs.stdenv.hostPlatform.isLinux then
           close_gone()
           set_scale(1)
           park_pointer()
+
+      with subtest("Grown into the AI panel and closed again in one turn while it moves, the popout only closes (TASKS.md T77f)"):
+          # The shell mostly reads both events in one turn; when it does not, or the popout has stopped moving, the case has not come up.
+          for _ in range(5):
+              start = len(log_lines("bar: popout "))
+              ipc_void("control-center", "open")
+              # Drawn, as an undrawn popout closes without a motion.
+              wait_for_output(machine, "true", lambda _: bar_state()["popout"]["rect"]["height"] > 0)
+              dispatch("function() hl.plugin.ely.ai() hl.plugin.ely.ai() end")
+              wait_for_output(machine, "true", lambda _: bar_state()["popout"]["engaged"] is False)
+              text = "\n".join(line for line in log_lines("bar: popout ")[start:] if "motion waits" not in line)
+              between, after = re.split(r"growing from control into chat|opening on chat", text)[1].split("closing from chat")
+              if "motion starts from" in between or "motion interrupted" not in after:
+                  continue
+              assert re.findall(r"popout (\w+) motion starts from", after) == ["close"], text
+              break
+          else:
+              raise AssertionError("the shell read no pair of 5 in one turn while the popout moved")
 
       with subtest("A click beside the popout while it closes from the control center reaches the window under it"):
           dispatch(f"hl.dsp.exec_cmd(\"{SH} -c '{STDBUF} -oL {WEV} -f wl_pointer:button > /tmp/wev.log'\")")

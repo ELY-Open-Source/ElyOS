@@ -227,6 +227,48 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def wait_motion_ended(start, kind):
           wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda output: f"bar: popout {kind} motion ended" in "\n".join([line for line in output.splitlines() if "bar: popout " in line][start:]))
 
+      with subtest("Opened while Hyprland gives the popout's surface no frame for 5 s, the control center opens once it does (TASKS.md T77f)"):
+          compositor = json.loads(machine.succeed(user_shell("hyprctl -j instances")))[0]["pid"]
+          # The shell does not always run its animations while Hyprland stands still; an opening whose wait was logged as late shows they did.
+          for _ in range(5):
+              start = len(log_lines("bar: popout "))
+              machine.succeed(f"kill -STOP {compositor} && setsid -f sh -c 'sleep 5; kill -CONT {compositor}' >/dev/null 2>&1 </dev/null")
+              ipc_void("control-center", "open")
+              wait_motion_ended(start, "open")
+              text = "\n".join(line for line in log_lines("bar: popout ")[start:] if "motion waits" not in line)
+              # The motion asked for is the one that opens it, however late; one given up and asked for again starts at once.
+              began = re.findall(r"popout open motion starts (\d+) ms after it was asked for", text)
+              late = "open motion still waits for a frame" in text
+              assert len(began) == 1 and (int(began[0]) > 1000 or not late), text
+              wait_state(lambda found: found["open"] and found["settled"])
+              close_gone()
+              if late:
+                  break
+          else:
+              raise AssertionError("no opening of 5 waited past its limit")
+
+      with subtest("Closed before Hyprland gave the popout's surface its first frame, the control center is gone at once and opens again (TASKS.md T77f)"):
+          # An opening Hyprland still drew, or a shell that ran again only with Hyprland, does not show the case.
+          for _ in range(5):
+              start = len(log_lines("bar: popout "))
+              machine.succeed(f"kill -STOP {compositor} && setsid -f sh -c 'sleep 20; kill -CONT {compositor}' >/dev/null 2>&1 </dev/null")
+              ipc_void("control-center", "open")
+              ipc_void("control-center", "close")
+              popout = bar_state()["popout"]
+              # Read after the popout: still stopped now, Hyprland was so all along.
+              stopped = machine.succeed(f"sed 's/.*) //' /proc/{compositor}/stat").startswith("T")
+              machine.succeed(f"kill -CONT {compositor}")
+              undrawn = stopped and any("closed before it was drawn" in line for line in log_lines("bar: popout ")[start:])
+              if undrawn:
+                  assert popout["engaged"] is False and popout["item"] == "", popout
+              wait_for_output(machine, "true", lambda _: bar_state()["popout"]["engaged"] is False)
+              open_settled()
+              close_gone()
+              if undrawn:
+                  break
+          else:
+              raise AssertionError("no closing of 5 came before the first frame")
+
       with subtest("A click opens the weather popout once a frame at the pinned size is presented; a move from it to the control center, without a new surface size, waits for none (D26)"):
           weather, status = bar_state()["rects"]["weather"], bar_state()["rects"]["status"]
           screen = monitor()
