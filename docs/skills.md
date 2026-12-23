@@ -1,6 +1,6 @@
 # Skill 清单规范
 
-规范版本 6。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60、D61、D62、D63、D67，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
+规范版本 7。依据 PRD 2.2、2.3、2.4、3，TASKS.md D49、D51、D60、D61、D62、D63、D67，Agent Skills 规范（agentskills.io/specification）。接口见 `docs/elyd.md`，存放位置见 `docs/ely-data.md` 第 7 节。
 
 ## 1. 目录
 
