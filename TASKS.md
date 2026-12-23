@@ -127,6 +127,7 @@
 - D86 决定（2026-12-22，T78，落实 D43）：(1) 不经 `qt.enable` / `qt.style`，自己设 `QT_STYLE_OVERRIDE=kvantum`，只把 Kvantum 的插件目录加进 `QT_PLUGIN_PATH`，`kvantummanager` 因此不进系统；`/share/Kvantum` 须加进 `environment.pathsToLink`。(2) 保留 qt6ct：Kvantum 不管字体与图标主题；Qt Quick 应用不经 Kvantum，靠 qt6ct 的配色取令牌颜色。(3) Kvantum 1.1.9 覆盖整个调色板但不设 Accent，会落回 Qt 的默认蓝（实测 #308cc6）；Qt 文档写它没设时等于 Highlight，所以给插件补一行。(4) 圆角用底版画好的，不取 `radius.md`（同 D19）。(5) 假设：只给 Qt 6 应用，同 T18；Qt 5 应用没有主题。
 - D87 决定（2026-12-22，T79，假设，取推荐选项）：(1) CI 加一个 `ubuntu-24.04-arm` 任务，跑同一条 `node tools/verify.mjs`，同样设 `ELY_VERIFY_NO_SKIP=1`。它没有 KVM（D44），需要 KVM 的虚拟机测试逐项列为 `SKIP(资源缺失)`；`test-kernel`、`test-elyd`、`test-session` 在 ARM 上不要求 KVM，由 QEMU 软件模拟跑，分别覆盖内核、AI 层、桌面会话。判动画时长的测试不放进来：软件模拟下凑不够有效录制。(2) 加 `nixosConfigurations.vm-aarch64`，与 `vm` 同一份配置。(3) `ELY_VERIFY_NO_SKIP=1` 时，跳过项只有在另一个 CI 任务会跑它时才放行。每个任务跑什么只写在 `tools/lib/verify.mjs` 的 `CI_JOBS`：有 KVM 的任务跑它平台的全部；没有 KVM 的只能因缺 KVM 跳过，且必须跑 (1) 的三项、`build-vm-aarch64` 和除 `ely-office`（上游只有 x86_64，D78）外的全部一方包，这些被跳过或缺席都算失败。不在表里的平台一项都不许跳。严格模式还要求 `ELY_VERIFY_SYSTEM` 等于实际平台，否则失败。没有机器检查的一处：某个任务从 workflow 里整个删掉或不再设严格模式，另一个任务仍当它在跑；表与 workflow 互相注明了出处。一方包以至少一个平台导出的为准，从所有平台一起消失的不会报。(4) `verify` 的构建环节逐个构建本平台的一方包：SDK、GPUI 探针、`ely-finetune` 原来只被要 KVM 的测试引入，ARM 上会漏掉；`ely-finetune` 因此列进 `packages`。`ely-hyprland` 对系统的 Hyprland 构建（D59），随系统配置构建。
 - D88 决定（2026-12-23，T80，假设，取推荐选项）：PRD 4.6 只写“安装时自动检测并一键启用”，没写支持哪些卡、怎样判断。(1) 选项只有 `ely.nvidia.driver`，默认 `null`（nouveau），取 `stable` 或 `legacy_580`；非自由软件只在取了值时放行，且只放行驱动的几个包（PRD 4.6“作为可选项提供”）。(2) 锁定的 nixpkgs 里 `stable` 是 620.73.04，只支持 Turing 及以后；Maxwell 到 Volta 要 580 分支；更早的卡只有 470 及以前的分支，不提供，留在 nouveau。(3) `stable` 用开放内核模块：620 支持的卡都在开放模块的清单里；580 分支那几代没有开放模块可用，用专有模块。(4) 检测程序是 elyd 包里的 `ely-nvidia-driver`，读 PCI 设备目录与 hwdata 的 `pci.ids`，按芯片代号的前两个字母定它是哪一代、推荐哪个分支，把选项的值以 JSON 写到标准输出，每张卡的判断写日志。`pci.ids` 里没有名字的卡、不属于这几代的卡、几张卡的分支不同的机器都得 `null`。它只看代，不查驱动自己的支持清单：同一代里清单没列的型号（如冒充 GTX 960 的 `1404`、`2501`）也得到这一代的分支，能不能用没有证明。混装得 `null` 是选型：580 分支也支持 620 支持的一部分卡，但不去推算共同的分支。
+- D89 决定（2026-12-23，T81，假设，取推荐选项）：PRD 4.6 只写“Apple Silicon（借助 Asahi Linux 的 NixOS 支持）”。(1) 入口是模块 `nixosModules.apple-silicon`，在 Mac 上代替 `nixosModules.default` 引入：上游 nixos-apple-silicon 的内核、引导链、固件与声音，加上 ElyOS 的全部模块。分区由每台机器的配置给出：EFI 分区由 Asahi 安装器先建好，不能用 `ely.storage` 重分整块盘。(2) 用上游 `main` 的锁定提交，不用最近的发行标签（2026-07-30）：`main` 是 7.3 内核，并在开机时从 EFI 分区读机器自己的固件；旧做法要在求值时读 `/boot`，纯求值的 flake 做不到。(3) `ely.kernel` 的内核改为 `mkDefault`，让 Asahi 内核生效；调度器等其余设置不变。(4) CI 只求值不构建：这个内核没有可用的二进制缓存，上游文档写明 GitHub 的机器编不动它。检查 `type-apple-silicon` 在两个平台的任务上都把整个系统求值到 `toplevel`。
 
 ## 需要你本人提供
 
@@ -1566,6 +1567,10 @@
   - 未验证：两个分支的驱动能否对最新内核编译（CI 也不编译）；实机。
   - 审查：第 1 轮 FAIL（2 待修），已修：测试没有断言 `stable` 的驱动版本和 `legacy_580` 的 nouveau；按代推荐的分支被说成已确认支持。第 2 轮 PASS；同一提交的 CI 四个任务全过后勾选。
 - [ ] T81 Apple Silicon 入口（PRD 4.6）：nixos-apple-silicon 的配置入口能求值构建。未验证：实机。
+  - 实现：D89。`flake.nix` 的输入 `nixos-apple-silicon` 与 `nixosModules.apple-silicon`；`checks/type/apple-silicon.nix`。
+  - 测试：`type-apple-silicon` 把带桌面与 `ely.kernel` 的整个系统求值到 `toplevel`，并断言内核是 `linux-asahi`，在两个平台上都能求值；两台虚拟机配置的内核不变。在开发机上把 CI 不构建的部分交叉编译了 1 次，成功：内核 7.3.9 与它的设备树、m1n1 加 U-Boot 的 `boot.bin`。编出的内核配置有 sched_ext、BTF、Landlock、seccomp、fs-verity、PSI、zram 和 `DRM_ASAHI`。
+  - 未验证：实机；在 aarch64 上原生编译；这个内核用 16 KB 页，桌面应用在它上面能否都运行。
+  - 审查：第 1 轮 PASS；同一提交的 CI 四个任务全过后勾选。求值与这次交叉编译不等于原生构建整个系统或实机验证。
 - [ ] T82 ISO（PRD 4.2、6 第 4 周）：`nixosConfigurations.iso` 开机进 Hyprland、内置本地模型（T42 定大小）。VM 从 ISO 启动截图。
 - [ ] T83 二进制缓存（PRD 4.2、4.6，D34）：`ely.cache` 配置 substituter 与公钥；推送放独立 workflow，缺令牌时它失败并报原因，不影响门禁。
 

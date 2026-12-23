@@ -17,7 +17,7 @@
   };
 
   config = lib.mkIf config.ely.kernel.enable {
-    boot.kernelPackages = pkgs.linuxPackages_latest;
+    boot.kernelPackages = lib.mkDefault pkgs.linuxPackages_latest;
     services.scx-loader = {
       enable = true;
       config.default_sched = "scx_flash";

@@ -17,6 +17,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     impermanence.url = "github:nix-community/impermanence";
+    # Its releases are behind its main branch, which has the 7.3 kernel and reads the firmware at boot.
+    nixos-apple-silicon = {
+      url = "github:nix-community/nixos-apple-silicon";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # v1.2.0, the release D45 names.
     lanzaboote = {
       url = "github:nix-community/lanzaboote/v1.2.0";
@@ -52,6 +57,7 @@
       crane,
       disko,
       impermanence,
+      nixos-apple-silicon,
       lanzaboote,
       elyterminal,
       elyoffice,
@@ -134,6 +140,15 @@
           ];
           _module.args.elyPackages = self.packages.${pkgs.stdenv.hostPlatform.system};
         };
+      # Imported in place of the default module on an Apple Silicon Mac (PRD 4.6, TASKS.md D89): nixos-apple-silicon's kernel, boot chain and firmware loading.
+      nixosModules.apple-silicon = {
+        imports = [
+          nixos-apple-silicon.nixosModules.default
+          self.nixosModules.default
+        ];
+        nixpkgs.hostPlatform = "aarch64-linux";
+        hardware.asahi.enable = true;
+      };
       nixosConfigurations = {
         vm = lib.nixosSystem {
           specialArgs = { inherit self; };
