@@ -144,9 +144,14 @@
         return sorted(found)
 
     def wait_for_shell(machine):
-        machine.wait_until_succeeds(HYPRLAND, timeout=300)
-        machine.wait_until_succeeds(QUICKSHELL, timeout=300)
-        machine.wait_until_succeeds(user_shell("hyprctl -i 0 version"), timeout=60)
+        try:
+            machine.wait_until_succeeds(HYPRLAND, timeout=300)
+            machine.wait_until_succeeds(QUICKSHELL, timeout=300)
+            machine.wait_until_succeeds(user_shell("hyprctl -i 0 version"), timeout=60)
+        except AssertionError:
+            # A compositor that crashed left its report; its own log went with the session.
+            machine.log(whole_output(machine, f"tail -n +1 /home/{USER}/.cache/hyprland/*.txt 2>&1 || true"))
+            raise
         for executable in ["Hyprland", "quickshell"]:
             found = owners(machine, executable)
             machine.log(f"{executable} runs as {found}")

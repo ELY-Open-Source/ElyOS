@@ -620,7 +620,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
             body = json.dumps({"model": DECLARED["chat"]["sha256"], "messages": [{"role": "user", "content": "Tell a story"}], "max_tokens": 64})
             load = f"while curl -sS --fail --unix-socket {SOCKET} http://localhost/v1/chat/completions -H 'Content-Type: application/json' -d {shlex.quote(body)} > /dev/null; do :; done"
             machine.succeed(f"systemd-run -E PATH --unit=ely-test-pressure -p User=elyd sh -c {shlex.quote(load)}")
-            machine.wait_until_succeeds("journalctl -u llama-cpp.service | grep -F 'llama-cpp.service: systemd-oomd killed'", timeout=300)
+            try:
+                machine.wait_until_succeeds("journalctl -u llama-cpp.service | grep -F 'llama-cpp.service: systemd-oomd killed'", timeout=300)
+            except AssertionError:
+                machine.log(machine.execute(f"oomctl; cat /sys/fs/cgroup/{SLICE}/memory.pressure /sys/fs/cgroup/{SLICE}/memory.stat; cat /proc/pressure/*; swapon --show")[1])
+                raise
             machine.wait_until_succeeds(f"journalctl -u systemd-oomd.service | grep -F 'Marked /{SLICE}/llama-cpp.service for killing due to memory pressure'")
             machine.wait_until_succeeds(f"code=0; pgrep -u ely-inference -f {chat_file} || code=$?; test $code -eq 1")
             machine.succeed(f"systemctl set-property --runtime {SLICE} MemoryHigh=${
