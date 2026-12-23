@@ -1546,6 +1546,8 @@
   - 顺带修一处：`verify` 读检查的 `requiredSystemFeatures`，锁定的 nixpkgs 的测试对象已不暴露它，读到的全是空，“缺 KVM 就跳过”失效；改读测试配置里的 `requiredFeatures`。x86_64 的 CI 有 KVM，结果不受影响。
   - 测试：`tools/lib/verify.test.mjs` 的相应各条改前失败、改后通过。ARM 上的构建与三项虚拟机测试本机跑不了（开发机是 x86_64），由 CI 实测；软件模拟下跑不过的，不从必跑名单里拿掉，交人定。用真实求值数据算出的计划：x86_64 跑 68 项、跳过 1 项，ARM 跑 26 项、跳过 43 项，没有不放行的；开发机上把 `ELY_VERIFY_SYSTEM` 写成 aarch64-linux 实跑，`verify` 报错并退出 1。
   - 审查：第 1 轮 FAIL（3 阻断），已修：SDK 与 GPUI 探针在 ARM 上没有构建；“其他平台”一律放行，没有 CI 任务的平台也不失败；三项指定的测试在 ARM 上全被跳过时任务仍是绿的。改为逐项判断有没有别的 CI 任务接手。第 2 轮 FAIL（2 阻断），已修：三项从 ARM 的检查里消失时仍是绿的；没有 CI 任务的平台开严格模式也放行。根因（advisor 时刻 b，sy44ymv3yz71w1w3xalusj5n）：放行从“本机为什么跳过”分三处推断，缺席没有人管。改为一张表、一个函数判断，并查缺席与实际平台。第 3 轮 PASS；同一提交的 CI 四个任务全过后勾选。
+  - CI（0445cb4，运行 51214659566）：1/3、2/3 分片通过；7 个一方包在 ARM 上都构建成功。3/3 失败于 elyd 的属性测试（T79a）。ARM 失败于 nixpkgs 的 `scx_rustscheds` 1.1.4：它自带的 libbpf 缺 Linux 7.3 的 arm64 头文件要用的 `__u128`（nixpkgs #585262）。nixpkgs 在 scx 1.1.5 修了，没有回移到 26.11；`ely.kernel` 只在 ARM 上给这个包打 libbpf 的同一个修复（f90a9c487d75），升到 1.1.5 后删。x86_64 的包不变。用 ARM 交叉编译器编这份 libbpf：不打补丁时 `btf.c`、`libbpf.c` 报同一个错，打了补丁四个文件都编过。整个系统与三项虚拟机测试待 CI。
+  - 审查（ARM 补丁）：第 1 轮 PASS；同一提交的 CI 四个任务全过后勾选。
 - [ ] T80 NVIDIA 专有驱动检测（PRD 4.6）：检测程序与一键启用选项，供安装器用。VM 测试用模拟 PCI 信息。
 - [ ] T81 Apple Silicon 入口（PRD 4.6）：nixos-apple-silicon 的配置入口能求值构建。未验证：实机。
 - [ ] T82 ISO（PRD 4.2、6 第 4 周）：`nixosConfigurations.iso` 开机进 Hyprland、内置本地模型（T42 定大小）。VM 从 ISO 启动截图。
