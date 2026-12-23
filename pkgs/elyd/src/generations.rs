@@ -692,6 +692,13 @@ pub fn rollback(root: &Path, to: i64) -> Result<String, Error> {
 
 /// Puts every object of `restored` back as it was, marks `undone` rolled back and `to` current; the summary of `to`.
 pub fn restore(root: &Path, to: i64, undone: &[i64], restored: &[Undo]) -> Result<String, Error> {
+    let named: i64 = open(root)?
+        .query_row(
+            "SELECT COALESCE(MAX(CAST(substr(target, 8) AS INTEGER)), 0) FROM changes WHERE target LIKE 'memory:%'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(sql)?;
     let mut memories = open_memory(root)?;
     let tx = memories
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -722,7 +729,18 @@ pub fn restore(root: &Path, to: i64, undone: &[i64], restored: &[Undo]) -> Resul
         match before {
             Some(before) => {
                 let row = memory_row(target, before)?;
-                let put = memory::put(&tx, ours.then_some(at), &row, None)?;
+                // A new ID is one no change names: memories of one batch share their `created_at`, so an ID one of them had would name two.
+                let at = if ours {
+                    at
+                } else {
+                    tx.query_row(
+                        "SELECT MAX(COALESCE(MAX(id), 0), ?1) + 1 FROM memories",
+                        [named],
+                        |row| row.get(0),
+                    )
+                    .map_err(memory_sql)?
+                };
+                let put = memory::put(&tx, Some(at), &row, None)?;
                 if put != key {
                     moved.insert((key, row.created_at), put);
                 }

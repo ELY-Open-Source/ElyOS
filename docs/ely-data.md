@@ -1,6 +1,6 @@
 # `/ely` 数据格式规范
 
-规范版本 12。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58、D62、D64。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
+规范版本 20。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58、D62、D64。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
 
 ## 1. 布局
 
@@ -117,7 +117,7 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 - 评测一例：用本地对话模型（不发往云端，`temperature` 为 0），消息与带 `memory` 的 `Chat.Start` 相同：先是从被评测的记忆库按该例来源应用现在能读的分类回忆的记忆（`docs/elyd.md` 第 3 节、第 5 节），再是 `input`，不带会话历史。得分是回答与 `expected` 经本地嵌入模型所得向量的余弦相似度。被评测的记忆库是 `memory.sqlite` 当时的副本（`VACUUM INTO` `/ely/evolution/eval.sqlite`），提议的改动只写进副本，评完删除副本；复制时每条记忆都有向量（上条第一步）。
 - 评测：没有评测例时不评测，提议留在 `pending`。当前代缺哪些例的结果就先补评进 `eval_results`；每个提议逐例评测，结果记进 `proposal_evals`，平均分记进 `proposals.score`；提议与当前代在同一组例上比平均分，低于当前代时 `status = 'discarded'`。关着的层（`layers`）的提议不评测，留在 `pending`；层在进化中途可能被关掉，评测一个提议前、记下它的分数前、组代写库时各在 `evolution.sqlite` 里再读一次，那时关着的不评测、不记分、不定去留，留在 `pending`；组代时有一个提议的层关了，这组都留在 `pending`，不成代。
 - 组代：没被丢弃的提议按 `id` 顺序合在一个副本上整体逐例评测；平均分低于当前代（同一组例）时这些提议都标 `discarded`，不成代；不低于时成为新代：`parent` 是当前代，`summary` 是各提议的 `summary` 以换行连接，`score` 是这次的平均分，每例一行写进 `eval_results`；改动在一个事务里写进 `memory.sqlite`（记忆的 `generation` 为新代），`generations`、`changes`、`eval_results` 在 `evolution.sqlite` 的一个事务里写，把原当前代标 `past`、这些提议标 `accepted`；两个事务都写完才依次提交，先 `memory.sqlite`（`models.sqlite` 的事务夹在中间，见下面 L4 的提议）。写记忆的事务里记忆库已不同于整体评测所复制的（评测期间有记忆被增、改、删）时不成代，提议留在 `pending`，`Evolve` 返回 `Failed`。两次提交之间 elyd 中断时，记忆库里留下没有代记录的改动，elyd 启动时不修复（D64）。
-- 回滚时记忆按 `before` 写回原 ID，不带向量，下次检索或进化前补上（同换嵌入模型后），所以回滚不用推理服务、elyd 启动时就能做（`docs/elyd.md` 第 3 节开机菜单）；`before` 为 NULL 的删除；画像同理。原 ID 上已是另一条记忆（`created_at` 与该改动 `after` 的不同，或 `after` 为 NULL 而 ID 上有记忆）时不动它，`before` 写成一条新 ID 的记忆；同一条记忆（原 ID 且 `created_at` 相同）在这次回滚里之后的改动跟到新 ID，没被回滚的代里它的 `changes.target` 改指新 ID。
+- 回滚时记忆按 `before` 写回原 ID，不带向量，下次检索或进化前补上（同换嵌入模型后），所以回滚不用推理服务、elyd 启动时就能做（`docs/elyd.md` 第 3 节开机菜单）；`before` 为 NULL 的删除；画像同理。原 ID 上已是另一条记忆（`created_at` 与该改动 `after` 的不同，或 `after` 为 NULL 而 ID 上有记忆）时不动它，`before` 写成一条新 ID 的记忆，新 ID 大于现有记忆和 `changes` 里出现过的全部 ID（同一批写入的记忆 `created_at` 相同，沿用其中一条用过的 ID 会认错）；同一条记忆（原 ID 且 `created_at` 相同）在这次回滚里之后的改动跟到新 ID，没被回滚的代里它的 `changes.target` 改指新 ID。
 - L4 的提议（T64，TASKS.md D68 (2)(3)）：`model:` 指向的须是第 7 节里 `role = 'lora'`、`base` 为当前对话模型的记录，否则标 `discarded`。评测同其他提议，模型用这一提议之后启用的适配器那一节（基线与补评用当前启用的；只停用则用对话模型）；组代时按提议顺序依次应用各自的 `model:` 改动来定。成代时在 `models.sqlite` 的一个事务里改 `active`：启用一个而原先启用的是另一个时，先记一条 `model:<原先的>` 由 `{"active":true}` 改为 `{"active":false}`，再记这一条，`before` 为它原先是否启用；三个事务都写完才依次提交：`memory.sqlite`、`models.sqlite`、`evolution.sqlite`。回滚按 `before` 改回 `active`，`models.sqlite` 在记忆之后、进化之前提交。
 - L3 的转正（T63a，TASKS.md D67 (6)，`docs/skills.md` 第 5 节）：不经评测，直接成为新代：`parent` 是当前代，`summary` 为 `skill <名>`，`score` 为 NULL，没有 `eval_results`；一条改动 `layer` 为 `L3`、`target` 为 `skill:<名>`，`before`、`after` 为 `{"state", "nar_sha256"}`（`trial` 与 `active`）。`generations`、`changes` 在 `evolution.sqlite` 的一个事务里写，`skills` 的那行在 `skills.sqlite` 的一个事务里改，都写完才依次提交，先 `skills.sqlite`；`evolution.sqlite` 提交失败时把那行改回 `trial`、`signer` 为 NULL、`generation` 为起草时的代，再把目录移回试用区、删去签名。回滚这一代时把目录移回 `evolved/trial/<名>/`、删去签名，`skills` 那行同第 7 节。
 - L4 的训练（T64a，TASKS.md D68 (4)(5)）：依次要 L4 开、声明了 `ely.ai.models.chat.base`、插电（`/sys/class/power_supply` 下有 `type` 为 `Mains` 且 `online` 为 1 的，或一个 `Mains` 都没有）、logind 的 `Manager.IdleHint` 为真、评测例不少于 `ely.ai.finetune.minCases`、没有 `pending` 的 L4 提议；第一条不满足的写进日志，不训练。训练不持清除的锁：elyd 在自己的临时目录里把每个评测例写成一行 `{"prompt": <输入>, "reply": <期望的回复>}`，运行 `ely-finetune <Hugging Face 目录> <数据> <输出>`，产出 f16 GGUF 适配器；结束后持锁查清除，再复制进 `models/`、记进 `models.sqlite`（第 7 节）、重写 `models.ini`，写一个 `pending` 的 L4 提议 `{"summary": "lora <sha256>", "changes": [{"target": "model:<sha256>", "after": {"active": true}}]}`，随后让推理服务重读预设；这一提议在同一次进化里评测。临时目录不论成败都删去；训练失败时 `Evolve` 返回 `Failed`。
@@ -151,3 +151,4 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 | 17 | 第 7 节：转正后的 `skills` 行；第 8 节：L3 转正成代与回滚（T63a，D67 (6)）。各库结构版本不变。 |
 | 18 | 第 7 节：启用的 LoRA 适配器与 elyd 写的 `models.ini`；第 8 节：`model:` 改动、L4 提议的评测、成代与回滚（T64，D68）。各库结构版本不变。 |
 | 19 | 第 7 节：训练出的适配器的记录，`models.ini` 的重读；第 8 节：L4 的训练（T64a，D68 (4)(5)）。各库结构版本不变。 |
+| 20 | 第 8 节：回滚给记忆的新 ID 避开 `changes` 里出现过的（T79a）。各库结构版本不变。 |

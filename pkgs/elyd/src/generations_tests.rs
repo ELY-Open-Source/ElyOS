@@ -521,6 +521,25 @@ fn a_rollback_leaves_a_memory_that_took_the_id_of_one_the_generation_wrote() {
 }
 
 #[test]
+fn a_memory_put_back_under_a_new_id_is_not_taken_for_one_of_its_batch_that_had_that_id() {
+    let dir = root();
+    let root = dir.path();
+    let add = || Edit::Memory(None, Some(written("a")));
+    generation(root, 1, vec![add(), add()]);
+    let kept = generation(root, 2, vec![Edit::Memory(Some(2), None)]);
+    generation(root, 3, vec![Edit::Memory(Some(1), None)]);
+    let user = user_row("user", 5);
+    let memories = open_memory(root).unwrap();
+    assert_eq!(
+        memory::put(&memories, None, &user, Some(&VECTOR)).unwrap(),
+        1
+    );
+    rollback(root, kept).unwrap();
+    rollback(root, 1).unwrap();
+    assert_eq!(state(root).0, BTreeMap::from([(1, user)]));
+}
+
+#[test]
 fn a_generation_is_not_committed_when_the_memories_changed_since_its_evaluation() {
     let dir = root();
     let root = dir.path();
