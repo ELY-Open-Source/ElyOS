@@ -418,7 +418,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           elapse(0.3)
           send_events(weather)
           press("left")
-          log = wait_for_output(machine, log_since_cmd(cursor), lambda log: "popout move motion ended" in log)
+          log = wait_for_output(machine, log_since_cmd(cursor), lambda log: "popout move motion ended" in log, whole=True)
           motions, starts = popout_motions(log), popout_starts(log)
           assert [motion[:2] for motion in motions] == [("open", "interrupted"), ("move", "ended")] and [kind for kind, _ in starts] == ["open", "move"], (motions, starts)
           drawn = motions[0][2][-1]
@@ -647,7 +647,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           cursor = log_cursor()
           pointer_to({"x": 640, "y": 400, "width": 0, "height": 0}, screen)
           tray_menu(lambda menu: menu["opened"] == -1)
-          log = wait_for_output(machine, log_since_cmd(cursor), lambda log: "tray menu closing Beta" in log)
+          log = wait_for_output(machine, log_since_cmd(cursor), lambda log: "tray menu closing Beta" in log, whole=True)
           closing = re.findall(r"tray menu closing Beta ([0-9]+) ms after the pointer left it", log)
           assert closing and int(closing[0]) >= MENU_CLOSE, log[-3000:]
           assert bar_state()["popout"]["shown"] is True and "popout closing" not in log, log[-3000:]
@@ -797,7 +797,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           key = "-k  'q' \"$HOME\" $(id -u) end"
           cursor = log_cursor()
           machine.log(machine.succeed(ipc_command("background", "text", key)))
-          wait_for_output(machine, log_since_cmd(cursor), lambda log: f'Strings: no zh_CN text for key "{key}"' in log)
+          wait_for_output(machine, log_since_cmd(cursor), lambda log: f'Strings: no zh_CN text for key "{key}"' in log, whole=True)
 
       with subtest("A window title is plain text, not markup"):
           markup = "ely<br>bar"

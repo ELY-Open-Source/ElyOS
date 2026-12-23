@@ -43,6 +43,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
       import json
       import shlex
+      ${builtins.readFile ./lib/whole-output.py}
 
       units = iter(f"{n:08x}" for n in range(1, 100000))
 
@@ -66,7 +67,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert lines[1:] == [{"end": "Done"}, {"feedback": "ok"}], lines
 
       def logged(unit, line):
-          return machine.succeed(f"journalctl -b --no-pager -o cat -u {unit}").count(line)
+          return whole_output(machine, f"journalctl -b --no-pager -o cat -u {unit}").count(line)
 
       def untrained(reason):
           line = f"elyd: no LoRA adapter is trained: {reason}"
@@ -116,7 +117,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           reply = json.loads(machine.succeed(f"curl -sf --unix-socket /run/ely-inference/llama.sock http://localhost/v1/chat/completions -H 'Content-Type: application/json' -d {shlex.quote(body)}"))
           assert reply["choices"][0]["message"]["role"] == "assistant", reply
           # The router starts the section's instance with --lora and the adapter, and the instance initializes it.
-          llama = machine.succeed("journalctl -b --no-pager -o cat -u llama-cpp.service")
+          llama = whole_output(machine, "journalctl -b --no-pager -o cat -u llama-cpp.service")
           assert f"load:   {path}" in llama and "llama_adapter_lora_init_impl" in llama
 
       with subtest("A wipe deletes the adapter and its preset section"):

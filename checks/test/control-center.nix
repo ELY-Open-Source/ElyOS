@@ -225,7 +225,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       # Waits until the bar popout's kind motion has ended after the first start of the popout's log lines.
       def wait_motion_ended(start, kind):
-          wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda output: f"bar: popout {kind} motion ended" in "\n".join([line for line in output.splitlines() if "bar: popout " in line][start:]))
+          wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda output: f"bar: popout {kind} motion ended" in "\n".join([line for line in output.splitlines() if "bar: popout " in line][start:]), whole=True)
 
       with subtest("Opened while Hyprland gives the popout's surface no frame for 5 s, the control center opens once it does (TASKS.md T77f)"):
           compositor = json.loads(machine.succeed(user_shell("hyprctl -j instances")))[0]["pid"]
@@ -506,9 +506,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert found["media"]["artist"] == "Ely 乐队" and found["media"]["player"] == "Ely 测试播放器" and found["media"]["playing"] is True, found["media"]
           # The track's cover is a signed https address: it is not fetched (D24), and neither the shell's log nor the journal holds it.
           assert found["media"]["cover"] == "", found["media"]
-          wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda output: "control-center: cover of Ely 测试播放器 not shown: https is not a local file" in output)
+          wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda output: "control-center: cover of Ely 测试播放器 not shown: https is not a local file" in output, whole=True)
           assert log_lines("ely-secret") == [], log_lines("ely-secret")
-          assert "ely-secret" not in machine.succeed("journalctl -b --no-pager")
+          assert "ely-secret" not in whole_output(machine, "journalctl -b --no-pager")
           assert found["rects"]["mediaCard"]["height"] > empty, (found["rects"]["mediaCard"], empty)
           assert playback() == 's "Playing"', playback()
           park_pointer()
@@ -555,7 +555,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert state()["actions"]["page"] == 1, state()["actions"]
           button(False)
           wait_state(lambda found: found["media"]["player"] == "Ely 测试播放器 ElyTwo" and found["actions"]["page"] == 0)
-          two = machine.succeed("cat /tmp/ely-mpris-ElyTwo.out")
+          two = whole_output(machine, "cat /tmp/ely-mpris-ElyTwo.out")
           assert "position" not in two, two
           # A track change on the held player ends the drag: the slider shows the progress again and no later move seeks the new track.
           pointer_at(track["x"] + track["width"] * 0.25, y)
@@ -568,7 +568,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           elapse(1)
           button(False)
           wait_state(lambda found: not found["media"]["seekPressed"])
-          lines = machine.succeed("cat /tmp/ely-mpris-ElyTwo.out").splitlines()
+          lines = whole_output(machine, "cat /tmp/ely-mpris-ElyTwo.out").splitlines()
           assert not any(line.startswith("position") for line in lines[lines.index("next") + 1:]), lines
           found = state()
           click(on_screen(found["rects"]["overview"]))

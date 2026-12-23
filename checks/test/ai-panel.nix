@@ -138,7 +138,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           return json.loads(ipc("ai-panel", "state"))
 
       def shell_log():
-          return machine.succeed(user_shell(f"{QS} log 2>&1"))
+          return whole_output(machine, user_shell(f"{QS} log 2>&1"))
 
       # On a timeout the shell's log and the stubs' journals show what happened in between.
       def wait_state(predicate, timeout=60):
@@ -503,7 +503,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.wait_until_succeeds("journalctl -u journal-held.service -o cat | grep -qx held")
           click("send")
           ai_void("ask", "after the failed stop")
-          wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: log.count("ai-panel: elyd did not cancel") == refusals + 2)
+          wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: log.count("ai-panel: elyd did not cancel") == refusals + 2, whole=True)
           found = state()
           assert found["busy"] and found["queued"] == ["send"] and last(found)["body"] == FIRST, found
           machine.succeed("systemctl stop journal-held.service")
@@ -702,7 +702,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
                   start = len(shell_log())
                   click("provider")
                   wait_state(lambda found: found["menuOpen"])
-                  log = wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu open motion ended" in log[start:])
+                  log = wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu open motion ended" in log[start:], whole=True)
                   found_frames = re.search(r"provider menu open motion ended at \d+; frames (\[.*\])", log[start:])
                   assert found_frames is not None, log[start:][-2000:]
                   logs.append(json.loads(found_frames.group(1)))
@@ -719,7 +719,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
                   start = len(shell_log())
                   machine.send_key("esc")
                   wait_state(lambda found: not found["menuOpen"])
-                  wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu close motion ended" in log[start:])
+                  wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: "provider menu close motion ended" in log[start:], whole=True)
               verdict, total = judge(logs)
               machine.log(f"provider menu: batch {len(logs) // 5} excluded {total - excluded} of 5")
               excluded = total
@@ -967,7 +967,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ai_void("open")
           refusals = shell_log().count("ai-panel: elyd refused to change local only")
           click("localOnly")
-          wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: log.count("ai-panel: elyd refused to change local only") == refusals + 1)
+          wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda log: log.count("ai-panel: elyd refused to change local only") == refusals + 1, whole=True)
           found = state()
           assert found["localOnly"] is False and found["unavailable"] == "", found
 
@@ -985,7 +985,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           intent_focus(0, 1)
 
       with subtest("Neither the key nor the conversation is in the journal"):
-          journal = machine.succeed("journalctl --no-pager -o cat")
+          journal = whole_output(machine, "journalctl --no-pager -o cat")
           assert KEY not in journal, "the key is in the journal"
           assert SECRET_TOPIC not in journal and FIRST not in journal, "conversation text is in the journal"
       assert_shell_kept(machine)

@@ -83,7 +83,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             return [(row["app"], row["target"], row["decision"], row["detail"]) for _, row in journal("SELECT app, target, decision, detail FROM audit WHERE action = 'Chat.Feedback' ORDER BY id")]
 
         def requests():
-            return [line.split("ai-panel: feedback ", 1)[1].split(" on ")[1] for line in machine.succeed(user_shell(f"{QS} log 2>&1")).splitlines() if "ai-panel: feedback " in line]
+            return [line.split("ai-panel: feedback ", 1)[1].split(" on ")[1] for line in whole_output(machine, user_shell(f"{QS} log 2>&1")).splitlines() if "ai-panel: feedback " in line]
 
         # Asks text and waits until its reply is done; the reply's index.
         def ask(text):
@@ -133,7 +133,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert ipc("ai-panel", "text", "feedbackFailed") == STRINGS["ai.feedback.failed"]
             assert label("reject") == STRINGS["ai.feedback.rejected"]
             assert len(signals()) == 2, signals()
-            wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda output: f"elyd did not take feedback adopted on {request}: NotFound" in output)
+            wait_for_output(machine, user_shell(f"{QS} log 2>&1"), lambda output: f"elyd did not take feedback adopted on {request}: NotFound" in output, whole=True)
             machine.screenshot("ai-feedback-failed")
 
         with subtest("A reply of a later turn takes feedback again; the earlier reply keeps its failure line"):

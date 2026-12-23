@@ -191,10 +191,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       # The stand-in busctl's calls, as [device, level].
       def busctl_calls():
-          return [line.split()[-2:] for line in machine.succeed(f"cat {BUSCTL_LOG}").splitlines()]
+          return [line.split()[-2:] for line in whole_output(machine, f"cat {BUSCTL_LOG}").splitlines()]
 
       def wait_busctl_calls(count):
-          wait_for_output(machine, f"cat {BUSCTL_LOG}", lambda output: len(output.splitlines()) == count)
+          wait_for_output(machine, f"cat {BUSCTL_LOG}", lambda output: len(output.splitlines()) == count, whole=True)
 
       # Lets the running stand-in busctl end.
       def release_busctl():

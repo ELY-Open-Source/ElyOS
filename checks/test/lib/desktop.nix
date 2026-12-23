@@ -75,7 +75,6 @@
   # user_shell runs a command in the user's Wayland session; wait_for_output waits for a command's output to satisfy a Python check; owners lists who runs an executable; wait_for_shell waits for the user's session with its background.
   pythonHelpers = ''
     import datetime as dt
-    import os
     import shlex
     import time
     from typing import Any
@@ -89,23 +88,25 @@
     NO_KEY_REPEAT = "hyprctl -i 0 eval " + shlex.quote("hl.config({ input = { repeat_rate = 0 } })")
 
     ${builtins.readFile ./elapse.py}
+    ${builtins.readFile ./whole-output.py}
 
     def user_shell(command):
         env = "export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-1; "
         return f"su - {USER} -c {shlex.quote(env + command)}"
 
-    def wait_for_output(machine, command, predicate, timeout=60):
+    def wait_for_output(machine, command, predicate, timeout=60, whole=False):
         """Run command until it exits 0 and predicate(output) holds, then return that output.
 
         A failing command never matches, whatever it printed. Comparisons belong in predicate, in Python:
         parse JSON with json.loads and compare values exactly; compare text as whole strings or fields.
+        A log, or another output of many kilobytes, is read with whole=True (whole_execute).
         On timeout the error carries the command's last exit status and output.
         """
         status, output = None, ""
 
         def check(last_try):
             nonlocal status, output
-            status, output = machine.execute(command)
+            status, output = whole_execute(machine, command) if whole else machine.execute(command)
             matched = status == 0 and predicate(output)
             if last_try and not matched:
                 raise AssertionError(f"timed out after {timeout}s waiting on {command!r}: last exit status {status}, output {output!r}")
@@ -156,7 +157,7 @@
     # Each test but shell-supervision's calls it for every session of the main shell, before the machine stops or the session's compositor exits (the end of a session can cut the connection legally): in the journal of ely-shell and the shell after the cursor since, or else of this boot, the shell never lost its Wayland connection, and ely-shell restarted it only after the `killed` SIGKILLs the test sent it.
     def assert_shell_kept(node, killed=0, since=None):
         start = f"--after-cursor={shlex.quote(since)}" if since else "-b"
-        lines = node.succeed(f"journalctl --no-pager -o cat -t ely-shell {start}").splitlines()
+        lines = whole_output(node, f"journalctl --no-pager -o cat -t ely-shell {start}").splitlines()
         lost = [line for line in lines if "experienced a fatal error" in line or line.endswith(", starting it again")]
         node.log(f"shell connection losses and restarts in {len(lines)} lines since {since or 'the boot'}: {lost}")
         assert lines, f"{node.name}: no shell output since {since or 'the boot'}"

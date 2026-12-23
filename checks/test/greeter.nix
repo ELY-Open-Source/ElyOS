@@ -172,7 +172,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           card_edge, card_bottom = round(rect["x"] + rect["width"]), round(rect["y"] + rect["height"])
 
           def motions():
-              journal = machine.succeed("journalctl --no-pager -o cat SYSLOG_IDENTIFIER=ely-greeter")
+              journal = whole_output(machine, "journalctl --no-pager -o cat SYSLOG_IDENTIFIER=ely-greeter")
               return [(kind, json.loads(frames)) for kind, frames in re.findall(r"greeter: card (square|expand) ended; frames (\[.*\])", journal)]
 
           def restart(pid):
@@ -249,14 +249,14 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert state["card"]["length"] == 0 and state["card"]["focused"], state
           assert since(state, before) == ["verifying", "submit"], state
           assert owners_now(machine, "Hyprland") == ["greeter"], owners(machine, "Hyprland")
-          assert "pam_authenticate: AUTH_ERR" in machine.succeed("journalctl --no-pager -o cat -u greetd")
+          assert "pam_authenticate: AUTH_ERR" in whole_output(machine, "journalctl --no-pager -o cat -u greetd")
 
       with subtest("The right password starts Hyprland as ely with the ely-background layer, and the greeter is gone"):
           greeter_type(machine, "ely\n")
           wait_for_shell(machine)
           machine.fail(GREETER)
           assert machine.succeed("cat /var/lib/ely-greeter/last-user") == "ely\n"
-          journal = machine.succeed("journalctl --no-pager -o cat")
+          journal = whole_output(machine, "journalctl --no-pager -o cat")
           assert "greeter: -> post_auth_message_response (answer)" in journal and LONG_WRONG not in journal, "the greeter's log of the delivery host"
 
       assert_shell_kept(machine)
@@ -271,7 +271,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       auto.shutdown()
 
       def stub_log():
-          return [json.loads(line) for line in stub.succeed(f"cat {STUB}/log").splitlines()]
+          return [json.loads(line) for line in whole_output(stub, f"cat {STUB}/log").splitlines()]
 
       def requests():
           return [entry for entry in stub_log() if "request" in entry]
@@ -341,7 +341,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def greeter_journal(mark):
           """What the greeters logged after the journal cursor mark."""
-          return stub.succeed(f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter")
+          return whole_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter")
 
       def release():
           stub.succeed(f"echo go > {STUB}/release")
@@ -363,7 +363,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert target.startswith("socket:[") and stub.succeed(f"readlink /proc/{pid}/fd/2").strip() == target, target
           held = sorted({path.split("/")[2] for path in stub.succeed(f"for fd in /proc/[0-9]*/fd/*; do if [ \"$(readlink $fd 2>/dev/null)\" = '{target}' ]; then echo $fd; fi; done").split()})
           assert held == sorted([pid, run]), (held, pid, run)
-          entries = [json.loads(line) for line in wait_for_output(stub, f"journalctl --no-pager -o json SYSLOG_IDENTIFIER=ely-greeter _PID={pid}", lambda output: output.strip() != "").splitlines()]
+          entries = [json.loads(line) for line in wait_for_output(stub, f"journalctl --no-pager -o json SYSLOG_IDENTIFIER=ely-greeter _PID={pid}", lambda output: output.strip() != "", whole=True).splitlines()]
           assert {entry["_TRANSPORT"] for entry in entries} == {"stdout"}, entries
 
       with subtest("The login Hyprland scales a 1440-pixel-high screen by 2"):
@@ -415,7 +415,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
                   send_events([{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}], stub)
           # The failed start returns to submit within one poll interval, so wait on the trail, not on a passing state.
           greeter_state(stub, lambda state: len(state["trail"]) > 1)
-          journal = wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter", lambda journal: "greeter: the old user slid out" in journal)
+          journal = wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter", lambda journal: "greeter: the old user slid out" in journal, whole=True)
           order = [journal.find(line) for line in ["greeter: next user", "greeter: submit -> verifying on submit", "greeter: the old user slid out"]]
           assert -1 not in order and order == sorted(order), journal
           assert [entry["username"] for entry in stub_log() if "username" in entry][-1] == "ely", stub_log()
@@ -536,7 +536,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           acks = [entry for entry in requests() if entry["request"] == "post_auth_message_response"]
           assert 100 < len(acks) < 140 and all(entry["response"] is None for entry in acks), len(acks)
           # journald forwards every 2000-character PAM message to the serial console, so the greeter's log arrives late.
-          wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter", lambda journal: "over 262144" in journal, timeout=120)
+          wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' SYSLOG_IDENTIFIER=ely-greeter", lambda journal: "over 262144" in journal, timeout=120, whole=True)
           greeter_type(stub, "stub-right\n")
           logged_in(greeter)
 
@@ -554,7 +554,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           stub.succeed(f"ln -sf ${unstartable} {TEST_BIN}/systemctl")
           press_power(state, "poweroff")
           state = greeter_state(stub, lambda state: state["power"]["error"] == fill("greeter.power.error", ""))
-          assert "greeter: cannot start systemctl poweroff" in stub.succeed("journalctl --no-pager -o cat")
+          assert "greeter: cannot start systemctl poweroff" in whole_output(stub, "journalctl --no-pager -o cat")
           stub.succeed(f"ln -sf ${succeedingSystemctl} {TEST_BIN}/systemctl")
           press_power(state, "poweroff")
           wait_for_output(stub, "cat /tmp/ely-test-systemctl", lambda output: output == "poweroff\n")
@@ -563,7 +563,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("A caps lock check whose hyprctl cannot start is logged, and the card stays usable"):
           stub.succeed(f"ln -sf ${unstartable} {TEST_BIN}/hyprctl")
           greeter_type(stub, "x")
-          wait_for_output(stub, "journalctl --no-pager -o cat", lambda output: "greeter: cannot start hyprctl devices" in output)
+          wait_for_output(stub, "journalctl --no-pager -o cat", lambda output: "greeter: cannot start hyprctl devices" in output, whole=True)
           state = greeter_state(stub, lambda state: state["card"]["length"] == 1)
           assert state["ui"] == "submit" and state["card"]["focused"], state
 
@@ -572,7 +572,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           mark = cursor()
           restart_greeter("normal")
           events = ["greeter: the password field has the keyboard", "greeter: the card settled", "greeter: the user switch shows"]
-          journal = wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' _PID={instance()[0]}", lambda journal: events[-1] in journal)
+          journal = wait_for_output(stub, f"journalctl --no-pager -o cat --after-cursor='{mark}' _PID={instance()[0]}", lambda journal: events[-1] in journal, whole=True)
           order = [journal.find(event) for event in events]
           assert -1 not in order and order == sorted(order), journal
           # The pointer is still on the power buttons.
@@ -594,7 +594,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert state["users"] == ["bob", "ely"], state
 
       with subtest("No password is in the journal"):
-          journal = stub.succeed("journalctl --no-pager -o cat")
+          journal = whole_output(stub, "journalctl --no-pager -o cat")
           assert "stub-right" not in journal and "wrong-password" not in journal, "a password is in the journal"
     '';
   }

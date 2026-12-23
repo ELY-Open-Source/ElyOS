@@ -52,7 +52,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def resident_replaced_while_leaving():
           notification_id = click_resident_action("常驻离开中")
           wait_bubbles(lambda found: [(bubble["summary"], bubble["leaving"]) for bubble in found] == [("常驻离开中", True)])
-          wait_for_output(machine, "cat /tmp/actions", lambda output: output.count(f"uint32 {notification_id}") == 1)
+          wait_for_output(machine, "cat /tmp/actions", lambda output: output.count(f"uint32 {notification_id}") == 1, whole=True)
           assert bus_notify("离开时已更新", replaces=notification_id, actions=[("act", "执行")], hints=[("resident", "b", "true")], timeout=0) == notification_id
           # The bubble that was leaving finishes its exit; the replacement stays in a bubble of its own.
           wait_notif("1", "popupCount", timeout=BASE // 1000 + 60)
@@ -182,7 +182,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           notification_id = click_resident_action("旧动作", actions=[("default", "打开"), ("act", "执行")])
           found = layer("ely-notifications")
           wait_bubbles(lambda found: [(bubble["summary"], bubble["leaving"]) for bubble in found] == [("旧动作", True)])
-          wait_for_output(machine, "cat /tmp/actions", lambda output: [action for key, action in invoked(output) if key == notification_id] == ["act"])
+          wait_for_output(machine, "cat /tmp/actions", lambda output: [action for key, action in invoked(output) if key == notification_id] == ["act"], whole=True)
           # Under DND the replacement gets no bubble, so nothing slides in under the old one while it is clicked.
           ipc_void("notifications", "toggleDnd")
           wait_notif("true", "dnd")
@@ -215,7 +215,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           click()
           park_pointer()
           # Signals arrive in order, so once "more" is recorded any action sent by the old bubble would be too.
-          actions = wait_for_output(machine, "cat /tmp/actions", lambda output: 'string "more"' in output)
+          actions = wait_for_output(machine, "cat /tmp/actions", lambda output: 'string "more"' in output, whole=True)
           assert [action for key, action in invoked(actions) if key == notification_id] == ["act", "more"], actions
           assert [line for line in qs_log().splitlines() if "ERROR" in line or "Error" in line] == errors
           close_notification(notification_id)

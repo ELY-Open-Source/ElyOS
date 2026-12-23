@@ -20,7 +20,7 @@ def bar_motions(log):
 def bar_toggle_motion(kind):
     cursor = log_cursor()
     ipc_void("bar", "toggle")
-    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: len(bar_motions(log)) >= 1)
+    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: len(bar_motions(log)) >= 1, whole=True)
     motions = bar_motions(log)
     assert motions[0][0] == kind, motions
     return motions[0][1]
@@ -56,7 +56,7 @@ def judge_bar(logs, token, rebound, ranges, travel):
 def bar_drawn_as_logged(kind):
     cursor = log_cursor()
     rec = record_toggle()
-    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: len(bar_motions(log)) >= 1)
+    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: len(bar_motions(log)) >= 1, whole=True)
     motions = bar_motions(log)
     assert [m[0] for m in motions] == [kind], motions
     logged = [frame[1] for frame in motions[0][1]]
@@ -89,7 +89,7 @@ def popout_starts(log):
 def popout_motion(action, kind):
     cursor = log_cursor()
     action()
-    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: any(how == "ended" for _, how, _ in popout_motions(log)))
+    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: any(how == "ended" for _, how, _ in popout_motions(log)), whole=True)
     motions = popout_motions(log)
     assert motions[0][:2] == (kind, "ended"), motions
     return motions[0][2]
@@ -151,7 +151,7 @@ def drawn_as_logged(edge, line, action, seconds, kind, bounds, bare):
         on = [[x for x, pixel in enumerate(row) if near(pixel, BG)] for row in rows]
         assert all(on), "a frame without the drawer on the row"
         drawn = [bounds["left"] + (xs[0] if edge == 2 else xs[-1] + 1) for xs in on]
-    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: any(how == "ended" for _, how, _ in popout_motions(log)))
+    log = wait_for_output(machine, log_since_cmd(cursor), lambda log: any(how == "ended" for _, how, _ in popout_motions(log)), whole=True)
     motions, starts = popout_motions(log), popout_starts(log)
     assert [motion[:2] for motion in motions] == [(kind, "ended")] and [kind for kind, _ in starts] == [kind], (motions, starts)
     frames = motions[0][2]

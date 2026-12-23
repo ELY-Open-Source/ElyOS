@@ -137,7 +137,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def shell_journal(pattern):
           """The shell's journal lines matching pattern, each with the guest's monotonic time in ms; journalctl gives a line with colour codes as a list of bytes."""
-          _, output = machine.execute(f"journalctl -b -t ely-shell -o json -g {shlex.quote(pattern)}")
+          _, output = whole_execute(machine, f"journalctl -b -t ely-shell -o json -g {shlex.quote(pattern)}")
           entries = [json.loads(line) for line in output.splitlines()]
           return [(int(entry["__MONOTONIC_TIMESTAMP"]) / 1000, entry["MESSAGE"] if isinstance(entry["MESSAGE"], str) else bytes(entry["MESSAGE"]).decode()) for entry in entries]
 
@@ -185,7 +185,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           """
           ticks, per_second, ended, cleared = map(float, wait_for_output(machine, f"cat {TIMES}", lambda output: len(output.split()) == 4).split())
           started = ticks / per_second
-          entries = wait_for_output(machine, f"journalctl -b -t ely-shell -o json -g {shlex.quote(DEADLINE)}", lambda output: len(output.splitlines()) >= number).splitlines()
+          entries = wait_for_output(machine, f"journalctl -b -t ely-shell -o json -g {shlex.quote(DEADLINE)}", lambda output: len(output.splitlines()) >= number, whole=True).splitlines()
           logged = int(json.loads(entries[number - 1])["__MONOTONIC_TIMESTAMP"]) / 1e6
           machine.log(f"{what}: the confirmation ended {ended - started:.2f} s after it started, the menu's failure was logged {logged - started:.2f} s after, nothing of it left {cleared - started:.2f} s after")
           assert LOCK_CONFIRM_SECONDS <= ended - started < LOCK_CONFIRM_SECONDS + LATENCY, (started, ended)
@@ -279,7 +279,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           ipc_void("osd", "showBrightness")
           state = wait_osd(lambda state: state["brightnessChecks"] == before["brightnessChecks"] + 2)
           assert closed(state) and not state["brightness"]["available"] and state["entrances"] == before["entrances"], state
-          shell_log = machine.succeed(user_shell(qs_line("log", "--no-color")))
+          shell_log = whole_output(machine, user_shell(qs_line("log", "--no-color")))
           assert shell_log.count(NO_BACKLIGHT) == 1, shell_log.count(NO_BACKLIGHT)
 
       with subtest("osd showBrightness during a backlight read reads it again once that read ends, and shows the later value"):
@@ -484,7 +484,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           failed = fill("session.error.action_failed", action=STRINGS["session.reboot"], detail="")
           state = wait_session(lambda state: state["error"] and state["settled"])
           # The detail is systemctl's stderr, which the failure's log line carries on and after it.
-          shell_log = machine.succeed("journalctl -b -t ely-shell -o cat").splitlines()
+          shell_log = whole_output(machine, "journalctl -b -t ely-shell -o cat").splitlines()
           # The short screen's subtest failed a reboot before this one.
           at = [i for i, line in enumerate(shell_log) if "session: reboot failed: " in line][-1]
           lines = state["error"][len(failed):].splitlines()
@@ -562,7 +562,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               # The subtest before this one logged the first deadline failure.
               assert_deadline_failure(attempt + 2, f"attempt {attempt}")
           # Quickshell reports the deadline as a crash with code 9, for this subtest's three tries and the earlier one whose unit only ran.
-          shell_log = machine.succeed(user_shell(qs_line("log", "--no-color")))
+          shell_log = whole_output(machine, user_shell(qs_line("log", "--no-color")))
           assert shell_log.count(f"reached its deadline of {LOCK_CONFIRM_SECONDS} s") == 4, shell_log
           machine.succeed(f"rm {HYPRCTL_HANGS}")
           machine.succeed(user_shell(f"systemctl --user stop {unit}"))

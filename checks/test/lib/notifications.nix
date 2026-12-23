@@ -260,7 +260,7 @@ in
         return [(lines[i + 1].split()[1], lines[i + 2].split('"')[1]) for i, line in enumerate(lines) if "member=ActionInvoked" in line]
 
     def qs_log():
-        return machine.succeed(user_shell(f"{QS} log --no-color 2>&1"))
+        return whole_output(machine, user_shell(f"{QS} log --no-color 2>&1"))
 
     # The bubble height motions that ended, in order, as (title, kind, from, frames); frames are [ms, height] pairs.
     def bubble_motions():

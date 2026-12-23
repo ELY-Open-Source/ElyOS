@@ -85,7 +85,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("bash hands each command's own line once it entered history, and only the shell's own marks count"):
           first = open_terminal(FIRST, "/tmp/ely-ready")
-          assert "each ended command goes to it" in machine.succeed(journal(FIRST))
+          assert "each ended command goes to it" in whole_output(machine, journal(FIRST))
           # Typed in one go; the empty line runs nothing, the line with a leading space stays out of history, and the screens change under the last two.
           machine.send_chars(f"cd /tmp\nls /ely-missing\n\n{FOREIGN_D}\n{FOREIGN_C}\nHISTCONTROL=ignorespace\n{ODD}\n true ely-secret-hidden\ntput smcup; tput rmcup\nclear\n")
           wait_entry("clear")
@@ -116,9 +116,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       with subtest("A later copy without terminal.ctl takes the socket, elyd refuses its questions and events, and the older copy's exit leaves the socket"):
           open_terminal(PLAIN, "/tmp/ely-plain")
-          assert "replaces another copy's socket" in machine.succeed(journal(PLAIN))
+          assert "replaces another copy's socket" in whole_output(machine, journal(PLAIN))
           machine.send_chars("true ely-secret-denied\n")
-          wait_for_output(machine, journal(PLAIN), lambda output: output.count("elyd: refused a command that ended 0") == 2)
+          wait_for_output(machine, journal(PLAIN), lambda output: output.count("elyd: refused a command that ended 0") == 2, whole=True)
           refused = ask("app-ely-org.example.Ctl-0000000f", ["sessions"])
           assert refused == {"error": "elyd refused terminal access"}, refused
           assert decided()[-1] == ("org.example.Plain", "", "denied", {"app": "org.example.Ctl", "action": "sessions"}), decided()
@@ -126,7 +126,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_json("hyprctl -i 0 -j activewindow", lambda window: window.get("pid") == first)
           dispatch('hl.dsp.window.close()')
           machine.wait_until_fails(user_shell(f"systemctl --user is-active --quiet {FIRST}.service"))
-          assert "is a later copy's and stays" in machine.succeed(journal(FIRST))
+          assert "is a later copy's and stays" in whole_output(machine, journal(FIRST))
           refused = ask("app-ely-org.example.Ctl-00000010", ["sessions"])
           assert refused == {"error": "elyd refused terminal access"}, refused
 
@@ -152,12 +152,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           open_terminal(ALONE, "/tmp/ely-without-elyd")
           machine.send_chars("true ely-secret-alone; touch /tmp/ely-alone\n")
           machine.wait_for_file("/tmp/ely-alone")
-          output = machine.succeed(journal(ALONE))
+          output = whole_output(machine, journal(ALONE))
           assert "org.elyos.Ely is not on the system bus" in output, output
           machine.fail(as_unit("app-ely-org.example.Ctl-00000011", f"socat -u /dev/null UNIX-CONNECT:{SOCKET}"))
 
       with subtest("No log holds a command's text, sent, refused, kept out of history or with elyd away"):
-          logged = machine.succeed("journalctl -b --no-pager -o cat")
+          logged = whole_output(machine, "journalctl -b --no-pager -o cat")
           assert "ely-secret" not in logged, [line for line in logged.splitlines() if "ely-secret" in line]
     '';
   }
