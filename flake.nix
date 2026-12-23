@@ -128,6 +128,7 @@
             ./modules/nixos/ely-desktop
             ./modules/nixos/ely-kernel
             ./modules/nixos/ely-mcp
+            ./modules/nixos/ely-nvidia
             ./modules/nixos/ely-skills
             ./modules/nixos/ely-storage
           ];
