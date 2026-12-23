@@ -128,6 +128,7 @@
 - D87 决定（2026-12-22，T79，假设，取推荐选项）：(1) CI 加一个 `ubuntu-24.04-arm` 任务，跑同一条 `node tools/verify.mjs`，同样设 `ELY_VERIFY_NO_SKIP=1`。它没有 KVM（D44），需要 KVM 的虚拟机测试逐项列为 `SKIP(资源缺失)`；`test-kernel`、`test-elyd`、`test-session` 在 ARM 上不要求 KVM，由 QEMU 软件模拟跑，分别覆盖内核、AI 层、桌面会话。判动画时长的测试不放进来：软件模拟下凑不够有效录制。(2) 加 `nixosConfigurations.vm-aarch64`，与 `vm` 同一份配置。(3) `ELY_VERIFY_NO_SKIP=1` 时，跳过项只有在另一个 CI 任务会跑它时才放行。每个任务跑什么只写在 `tools/lib/verify.mjs` 的 `CI_JOBS`：有 KVM 的任务跑它平台的全部；没有 KVM 的只能因缺 KVM 跳过，且必须跑 (1) 的三项、`build-vm-aarch64` 和除 `ely-office`（上游只有 x86_64，D78）外的全部一方包，这些被跳过或缺席都算失败。不在表里的平台一项都不许跳。严格模式还要求 `ELY_VERIFY_SYSTEM` 等于实际平台，否则失败。没有机器检查的一处：某个任务从 workflow 里整个删掉或不再设严格模式，另一个任务仍当它在跑；表与 workflow 互相注明了出处。一方包以至少一个平台导出的为准，从所有平台一起消失的不会报。(4) `verify` 的构建环节逐个构建本平台的一方包：SDK、GPUI 探针、`ely-finetune` 原来只被要 KVM 的测试引入，ARM 上会漏掉；`ely-finetune` 因此列进 `packages`。`ely-hyprland` 对系统的 Hyprland 构建（D59），随系统配置构建。
 - D88 决定（2026-12-23，T80，假设，取推荐选项）：PRD 4.6 只写“安装时自动检测并一键启用”，没写支持哪些卡、怎样判断。(1) 选项只有 `ely.nvidia.driver`，默认 `null`（nouveau），取 `stable` 或 `legacy_580`；非自由软件只在取了值时放行，且只放行驱动的几个包（PRD 4.6“作为可选项提供”）。(2) 锁定的 nixpkgs 里 `stable` 是 620.73.04，只支持 Turing 及以后；Maxwell 到 Volta 要 580 分支；更早的卡只有 470 及以前的分支，不提供，留在 nouveau。(3) `stable` 用开放内核模块：620 支持的卡都在开放模块的清单里；580 分支那几代没有开放模块可用，用专有模块。(4) 检测程序是 elyd 包里的 `ely-nvidia-driver`，读 PCI 设备目录与 hwdata 的 `pci.ids`，按芯片代号的前两个字母定它是哪一代、推荐哪个分支，把选项的值以 JSON 写到标准输出，每张卡的判断写日志。`pci.ids` 里没有名字的卡、不属于这几代的卡、几张卡的分支不同的机器都得 `null`。它只看代，不查驱动自己的支持清单：同一代里清单没列的型号（如冒充 GTX 960 的 `1404`、`2501`）也得到这一代的分支，能不能用没有证明。混装得 `null` 是选型：580 分支也支持 620 支持的一部分卡，但不去推算共同的分支。
 - D89 决定（2026-12-23，T81，假设，取推荐选项）：PRD 4.6 只写“Apple Silicon（借助 Asahi Linux 的 NixOS 支持）”。(1) 入口是模块 `nixosModules.apple-silicon`，在 Mac 上代替 `nixosModules.default` 引入：上游 nixos-apple-silicon 的内核、引导链、固件与声音，加上 ElyOS 的全部模块。分区由每台机器的配置给出：EFI 分区由 Asahi 安装器先建好，不能用 `ely.storage` 重分整块盘。(2) 用上游 `main` 的锁定提交，不用最近的发行标签（2026-07-30）：`main` 是 7.3 内核，并在开机时从 EFI 分区读机器自己的固件；旧做法要在求值时读 `/boot`，纯求值的 flake 做不到。(3) `ely.kernel` 的内核改为 `mkDefault`，让 Asahi 内核生效；调度器等其余设置不变。(4) CI 只求值不构建：这个内核没有可用的二进制缓存，上游文档写明 GitHub 的机器编不动它。检查 `type-apple-silicon` 在两个平台的任务上都把整个系统求值到 `toplevel`。
+- D90 用户要求（2026-12-23，原话）：“默认要用英伟达官方驱动啊，不要用nouveau啊”。它改掉 D88 (1) 的“默认 nouveau”、(4) 的判断方法和混装得 `null`，也优先于 PRD 4.6 的“一键启用”“作为可选项”。lead 的决定（取推荐选项）：(1) NixOS 求值时看不到硬件，所以“默认”由检测落实：安装器（T91）对每台有 NVIDIA 显卡的机器直接写入检测程序给出的官方驱动，不再问；ISO（T82）也要让这些机器从 U 盘启动就用官方驱动，先查分发许可。手写配置和已装好的系统没有这一步，由 (2) 兜住。(2) ElyOS 系统（`ely.kernel.enable`）一律禁用 nouveau；`ely-nvidia-check.service` 每次开机核对显卡与 `ely.nvidia.driver`，不符就失败，日志写出该设的值。设错的机器这时没有显卡驱动，靠固件给的帧缓冲显示。(3) 按设备编号区间判断，不按 `pci.ids` 的名字：缺名的新卡（如 `2bbd`）按名字会判错。四个边界和各自的出处只写在 `ely-nvidia-driver.rs` 的 `BRANCHES` 处，都取自 620.73.04 README 的支持清单：上限是清单的最大值，其余三个在两代之间的空档里。区间内清单没列的编号落在已知芯片的编号段里，也得到这一代的分支，能不能用没有证明；上限以外的编号是哪一代没有依据，当作不支持。`test-nvidia` 固定两个驱动的完整版本号，换版本就失败，要拿新清单重新核对。(4) 混装优先选能管全部卡的分支：580 的专有模块支持 Maxwell 到 Ada 和 Hopper，不含 Blackwell（两份 README 讲开放模块的一章）；620 清单里 Blackwell 之前的 243 个编号，580.196.07 自己的清单也都有。所以 GTX 10 与 RTX 40 混装用 580；没有共同分支时（如 GTX 10 与 RTX 50）按新卡选 620，旧卡列为不支持。GH200 与 Maxwell～Volta 的混装不单独处理：前者自带 ARM 处理器，查不到这种机器。(5) Kepler 及更早的卡：官方只有 470 及更早的分支，它们没有 GBM（README 从 495.44 才有 GBM 一章），Hyprland 用不了；390 及更早在 7.3 内核上已标为不可用。检测程序把这些卡列在 `unsupported`，安装器在安装前说明不支持，由用户决定，不悄悄换成 nouveau。
 
 ## 需要你本人提供
 
@@ -1575,17 +1576,24 @@
 - [ ] T79d 测试驱动取命令输出时自己发现缺数据，不再逐处选用 `whole_output`（T79c 两轮都有漏）。
   - 做法（advisor 建议，未核对驱动源码）：在驱动的 `execute` 一处修，命令只跑一次，输出先写成文件，连长度或校验和一起取，不符就只重取文件并记日志；校验信息读不出来就失败；退出码与超时的语义不变。它改的是全部测试的取数方式，做完在回报里交人过目。
 - [ ] T80 NVIDIA 专有驱动检测（PRD 4.6）：检测程序与一键启用选项，供安装器用。VM 测试用模拟 PCI 信息。
-  - 实现：D88。`pkgs/elyd/src/bin/ely-nvidia-driver.rs`、`modules/nixos/ely-nvidia`。
+  - 实现：D88。`pkgs/elyd/src/bin/ely-nvidia-driver.rs`、`modules/nixos/ely-nvidia`。提交的 `test-nvidia` 没有跑过，在 CI 上失败：函数名 `driver` 与测试框架的重名；T80a 已改。
   - 核对：程序的分类与两份驱动 README 附录的完整清单对照。620.73.04 当前支持的 299 种里 298 种判为 `stable`，剩下的 `2bbd` 在 `pci.ids` 里没有名字，得 `null`；它列给 580 分支的 162 种全判为 `legacy_580`；列给更早分支的没有一种判到这两个分支。反过来不成立：判到分支的型号有些不在清单里（D88 (4)）。
   - 测试：单元测试 5 项通过。`test-nvidia` 用真实的 `pci.ids` 与模拟的 PCI 设备判各代显卡、双显卡笔记本和混装，并对三种取值各求值一个带桌面的系统，断言内核模块、驱动版本和 nouveau。求值通过，三个系统各不相同；虚拟机没有在本机跑过，由 CI 跑。系统只求值不构建：驱动不在二进制缓存里。交付虚拟机不能用来求值，`qemu-vm.nix` 强制它自己的显卡驱动。
   - 未验证：两个分支的驱动能否对最新内核编译（CI 也不编译）；实机。
   - 审查：第 1 轮 FAIL（2 待修），已修：测试没有断言 `stable` 的驱动版本和 `legacy_580` 的 nouveau；按代推荐的分支被说成已确认支持。第 2 轮 PASS；同一提交的 CI 四个任务全过后勾选。
+- [ ] T80a 有 NVIDIA 显卡就默认用官方驱动（D90，用户要求）。
+  - 实现：`ely-nvidia-driver` 按设备编号判断，输出 `{"driver", "unsupported"}`，混装选共同的分支；禁用 nouveau；开机核对的服务；`AGENTS.md` 技术栈加一条。安装器与 ISO 的部分在 T91、T82 做，两条都完成后本条才勾选。
+  - 核对：两个官方驱动（620.73.04 开放模块、580.196.07 专有模块）在本机对最新内核 7.3.7 各编译 1 次，都成功。用按编号判断的程序把 620.73.04 README 的 1178 个编号逐个跑过：当前支持的 299 个得 `stable`，列给 580 分支的 162 个得 `legacy_580`，更早分支的 717 个得 `null`，没有例外。
+  - 审查：第 1 轮 FAIL（4 阻断），已修：没设选项的机器仍会用 nouveau；`2bbd` 因 `pci.ids` 缺名被判为不支持；580 漏了 Hopper；重写用例时删掉了未知编号 `ffff` 的断言（已恢复）。第 2 轮 FAIL（1 待修），已修：上限凑整写成 `31ff`，与 D90 的“清单上限”不符，测试也只从区间里面测边界。根因（advisor 时刻 b，kdbugvkq5cw2p0mm19iatsur）：同一组边界写在两处、数字不同、没有出处。改为只写在代码里并注明出处，四个边界两侧各有用例；版本断言从主版本改为完整版本号。第 3 轮 PASS。
+  - 测试：单元测试 5 项与 `test-nvidia` 整项在本机通过：各代单卡、缺名的新卡、旧卡、双显卡笔记本、两种混装；开机核对在没有显卡时通过，换上模拟的 RTX 4090 后失败并写出该设 `stable`；三种取值的系统都没有 nouveau。`test-kernel` 通过。
+  - 未验证：实机；驱动在 Hyprland 下出图。
 - [ ] T81 Apple Silicon 入口（PRD 4.6）：nixos-apple-silicon 的配置入口能求值构建。未验证：实机。
   - 实现：D89。`flake.nix` 的输入 `nixos-apple-silicon` 与 `nixosModules.apple-silicon`；`checks/type/apple-silicon.nix`。
   - 测试：`type-apple-silicon` 把带桌面与 `ely.kernel` 的整个系统求值到 `toplevel`，并断言内核是 `linux-asahi`，在两个平台上都能求值；两台虚拟机配置的内核不变。在开发机上把 CI 不构建的部分交叉编译了 1 次，成功：内核 7.3.9 与它的设备树、m1n1 加 U-Boot 的 `boot.bin`。编出的内核配置有 sched_ext、BTF、Landlock、seccomp、fs-verity、PSI、zram 和 `DRM_ASAHI`。
   - 未验证：实机；在 aarch64 上原生编译；这个内核用 16 KB 页，桌面应用在它上面能否都运行。
   - 审查：第 1 轮 PASS；同一提交的 CI 四个任务全过后勾选。求值与这次交叉编译不等于原生构建整个系统或实机验证。
-- [ ] T82 ISO（PRD 4.2、6 第 4 周）：`nixosConfigurations.iso` 开机进 Hyprland、内置本地模型（T42 定大小）。VM 从 ISO 启动截图。
+- [ ] T82 ISO（PRD 4.2、6 第 4 周）：`nixosConfigurations.iso` 开机进 Hyprland、内置本地模型（T42 定大小）；有 NVIDIA 显卡时用官方驱动（D90），先查分发许可。VM 从 ISO 启动截图。
+  - 查得（2026-12-23）：NVIDIA 的 Linux 驱动许可第 1 节 d 允许随开源内核的系统分发，条件是 (i) 二进制文件除解压外不作任何修改，(ii) 随附许可全文。nixpkgs 的打包用 `patchelf` 改了驱动的二进制文件，把打好的包直接放进 ISO 是否满足 (i) 不能确定。
 - [ ] T83 二进制缓存（PRD 4.2、4.6，D34）：`ely.cache` 配置 substituter 与公钥；推送放独立 workflow，缺令牌时它失败并报原因，不影响门禁。
 
 ### 阶段 J 应用、设置与安装（PRD 4.3、4.6、4.7，D84）
@@ -1596,7 +1604,7 @@
 - [ ] T88 应用商店与系统更新（PRD 4.6、4.7）：ElyOS 应用 + Flathub 统一商店；更新与回滚入口（后台由 T69）。VM 测试（预置包，不联网）+ 截图。
 - [ ] T89 安装器（一）无界面安装路径（PRD 4.2、4.7）：disko 分区含 `/ely`、加密、nixos-install；重装时保留已有 `/ely`。VM 测试装到空盘与重装两种情形。开工先解决 T46 未解决 (1)(2)。
 - [ ] T90 安装器（二）图形界面，ISO 自动启动安装器。VM 测试从 ISO 图形安装后重启进系统 + 截图。
-- [ ] T91 安装器（三）硬件检测与显卡驱动一键启用（用 T80）。VM 测试。
+- [ ] T91 安装器（三）硬件检测；有 NVIDIA 显卡就直接装官方驱动，`unsupported` 里的卡在安装前说明（D90，用 T80a）。VM 测试。
 - [ ] T92 首次开机向导（PRD 4.6、4.7）：语言、网络、账户、AI 选择（云端登录或下载本地模型）、引导任务。VM 测试 + 截图。
 - [ ] T93 文件、编辑与媒体（D84 (1)）：打包 Folio、Plain、Omaview，设为各自类型的默认应用，跟随系统主题。VM 测试 + 截图。
 - [ ] T94 计算器、截图、录屏与系统监视（D84 (1)）：打包 Omacalc、Omasnap，装 gpu-screen-recorder 与 btop，接上快捷键与启动器，跟随系统主题。VM 测试 + 截图。
