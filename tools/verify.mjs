@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { nixCommand } from "./lib/nix.mjs";
 import { DEV_USER, DISTRO, toWslPath } from "./lib/paths.mjs";
 import { NODE_ATTR } from "./lib/preview.mjs";
-import { EMPTY_STAGE, hostFeatures, lockedFlakeArgs, planBuilds, planChecks, planPreviewRun, shardOf, skipReport, STAGES } from "./lib/verify.mjs";
+import { absentChecks, EMPTY_STAGE, hostFeatures, lockedFlakeArgs, planBuilds, planChecks, planPackages, planPreviewRun, shardOf, skipReport, STAGES, systemMismatch } from "./lib/verify.mjs";
 
 const noSkip = process.env.ELY_VERIFY_NO_SKIP === "1";
 const toolsDir = path.dirname(fileURLToPath(import.meta.url));
@@ -45,14 +45,17 @@ const names = nixJson(lockedFlakeArgs(["eval", "--json", ".#checks", "--apply", 
 const required = names[system]
   ? nixJson(
       lockedFlakeArgs([
-        "eval", "--json", `.#checks.${system}`, "--apply", "builtins.mapAttrs (name: check: check.requiredSystemFeatures or [ ])",
+        "eval", "--json", `.#checks.${system}`, "--apply",
+        // A NixOS test shows what it requires only in its configuration.
+        "builtins.mapAttrs (name: check: let f = check.config.requiredFeatures or { }; in builtins.filter (n: builtins.getAttr n f) (builtins.attrNames f))",
       ]),
     )
   : {};
 const configs = nixJson(
   lockedFlakeArgs(["eval", "--json", ".#nixosConfigurations", "--apply", "builtins.mapAttrs (name: c: c.pkgs.stdenv.hostPlatform.system)"]),
 );
-const plan = [...planChecks({ names, system, required, features }), ...planBuilds({ configs, system })];
+const packages = nixJson(lockedFlakeArgs(["eval", "--json", ".#packages", "--apply", "builtins.mapAttrs (system: builtins.attrNames)"]));
+const plan = [...planChecks({ names, system, required, features }), ...planPackages({ packages, system }), ...planBuilds({ configs, system })];
 const flakeAttr = (entry) => entry.attr ?? `.#checks.${system}.${entry.name}`;
 
 const libDir = path.join(toolsDir, "lib");
@@ -94,11 +97,16 @@ const report = (name, ok) => {
 };
 
 console.log(`system ${system}, features: ${features.join(" ")}${shard ? `, shard ${shard}: ${mine.length} of ${all.length} checks` : ""}`);
+if (noSkip) {
+  const problems = [systemMismatch(process.env.ELY_VERIFY_SYSTEM, system), ...absentChecks(all, system).map((name) => `${name} is gone, which this CI job has to run`)].filter(Boolean);
+  for (const problem of problems) console.log(`verify: FAIL, ${problem}`);
+  if (problems.length) process.exit(1);
+}
 for (const stage of STAGES) {
   console.log(`== ${stage}`);
   const entries = mine.filter((e) => e.stage === stage);
   const skipped = (entry) => {
-    const { line, fail } = skipReport(entry, noSkip);
+    const { line, fail } = skipReport(entry, noSkip, system);
     console.log(line);
     if (fail) report(fail, false);
   };

@@ -118,6 +118,8 @@ in
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
     name = "elyd";
+    # CI's ARM machines have no KVM (TASKS.md D44); there this test runs emulated.
+    requiredFeatures.kvm = pkgs.stdenv.hostPlatform.isx86_64;
     node.specialArgs = { inherit self; };
     nodes.machine =
       { self, ... }:

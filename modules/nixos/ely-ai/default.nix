@@ -223,7 +223,7 @@ in
           unitConfig.RequiresMountsFor = "/ely";
           # elyd runs it by name (finetune::PROGRAM).
           path = lib.optional (cfg.models.chat.base != null) (
-            pkgs.callPackage ../../../pkgs/ely-finetune { llama-cpp = config.services.llama-cpp.package; }
+            elyPackages.ely-finetune.override { llama-cpp = config.services.llama-cpp.package; }
           );
           serviceConfig = {
             Type = "dbus";

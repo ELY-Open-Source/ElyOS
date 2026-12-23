@@ -138,6 +138,14 @@
           specialArgs = { inherit self; };
           modules = [ ./hosts/vm ];
         };
+        # The same machine on ARM (PRD 4.6).
+        vm-aarch64 = lib.nixosSystem {
+          specialArgs = { inherit self; };
+          modules = [
+            ./hosts/vm
+            { nixpkgs.hostPlatform = lib.mkForce "aarch64-linux"; }
+          ];
+        };
         preview = lib.nixosSystem {
           specialArgs = { inherit self; };
           modules = [

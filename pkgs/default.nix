@@ -78,6 +78,7 @@ in
       meta.mainProgram = "elyd";
     }
   );
+  ely-finetune = pkgs.callPackage ./ely-finetune { };
   ely-sdk-python = pkgs.callPackage ./ely-sdk/python { };
   ely-sdk-typescript = pkgs.callPackage ./ely-sdk/typescript { };
   ely-terminal = import ./ely-terminal {
