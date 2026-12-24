@@ -295,6 +295,8 @@ in
           requires = [ "elyd.service" ];
           after = [ "elyd.service" ];
           unitConfig.RequiresMountsFor = "/ely";
+          # How long its threads spin before they sleep while they wait for each other: libgomp's own 300000 rounds use up the slice's small share of the CPUs beside busy programs; far fewer slow it down on an idle machine (TASKS.md T82b).
+          environment.GOMP_SPINCOUNT = "10000";
           serviceConfig = {
             DynamicUser = lib.mkForce false;
             User = "ely-inference";

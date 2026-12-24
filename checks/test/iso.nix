@@ -48,6 +48,8 @@ if pkgs.stdenv.hostPlatform.isx86_64 then
     name = "iso";
     nodes = { };
     testScript = ''
+      from statistics import median
+
       machine = create_machine("${start}")
       # The driver ends the machines it knows of when a check fails.
       machines_qemu.append(machine)
@@ -91,8 +93,20 @@ if pkgs.stdenv.hostPlatform.isx86_64 then
               reply = json.loads(machine.succeed(f"curl -sS --fail-with-body --max-time 300 --unix-socket ${config.ely.ai.socket} -H 'Content-Type: application/json' -d {shlex.quote(request)} http://localhost/v1/chat/completions"))
               machine.log(f"reply: {reply}")
               assert reply["choices"][0]["message"]["content"].strip() != "", reply
+              return reply["timings"]["predicted_per_second"]
 
           ask()
+
+      with subtest("Programs that keep half of the CPUs busy do not stall its answers (TASKS.md T82b)"):
+          alone, beside = [], []
+          for _ in range(5):
+              alone.append(ask())
+              machine.succeed("systemd-run --quiet --unit=ely-test-busy sh -c 'while :; do :; done & while :; do :; done'")
+              beside.append(ask())
+              machine.succeed("systemctl stop ely-test-busy.service")
+          machine.log(f"tokens a second: {alone} alone, {beside} beside two busy programs")
+          # Inference runs on the half of the CPUs that is free, so it should keep its speed; a third allows for the host's own load.
+          assert median(beside) > median(alone) / 3, (alone, beside)
 
       with subtest("No unit failed"):
           assert machine.succeed("systemctl --failed --plain --no-legend").strip() == ""

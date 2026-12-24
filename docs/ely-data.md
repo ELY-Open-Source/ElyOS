@@ -101,7 +101,7 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 
 `base` 只用于 LoRA，指向它的基座模型。`active` 的 `lora` 行是启用的适配器，只认 `base` 为当前对话模型的（T64，TASKS.md D68 (1)）。L4 训练出的适配器（第 8 节，T64a）：`role` 为 `lora`，`name` 为 `LoRA on <对话模型的 name>`，`license` 同对话模型，`generation` 为训练结束时的当前代，记下时不启用；同一摘要已有记录时不再记。
 
-`models.ini` 是推理服务（llama-server）的模型预设，由 elyd 在启动、清除后与记下训练出的适配器后写（记下适配器后让推理服务 `GET /models?reload=1` 重读；启动时推理服务在 elyd 之后才启动；清除后不重读，推理服务留着的旧节不再有请求指名，下次重读时去掉），0640，先写 `.models.ini.partial` 再换入：`version = 1`；对话模型一节 `[<sha256>]`（`model`）；嵌入模型一节（`model`、`embeddings = true`）；每个 `base` 为当前对话模型的适配器一节 `[<对话模型 sha256>-<适配器 sha256>]`（`model` 为对话模型、`lora` 为适配器），按适配器 sha256 排序。节名就是请求里的模型名。
+`models.ini` 是推理服务（llama-server）的模型预设，由 elyd 在启动、清除后与记下训练出的适配器后写（记下适配器后让推理服务 `GET /models?reload=1` 重读；启动时推理服务在 elyd 之后才启动；清除后不重读，推理服务留着的旧节不再有请求指名，下次重读时去掉），0640，先写 `.models.ini.partial` 再换入：`version = 1`；各模型共用的一节 `[*]`（`threads` 为写它时本机 CPU 数的一半，向上取整，T82b）；对话模型一节 `[<sha256>]`（`model`）；嵌入模型一节（`model`、`embeddings = true`）；每个 `base` 为当前对话模型的适配器一节 `[<对话模型 sha256>-<适配器 sha256>]`（`model` 为对话模型、`lora` 为适配器），按适配器 sha256 排序。节名就是请求里的模型名。
 
 ## 8. evolution
 
@@ -152,4 +152,4 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 | 18 | 第 7 节：启用的 LoRA 适配器与 elyd 写的 `models.ini`；第 8 节：`model:` 改动、L4 提议的评测、成代与回滚（T64，D68）。各库结构版本不变。 |
 | 19 | 第 7 节：训练出的适配器的记录，`models.ini` 的重读；第 8 节：L4 的训练（T64a，D68 (4)(5)）。各库结构版本不变。 |
 | 20 | 第 8 节：回滚给记忆的新 ID 避开 `changes` 里出现过的（T79a）。各库结构版本不变。 |
-| 21 | 第 7 节：模型文件可以是符号链接（T82）。各库结构版本不变。 |
+| 21 | 第 7 节：`models.ini` 的 `[*]` 一节，推理用一半的 CPU（T82b）；模型文件可以是符号链接（T82）。各库结构版本不变。 |

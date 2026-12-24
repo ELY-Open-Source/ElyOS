@@ -370,13 +370,17 @@ pub fn put_active(conn: &Connection, sha256: &str, active: bool) -> Result<(), S
     .map_err(context)
 }
 
-/// Writes the presets: the chat and embedding models, and a section for the chat model with each of its LoRA adapters.
+/// Writes the presets: half of the CPUs for every model, as inference with a thread on each CPU stalls beside any busy program (TASKS.md T82b); the chat and embedding models; and a section for the chat model with each of its LoRA adapters.
 pub fn preset(root: &Path, models: &Models, conn: &Connection) -> Result<(), String> {
     let dir = root.join("models");
     let (chat, embedding) = (&models.chat.model.sha256, &models.embedding.model.sha256);
     let path = |sha256: &str| dir.join(format!("{sha256}.gguf"));
+    let cpus = std::thread::available_parallelism()
+        .map_err(|e| format!("counting the CPUs: {e}"))?
+        .get();
     let mut text = format!(
-        "version = 1\n\n[{chat}]\nmodel = {}\n\n[{embedding}]\nmodel = {}\nembeddings = true\n",
+        "version = 1\n\n[*]\nthreads = {}\n\n[{chat}]\nmodel = {}\n\n[{embedding}]\nmodel = {}\nembeddings = true\n",
+        cpus.div_ceil(2),
         path(chat).display(),
         path(embedding).display()
     );

@@ -408,8 +408,10 @@ fn the_presets_hold_both_models_and_the_chat_models_adapters_and_a_turn_names_th
     let (chat, embedding) = (&models.chat.model.sha256, &models.embedding.model.sha256);
     let dir = root.path().join("models");
     let path = |sha256: &str| dir.join(format!("{sha256}.gguf")).display().to_string();
+    let cpus = std::thread::available_parallelism().unwrap().get();
     let both = format!(
-        "version = 1\n\n[{chat}]\nmodel = {}\n\n[{embedding}]\nmodel = {}\nembeddings = true\n",
+        "version = 1\n\n[*]\nthreads = {}\n\n[{chat}]\nmodel = {}\n\n[{embedding}]\nmodel = {}\nembeddings = true\n",
+        cpus - cpus / 2,
         path(chat),
         path(embedding)
     );
