@@ -137,6 +137,7 @@
             lanzaboote.nixosModules.lanzaboote
             ./modules/nixos/ely-ai
             ./modules/nixos/ely-boot
+            ./modules/nixos/ely-cache
             ./modules/nixos/ely-config
             ./modules/nixos/ely-desktop
             ./modules/nixos/ely-kernel

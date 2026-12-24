@@ -15,6 +15,7 @@ verify 的完整形态依次跑：格式和 lint、类型检查、构建、测�
 - Hyprland 插件：C++（`pkgs/ely-hyprland`，对系统的 Hyprland 构建，D59）。
 - 显卡驱动：有 NVIDIA 显卡的机器默认用官方驱动，不用 nouveau（D90）；其余用内核自带的。
 - 系统程序与自研应用：Rust（rust-overlay 按 `rust-toolchain.toml`，crane 构建）；有界面的用 GPUI + Ely-GPUI-Components。
+- 二进制缓存：Cachix（D34、D92），`.github/workflows/cache.yml` 推送，`ely.cache` 取用。
 - 日常应用不自研：Omarchy 的应用（C++/Qt，自己打包）与 Google Chrome（D84）。
 - AI 层：elyd 系统服务独占 `/ely`，接口为 D-Bus 与 MCP（`docs/elyd.md`）。
 - SDK：`pkgs/ely-sdk`，Rust（zbus）、Python（jeepney）、TypeScript（Node，dbus-next，npm 依赖经 `buildNpmPackage` 锁定）三种，都从同一份 D-Bus 内省 XML 生成（`docs/elyd.md` 第 8 节）。

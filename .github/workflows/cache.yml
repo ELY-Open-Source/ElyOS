@@ -1,0 +1,64 @@
+# Pushes ElyOS's own packages and systems, on x86_64 and ARM, to its binary cache (TASKS.md D34, D92), apart from verify so that a missing account fails here alone.
+name: cache
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A run uploads at its end, so a newer push waits for it.
+concurrency:
+  group: cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  push:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            system: x86_64-linux
+            host: vm
+          - runner: ubuntu-24.04-arm
+            system: aarch64-linux
+            host: vm-aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    steps:
+      - name: Require the cache's name and token
+        env:
+          CACHIX_CACHE: ${{ vars.CACHIX_CACHE }}
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          for name in CACHIX_CACHE CACHIX_AUTH_TOKEN; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is not set: the repository needs the variable CACHIX_CACHE and the secret CACHIX_AUTH_TOKEN of a Cachix account"
+              exit 1
+            fi
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          enable_kvm: false
+      # Installs cachix and lets the builds download from the cache; its own uploads do not fail the job, so the last step uploads.
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: ${{ vars.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
+      - name: Build and push what it holds
+        env:
+          CACHIX_CACHE: ${{ vars.CACHIX_CACHE }}
+          SYSTEM: ${{ matrix.system }}
+          HOST: ${{ matrix.host }}
+        run: |
+          names=$(nix eval --raw ".#packages.$SYSTEM" --apply 'set: builtins.concatStringsSep "\n" (builtins.attrNames set)')
+          [ -n "$names" ]
+          mapfile -t packages <<< "$names"
+          paths=$(nix build --no-link --print-out-paths --print-build-logs "${packages[@]/#/.#}" ".#nixosConfigurations.$HOST.config.system.build.toplevel")
+          [ -n "$paths" ]
+          cachix push "$CACHIX_CACHE" <<< "$paths"
