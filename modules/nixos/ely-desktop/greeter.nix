@@ -64,7 +64,9 @@ let
   session = pkgs.writeShellScript "ely-greeter-session" ''
     export HYPRLAND_CONFIG=${hyprlandConfig}
     export XDG_CACHE_HOME=${cacheDir}
-    exec ${config.systemd.package}/bin/systemd-cat --identifier=ely-greeter-hyprland ${lib.getExe' hyprland "start-hyprland"}
+    exec ${config.systemd.package}/bin/systemd-cat --identifier=ely-greeter-hyprland ${
+      import ./start-hyprland.nix { inherit lib pkgs config; }
+    }
   '';
 in
 {

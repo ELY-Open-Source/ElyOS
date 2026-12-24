@@ -7,11 +7,11 @@
 }:
 let
   cfg = config.ely.desktop;
-  hyprland = config.programs.hyprland.package;
+  startHyprland = import ./start-hyprland.nix { inherit lib pkgs config; };
   # HYPRLAND_CONFIG, unlike --config, is not resolved to its store file at start, so `hyprctl reload` follows the link home-manager renews on a system switch (modules/home/hyprland.nix).
   session = pkgs.writeShellScript "ely-session" ''
     export HYPRLAND_CONFIG="$HOME/.config/hypr/hyprland.lua"
-    exec ${lib.getExe' hyprland "start-hyprland"}
+    exec ${startHyprland}
   '';
 in
 {

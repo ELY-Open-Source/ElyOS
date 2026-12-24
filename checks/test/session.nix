@@ -22,6 +22,18 @@ if pkgs.stdenv.hostPlatform.isLinux then
         environment.systemPackages = [
           (lib.hiPrio (pkgs.writeShellScriptBin "hyprland-update-screen" "echo \"$*\" >> ~/news-started"))
         ];
+        # Stops udev at the login, as on a machine too slow for udev to have given the user the graphics card before the session starts.
+        systemd.services.ely-test-udev-held = {
+          requiredBy = [ "greetd.service" ];
+          before = [ "greetd.service" ];
+          serviceConfig.Type = "oneshot";
+          script = ''
+            ${pkgs.systemd}/bin/udevadm settle --timeout=600
+            ${pkgs.systemd}/bin/systemctl kill --kill-whom=main --signal=STOP systemd-udevd.service
+            # Stands in for a card that is unplugged while the session waits; udev knows nothing of it.
+            ${pkgs.coreutils}/bin/mknod -m 600 /dev/dri/card9 c 226 9
+          '';
+        };
         systemd.tmpfiles.rules = [
           "d /home/alice/.config 0755 alice users -"
           "d /home/alice/.config/hypr 0755 alice users -"
@@ -55,8 +67,30 @@ if pkgs.stdenv.hostPlatform.isLinux then
       machine.wait_for_unit("greetd.service")
       machine.wait_for_unit("home-manager-alice.service")
 
+      # What the session's start last logged.
+      def start_log():
+          return (machine.succeed("journalctl -b -o cat -t ely-start-hyprland").splitlines() or [""])[-1]
+
+      # The script execs Hyprland, so while it is still itself Hyprland has not started.
+      def still_waiting():
+          machine.succeed("pgrep -u alice -f ely-start-hyprland")
+
+      with subtest("Hyprland starts only once every graphics card of its seat is open to the user or gone"):
+          retry(lambda _: "/dev/dri/card0" in start_log(), timeout=dt.timedelta(seconds=300))
+          assert "/dev/dri/card9 (its seat is unknown: " in start_log(), start_log()
+          elapse(3)
+          still_waiting()
+          machine.fail("runuser -u alice -- test -w /dev/dri/card0")
+          machine.succeed("systemctl kill --kill-whom=main --signal=CONT systemd-udevd.service")
+          retry(lambda _: "/dev/dri/card0" not in start_log(), timeout=dt.timedelta(seconds=300))
+          assert "/dev/dri/card9 " in start_log(), start_log()
+          still_waiting()
+          machine.succeed("rm /dev/dri/card9")
+
       with subtest("Hyprland and Quickshell run as the auto-login user"):
           wait_for_shell(machine)
+          assert start_log() == "no graphics card is left to wait for", start_log()
+          machine.fail("ls /home/alice/.cache/hyprland/*.txt")
 
       with subtest("home-manager kept the user's own config aside and linked the module's in its place"):
           kept = machine.succeed("cat /home/alice/.config/hypr/hyprland.lua.pre-ely")
