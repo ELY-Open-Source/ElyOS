@@ -1581,6 +1581,11 @@
   - 审查：第 1 轮 FAIL（1 阻断、2 待修），已修：不取输出时多留一行状态，会被下一条命令误读成自己的；关机命令的输出要多一次往返，机器关了就取不到；不取退出码时无效 UTF-8 不再报错。第 2 轮 PASS。边界：命令让机器关机时，原文超过 24 KB 的输出取不全，会报错。
   - 本机结果：全部虚拟机测试的驱动都能构建；`test-driver-output`、`test-secure-boot`、`test-boot-luks`、`test-boot-counting`、`test-ely-partition`、`test-session`、`test-elyd`、`test-terminal-elyd`、`test-upgrade`、`test-ai-boot`、`test-shell-supervision` 整项通过。其余由 CI 跑，全过后勾选。
   - 影响：改的是全部虚拟机测试的取数方式，交人过目。
+- [ ] T79e 监督进程的取锁测试在慢机器上抢先（434459e 的 ARM 任务，只剩这一条失败）。
+  - 根因：`killing the tool outright…` 等到虚拟机的进程组消失就去取锁；监督进程每 20 ms 才查一次，发现后还要记日志、退出，锁才放开。产品只承诺进程全没了才放锁，没有错。
+  - 修法：取锁前先等锁放开，用别的用例已在用的 `lockFree`，断言不变。
+  - 测试：在副本里把放锁推迟 0.5 秒，改前 3 次都以 `busy` 失败，改后 3 次都通过。
+  - 审查：第 1 轮 PASS。
 - [ ] T80 NVIDIA 专有驱动检测（PRD 4.6）：检测程序与一键启用选项，供安装器用。VM 测试用模拟 PCI 信息。
   - 实现：D88。`pkgs/elyd/src/bin/ely-nvidia-driver.rs`、`modules/nixos/ely-nvidia`。提交的 `test-nvidia` 没有跑过，在 CI 上失败：函数名 `driver` 与测试框架的重名；T80a 已改。
   - 核对：程序的分类与两份驱动 README 附录的完整清单对照。620.73.04 当前支持的 299 种里 298 种判为 `stable`，剩下的 `2bbd` 在 `pci.ids` 里没有名字，得 `null`；它列给 580 分支的 162 种全判为 `legacy_580`；列给更早分支的没有一种判到这两个分支。反过来不成立：判到分支的型号有些不在清单里（D88 (4)）。

@@ -180,6 +180,7 @@ test("killing the tool outright still ends the VM's processes, and the lock is h
   assert.equal(groupAlive(pgid), true, "the helper ignores SIGTERM, so the group outlives the refused start");
 
   await gone(pgid);
+  await lockFree(lock);
   const later = supervised({ lock, busy: "busy" });
   await later.locked();
   assert.equal(await later.start({ argv: [process.execPath, "-e", ""], cwd: dir, env: {} }) > 0, true);
