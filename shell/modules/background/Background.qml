@@ -12,17 +12,47 @@ import qs
 Scope {
     id: root
 
-    // Manual pause from `background toggle`; a screen whose active workspace has a fullscreen window pauses on its own as well, and every screen while a lock screen runs.
-    property bool paused: false
+    // What `background toggle` chose last; until then the drift runs only with a GPU (renderer below).
+    property var chosen: null
+    property bool software: false
+    // A screen whose active workspace has a fullscreen window pauses on its own as well, and every screen while a lock screen runs.
+    readonly property bool paused: chosen ?? software
     required property bool locked
     // The screens whose wallpaper has appeared (docs/design.md 2.6, item 5): the bar on each grows after it.
     property list<string> appearedScreens: []
+
+    // Without a GPU the CPUs draw the drift and slow every program down: it stops once Mesa says that it renders in software (docs/design.md section 6).
+    Process {
+        id: renderer
+
+        property bool launched: false
+
+        running: true
+        command: [Quickshell.env("ELY_EGLINFO"), "-B", "-p", "wayland"]
+        stdout: StdioCollector {
+            id: rendererOut
+        }
+        onStarted: launched = true
+        // Quickshell reports a command that could not start only through running.
+        onRunningChanged: {
+            if (!running && !launched)
+                console.error("background: eglinfo did not start, the wallpaper drifts whatever renders it");
+        }
+        onExited: exitCode => {
+            if (exitCode !== 0) {
+                console.error(`background: eglinfo exited with ${exitCode}, the wallpaper drifts whatever renders it`);
+            } else if (/renderer: .*(llvmpipe|softpipe)/.test(rendererOut.text)) {
+                console.info("background: no GPU renders, the wallpaper only drifts when asked to");
+                root.software = true;
+            }
+        }
+    }
 
     IpcHandler {
         target: "background"
 
         function toggle(): void {
-            root.paused = !root.paused;
+            root.chosen = !root.paused;
         }
 
         // Test reader: the text of a strings/zh_CN.json key.

@@ -4,10 +4,11 @@
   self,
   lib,
   modulesPath,
+  pkgs,
   ...
 }:
 let
-  vm = import ../../../hosts/vm { inherit self modulesPath; };
+  vm = import ../../../hosts/vm { inherit self modulesPath pkgs; };
 in
 builtins.removeAttrs vm [ "nixpkgs" ]
 // {

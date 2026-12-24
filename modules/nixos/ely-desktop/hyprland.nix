@@ -10,6 +10,10 @@ let
     inherit pkgs lib;
     inherit (config.ely.desktop) tokens;
   };
+  # The one program of mesa-demos the shell runs.
+  eglinfo =
+    pkgs.runCommand "eglinfo" { }
+      "install -D ${pkgs.mesa-demos}/bin/eglinfo $out/bin/eglinfo";
   # Supervises the main shell of the caller's Hyprland instance from inside the caller's login session, where logind and polkit judge its session actions: a shell that fails starts again a second later while the instance's Hyprland (its parent) runs, at most five starts a minute, each from the current system so a switch reaches it. Its notes and the shell's output go to the journal as ely-shell (ely-shell below).
   supervise = pkgs.writeShellScript "ely-shell-supervise" ''
     note() {
@@ -77,6 +81,8 @@ let
     export LC_COLLATE=zh_CN.UTF-8
     # The launcher runs its terminal receipt helper (modules/launcher/terminal.pl) with this perl.
     export ELY_PERL=${lib.getExe pkgs.perl}
+    # The wallpaper (modules/background/Background.qml) asks it whether a GPU renders; tests give the shell another program.
+    export ELY_EGLINFO=''${ELY_EGLINFO-${eglinfo}/bin/eglinfo}
     export QML_IMPORT_PATH=${design.qmlModule}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
     exec ${lib.getExe pkgs.quickshell} "$@"
   '';

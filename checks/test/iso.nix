@@ -21,6 +21,11 @@ let
             pkgs.sqlite
           ];
           ely.ai.apps."org.example.Settings".scopes = [ "evolution.manage" ];
+          # The renderer check that answers when the test writes to the pipe, about Mesa's other software renderer.
+          environment.etc."ely-test-eglinfo".source = pkgs.writeShellScript "ely-test-eglinfo" ''
+            read -r _ < /run/ely-test-eglinfo
+            LIBGL_ALWAYS_SOFTWARE=true GALLIUM_DRIVER=softpipe exec ${pkgs.mesa-demos}/bin/eglinfo "$@"
+          '';
           # The same content without the medium's slow compression.
           isoImage.squashfsCompression = "zstd -Xcompression-level 3";
         }
@@ -68,7 +73,25 @@ if pkgs.stdenv.hostPlatform.isx86_64 then
           wait_for_shell(machine)
           assert machine.succeed("journalctl -b -o cat -t ely-greeter --no-pager") == ""
           machine.screenshot("iso")
+          # This machine has no GPU, whose work the drift would leave to the CPUs.
+          wait_ipc(lambda paused: paused != "", "background", "pausedScreens")
           assert json.loads(machine.succeed("cat /etc/ely/lock.json"))["idleSeconds"] is None
+
+      with subtest("What `background toggle` chose stands when the renderer is only known later"):
+          assert_shell_kept(machine)
+          machine.succeed("mkfifo -m 666 /run/ely-test-eglinfo")
+          machine.succeed(f"kill $({QUICKSHELL})")
+          since = shell_ended(machine)
+          dispatch('hl.dsp.exec_cmd("env ELY_EGLINFO=/etc/ely-test-eglinfo /run/current-system/sw/bin/ely-shell")')
+          wait_for_shell(machine)
+          for _ in range(2):
+              ipc_void("background", "toggle")
+          assert ipc("background", "pausedScreens") == ""
+          machine.succeed("echo > /run/ely-test-eglinfo")
+          wait_for_output(machine, f"journalctl --no-pager -o cat -t ely-shell --after-cursor={shlex.quote(since)}", lambda output: "background: no GPU renders" in output)
+          assert ipc("background", "pausedScreens") == ""
+          ipc_void("background", "toggle")
+          wait_ipc(lambda paused: paused != "", "background", "pausedScreens")
 
       with subtest("elyd takes both models where they are on the medium, also after a wipe"):
           machine.wait_for_unit("elyd.service")
@@ -120,7 +143,7 @@ if pkgs.stdenv.hostPlatform.isx86_64 then
           wait_for_output(machine, card, lambda output: output.startswith("{") and (json.loads(output)["card"] or {}).get("focused", False))
           machine.send_chars("any\n")
           wait_for_output(machine, locked, lambda output: output == "false\n")
-          assert_shell_kept(machine)
+          assert_shell_kept(machine, since=since)
           machine.succeed(user_shell("hyprctl -i 0 dispatch 'hl.dsp.exit()'"))
           since = shell_ended(machine)
           greeter_login(machine, "any")

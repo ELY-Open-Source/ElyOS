@@ -1,5 +1,10 @@
 # Delivery VM: the desktop behind the login screen (user ely, password ely), run with `nix run .#nixosConfigurations.vm.config.system.build.vm`.
-{ self, modulesPath, ... }:
+{
+  self,
+  modulesPath,
+  pkgs,
+  ...
+}:
 {
   imports = [
     (modulesPath + "/virtualisation/qemu-vm.nix")
@@ -17,6 +22,8 @@
   };
   ely.desktop.enable = true;
   ely.kernel.enable = true;
+  # The wallpaper drifts as on a machine with a GPU, which this VM lacks.
+  environment.sessionVariables.ELY_EGLINFO = "${pkgs.coreutils}/bin/true";
 
   virtualisation = {
     memorySize = 4096;

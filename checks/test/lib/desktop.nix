@@ -12,6 +12,8 @@
       isNormalUser = true;
       password = "ely-test";
     };
+    # The VMs have no GPU; the tests judge the shell as on a machine with one, where the wallpaper drifts.
+    environment.sessionVariables.ELY_EGLINFO = "${pkgs.coreutils}/bin/true";
     ely.desktop = {
       enable = true;
       autoLogin.user = user;
