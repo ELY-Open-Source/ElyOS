@@ -615,7 +615,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert status == 0, output
             chat_file = f"/ely/models/{DECLARED['chat']['sha256']}.gguf"
             machine.succeed(f"pgrep -u ely-inference -f {chat_file}")
-            machine.succeed(f"systemctl set-property --runtime {SLICE} MemoryHigh=8M")
+            # Below what the service keeps in memory, so that the pressure stays above systemd-oomd's limit on an emulated CPU too.
+            machine.succeed(f"systemctl set-property --runtime {SLICE} MemoryHigh=1M")
             body = json.dumps({"model": DECLARED["chat"]["sha256"], "messages": [{"role": "user", "content": "Tell a story"}], "max_tokens": 64})
             load = f"while curl -sS --fail --unix-socket {SOCKET} http://localhost/v1/chat/completions -H 'Content-Type: application/json' -d {shlex.quote(body)} > /dev/null; do :; done"
             machine.succeed(f"systemd-run -E PATH --unit=ely-test-pressure -p User=elyd sh -c {shlex.quote(load)}")
