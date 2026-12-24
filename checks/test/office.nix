@@ -58,6 +58,15 @@ if office != null then
           for command in ["cat /tmp/ely-office.log", "grep . /proc/pressure/*", "free -m", "top -b -n 1 -w 200 | head -n 25"]:
               machine.log(f"{command}: {machine.execute(command)[1]}")
 
+      # Where the text is on the page ElyDoc draws, in pixels of the page: None without a page, the only solid white of the window, or without anything dark on it.
+      def page_text(window):
+          from PIL import ImageChops, ImageFilter
+          page = window.convert("L").point(lambda value: 255 * (value == 255)).filter(ImageFilter.MinFilter(9)).getbbox()
+          if page is None:
+              return None
+          red, green, blue = window.crop(page).split()
+          return ImageChops.lighter(red, ImageChops.lighter(green, blue)).point(lambda value: 255 * (value < 96)).getbbox()
+
       with subtest("Opening an ODT file opens it in ElyDoc, which loads it and draws it"):
           machine.succeed(user_shell(f"hyprctl -i 0 eval {shlex.quote('hl.config({ animations = { enabled = false } })')}"))
           output = machine.succeed(user_shell(f"{QS} ipc call background toggle 2>&1"))
@@ -66,7 +75,6 @@ if office != null then
           screen = monitor()
           corner = (1, round(screen["height"] / screen["scale"]) - 1)
           pointer_at(*corner)
-          baseline = screenshot("baseline")
           machine.succeed(user_shell("cp ${odt} ~/plan.odt && chmod u+w ~/plan.odt"))
           machine.succeed(user_shell("setsid -f xdg-open ~/plan.odt > /tmp/ely-office.log 2>&1"))
           try:
@@ -76,12 +84,21 @@ if office != null then
           client = next(c for c in clients if c["class"] == "ely-doc")
           machine.log(f"ElyDoc's window: {client['title']!r} at {client['at']}, {client['size']}")
           (x, y), (width, height) = client["at"], client["size"]
-          opening = wait_for_drawn(baseline, (x, y, width, height))
           # ElyOffice's crates/ely-office/src/open.rs logs this once the engine has loaded the file into a tab.
           log = wait_for_output(machine, "cat /tmp/ely-office.log", lambda output: "ely-doc: opened plan.odt as tab" in output)
           machine.log(log)
-          picture = wait_for_drawn(opening, (x, y, width, height))
+          box = tuple(round(value * screen["scale"]) for value in (x, y, x + width, y + height))
+
+          # A caret alone is taller than wide.
+          def has_line(picture):
+              text = page_text(picture.crop(box))
+              return text is not None and text[2] - text[0] > text[3] - text[1]
+
+          with machine.nested("waiting for the paragraph to be drawn"):
+              retry(lambda _: has_line(screenshot("office")), timeout=dt.timedelta(seconds=60))
+          picture = wait_for_drawn(None, (x, y, width, height))
           picture.save(os.path.join(machine.out_dir, "office.png"))
+          assert has_line(picture), "ElyDoc's window came to rest without the paragraph"
 
       with subtest("A new document has the Documents folder user-dirs.dirs names to save into"):
           # ElyOffice's crates/ely-office/src/save/paths.rs takes it from directories::UserDirs, which reads only this file on Linux.
