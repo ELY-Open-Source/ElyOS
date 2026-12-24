@@ -194,12 +194,19 @@ if pkgs.stdenv.hostPlatform.isLinux then
       assert frames[-1][0] > stop_after[0], (frames[-1][0], stop_after[0])
       machine.log(f"handoff starts at {handoff_at:.3f} s, the greeter's first frame at {drawn_at:.3f} s, the login screen ready at {stop_after[0]:.3f} s")
 
-      # The guest's uptime (10 ms steps) less the test clock: each of 50 round trips bounds it, and it is within all the bounds.
+      # The guest's uptime (10 ms steps) less the test clock: each of 50 round trips bounds it, and it is within all the bounds. Asked of the driver's shell itself, as the programs machine.succeed runs around a command alone take some 50 ms.
       least, most, trips = -math.inf, math.inf, []
+      assert machine.shell
       for _ in range(50):
           asked = time.monotonic() - start
-          uptime = float(machine.succeed("cut -d ' ' -f1 /proc/uptime"))
+          machine.shell.send(b"read -r up _ < /proc/uptime && echo $up || echo /proc/uptime was not read\n")
+          reply = b""
+          while not reply.endswith(b"\n"):
+              read = machine.shell.recv(64)
+              assert read, "the machine's shell closed"
+              reply += read
           answered = time.monotonic() - start
+          uptime = float(reply)
           least, most = max(least, uptime - answered), min(most, uptime + 0.01 - asked)
           trips.append(answered - asked)
       assert least <= most, (least, most)
