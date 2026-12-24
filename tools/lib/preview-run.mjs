@@ -741,7 +741,7 @@ export function selftest(vm, worktree, changesOnStdin, steps = {}) {
       const { atime, mtime } = statSync(file);
       const reload = async (label, from, to, expected) => {
         if (from.length !== to.length) throw new Error(`the edit ${from} -> ${to} changes the length of ${file}`);
-        const edited = replaceOnce(readFileSync(file, "utf8"), `property bool paused: ${from}`, `property bool paused: ${to}`, file);
+        const edited = replaceOnce(readFileSync(file, "utf8"), `property bool software: ${from}`, `property bool software: ${to}`, file);
         const written = performance.now();
         writeFileSync(file, edited);
         utimesSync(file, atime, mtime);
@@ -752,7 +752,7 @@ export function selftest(vm, worktree, changesOnStdin, steps = {}) {
           signal,
         });
         const ms = Math.round(performance.now() - written);
-        log(`QML hot reload, ${label}: ${ms} ms from writing modules/background/Background.qml (paused: ${from} -> ${to}) to IPC reading the new value`);
+        log(`QML hot reload, ${label}: ${ms} ms from writing modules/background/Background.qml (software: ${from} -> ${to}) to IPC reading the new value`);
       };
       // The first reload of a Quickshell process also loads its reload notice's icons, which is slow over the VM's shared /nix/store.
       await reload("first (warm-up)", "false", " true", monitors[0]);

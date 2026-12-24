@@ -1628,6 +1628,11 @@
   - 修法：用例把 slice 的 `MemoryHigh` 压到 1M。`systemd-oomd` 的设置和断言没有动。
   - 测试（2026-12-24，本机，有 KVM）：`test-elyd` 整项通过，`systemd-oomd` 动手时记的压力为 97.16%。ARM 上够不够由 CI 判。
   - 审查：第 1 轮 PASS；同一提交的 CI 四个任务全过后勾选。
+- [ ] T79l `preview-selftest` 找不到要改的那一行（T82c 弄坏的，f6f14f9 的 1/3 分片）。
+  - 根因：自检把 `Background.qml` 里 `property bool paused: false` 的初值改掉来验证 QML 热更新；T82c 把这一行改成由 `chosen` 和 `software` 算出，原文没有了。T82c 只在本机跑了 VM 测试，没有跑真实运行这一段。
+  - 修法：改 `software` 的初值；`paused` 随它变，自检读的仍是 `pausedScreens`。
+  - 测试（2026-12-24，本机）：改前即 CI 上的失败；改后 `node tools/preview.mjs --selftest` 整个通过，两次热更新都读到新值。
+  - 审查：第 1 轮 PASS；同一提交的 CI 四个任务全过后勾选。
 - [ ] T80 NVIDIA 专有驱动检测（PRD 4.6）：检测程序与一键启用选项，供安装器用。VM 测试用模拟 PCI 信息。
   - 实现：D88。`pkgs/elyd/src/bin/ely-nvidia-driver.rs`、`modules/nixos/ely-nvidia`。提交的 `test-nvidia` 没有跑过，在 CI 上失败：函数名 `driver` 与测试框架的重名；T80a 已改。
   - 核对：程序的分类与两份驱动 README 附录的完整清单对照。620.73.04 当前支持的 299 种里 298 种判为 `stable`，剩下的 `2bbd` 在 `pci.ids` 里没有名字，得 `null`；它列给 580 分支的 162 种全判为 `legacy_580`；列给更早分支的没有一种判到这两个分支。反过来不成立：判到分支的型号有些不在清单里（D88 (4)）。
