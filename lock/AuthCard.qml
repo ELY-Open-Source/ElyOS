@@ -26,6 +26,7 @@ Item {
     function snapshot(): var {
         return {
             focused: field.activeFocus,
+            placeholder: placeholder.visible ? placeholder.text : "",
             // Whether the compositor has given this surface the keyboard.
             windowActive: Window.active,
             readOnly: field.readOnly,
@@ -276,7 +277,7 @@ Item {
                         opacity: 0
                         font.family: Theme.font.family.sans
                         font.pixelSize: Theme.font.size.md
-                        Accessible.name: Strings.text("lock.password.placeholder")
+                        Accessible.name: placeholder.text
                         Keys.onPressed: event => {
                             card.auth.checkCapsLock();
                             if (event.key === Qt.Key_Escape) {
@@ -288,10 +289,12 @@ Item {
                     }
 
                     Text {
+                        id: placeholder
+
                         anchors.left: field.left
                         anchors.verticalCenter: parent.verticalCenter
                         visible: field.length === 0
-                        text: Strings.text("lock.password.placeholder")
+                        text: Strings.text(card.auth.anyPassword ? "lock.password.any_text" : "lock.password.placeholder")
                         color: Theme.color.fgSubtle
                         font: field.font
                     }

@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 30。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64、D85、D94。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 31。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64、D85、D94。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -187,6 +187,8 @@
 - 后台自动更新（T69，TASKS.md D73）：`Upgrade() → t id` 只接受 root 的调用（定时器 `ely-upgrade.timer` 每天一次，`Persistent`，其服务 `ely-upgrade` 以 root 调用），同时只有一次，正在进行时返回 `Busy`。它建新提议的 worktree，`nix flake update elyos`；`flake.lock` 没变时结束提议，返回 0，不发信号；变了就提交（信息为 `proposal <id>`、空行、`upgrade`），发 `Proposed(id, "ely-upgrade", "", "[]")`（`patch` 为空的 JSON Patch：`ely-settings.json` 没变），返回 `id`；随后在后台 Build、Apply（不经 polkit，`Built` 的 `settings_diff` 为 `[]`）。返回之前的失败作为错误 `Failed` 返回给调用方；之后的失败结束提议，发 `Failed`。`flake.lock` 与 `ely-settings.json` 一样，只在 Apply 成功后进入 `main`。错误名前缀 `org.elyos.Config.Error.`：`Denied`、`Busy`、`Failed`、`Invalid`。
 - 结果信号 `Proposed`、`Built`、`Applied`、`Rejected`、`Failed`、`RolledBack` 是广播；elyd 订阅它们（匹配规则的 `sender` 为 `org.elyos.Config`，总线只送来该名持有者发的），据此更新 `config_proposals` 的状态并审计（第 4 节，T69a）：`Proposed` 在没有这一行时建行（`created_at` 为收到的时刻），`Built` 不改状态，其余改状态；要改状态的行不在时记错误日志，审计照写；每个信号都持清除的读锁。
 
+- 外壳的设置（T84b）：启动器运行 `ely-settings-bridge`（外壳的子进程，留在登录会话里），一处改动为一次 `Propose`（`reason` 为 `settings`）加一次 `Build`，用户确认后 `Apply`，放弃为 `Reject`。信号、答复与“通道不在”到达外壳的先后没有保证，所以各自只算它能说明的：信号说的是提议本身；答复只结束它所答的那次调用；通道或桥不在，只说明在等的结果可能不来。`Build`、`Apply` 被拒，或结果可能不来时，提议都可能还开着，外壳一直给出“放弃”，直到收到 `Rejected`，或 `Reject` 返回 `Invalid`（已不开着）；之后真来了结果仍以结果为准。桥退出后，下一个命令会重新启动它。`Propose` 成功后外壳重读系统的当前值，作为给用户看的原值：通道先切换系统、后快进 `main`，全程占着，所以这时的系统就是提议的基线；之后再有别的改动应用，`Apply` 会返回 `Invalid`。收到任何提议的 `Applied` 或 `Failed`，外壳都按系统的实际值重读设置（闲置锁屏等）：`Failed` 时系统可能已切换（见“失败回滚”），也可能刚切回。补丁是对单个选项的一条 `add`；缺上级对象时一并补上，并在前面加一条 `test`，要求接收它的对象与读到的相同，否则会替换掉这期间别的改动写进去的内容。所以主人要能读 `/etc/nixos/ely-settings.json`（安装器写成 0644，T89）。密码由外壳自己的 polkit 认证代理要（`docs/design.md` 第 8 节）。外壳重启后不再认得之前的改动，它的提议仍开着。
+
 ### 失败回滚
 
 - 不变量：切换成功之前 `main` 不动；切换中任何一步失败，系统与 `main` 都停在上一代，发 `Failed(t id, s log)`，日志写两代的存储路径与失败的步骤。恢复上一代（T69 起）：`test` 失败时运行上一代的 `switch-to-configuration test`；设 profile 之后失败时先 `nix-env --rollback` 系统 profile，再运行上一代的 `boot` 与 `test`。T85 可再定稿并回写本节。切换成功后 `main` 快进失败，或快进后写 note 失败时，系统已是新一代、不退回，`Failed` 的日志写明系统与失败的步骤。ely-configd 的单元不随切换重启（`restartIfChanged = false`），新版本在下次开机启动。
@@ -259,3 +261,4 @@
 | 28 | 第 3 节：开机菜单的 AI 代——引导项启动不作选择时会启动的那一项，支持 lanzaboote；所选的代由 `LoaderEntrySelected` 得知，取代内核参数 `ely.generation`，一次开机只执行一次；`generations.changed` 触发写引导项（T77a，D85）。 |
 | 29 | 第 1 节：`models.json` 的 `link`，模型以符号链接就位（T82，D91）。 |
 | 30 | 第 6 节：`Propose`、`Build`、`Apply`、`Reject` 的调用方、`Busy`、返回与信号的先后、失败后删去提议；过期的提议不能应用；设置校验表的范围；第 1 节：结果信号只送给 root、主人与 `elyd`（T84a，D94）。 |
+| 31 | 第 6 节：外壳的设置经 `ely-settings-bridge` 用这条通道，读 `ely-settings.json` 生成补丁（T84b）。 |

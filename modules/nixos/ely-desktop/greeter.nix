@@ -89,6 +89,7 @@ in
   };
 
   config = lib.mkIf (config.ely.desktop.enable && cfg.enable) {
+    security.pam.services.greetd.allowNullPassword = lib.mkIf config.ely.desktop.anyPassword true;
     environment.etc = {
       "ely/greeter".source = configRoot;
       "ely/greeter.json".text = builtins.toJSON {
@@ -99,6 +100,7 @@ in
         );
         session = [ config.ely.desktop.session ];
         inherit (cfg) timeoutSeconds;
+        inherit (config.ely.desktop) anyPassword;
         inherit lastUserFile;
       };
     };

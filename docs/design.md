@@ -407,7 +407,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `PanelState.sessionOpen` | bool | `false` | session | bar | 会话菜单是否打开；栏小窗按它显示会话菜单的面（T30） |
 | `PanelState.confirmOpen` | bool | `false` | ai-panel | bar | 越权确认弹窗有请求或错误要显示；栏小窗按它显示确认的面（11 节“越权确认”，T60） |
 
-跨模块写与请求入口（同进程，不经 IPC）：`NotificationState.setDnd(on: bool)` 由 notifications 实现，控制中心的勿扰磁贴调用；`PanelState` 提供 `aiPanelToggleRequested`、`aiPanelCloseRequested`、`aiAskRequested(text: string)`、`controlCenterToggleRequested`、`controlCenterCloseRequested`、`sessionToggleRequested`、`sessionCloseRequested` 信号，由顶栏与启动器发出、对应拥有状态的模块接收（T21）；`confirmCloseRequested` 由栏小窗在离开确认的面时发出，ai-panel 接收后按拒绝处理（T60）。
+跨模块写与请求入口（同进程，不经 IPC）：`NotificationState.setDnd(on: bool)` 由 notifications 实现，控制中心的勿扰磁贴调用；`PanelState` 提供 `aiPanelToggleRequested`、`aiPanelCloseRequested`、`aiAskRequested(text: string)`、`controlCenterToggleRequested`、`controlCenterCloseRequested`、`sessionToggleRequested`、`sessionCloseRequested` 信号，由顶栏与启动器发出、对应拥有状态的模块接收（T21）；`confirmCloseRequested` 由栏小窗在离开确认的面时发出，ai-panel 接收后按拒绝处理（T60）。`PanelState.weatherRequested` 由启动器的设置发出，聚焦屏的栏打开天气小窗；`SettingsState.applied` 由启动器在系统应用了改动后发出，从 `/etc/ely` 读配置的模块（lock）重读（T84b）。
 
 **互斥**：control-center（上边框抽屉）和 ai-panel（右边框全高抽屉）在屏幕右上部分重叠，各自监听对方的 `PanelState.*Open`：对方变为 `true` 时自己以收回动画关闭（同时对方开始展开）。会话菜单也是栏小窗的一个面（第 13 节），与 AI、控制中心互斥由栏小窗完成（2.8）；launcher 打开时，其余面板保持原状但不接收键盘。
 
@@ -1133,13 +1133,49 @@ T16 必须以测试覆盖的场景：
 
 | 状态 | 呈现 |
 | --- | --- |
-| 空输入 | 全部应用列表；不显示“问 AI”行 |
+| 空输入 | 全部应用与“设置”行；不显示“问 AI”行 |
 | 有匹配 | 匹配的应用 + 最上的“问 AI”行；默认选中离搜索胶囊最近的一行 |
 | 无匹配 | 列表区显示一行 `launcher.empty`（`color.fgSubtle`，居中）+ “问 AI”行，默认选中“问 AI”行 |
 | 前缀模式（`?` / `？`） | 只有“问 AI”行，已选中；前缀后为空时该行 `opacity.disabled` 且回车无效果 |
-| 系统里没有任何应用 | 列表区显示 `launcher.no_apps` |
+| 系统里没有任何应用 | 列表区在“设置”行之上显示 `launcher.no_apps` |
 | AI 未配置 | “问 AI”行仍显示但 `opacity.disabled`，标题换为 `launcher.ai_unavailable`，回车无效果 |
 | 启动失败 | 启动器不关；搜索胶囊上方出现一行 `color.danger` 的 `launcher.error.launch_failed`（`{app}` 为应用名），`motion.duration.errorHold` 后消失 |
+
+#### 设置（T84b，TASKS.md D95）
+
+“设置”是列表里的一行（图标 `settings`），与应用一起匹配、排序，匹配名称与关键字 `settings`。选中后抽屉不关，列表换成设置的列表，搜索胶囊清空、占位换成 `settings.search.placeholder`；抽屉高度按“结果数变化”改向。设置里没有“问 AI”行和 `?` 前缀，`CTRL + Enter` 等同 `Enter`。
+
+每行左边是图标（`size.icon.lg`），中间标题，右端是当前值（`color.fgMuted`）或选中的勾（`check`，`color.focus`）。从搜索胶囊往上：
+
+| 层 | 行 |
+| --- | --- |
+| 设置 | 进行中的改动（有才显示）；可改的选项：自动锁屏、自动登录、应用跟随系统外观；打开已有面板：控制中心、AI 面板、天气、会话菜单 |
+| 选项 | 它的几个值，当前值带勾；选当前值即返回 |
+| 改动 | 见下表 |
+
+- `Esc` 退回上一层，在应用列表才关闭。打开面板的行关闭启动器。
+- 本机没有配置通道（`ely.config`）或当前用户不是主人时，不显示可改的选项，列表最上是 `settings.unavailable`。
+- 同一时间只有一处改动。改动不随启动器关闭而中止；它准备好、失败或应用完时，若用户没在看这一层（启动器关着、在别的层，或被输密码挡住），发一条桌面通知。每次从应用列表进入设置都从设置的列表开始；已应用或失败的改动，用户看过后就不再列出。
+
+| 改动的状态 | 从搜索胶囊往上 |
+| --- | --- |
+| 准备中 | `settings.change.preparing`；“原值 → 新值” |
+| 准备好 | 应用、放弃；有软件变化时 `settings.change.packages`；“原值 → 新值”，原值是提出改动时系统的值 |
+| 等密码、放弃中 | “原值 → 新值”；通道答复之前没有别的行 |
+| 应用中 | `settings.change.applying`；“原值 → 新值” |
+| 已应用 | `settings.change.applied`；“原值 → 新值” |
+| 被拒，或结果可能不来（提议可能还开着） | 放弃；“原值 → 新值”；错误行同“失败”，放弃成功才不再列出 |
+| 失败 | “原值 → 新值”；搜索胶囊上方是错误行（`color.danger`，最多 3 行），离开这一层才消失 |
+
+应用成功后外壳重读 `/etc/ely` 里由选项生成的文件，不重启。
+
+#### 输密码（T84b）
+
+外壳是登录会话的 polkit 认证代理。有程序要认证时，启动器换成这一层；它原本关着，就为此打开，结束后关闭。没有列表：搜索胶囊变成密码输入（图标 `lock`，占位 `auth.password.placeholder`，验证中为 `auth.verifying` 且不可输入），上方是程序给的说明（`font.size.md`，折行）。
+
+- 要的是别的管理员的密码时，说明下一行写 `auth.account`；当前用户能认证时总用当前用户。
+- 密码不对：错误行 `auth.error.failed`，可以再输。没有要密码就中断：错误行 `auth.error.unavailable`，这一层留到 `Esc`。
+- `Esc`、点抽屉外：取消这次认证。
 
 #### 动效
 
@@ -1158,7 +1194,7 @@ T16 必须以测试覆盖的场景：
 | `Up` / `Down`、`CTRL + P` / `CTRL + N` | 移动选中行（`Up` 远离搜索胶囊，到头不循环） |
 | `Enter` | 启动选中应用并关闭启动器；选中“问 AI”行时调用 `ai-panel ask` 并关闭 |
 | `CTRL + Enter` | 不论选中哪行，把完整输入发给 `ai-panel ask` 并关闭 |
-| `Esc` | 关闭 |
+| `Esc` | 关闭；在设置里退回上一层，输密码时取消 |
 | 鼠标悬停 | 选中该行 |
 | 单击行 | 等同 `Enter` |
 | 点抽屉外 | 关闭 |
@@ -1752,6 +1788,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | key | 用途 |
 | --- | --- |
 | `greeter.password.placeholder` | 密码框占位 |
+| `greeter.password.any_text` | 同上，输入任意文字即可登录时（T84b 新增） |
 | `greeter.submit` | 提交按钮的工具提示和屏幕阅读器名称 |
 | `greeter.verifying` | 验证中提示 |
 | `greeter.caps_lock` | 大写锁定已打开的提示 |
@@ -1770,6 +1807,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | key | 用途 |
 | --- | --- |
 | `lock.password.placeholder` | 密码框占位 |
+| `lock.password.any_text` | 同上，用户密码为空、输入任意文字即可解锁时（安装盘，`ely.desktop.anyPassword`；T84b 新增） |
 | `lock.unlock` | 提交按钮的工具提示和屏幕阅读器名称 |
 | `lock.verifying` | 验证中提示 |
 | `lock.caps_lock` | 大写锁定已打开的提示 |
@@ -1810,6 +1848,28 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `launcher.ask_ai` | “问 AI”行标题；变量 `{query}` |
 | `launcher.ai_unavailable` | 未配置 AI 时“问 AI”行的标题 |
 | `launcher.error.launch_failed` | 搜索胶囊上方的启动失败行；变量 `{app}` |
+
+### settings、auth（启动器里的设置与认证，T84b 新增）
+
+| key | 用途 |
+| --- | --- |
+| `settings.title` | 启动器里“设置”行的标题；通知的应用名 |
+| `settings.search.placeholder` | 设置里搜索胶囊的占位 |
+| `settings.empty` | 没有匹配的设置 |
+| `settings.unavailable` | 本机没有配置通道，或当前用户不是主人 |
+| `settings.panel.control_center`、`settings.panel.ai`、`settings.panel.weather`、`settings.panel.session` | 打开已有面板的四行 |
+| `settings.idle_lock.label`、`settings.auto_login.label`、`settings.apps_theme.label` | 三个可改的选项 |
+| `settings.idle_lock.minutes`、`settings.idle_lock.never`、`settings.idle_lock.other` | 闲置锁屏的值；变量 `{minutes}`；`other` 为不是整分钟的值 |
+| `settings.value.on`、`settings.value.off` | 开关类选项的值 |
+| `settings.change.summary` | 一处改动；变量 `{setting}`、`{from}`、`{to}` |
+| `settings.change.preparing`、`settings.change.applying`、`settings.change.applied` | 改动的进度 |
+| `settings.change.packages` | 随之变化的软件项数；变量 `{count}` |
+| `settings.change.apply`、`settings.change.discard` | 准备好后的两行 |
+| `settings.error.busy`、`settings.error.refused`、`settings.error.prepare_failed`、`settings.error.apply_failed`、`settings.error.stale`、`settings.error.unreachable` | 改动的错误；变量 `{detail}`（`refused`、`prepare_failed`、`apply_failed`） |
+| `settings.notify.ready`、`settings.notify.failed`、`settings.notify.applied` | 改动不在眼前时的通知；变量 `{setting}` |
+| `auth.password.placeholder`、`auth.verifying` | 密码输入的占位：等输入、验证中 |
+| `auth.account` | 不是当前用户时，用哪个账户的密码；变量 `{user}` |
+| `auth.error.failed`、`auth.error.unavailable` | 密码不对；认证自己中断，变量 `{detail}` |
 
 ### notifications（通知）
 

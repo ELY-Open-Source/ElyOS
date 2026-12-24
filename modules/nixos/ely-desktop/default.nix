@@ -26,6 +26,7 @@ in
     ./home.nix
     ./fonts.nix
     ./services.nix
+    ./settings.nix
     ./binaries.nix
     ./office.nix
   ];
@@ -44,6 +45,12 @@ in
       readOnly = true;
       default = "${session}";
       description = "The command that starts the ElyOS session for a logged-in user.";
+    };
+    anyPassword = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      internal = true;
+      description = "Let any text unlock the screen and log in, and say so there: for the installation medium, whose user has an empty password, which neither screen sends.";
     };
     autoLogin.user = lib.mkOption {
       type = lib.types.nullOr lib.types.nonEmptyStr;

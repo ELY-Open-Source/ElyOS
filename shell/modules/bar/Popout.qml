@@ -418,6 +418,11 @@ PanelWindow {
                 popout.close();
         }
 
+        function onWeatherRequested(): void {
+            if (Hyprland.focusedMonitor?.name === popout.modelData.name && !(popout.open && popout.current === "weather"))
+                popout.pin("weather", popout.bar.weatherEntry, null);
+        }
+
         function onConfirmOpenChanged(): void {
             if (PanelState.confirmOpen && Hyprland.focusedMonitor?.name === popout.modelData.name)
                 popout.showView("confirm");

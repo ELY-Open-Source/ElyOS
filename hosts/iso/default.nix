@@ -26,6 +26,8 @@
     desktop = {
       enable = true;
       autoLogin.user = "nixos";
+      # The user nixos has an empty password.
+      anyPassword = true;
       lock.idleSeconds = null;
     };
     ai = {
@@ -55,8 +57,4 @@
       };
     };
   };
-  # The medium's user has an empty password: the lock and the login screen take any text, as both send none that is empty.
-  security.pam.services = lib.genAttrs [ "ely-lock" "greetd" ] (_: {
-    allowNullPassword = true;
-  });
 }

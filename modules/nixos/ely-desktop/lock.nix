@@ -100,11 +100,13 @@ in
 
   config = lib.mkIf (config.ely.desktop.enable && cfg.enable) {
     # Password checking as for a login (pam_unix); the lock screen talks to it through Quickshell's PamContext.
-    security.pam.services.${pamService} = { };
+    security.pam.services.${pamService}.allowNullPassword =
+      lib.mkIf config.ely.desktop.anyPassword true;
     environment = {
       etc."ely/lock.json".text = builtins.toJSON {
         inherit pamService unlockedExitCode;
         inherit (cfg) idleSeconds authTimeoutSeconds;
+        inherit (config.ely.desktop) anyPassword;
       };
       etc."ely/lock".source = configRoot;
       systemPackages = [ start ];

@@ -1,4 +1,4 @@
-// One launcher list row (docs/design.md section 8): an app icon with its name, the "ask AI" row, or a centred notice for no match / no apps.
+// One launcher list row (docs/design.md section 8): an app icon with its name, the "ask AI" row, a row of the settings with its glyph and value, or a centred notice.
 import QtQuick
 import Quickshell
 import Ely.Generated
@@ -7,10 +7,13 @@ import qs.components
 Item {
     id: row
 
-    // "app", "ask" or "notice".
+    // "app" or an Entry's kind.
     required property string kind
     required property string title
     property string iconName: ""
+    property string glyph: ""
+    property string value: ""
+    property bool checked: false
     property bool available: true
     property string aiMode: "none"
 
@@ -56,6 +59,13 @@ Item {
                     dotColor: row.aiMode === "local" ? Theme.color.ai.local : row.aiMode === "cloud" ? Theme.color.ai.cloud : Theme.color.fgSubtle
                 }
 
+                Icon {
+                    visible: row.glyph !== ""
+                    anchors.centerIn: parent
+                    glyph: row.glyph
+                    size: Theme.size.icon.lg
+                }
+
                 Image {
                     id: icon
 
@@ -91,7 +101,7 @@ Item {
                 id: titleLabel
 
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - Theme.size.icon.xl - 2 * parent.spacing - badge.width
+                width: parent.width - Theme.size.icon.xl - 2 * parent.spacing - end.width
                 textFormat: Text.PlainText
                 text: row.title
                 elide: Text.ElideRight
@@ -100,13 +110,30 @@ Item {
                 font.pixelSize: Theme.font.size.md
             }
 
-            ModeBadge {
-                id: badge
+            Row {
+                id: end
 
-                visible: row.kind === "ask"
-                width: visible ? implicitWidth : 0
                 anchors.verticalCenter: parent.verticalCenter
-                mode: row.aiMode
+
+                ModeBadge {
+                    visible: row.kind === "ask"
+                    mode: row.aiMode
+                }
+
+                Text {
+                    visible: text !== ""
+                    textFormat: Text.PlainText
+                    text: row.value
+                    color: Theme.color.fgMuted
+                    font.family: Theme.font.family.sans
+                    font.pixelSize: Theme.font.size.md
+                }
+
+                Icon {
+                    visible: row.checked
+                    glyph: "check"
+                    color: Theme.color.focus
+                }
             }
         }
     }

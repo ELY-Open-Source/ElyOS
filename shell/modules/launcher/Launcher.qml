@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// The launcher of docs/design.md section 8 on the focused screen: a drawer grown from the middle of the bottom frame on the liquid spring, the search capsule at its bottom and the results going up from it; and the launcher IPC target.
+// The launcher of docs/design.md section 8 on the focused screen: a drawer grown from the middle of the bottom frame on the liquid spring, the search capsule at its bottom and the results going up from it, with the settings and the password a program asks for as layers of it; and the launcher IPC target.
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -38,22 +38,28 @@ Scope {
     // The window is mapped from an opening until its close motion ends, so a close runs on the surface it opened on.
     property bool engaged: false
 
+    // What the drawer shows: "auth" a program's request for a password, "settings" or "apps".
+    readonly property string layer: auth.asking ? "auth" : settingsOpen ? "settings" : "apps"
+    property bool settingsOpen: false
+    // Opened by a program's request for a password: it closes with it.
+    property bool openedForAuth: false
     readonly property var parsed: Search.parse(query)
     readonly property bool aiAvailable: AiState.mode !== "none"
     readonly property string askText: parsed.text
     readonly property bool askEnabled: aiAvailable && askText.trim() !== ""
     readonly property list<QtObject> apps: DesktopEntries.applications.values
     readonly property list<QtObject> rows: {
+        if (layer === "auth")
+            return [];
+        if (layer === "settings")
+            return settings.rows(query);
         if (parsed.prefixed)
             return [askRow];
-        if (query === "")
-            return apps.length === 0 ? [noAppsRow] : Search.matches([...apps], "");
-        if (apps.length === 0)
-            return [noAppsRow, askRow];
-        const found = Search.matches([...apps], query);
-        return found.length === 0 ? [emptyRow, askRow] : [...found, askRow];
+        const found = Search.matches([...apps, settingsRow], query);
+        const notices = apps.length === 0 ? [noAppsRow] : found.length === 0 ? [emptyRow] : [];
+        return [...found, ...notices, ...(query === "" ? [] : [askRow])];
     }
-    readonly property string error: failedApp === "" ? "" : Strings.text("launcher.error.launch_failed").replace("{app}", () => failedApp)
+    readonly property string error: layer === "auth" ? auth.error : layer === "settings" ? settings.error : failedApp === "" ? "" : Strings.text("launcher.error.launch_failed").replace("{app}", () => failedApp)
     // How long a motion waits for the shown window's first frame before it starts without it, with an error.
     readonly property int surfaceWait: 1000
     // The drawer: as wide as size.launcher.width and no wider than the bottom frame between its corners, centred; it reaches at most to the bar's corners.
@@ -102,21 +108,11 @@ Scope {
     }
 
     function kindOf(row: QtObject): string {
-        if (row === askRow)
-            return "ask";
-        if (row === emptyRow || row === noAppsRow)
-            return "notice";
-        return "app";
+        return (row as Entry)?.kind ?? "app";
     }
 
     function titleOf(row: QtObject): string {
-        if (row === askRow)
-            return aiAvailable ? Strings.text("launcher.ask_ai").replace("{query}", () => askText) : Strings.text("launcher.ai_unavailable");
-        if (row === emptyRow)
-            return Strings.text("launcher.empty");
-        if (row === noAppsRow)
-            return Strings.text("launcher.no_apps");
-        return (row as DesktopEntry).name;
+        return (row as Entry)?.title ?? (row as DesktopEntry).name;
     }
 
     function selectable(index: int): bool {
@@ -148,6 +144,8 @@ Scope {
         targetScreen = Quickshell.screens.find(screen => screen.name === monitor?.name) ?? Quickshell.screens[0] ?? null;
         query = "";
         failedApp = "";
+        settingsOpen = false;
+        openedForAuth = false;
         selected = firstSelectable();
         pointerKnown = false;
         opening++;
@@ -164,6 +162,33 @@ Scope {
         shown = false;
         console.info("launcher: closed");
         run("close");
+        auth.cancel();
+    }
+
+    // Esc: a layer gives way to the one above it, the outermost closes.
+    function back(): void {
+        if (layer === "auth") {
+            auth.cancel();
+        } else if (layer === "settings") {
+            if (!settings.back())
+                settingsOpen = false;
+        } else {
+            close();
+        }
+    }
+
+    // Another list is shown: nothing is typed yet, and its first row is selected.
+    function enter(): void {
+        console.info(`launcher: shows ${layer === "settings" ? settings.layer : layer}`);
+        query = "";
+        password.clear();
+        selected = firstSelectable();
+        list.positionViewAtBeginning();
+        focusField();
+    }
+
+    function focusField(): void {
+        (layer === "auth" ? password : input).forceActiveFocus();
     }
 
     // Moves the reach toward the content's height, or to 0 closed, and the neck with it, on the spring from where they are drawn at the running motion's velocity (docs/design.md 1.8).
@@ -201,8 +226,8 @@ Scope {
         if (!shown || !selectable(index))
             return;
         const row = rows[index];
-        if (row === askRow)
-            ask(askText);
+        if (row instanceof Entry)
+            row.activated();
         else
             launch(row as DesktopEntry);
     }
@@ -271,6 +296,12 @@ Scope {
             selected = index;
     }
 
+    onLayerChanged: enter()
+    // A change's step or a longer list may leave the selection on no row or on a notice.
+    onRowsChanged: {
+        if (!selectable(selected))
+            selected = firstSelectable();
+    }
     onQueryChanged: {
         failedApp = "";
         selected = parsed.prefixed ? 0 : firstSelectable();
@@ -281,16 +312,71 @@ Scope {
             run("resize");
     }
 
-    QtObject {
+    Entry {
         id: askRow
+
+        kind: "ask"
+        title: root.aiAvailable ? Strings.text("launcher.ask_ai").replace("{query}", () => root.askText) : Strings.text("launcher.ai_unavailable")
+        onActivated: root.ask(root.askText)
     }
 
-    QtObject {
+    Entry {
         id: emptyRow
+
+        kind: "notice"
+        title: Strings.text("launcher.empty")
     }
 
-    QtObject {
+    Entry {
         id: noAppsRow
+
+        kind: "notice"
+        title: Strings.text("launcher.no_apps")
+    }
+
+    // Found and sorted among the apps (search.mjs).
+    Entry {
+        id: settingsRow
+
+        readonly property string name: title
+        readonly property string genericName: ""
+        readonly property list<string> command: []
+        readonly property list<string> keywords: ["settings"]
+
+        kind: "settings"
+        title: Strings.text("settings.title")
+        glyph: "settings"
+        onActivated: {
+            settings.enter();
+            root.settingsOpen = true;
+        }
+    }
+
+    Settings {
+        id: settings
+
+        watched: root.shown && root.layer === "settings" && layer === "change"
+        onLayerChanged: {
+            if (root.layer === "settings")
+                root.enter();
+        }
+        onLeft: root.close()
+    }
+
+    Auth {
+        id: auth
+
+        onStarted: {
+            if (root.shown)
+                return;
+            root.open();
+            root.openedForAuth = true;
+        }
+        onWithdrawn: settings.withdraw()
+        onAskingChanged: {
+            if (!asking && root.openedForAuth)
+                root.close();
+        }
     }
 
     Process {
@@ -361,15 +447,19 @@ Scope {
             root.close();
         }
 
-        // Test reader: the launcher as JSON: query, selected row index and the row the view highlights, whether the input has the keyboard, rows (kind, title, enabled) from the capsule up, the error line, the drawer with the frame it grows from and its parts in the window's logical pixels, last ask-AI call.
+        // Test reader: the launcher as JSON: its layer, query, selected row index and the row the view highlights, whether the layer's field has the keyboard, rows (kind, title, enabled) from the capsule up, the password request's message and the capsule's placeholder, the error line, the drawer with the frame it grows from and its parts in the window's logical pixels, last ask-AI call.
         function state(): string {
             return JSON.stringify({
                 shown: root.shown,
                 visible: window.visible,
+                layer: root.layer,
                 query: root.query,
                 selected: root.selected,
                 current: list.currentIndex,
-                focused: input.activeFocus && input.Window.active,
+                focused: input.Window.active && (root.layer === "auth" ? password : input).activeFocus,
+                message: messageLabel.visible ? messageLabel.text : "",
+                placeholder: placeholder.visible ? placeholder.text : "",
+                answerable: auth.ready,
                 listed: list.count,
                 rows: root.rows.map(row => ({
                             kind: root.kindOf(row),
@@ -550,8 +640,8 @@ Scope {
                         id: list
 
                         width: parent.width
-                        // Up to maxRows rows, and no taller than the room above the capsule leaves.
-                        height: Math.max(0, Math.min(Math.min(count, Theme.size.launcher.maxRows) * Theme.size.launcher.rowHeight, root.bounds.reach - 2 * Theme.space.lg - Theme.space.sm - Theme.size.launcher.inputHeight - (errorLabel.visible ? errorLabel.height + Theme.space.sm : 0)))
+                        // Up to maxRows rows, and no taller than the room above the capsule leaves; by the rows and not by count, which changes while the height is set.
+                        height: Math.max(0, Math.min(Math.min(root.rows.length, Theme.size.launcher.maxRows) * Theme.size.launcher.rowHeight, root.bounds.reach - 2 * Theme.space.lg - Theme.space.sm - Theme.size.launcher.inputHeight - [messageLabel, errorLabel].reduce((sum, label) => sum + (label.visible ? label.height + Theme.space.sm : 0), 0)))
                         // The first row sits on the capsule and the rows go up from it.
                         verticalLayoutDirection: ListView.BottomToTop
                         clip: true
@@ -588,7 +678,10 @@ Scope {
                             width: list.width
                             kind: root.kindOf(modelData)
                             title: root.titleOf(modelData)
-                            iconName: kind === "app" ? (modelData as DesktopEntry).icon : ""
+                            iconName: (modelData as DesktopEntry)?.icon ?? ""
+                            glyph: (modelData as Entry)?.glyph ?? ""
+                            value: (modelData as Entry)?.value ?? ""
+                            checked: (modelData as Entry)?.checked ?? false
                             available: kind !== "ask" || root.askEnabled
                             aiMode: AiState.mode
                             onClicked: root.activate(index)
@@ -625,7 +718,24 @@ Scope {
                         }
                     }
 
-                    // A failed launch, above the capsule until motion.duration.errorHold has passed.
+                    // What the program that asks for a password wants it for.
+                    Text {
+                        id: messageLabel
+
+                        textFormat: Text.PlainText
+                        visible: root.layer === "auth" && text !== ""
+                        width: parent.width
+                        leftPadding: Theme.space.md
+                        rightPadding: Theme.space.md
+                        text: auth.message
+                        wrapMode: Text.Wrap
+                        color: Theme.color.fg
+                        font.family: Theme.font.family.sans
+                        font.pixelSize: Theme.font.size.md
+                        lineHeight: Theme.font.lineHeight.normal
+                    }
+
+                    // A failed launch, above the capsule until motion.duration.errorHold has passed; a failed change or a wrong password, as long as it stands.
                     Text {
                         id: errorLabel
 
@@ -635,6 +745,8 @@ Scope {
                         leftPadding: Theme.space.md
                         rightPadding: Theme.space.md
                         text: root.error
+                        wrapMode: root.layer === "apps" ? Text.NoWrap : Text.Wrap
+                        maximumLineCount: 3
                         elide: Text.ElideRight
                         color: Theme.color.danger
                         font.family: Theme.font.family.sans
@@ -656,7 +768,7 @@ Scope {
                             anchors.left: parent.left
                             anchors.leftMargin: Theme.space.md
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "search"
+                            text: root.layer === "auth" ? "lock" : "search"
                             color: Theme.color.fgSubtle
                             font.family: Theme.font.family.icon
                             font.pixelSize: Theme.size.icon.md
@@ -670,6 +782,7 @@ Scope {
                             anchors.right: parent.right
                             anchors.rightMargin: Theme.space.lg
                             anchors.verticalCenter: parent.verticalCenter
+                            visible: root.layer !== "auth"
                             focus: true
                             text: root.query
                             color: Theme.color.fg
@@ -682,9 +795,9 @@ Scope {
                             Keys.onPressed: event => {
                                 const control = (event.modifiers & Qt.ControlModifier) !== 0;
                                 if (event.key === Qt.Key_Escape) {
-                                    root.close();
+                                    root.back();
                                 } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                    if (control)
+                                    if (control && root.layer === "apps")
                                         root.ask(root.askText);
                                     else
                                         root.activate(root.selected);
@@ -698,22 +811,45 @@ Scope {
                                 event.accepted = true;
                             }
 
-                            Text {
-                                textFormat: Text.PlainText
-                                visible: input.text === ""
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: Strings.text("launcher.search.placeholder")
-                                color: Theme.color.fgSubtle
-                                font: input.font
-                            }
-
                             Connections {
                                 target: root
 
                                 function onOpened(): void {
-                                    input.forceActiveFocus();
+                                    root.focusField();
                                 }
                             }
+                        }
+
+                        TextInput {
+                            id: password
+
+                            anchors.fill: input
+                            visible: root.layer === "auth"
+                            echoMode: auth.visibleAnswer ? TextInput.Normal : TextInput.Password
+                            readOnly: !auth.ready
+                            color: Theme.color.fg
+                            selectionColor: input.selectionColor
+                            font: input.font
+                            clip: true
+                            Accessible.name: auth.placeholder
+                            Keys.onEscapePressed: root.back()
+                            onAccepted: {
+                                auth.submit(text);
+                                clear();
+                            }
+                        }
+
+                        Text {
+                            id: placeholder
+
+                            anchors.fill: input
+                            verticalAlignment: Text.AlignVCenter
+                            textFormat: Text.PlainText
+                            visible: (root.layer === "auth" ? password : input).text === ""
+                            text: root.layer === "auth" ? auth.placeholder : Strings.text(root.layer === "settings" ? "settings.search.placeholder" : "launcher.search.placeholder")
+                            elide: Text.ElideRight
+                            color: Theme.color.fgSubtle
+                            font: input.font
                         }
                     }
                 }

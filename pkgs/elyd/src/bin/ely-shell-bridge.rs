@@ -1,6 +1,8 @@
 //! The desktop shell's connection to elyd (docs/elyd.md section 2): the shell runs it as the user unit `ely-shell.service`, writes one JSON command per line to its stdin and reads elyd's replies and signals as JSON lines on its stdout, in the order elyd sent them. It ends when stdin closes. It never logs a conversation's text or a credential.
+#[path = "../lines.rs"]
+mod lines;
+
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
 use futures::StreamExt;
@@ -83,22 +85,7 @@ async fn run() -> Result<(), Failure> {
         .await?;
     print(&json!({ "localOnly": local_only(&chat).await }))?;
     print(&json!({ "intent": intent(&intents, None).await }))?;
-    let (sender, mut lines) = tokio::sync::mpsc::unbounded_channel();
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            match line {
-                Ok(line) => {
-                    if sender.send(line).is_err() {
-                        return;
-                    }
-                }
-                Err(e) => {
-                    error!("ely-shell-bridge: reading stdin: {e}");
-                    return;
-                }
-            }
-        }
-    });
+    let mut lines = lines::read();
     loop {
         tokio::select! {
             line = lines.recv() => match line {
@@ -321,9 +308,5 @@ fn signal(message: &Message) -> Result<(), Failure> {
 }
 
 fn print(line: &Value) -> Result<(), Failure> {
-    let mut out = std::io::stdout().lock();
-    serde_json::to_writer(&mut out, line)?;
-    out.write_all(b"\n")?;
-    out.flush()?;
-    Ok(())
+    Ok(lines::print(line)?)
 }

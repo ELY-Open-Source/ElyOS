@@ -22,6 +22,8 @@ Singleton {
     signal controlCenterCloseRequested
     signal sessionToggleRequested
     signal sessionCloseRequested
+    // The weather item's popout on the focused screen, which the bar opens.
+    signal weatherRequested
     // The popout left the confirmation popup: the request shown is denied (TASKS.md D63 (4)).
     signal confirmCloseRequested
 }

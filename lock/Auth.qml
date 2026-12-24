@@ -11,6 +11,8 @@ Scope {
     required property string pamService
     // An attempt without PAM's result after this long is abandoned.
     required property int timeoutSeconds
+    // Any text unlocks: the user has an empty password (ely.desktop.anyPassword).
+    required property bool anyPassword
     // "ready" (can submit), "verifying", or "unlocking" (accepted, the card closing before the lock is released).
     property string phase: "ready"
     // A lock.* key shown on the hint line, or "" for none.

@@ -30,12 +30,28 @@ let
         }
     }
   '';
+  # The type AuthFlow.selectedIdentity has (src/services/polkit/identity.hpp), which the module's qmltypes name but lack.
+  identityType = pkgs.writeText "identity.qmltypes" ''
+        Component {
+            name: "qs::service::polkit::Identity"
+            accessSemantics: "reference"
+            prototype: "QObject"
+            Property { name: "id"; type: "uint"; read: "id"; index: 0; isReadonly: true; isPropertyConstant: true }
+            Property { name: "string"; type: "QString"; read: "name"; index: 1; isReadonly: true; isPropertyConstant: true }
+            Property { name: "displayName"; type: "QString"; read: "displayName"; index: 2; isReadonly: true; isPropertyConstant: true }
+            Property { name: "isGroup"; type: "bool"; read: "isGroup"; index: 3; isReadonly: true; isPropertyConstant: true }
+        }
+    }
+  '';
   quickshellQml = pkgs.runCommand "quickshell-qmllint-types" { } ''
     cp -r --no-preserve=mode ${quickshell}/lib/qt-6/qml $out
     mkdir $out/Quickshell/_WaylandOverlay
     cp ${overlayQmldir} $out/Quickshell/_WaylandOverlay/qmldir
     cp ${overlayTypes} $out/Quickshell/_WaylandOverlay/overlay.qmltypes
     echo 'import Quickshell._WaylandOverlay' >> $out/Quickshell/qmldir
+    polkit=$out/Quickshell/Services/Polkit/quickshell-service-polkit.qmltypes
+    sed -i -e 's/type: "\(AuthFlow\|Identity\)"/type: "qs::service::polkit::\1"/' -e '$d' $polkit
+    cat ${identityType} >> $polkit
   '';
 in
 if lib.meta.availableOn pkgs.stdenv.hostPlatform quickshell then

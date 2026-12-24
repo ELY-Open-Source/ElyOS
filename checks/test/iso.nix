@@ -62,6 +62,8 @@ if pkgs.stdenv.hostPlatform.isx86_64 then
       ${desktop.ipcHelpers}
       ${desktop.greeterHelpers}
 
+      STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
+
       machine.start()
       machine.wait_for_unit("multi-user.target", timeout=600)
 
@@ -148,13 +150,16 @@ if pkgs.stdenv.hostPlatform.isx86_64 then
           locked = user_shell("hyprctl -i 0 locked")
           wait_for_output(machine, locked, lambda output: output == "true\n")
           card = user_shell("env -u QS_CONFIG_PATH " + qs_line("ipc", "-p", "/etc/ely/lock", "call", "--", "lock", "state"))
-          wait_for_output(machine, card, lambda output: output.startswith("{") and (json.loads(output)["card"] or {}).get("focused", False))
+          shown = json.loads(wait_for_output(machine, card, lambda output: output.startswith("{") and (json.loads(output)["card"] or {}).get("focused", False)))
+          assert shown["card"]["placeholder"] == STRINGS["lock.password.any_text"], shown
           machine.send_chars("any\n")
           wait_for_output(machine, locked, lambda output: output == "false\n")
           assert_shell_kept(machine, since=since)
           machine.succeed(user_shell("hyprctl -i 0 dispatch 'hl.dsp.exit()'"))
           since = shell_ended(machine)
           wait_for_output(machine, "tr '\\0' '\\n' < /proc/$(pgrep -u greeter -f '^([^ ]*/)?Hyprland( |$)')/environ", lambda output: "LD_LIBRARY_PATH=/run/opengl-driver/lib:" in output)
+          shown = greeter_state(machine, ready, timeout=300)
+          assert shown["card"]["placeholder"] == STRINGS["greeter.password.any_text"], shown
           greeter_login(machine, "any")
           wait_for_shell(machine)
 

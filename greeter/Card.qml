@@ -20,6 +20,8 @@ Item {
     // The user the avatar and the name show: the switch moves account at once and this one when the old user has slid out.
     property var shownAccount: account
     required property bool canSwitch
+    // Any text logs in: the user has an empty password (ely.desktop.anyPassword).
+    required property bool anyPassword
     // The pointer is over the card.
     required property bool pointerIn
     // Room for the avatar on this screen.
@@ -66,6 +68,7 @@ Item {
         return {
             user: account?.name ?? null,
             focused: field.activeFocus,
+            placeholder: placeholder.visible ? placeholder.text : "",
             readOnly: field.readOnly,
             length: field.length,
             maximumLength: field.maximumLength,
@@ -445,7 +448,7 @@ Item {
                             opacity: 0
                             font.family: Theme.font.family.sans
                             font.pixelSize: Theme.font.size.md
-                            Accessible.name: Strings.text("greeter.password.placeholder")
+                            Accessible.name: placeholder.text
                             Keys.onPressed: event => {
                                 card.checkCapsLock();
                                 if (event.key === Qt.Key_Escape) {
@@ -460,10 +463,12 @@ Item {
                         }
 
                         Text {
+                            id: placeholder
+
                             anchors.left: field.left
                             anchors.verticalCenter: parent.verticalCenter
                             visible: field.length === 0
-                            text: Strings.text("greeter.password.placeholder")
+                            text: Strings.text(card.anyPassword ? "greeter.password.any_text" : "greeter.password.placeholder")
                             color: Theme.color.fgSubtle
                             font: field.font
                         }

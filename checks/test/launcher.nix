@@ -741,10 +741,21 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert state["shown"] and state["ask"]["text"] == "", state
           assert "ely-launcher" in namespaces()
 
+      with subtest("The settings are found by name; without the configuration channel they only open panels, and say so (T84b)"):
+          close_with_esc()
+          open_with_keys()
+          state = type_unicode(STRINGS["settings.title"])
+          assert state["rows"][0] == {"kind": "settings", "title": STRINGS["settings.title"], "enabled": True} and state["selected"] == 0, state
+          machine.send_key("ret")
+          state = wait_state(lambda state: state["layer"] == "settings" and state["settled"])
+          assert titles(state) == [*(STRINGS[f"settings.panel.{name}"] for name in ["control_center", "ai", "weather", "session"]), STRINGS["settings.unavailable"]] and state["rows"][-1]["kind"] == "notice", state
+          machine.send_key("esc")
+          wait_state(lambda state: state["layer"] == "apps" and state["query"] == "")
+
       with subtest("Esc closes the launcher; it opens again with an empty query"):
           close_with_esc()
           state = open_with_keys()
-          assert state["rows"] and all(row["kind"] == "app" for row in state["rows"]), state
+          assert sorted({row["kind"] for row in state["rows"]}) == ["app", "settings"], state
           state = type_query("?hello")
           assert state["rows"] == [{"kind": "ask", "title": STRINGS["launcher.ai_unavailable"], "enabled": False}], state
           machine.send_key("ret")

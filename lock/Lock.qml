@@ -85,6 +85,7 @@ Scope {
 
         pamService: root.config?.pamService ?? ""
         timeoutSeconds: root.config?.authTimeoutSeconds ?? 0
+        anyPassword: root.config?.anyPassword ?? false
     }
 
     WlSessionLock {

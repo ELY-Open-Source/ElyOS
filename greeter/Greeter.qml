@@ -315,6 +315,7 @@ Scope {
                         login: flow
                         account: root.account
                         canSwitch: root.users.length > 1
+                        anyPassword: root.config.anyPassword
                         pointerIn: cardHover.hovered
                         avatarShown: restHeight + Theme.size.lock.avatarHeight + Theme.space.lg + 2 * Theme.space.xl <= content.height - 2 * Theme.space.lg
                         onSwitchUser: by => root.switchUser(by)

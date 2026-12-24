@@ -16,9 +16,24 @@ Scope {
     // Tells shell instances apart across reloads (test reader).
     readonly property string instance: Math.random().toString(36).slice(2)
     readonly property int unread: NotificationState.unreadCount
+    readonly property var idleSeconds: config?.idleSeconds ?? null
+    readonly property IdleMonitor idleMonitor: monitors.instances[0] as IdleMonitor
+    readonly property bool idle: idleMonitor?.isIdle ?? false
     property var locks: Relock.stopped
 
     onUnreadChanged: unreadFile.setText(String(unread))
+    onIdleChanged: {
+        if (!hinter.running) {
+            hinter.idle = idle;
+            hinter.running = true;
+        }
+        if (!idle) {
+            console.info("lock: input resumed");
+            return;
+        }
+        console.info("lock: idle timeout reached");
+        lock();
+    }
     Component.onCompleted: {
         unreadFile.setText(String(unread));
         // A new shell's monitor is not idle, or off, so a hint an earlier shell left is reset (TASKS.md D68 (4)).
@@ -50,7 +65,7 @@ Scope {
 
     // ely-lock ended with the lock screen it started, or could not start.
     function ended(started: bool, code: int): void {
-        const settled = Relock.end(locks, started, code, idleMonitor.isIdle);
+        const settled = Relock.end(locks, started, code, idle);
         locks = settled.state;
         if (!settled.start)
             return;
@@ -78,11 +93,19 @@ Scope {
                 running: starter.running || adopter.adopted,
                 // enabled reads back whether the compositor's idle notification exists.
                 idle: {
-                    enabled: idleMonitor.enabled,
-                    timeout: idleMonitor.timeout,
-                    isIdle: idleMonitor.isIdle
+                    enabled: root.idleMonitor?.enabled ?? false,
+                    timeout: root.idleMonitor?.timeout ?? 0,
+                    isIdle: root.idle
                 }
             });
+        }
+    }
+
+    Connections {
+        target: SettingsState
+
+        function onApplied(): void {
+            configFile.reload();
         }
     }
 
@@ -220,30 +243,23 @@ Scope {
             if (!began)
                 console.error("idle: cannot start busctl");
             began = false;
-            if (idle === idleMonitor.isIdle)
+            if (idle === root.idle)
                 return;
-            idle = idleMonitor.isIdle;
+            idle = root.idle;
             running = true;
         }
     }
 
-    IdleMonitor {
-        id: idleMonitor
+    // A monitor for each timeout, none without one: in Quickshell 0.3.2 a monitor whose timeout or enabled changes after creation stops reporting idle or reports it at once (checks/test/lock.nix, checks/test/settings.nix).
+    Variants {
+        id: monitors
 
-        // Set once and never toggled: in Quickshell 0.3.2 a monitor whose timeout or enabled changes after creation stops reporting idle (checks/test/lock.nix).
-        enabled: (root.config?.idleSeconds ?? null) !== null
-        Component.onCompleted: timeout = root.config?.idleSeconds ?? 0
-        onIsIdleChanged: {
-            if (!hinter.running) {
-                hinter.idle = isIdle;
-                hinter.running = true;
-            }
-            if (!isIdle) {
-                console.info("lock: input resumed");
-                return;
-            }
-            console.info("lock: idle timeout reached");
-            root.lock();
+        model: root.idleSeconds === null ? [] : [root.idleSeconds]
+
+        IdleMonitor {
+            required property int modelData
+
+            timeout: modelData
         }
     }
 }

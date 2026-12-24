@@ -45,6 +45,7 @@ PanelWindow {
     readonly property Item aiEntry: ai
     // The session button, under which the session menu opens (docs/design.md section 13).
     readonly property Item sessionButton: session
+    readonly property Item weatherEntry: weatherItem
 
     // An item was clicked for its popout, key a key of Popout's contents (the window title, the weather item, the more item, a tray icon's right click): it opens at once, pinned.
     signal asked(string key, Item item, SystemTrayItem tray)
