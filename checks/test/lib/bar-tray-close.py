@@ -9,6 +9,12 @@ def tray_lines():
 def tray_printed(before, *lines):
     wait_for_output(machine, f"cat {TRAY_OUT}", lambda output: all(output.splitlines().count(line) > before.count(line) for line in lines))
 
+# Has the pointer's next event send the test tray program the signal `name`: between two commands of the test a slow machine takes longer than the close delay.
+def signal_on_move(name):
+    program = " ".join(machine.succeed("pgrep -f '[e]ly-tray-test'").split())
+    machine.succeed(f"systemd-run -E PATH sh -c 'head -c 1 </dev/input/mice >/dev/null && kill -{name} {program}'")
+    machine.wait_until_succeeds("pgrep -x head", timeout=60)
+
 def closings(log, text):
     return [int(ms) for ms in re.findall(rf"tray menu closing {text} ([0-9]+) ms after the pointer left it", log)]
 
@@ -28,7 +34,7 @@ def check_tray_closing(screen):
         # Two rows below the card: off the drawer, the card and the safe triangle, on the pinned popout's surface; Alpha's four more rows reach it.
         below = (card["x"] + card["width"] / 2, card["y"] + card["height"] + 2 * menu["child"]["entries"][0]["height"])
         cursor, before = log_cursor(), tray_lines()
-        machine.succeed("pkill -HUP -f ely-tray-test")
+        signal_on_move("HUP")
         point_on(below, screen)
         tray_printed(before, "alpha entries 8")
         elapse(MENU_CLOSE / 1000 + 0.3)
@@ -47,7 +53,7 @@ def check_tray_closing(screen):
         pointer_to(entries[0], screen)
         tray_menu(lambda menu: menu["opened"] == 0 and menu["child"] is not None and len(menu["child"]["entries"]) == 4 and beside(menu))
         cursor, before = log_cursor(), tray_lines()
-        machine.succeed("pkill -WINCH -f ely-tray-test")
+        signal_on_move("WINCH")
         point_on(below, screen)
         tray_printed(before, "alpha entries 8", "alpha entries 4")
         menu = tray_menu(lambda menu: menu["opened"] == -1)

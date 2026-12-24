@@ -706,7 +706,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert sub["text"] == "Sub" and sub["children"] is True, sub
           # Sub turns off 100 ms after the signal, inside menuOpenDelay from the pointer's arrival: the waiting entry is read again when it is due.
           cursor = log_cursor()
-          machine.succeed("pkill -USR2 -f ely-tray-test")
+          signal_on_move("USR2")
           pointer_to(sub, screen)
           wait_for_output(machine, "cat /tmp/ely-tray-test.out", lambda output: "sub enabled False" in output.splitlines())
           elapse((MENU_OPEN + MENU_CLOSE) / 1000 + 0.3)
