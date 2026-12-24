@@ -1,0 +1,96 @@
+//! Changes to `ely-settings.json`, proposed as JSON Patches (docs/elyd.md section 6).
+use serde_json::Value;
+
+/// `settings` with the JSON Patch `patch` applied; refused when the patch is none, does not apply, changes nothing or gives settings `schema` does not allow.
+pub fn patched(
+    settings: &Value,
+    patch: &str,
+    schema: &jsonschema::Validator,
+) -> Result<Value, String> {
+    let patch: json_patch::Patch =
+        serde_json::from_str(patch).map_err(|e| format!("the patch is no JSON Patch: {e}"))?;
+    let mut changed = settings.clone();
+    json_patch::patch(&mut changed, &patch.0)
+        .map_err(|e| format!("the patch does not apply: {e}"))?;
+    if changed == *settings {
+        return Err("the patch changes nothing".to_owned());
+    }
+    let refused: Vec<String> = schema
+        .iter_errors(&changed)
+        .map(|e| format!("{}: {e}", e.instance_path()))
+        .collect();
+    if refused.is_empty() {
+        Ok(changed)
+    } else {
+        Err(refused.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+    use serde_json::json;
+
+    fn schema() -> jsonschema::Validator {
+        jsonschema::validator_for(&json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "seconds": { "anyOf": [{ "type": "null" }, { "type": "integer", "minimum": 1 }] },
+                "names": { "type": "array", "items": { "type": "string", "pattern": "^(?:[a-z]+)$" } },
+            },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_patch_that_cannot_stand_is_refused_with_its_reason() {
+        let settings = json!({ "seconds": 5 });
+        for (patch, reason) in [
+            ("{", "no JSON Patch"),
+            (r#"{"seconds": 6}"#, "no JSON Patch"),
+            (
+                r#"[{"op": "set", "path": "/seconds", "value": 6}]"#,
+                "no JSON Patch",
+            ),
+            (r#"[{"op": "remove", "path": "/names"}]"#, "does not apply"),
+            (
+                r#"[{"op": "test", "path": "/seconds", "value": 6}]"#,
+                "does not apply",
+            ),
+            ("[]", "changes nothing"),
+            (
+                r#"[{"op": "replace", "path": "/seconds", "value": 5}]"#,
+                "changes nothing",
+            ),
+            (
+                r#"[{"op": "replace", "path": "/seconds", "value": 0}]"#,
+                "/seconds: ",
+            ),
+            (
+                r#"[{"op": "add", "path": "/names", "value": ["a", "B"]}]"#,
+                "/names/1: ",
+            ),
+            (r#"[{"op": "add", "path": "/other", "value": 1}]"#, "other"),
+            (r#"[{"op": "replace", "path": "", "value": []}]"#, "object"),
+        ] {
+            let refused = patched(&settings, patch, &schema()).unwrap_err();
+            assert!(refused.contains(reason), "{patch}: {refused}");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn the_patch_between_two_allowed_settings_gives_the_second(
+            before in proptest::option::of(1..9u32),
+            after in proptest::option::of(1..9u32),
+            names in proptest::collection::vec("[a-z]{1,3}", 0..4),
+        ) {
+            let settings = json!({ "seconds": before });
+            let wanted = json!({ "seconds": after, "names": names });
+            let patch = serde_json::to_string(&json_patch::diff(&settings, &wanted)).unwrap();
+            prop_assert_eq!(patched(&settings, &patch, &schema()), Ok(wanted));
+        }
+    }
+}

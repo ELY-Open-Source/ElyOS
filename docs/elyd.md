@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 29。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64、D85。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 30。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64、D85、D94。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -12,7 +12,7 @@
 | 推理服务 | 系统服务 `llama-cpp`，用户与组 `ely-inference`，在 D50 的推理 slice 里（T48） | llama.cpp 的路由模式，一份预设载入对话与嵌入两个模型；按需加载，内存压力下由 systemd-oomd 连同已载入的模型一起结束 |
 | `ely-configd` | 系统服务，root | 系统配置通道，第 6 节；elyd 不能构建或切换系统（PRD 3 边界） |
 
-- Rust，D-Bus 用 zbus。总线策略只允许 `elyd` 用户占用 `org.elyos.Ely`，只允许 root 占用 `org.elyos.Config`；授权由两个服务自己做。
+- Rust，D-Bus 用 zbus。总线策略只允许 `elyd` 用户占用 `org.elyos.Ely`，只允许 root 占用 `org.elyos.Config`；授权由两个服务自己做。`org.elyos.Config` 的信号带着用户的设置，总线只送给 root、主人与 `elyd`（T84a）。
 - 推理服务对外只有 Unix 套接字 `/run/ely-inference/llama.sock`（`ely.ai.socket`），目录 0750、属组 `ely-inference`；这个组是 `ely-inference` 的主组，附加成员只有 `elyd`。服务在自己的网络命名空间里（`PrivateNetwork`），路由进程与各模型子进程之间的本机回环 TCP 只在其中，外面连不到。它只读模型目录、读不到 `/ely` 的其余部分（权限见 `docs/ely-data.md` 第 1 节）。请求的 `model` 是模型的 sha256。
 - elyd 启动时按 `/etc/ely/models.json`（`ely.ai.models`）把对话与嵌入模型复制进 `/ely/models`（`link` 为真，即 `ely.ai.models.link` 开着时，建指向声明的文件的符号链接，不复制；用于 `/ely` 在内存里的安装 ISO，T82；都是先核对声明的文件，再原子换入，开关或声明的路径变了，下次就位时按新的换掉），以内容摘要命名并核对声明的摘要，写进 `models.sqlite` 并设为 `active`，再写推理服务的模型预设 `/ely/models/models.ini`（`docs/ely-data.md` 第 7 节；清除后同样重写；记下训练出的 LoRA 适配器后重写并让推理服务重读）；`models.json` 的 `chat.base` 为 `ely.ai.models.chat.base`（对话模型的 Hugging Face 目录或 null），`finetune.minCases` 为 `ely.ai.finetune.minCases`（T64a，TASKS.md D68 (4)）；声明了 `chat.base` 时 `ely-finetune` 在 elyd 的 `PATH` 上；嵌入模型的摘要或维度变了，就重建 `memories_vec` 与 `chunks_vec`（`docs/ely-data.md` 第 5 节）。
 - 采集（D57）：`ely-collect` 在 `/`、`/nix/store` 与主人家目录所在的文件系统上加 fanotify 文件系统标记（`FAN_OPEN`、`FAN_OPEN_EXEC`），只转发主人 UID 的进程打开普通文件的事件，每个事件一行 JSON `{"event": "exec" | "open", "cgroup", "path", "group"}`：带 `FAN_OPEN_EXEC` 的是 `exec`；`group` 是它建 fanotify 组之前取的 `CLOCK_MONOTONIC` 纳秒数（`pkgs/elyd/src/collect_wire.rs`），组里的事件都不早于它；`cgroup` 是该进程的 `/proc/<PID>/cgroup`，进程已退出为空；路径不是 UTF-8 的不发。它连 elyd 的 `/run/elyd/collect.sock`（目录 0700、属 `elyd`；root 没有 `CAP_DAC_OVERRIDE`，靠 `CAP_DAC_READ_SEARCH` 进目录，socket 文件因此是 0666），elyd 只接受 root 的连接（`SO_PEERCRED`）；连接断了 `ely-collect` 退出，由 systemd 重启。`Evolution.Wipe` 拿到写锁时用同一时钟记下清除时刻；elyd 取到 `group` 不晚于最近一次清除时刻的行（过滤之前判断，追加前在读锁下再判断一次），关掉这条连接、不记它和其后未读的行，`ely-collect` 写失败退出，systemd 重启后是新组。清除前的事件因此不进新 journal；清除后到新组建立之间的事件不记。`ely.ai.collect.enable` 关闭时 elyd 不带 `--collect` 启动，不开这个 socket，`Agent` 的 `Index*`、`Calendar*` 一律 `Denied`（信息为 `collection is off`），`ely-agent` 不带 `--index`、只运行 Skill。elyd 过滤：丢掉 `ely-agent` 单元里的进程的事件（它读文件建索引）；`open` 只留主人家目录下、往下没有一段以 `.` 开头的路径；同一事件同一路径 60 秒内只记一次（elyd 进程内一份，跨连接共用，清除后清空）。留下的写成 journal 的 `activity` 条目（`docs/ely-data.md` 第 4 节）。两者的日志都不写路径。
@@ -169,23 +169,29 @@
 ### 写到哪里
 
 - 装好的系统用主机 flake `/etc/nixos`（安装器写出，T89）：以名为 `elyos` 的 flake input 引用 ElyOS，输出 `nixosConfigurations.<主机名>`，并把同目录的 `ely-settings.json` 读成一个 NixOS 模块的配置值（`builtins.fromJSON (builtins.readFile ./ely-settings.json)`）。
-- `ely-settings.json` 只含 `ely.*` 选项。装软件用 `ely.packages`（nixpkgs 属性路径列表，如 `["blender"]`），ElyOS 模块把它映射到 `environment.systemPackages`。可写的键与类型由构建时从选项生成的 `/etc/ely/settings-schema.json` 给出。
+- `ely-settings.json` 只含 `ely.*` 选项。装软件用 `ely.packages`（nixpkgs 属性路径列表，如 `["blender"]`），ElyOS 模块把它映射到 `environment.systemPackages`。可写的键与类型由构建时从选项生成的 `/etc/ely/settings-schema.json` 给出（`modules/nixos/ely-config/settings-schema.nix`）：不含 `internal`、`readOnly` 的选项、值不能用 JSON 表示的选项（软件包）和 `ely.config`（通道由主机 flake 开启，不写进 `ely-settings.json`：切换到没有它的系统会停掉正在切换的 ely-configd）；选项类型在生成器里没有对应时系统构建失败。选项自己的检查（如数值上限、软件包是否存在）在 `Build` 时才做。
 - `/etc/nixos` 是 git 仓库，`main` 分支是当前配置，签出在 `/etc/nixos`。`main` 上每个应用过的提交带一条 git note（`refs/notes/ely-system`），内容是它构建出的系统的存储路径（解析了符号链接）；安装器给第一个提交写上。提议的提交信息首行为 `proposal <id>`。`/etc/nixos` 与 `/var/lib/ely-configd` 在 impermanence 的保留项里（T46）。
 
 ### 谁以什么权限
 
 `ely-configd`（root，系统 D-Bus 名 `org.elyos.Config`，对象 `/org/elyos/Config`）是唯一改 `/etc/nixos`、构建和切换系统的程序。
 
-- `Propose(s patch, s reason) → t id`：`patch` 是对 `ely-settings.json` 的 JSON Patch（RFC 6902），按 schema 校验，不合法返回 `Invalid`。只接受主人与 `elyd` 的调用。ely-configd 在 `/var/lib/ely-configd/proposals/<id>/` 建 `/etc/nixos` 的 git worktree（分支 `proposal/<id>`），写入补丁后提交，发 `Proposed(t id, s app, s reason, s patch)`。
-- `Build(t id)`：`nix build <worktree>#nixosConfigurations.<主机名>.config.system.build.toplevel`，结果链接放在 worktree 的 `result`（构建结果的 GC 根），构建的正是提议的配置；完成发 `Built(t id, s settings_diff, s closure_diff, s closure)`：JSON 差异、`nix store diff-closures` 输出、结果的存储路径，供界面展示（PRD 4.3）；失败发 `Failed(t id, s log)`。
-- `Apply(t id, s closure)`：`closure` 必须等于该提议 `Built` 给出的路径，否则 `Invalid`。polkit 动作 `org.elyos.config.apply`，规则 `auth_admin`（每次都要认证，不保留），认证对话框的说明含提议 ID 与 `closure`。通过后把系统切换到 `closure`：先 `switch-to-configuration test`，再把系统 profile 设为它，再 `switch-to-configuration boot`；切换成功后 `main` 才快进到 `proposal/<id>` 并写上 note，删 worktree 与分支，发 `Applied(t id)`。
-- `Reject(t id)`：删 worktree 与分支，发 `Rejected(t id)`。
-- 后台自动更新（T69，TASKS.md D73）：`Upgrade() → t id` 只接受 root 的调用（定时器 `ely-upgrade.timer` 每天一次，`Persistent`，其服务 `ely-upgrade` 以 root 调用），同时只有一次，正在进行时返回 `Busy`。它建新提议的 worktree，`nix flake update elyos`；`flake.lock` 没变时删去 worktree 与分支，返回 0，不发信号；变了就提交（信息为 `proposal <id>`、空行、`upgrade`），发 `Proposed(id, "ely-upgrade", "", "[]")`（`patch` 为空的 JSON Patch：`ely-settings.json` 没变），返回 `id`；随后在后台 Build、Apply（不经 polkit，`Built` 的 `settings_diff` 为 `[]`）。返回之前的失败作为错误 `Failed` 返回给调用方；之后的失败发 `Failed`，删 worktree 与分支。`flake.lock` 与 `ely-settings.json` 一样，只在 Apply 成功后进入 `main`。错误名前缀 `org.elyos.Config.Error.`：`Denied`、`Busy`、`Failed`、`Invalid`。
+- 调用方（T84a）：`Propose`、`Build`、`Apply`、`Reject` 只接受主人与 `elyd`，其余 UID（含 root）与 Skill 运行（第 2 节）为 `Denied`。谁能提议由 `modules/nixos/ely-config` 算一次：设了 `ely.ai.owner` 才有主人，开了 `ely.ai.enable` 才有 `elyd`；同一份名单加上 root 就是信号的收件人。没有主人时通道只供后台自动更新。`Proposed` 的 `app` 为调用方的应用 ID（第 2 节的取法），`elyd` 的调用为 `elyd`。
+- 同一时间只做一件事：任一方法（含 `Upgrade` 的后台构建与切换）进行中，其余调用返回 `Busy`；等密码的时候不占用。结果信号在占用释放之后才发，收到信号即可发下一个调用（`Upgrade` 中途的 `Proposed`、`Built` 除外）。
+- 提议开着，当且仅当目录 `proposals/<id>` 在、且分支 `proposal/<id>` 的顶端不在 `main` 里；不是开着的 `id`，`Build`、`Apply`、`Reject` 都返回 `Invalid`。结束提议是一步：把目录改名到 `/var/lib/ely-configd/ended/<id>`；残余（目录、worktree 记录、分支）随后清理，清不掉只记错误日志，不改变已经定下的结果，之后每次结束提议和每次启动都会再清。一个 `id` 只发一次 `Applied`、`Rejected` 或 `Failed`（边界见“失败回滚”）。
+
+- `Propose(s patch, s reason) → t id`：`patch` 是对 `ely-settings.json` 的 JSON Patch（RFC 6902），按 schema 校验，不合法、用不上或什么都没改返回 `Invalid`。ely-configd 在 `/var/lib/ely-configd/proposals/<id>/` 建 `/etc/nixos` 的 git worktree（分支 `proposal/<id>`），写入补丁后提交（信息为 `proposal <id>`、空行、`reason`），发 `Proposed(t id, s app, s reason, s patch)`。
+- `Build(t id)`：开始构建后返回，`nix build <worktree>#nixosConfigurations.<主机名>.config.system.build.toplevel`，结果链接放在 worktree 的 `result`（构建结果的 GC 根），构建的正是提议的配置；完成发 `Built(t id, s settings_diff, s closure_diff, s closure)`：`ely-settings.json` 的差异（JSON Patch）、`nix store diff-closures` 输出、结果的存储路径，供界面展示（PRD 4.3）；失败时结束提议，发 `Failed(t id, s log)`。
+- `Apply(t id, s closure)`：`closure` 必须与该提议 `Built` 给出的路径逐字相同，提议的父提交必须是当前的 `main`（之后 `main` 变过就要重新提议，不自动变基），否则 `Invalid`；这两项在要密码之前和通过之后各查一次。polkit 动作 `org.elyos.config.apply`，规则 `auth_admin`（每次都要认证，不保留），认证对话框的说明含提议 ID 与 `closure`；没有通过返回 `Denied`，提议留着。等密码没有时限，调用方要关掉自己的时限（libdbus、sd-bus 默认 25 秒）；调用方超时或不再等回复不等于撤销，认证通过后仍会切换，以结果信号和系统的实际状态为准。通过后返回，再把系统切换到 `closure`：先 `switch-to-configuration test`，再把系统 profile 设为它，再 `switch-to-configuration boot`；切换成功后 `main` 才快进到 `proposal/<id>` 并写上 note，结束提议，发 `Applied(t id)`；失败时也结束提议，发 `Failed`。
+- `Reject(t id)`：结束提议，发 `Rejected(t id)`；改名失败返回 `Failed`，不发信号，提议仍开着。
+- 后台自动更新（T69，TASKS.md D73）：`Upgrade() → t id` 只接受 root 的调用（定时器 `ely-upgrade.timer` 每天一次，`Persistent`，其服务 `ely-upgrade` 以 root 调用），同时只有一次，正在进行时返回 `Busy`。它建新提议的 worktree，`nix flake update elyos`；`flake.lock` 没变时结束提议，返回 0，不发信号；变了就提交（信息为 `proposal <id>`、空行、`upgrade`），发 `Proposed(id, "ely-upgrade", "", "[]")`（`patch` 为空的 JSON Patch：`ely-settings.json` 没变），返回 `id`；随后在后台 Build、Apply（不经 polkit，`Built` 的 `settings_diff` 为 `[]`）。返回之前的失败作为错误 `Failed` 返回给调用方；之后的失败结束提议，发 `Failed`。`flake.lock` 与 `ely-settings.json` 一样，只在 Apply 成功后进入 `main`。错误名前缀 `org.elyos.Config.Error.`：`Denied`、`Busy`、`Failed`、`Invalid`。
 - 结果信号 `Proposed`、`Built`、`Applied`、`Rejected`、`Failed`、`RolledBack` 是广播；elyd 订阅它们（匹配规则的 `sender` 为 `org.elyos.Config`，总线只送来该名持有者发的），据此更新 `config_proposals` 的状态并审计（第 4 节，T69a）：`Proposed` 在没有这一行时建行（`created_at` 为收到的时刻），`Built` 不改状态，其余改状态；要改状态的行不在时记错误日志，审计照写；每个信号都持清除的读锁。
 
 ### 失败回滚
 
-- 不变量：切换成功之前 `main` 不动；切换中任何一步失败，系统与 `main` 都停在上一代，发 `Failed(t id, s log)`，日志写两代的存储路径与失败的步骤。恢复上一代（T69 起）：`test` 失败时运行上一代的 `switch-to-configuration test`；设 profile 之后失败时先 `nix-env --rollback` 系统 profile，再运行上一代的 `boot` 与 `test`。T85 可再定稿并回写本节。`main` 已快进、写 note 失败时系统已是新一代，`Failed` 的日志写明。ely-configd 的单元不随切换重启（`restartIfChanged = false`），新版本在下次开机启动。
+- 不变量：切换成功之前 `main` 不动；切换中任何一步失败，系统与 `main` 都停在上一代，发 `Failed(t id, s log)`，日志写两代的存储路径与失败的步骤。恢复上一代（T69 起）：`test` 失败时运行上一代的 `switch-to-configuration test`；设 profile 之后失败时先 `nix-env --rollback` 系统 profile，再运行上一代的 `boot` 与 `test`。T85 可再定稿并回写本节。切换成功后 `main` 快进失败，或快进后写 note 失败时，系统已是新一代、不退回，`Failed` 的日志写明系统与失败的步骤。ely-configd 的单元不随切换重启（`restartIfChanged = false`），新版本在下次开机启动。
+- 结束提议的改名在 `Failed` 之前失败时，日志带上它，提议仍开着，可以再构建或拒绝；在 `Applied` 之前失败时，提议的顶端已在 `main` 里，不算开着。
+- 启动时、占用总线名之前依次：结束 `proposals/` 里顶端已在 `main` 里的提议（快进之后、改名之前中断留下的；要在 `main` 退回之前做，否则它又算开着），让 `main` 跟随运行中的系统（下一条），清理残余。前后两步失败只记错误日志，都不发信号。
 - 新一代启动失败，启动计数回到上一代（T68）。ely-configd 每次启动、占用总线名之前比较 `/run/current-system`（解析符号链接）与 `main` 的 note：不同就沿 `main` 的第一父提交往回找 note 等于运行中系统的最新提交，`git reset --hard` 把 `main` 退回到它，按被退回提交首行的 `proposal <id>` 逐个发 `RolledBack(t id, s log)`（日志写运行中的系统、原 note 与退回到的提交）。`main` 没有 note 时不动；找不到这样的提交时记错误日志，`main` 不动。这样下一次构建不会继续用失败的配置或输入。
 
 ## 7. MCP
@@ -252,3 +258,4 @@
 | 27 | 第 4、6 节：elyd 订阅配置通道的结果信号，`config.*` 审计的 `detail`（T69a）。 |
 | 28 | 第 3 节：开机菜单的 AI 代——引导项启动不作选择时会启动的那一项，支持 lanzaboote；所选的代由 `LoaderEntrySelected` 得知，取代内核参数 `ely.generation`，一次开机只执行一次；`generations.changed` 触发写引导项（T77a，D85）。 |
 | 29 | 第 1 节：`models.json` 的 `link`，模型以符号链接就位（T82，D91）。 |
+| 30 | 第 6 节：`Propose`、`Build`、`Apply`、`Reject` 的调用方、`Busy`、返回与信号的先后、失败后删去提议；过期的提议不能应用；设置校验表的范围；第 1 节：结果信号只送给 root、主人与 `elyd`（T84a，D94）。 |

@@ -1,0 +1,321 @@
+# The system configuration channel's proposals (PRD 4.6, T84a, TASKS.md D94, docs/elyd.md section 6): the owner proposes a change to ely-settings.json, builds it, confirms it with an administrator's password and the system switches to it; patches the options cannot take, other users, a closure that is not the proposal's and a base main has left are refused with the system and main as they were; other users get no signals; one change is under way at a time. The host flake's systems are this machine's specialisations (no build inside the VM).
+{ pkgs, self, ... }:
+if pkgs.stdenv.hostPlatform.isLinux then
+  pkgs.testers.runNixOSTest {
+    name = "config";
+    node.specialArgs = { inherit self; };
+    # Only the background upgrade, without the AI layer; elyd's user is there, as ely.storage makes it.
+    nodes.upgrades =
+      { self, lib, ... }:
+      {
+        imports = [ self.nixosModules.default ];
+        ely.config.enable = true;
+        nix.enable = lib.mkForce true;
+        environment.systemPackages = [ pkgs.git ];
+        system.switch.enable = true;
+        users = {
+          groups.elyd = { };
+          users = {
+            alice.isNormalUser = true;
+            elyd = {
+              isSystemUser = true;
+              group = "elyd";
+            };
+          };
+        };
+        specialisation.owned.configuration.ely.ai.owner = "alice";
+      };
+    nodes.machine =
+      {
+        self,
+        lib,
+        config,
+        ...
+      }:
+      {
+        imports = [ self.nixosModules.default ];
+        ely = {
+          config.enable = true;
+          packages = [ "python3Packages.pygments" ];
+          kernel.enable = true;
+          ai = {
+            enable = true;
+            owner = "alice";
+            models = import ./lib/models.nix { inherit pkgs; };
+          };
+        };
+        systemd.services.llama-cpp.serviceConfig.ExecStart =
+          lib.mkForce "${pkgs.python3.interpreter} ${./lib/inference-stub.py} ${config.ely.ai.socket} /run/ely-inference/hold";
+        nix = {
+          enable = true;
+          settings = {
+            # The stand-in's system is a symlink made by /bin/sh, which a sandbox would not have.
+            sandbox = false;
+            substituters = lib.mkForce [ ];
+            flake-registry = "";
+          };
+        };
+        system.switch.enable = true;
+        environment.systemPackages = [
+          pkgs.git
+          pkgs.glib
+          pkgs.sqlite
+        ];
+        users.users = {
+          alice = {
+            isNormalUser = true;
+            extraGroups = [ "wheel" ];
+            password = "alice's";
+          };
+          bob.isNormalUser = true;
+        };
+        specialisation.changed.configuration.environment.etc."ely-release".text = "changed";
+      };
+    testScript =
+      { nodes, ... }:
+      let
+        inherit (nodes.machine.specialisation) changed;
+      in
+      ''
+        import json
+        import shlex
+
+        original = "${nodes.machine.system.build.toplevel}"
+        changed = "${changed.configuration.system.build.toplevel}"
+        GIT = "git -c user.name=test -c user.email=test@localhost"
+        SETTINGS = {"ely": {"desktop": {"lock": {"idleSeconds": 300}}}}
+        # Its system by the settings' idleSeconds; exit 0 keeps sh from exec'ing ln, which Nix without a sandbox sometimes kills as it exits (TASKS.md D73 (6)).
+        HOST = '{ outputs = _: let seconds = (builtins.fromJSON (builtins.readFile ./ely-settings.json)).ely.desktop.lock.idleSeconds; in { nixosConfigurations.machine.config.system.build.toplevel = derivation { name = "system"; system = "${pkgs.stdenv.hostPlatform.system}"; builder = "/bin/sh"; args = [ "-c" "''${if seconds == 700 then "read go < /srv/hold; " else ""}/run/current-system/sw/bin/ln -s ''${if seconds == 13 then throw "thirteen is refused" else if seconds == 300 then "' + original + '" else "' + changed + '"} $out; exit 0" ]; }; }; }'
+        CALL = "busctl call org.elyos.Config /org/elyos/Config org.elyos.Config"
+
+        def seconds(value):
+            return json.dumps([{"op": "replace", "path": "/ely/desktop/lock/idleSeconds", "value": value}])
+
+        def call(user, method, *args):
+            return f"runuser -u {user} -- {CALL} {method} {shlex.join(str(a) for a in args)}"
+
+        def propose(patch, reason="", user="alice"):
+            return int(machine.succeed(call(user, "Propose", "ss", patch, reason)).split()[1])
+
+        def refused(why, command):
+            output = machine.fail(f"{command} 2>&1")
+            assert why in output, output
+
+        # Apply by alice, who types what `password` in /srv holds; busctl would give up after 25 s.
+        def confirmed(id, closure, password):
+            return f"env LC_ALL=C.UTF-8 ${pkgs.python3.interpreter} ${./lib/polkit-call.py} /srv/{password} /run/current-system/sw/bin/{CALL.replace('busctl', 'busctl --timeout=infinity', 1)} Apply ts {id} {closure}"
+
+        def apply(id, closure, password="right"):
+            return f"runuser -u alice -- {confirmed(id, closure, password)} 2>&1"
+
+        def build(id):
+            machine.succeed(call("alice", "Build", "t", id))
+            wait_for_signal(f"Built (uint64 {id}, ")
+
+        def main():
+            return machine.succeed("git -C /etc/nixos rev-parse main").strip()
+
+        def running():
+            return machine.succeed("readlink -f /run/current-system").strip()
+
+        # The signals `user` was sent, as gdbus prints them.
+        def signals(user):
+            return [line.split("org.elyos.Config.", 1)[1] for line in machine.succeed(f"journalctl -u listen-{user} -o cat").splitlines() if line.startswith("/org/elyos/Config: ")]
+
+        def wait_for_signal(start):
+            machine.wait_until_succeeds(f"journalctl -u listen-alice -o cat | grep -qF {shlex.quote('/org/elyos/Config: org.elyos.Config.' + start)}")
+
+        def proposals():
+            return machine.succeed("git -C /etc/nixos worktree list").count("\n") - 1, machine.succeed("git -C /etc/nixos for-each-ref --format='%(refname:short)' refs/heads/proposal").split()
+
+        def wait_for_status(id, status):
+            machine.wait_until_succeeds(f"runuser -u elyd -- sqlite3 -cmd '.timeout 5000' /ely/evolution/evolution.sqlite 'SELECT status FROM config_proposals WHERE id = {id}' | grep -qx {status}")
+
+        with subtest("The installer's host flake with its settings"):
+            machine.wait_for_unit("elyd.service")
+            machine.succeed("mkfifo -m 666 /srv/hold /srv/late && printf %s \"alice's\" > /srv/right && printf wrong > /srv/wrong")
+            machine.succeed(f"mkdir -p /etc/nixos && cd /etc/nixos && git init -b main && printf '%s' {shlex.quote(HOST)} > flake.nix && printf '%s' {shlex.quote(json.dumps(SETTINGS))} > ely-settings.json && git add . && {GIT} commit -m install")
+            machine.succeed(f"{GIT} -C /etc/nixos notes --ref ely-system add -m {original} main")
+            installed = main()
+            machine.succeed("systemctl restart ely-configd.service")
+            for user in ["alice", "bob"]:
+                machine.succeed(f"systemd-run --unit=listen-{user} --uid={user} /run/current-system/sw/bin/gdbus monitor --system --dest org.elyos.Config")
+                machine.wait_until_succeeds(f"journalctl -u listen-{user} -o cat | grep -q 'org.elyos.Config is owned by'")
+
+        with subtest("The schema has what a user can set, and ely.packages are installed"):
+            ely = json.loads(machine.succeed("cat /etc/ely/settings-schema.json"))["properties"]["ely"]["properties"]
+            assert ely["packages"]["type"] == "array" and "owner" in ely["ai"]["properties"], ely
+            assert "config" not in ely, ely
+            assert "socket" not in ely["ai"]["properties"] and "chat" not in ely["ai"]["properties"]["models"]["properties"], ely
+            machine.succeed("runuser -u alice -- pygmentize -V")
+
+        with subtest("Patches the settings cannot take are refused"):
+            for patch, why in [
+                ("{", "no JSON Patch"),
+                (seconds(300), "changes nothing"),
+                (seconds(0), "/ely/desktop/lock/idleSeconds"),
+                ('[{"op": "add", "path": "/ely/ai", "value": {"socket": "/tmp/socket"}}]', "socket"),
+                ('[{"op": "add", "path": "/ely/packages", "value": ["a b"]}]', "/ely/packages/0"),
+                ('[{"op": "add", "path": "/ely/config", "value": {"enable": false}}]', "config"),
+                ('[{"op": "add", "path": "/networking", "value": {}}]', "networking"),
+            ]:
+                refused(why, call("alice", "Propose", "ss", patch, ""))
+            assert proposals() == (0, [])
+
+        with subtest("Another user, root and a Skill run are refused"):
+            for user in ["bob", "root"]:
+                for method in [("Propose", "ss", seconds(600), ""), ("Build", "t", 1), ("Apply", "ts", 1, changed), ("Reject", "t", 1)]:
+                    refused("may not change the configuration", call(user, *method))
+            refused("Skill run", f"systemd-run --wait --pipe --uid=alice --unit=ely-skill-{'0' * 32} /run/current-system/sw/bin/{CALL} Propose ss {shlex.quote(seconds(600))} skill")
+            assert proposals() == (0, [])
+
+        with subtest("The owner's proposal is committed beside main and built"):
+            assert propose(seconds(600), "lock later") == 1
+            wait_for_signal("Proposed (uint64 1, 'unknown', 'lock later', ")
+            assert machine.succeed("git -C /etc/nixos log -1 --format=%B proposal/1").strip() == "proposal 1\n\nlock later"
+            assert json.loads(machine.succeed("git -C /etc/nixos show proposal/1:ely-settings.json"))["ely"]["desktop"]["lock"]["idleSeconds"] == 600
+            refused("has not been built", call("alice", "Apply", "ts", 1, changed))
+            build(1)
+            built = signals("alice")[-1]
+            assert '"op":"replace"' in built and '"value":600' in built and built.endswith(f"'{changed}')"), built
+            assert propose(seconds(900), "later still") == 2
+            build(2)
+
+        with subtest("Without the right closure and an administrator's password nothing is applied"):
+            for other in [original, changed + "/", changed.replace("/store/", "/store/./")]:
+                refused("was built as", call("alice", "Apply", "ts", 1, other))
+            refused("no proposal 7", call("alice", "Apply", "ts", 7, changed))
+            refused("was not authorized", call("alice", "Apply", "ts", 1, changed))
+            refused("was not authorized", apply(1, changed, "wrong"))
+            assert running() == original and main() == installed
+
+        with subtest("Confirmed with the password, the system switches and main moves"):
+            asked = machine.succeed(apply(1, changed))
+            assert "应用配置改动 #1。" in asked and f"版本路径：{changed}" in asked, asked
+            wait_for_signal("Applied (uint64 1,)")
+            assert running() == changed and machine.succeed("cat /etc/ely-release") == "changed"
+            assert machine.succeed("readlink -f /nix/var/nix/profiles/system").strip() == changed
+            assert machine.succeed("git -C /etc/nixos rev-parse main~1").strip() == installed
+            assert machine.succeed("git -C /etc/nixos notes --ref ely-system show main").strip() == changed
+            assert json.loads(machine.succeed("cat /etc/nixos/ely-settings.json"))["ely"]["desktop"]["lock"]["idleSeconds"] == 600
+            assert proposals() == (1, ["proposal/2"])
+            wait_for_status(1, "applied")
+            applied = main()
+
+        with subtest("A proposal from before main moved is refused and can be rejected"):
+            refused("main has changed since proposal 2", call("alice", "Apply", "ts", 2, changed))
+            machine.succeed(call("alice", "Reject", "t", 2))
+            wait_for_signal("Rejected (uint64 2,)")
+            assert proposals() == (0, [])
+            wait_for_status(2, "rejected")
+            refused("no proposal 2", call("alice", "Reject", "t", 2))
+
+        with subtest("A proposal that does not build is gone, with its log"):
+            assert propose(seconds(13)) == 3
+            machine.succeed(call("alice", "Build", "t", 3))
+            wait_for_signal("Failed (uint64 3, ")
+            assert "thirteen is refused" in signals("alice")[-1], signals("alice")
+            assert proposals() == (0, [])
+            assert running() == changed and main() == applied
+            wait_for_status(3, "failed")
+
+        with subtest("elyd may propose too"):
+            assert propose(seconds(1200), user="elyd") == 4
+            wait_for_signal("Proposed (uint64 4, 'elyd', ")
+            machine.succeed(call("elyd", "Reject", "t", 4))
+            wait_for_signal("Rejected (uint64 4,)")
+
+        with subtest("While one change is under way every other call is refused"):
+            assert propose(seconds(700)) == 5
+            machine.succeed(call("alice", "Build", "t", 5))
+            for command in [call("alice", "Propose", "ss", seconds(800), ""), call("alice", "Build", "t", 5), call("alice", "Apply", "ts", 5, changed), call("alice", "Reject", "t", 5), f"{CALL} Upgrade"]:
+                refused("another change is under way", command)
+            machine.succeed("echo go > /srv/hold")
+            wait_for_signal("Built (uint64 5, ")
+
+        with subtest("While the password is awaited others go on, and what they change is seen after it"):
+            assert propose(seconds(800)) == 6
+            build(6)
+            machine.succeed(f"systemd-run --unit=late --uid=alice -E PATH {confirmed(5, changed, 'late')}")
+            machine.wait_until_succeeds("journalctl -u late -o cat | grep -q 'Authenticating as'")
+            machine.succeed(apply(6, changed))
+            wait_for_signal("Applied (uint64 6,)")
+            applied = main()
+            machine.succeed("printf %s \"alice's\" > /srv/late")
+            machine.wait_until_succeeds("journalctl -u late -o cat | grep -q 'main has changed since proposal 5'")
+            assert main() == applied
+
+        # Refused as a proposal that has ended, whatever is left of it.
+        def ended(id):
+            for method in [("Build", "t", id), ("Apply", "ts", id, changed), ("Reject", "t", id)]:
+                refused(f"no proposal {id}", call("alice", *method))
+
+        # Keeps git from deleting the proposal's branch.
+        def lock(id):
+            return f"/etc/nixos/.git/refs/heads/proposal/{id}.lock"
+
+        with subtest("A rejection that cannot end the proposal leaves it open"):
+            machine.succeed("mkdir -p /var/lib/ely-configd/ended/5/kept")
+            refused("ending the proposal", call("alice", "Reject", "t", 5))
+            refused("main has changed since proposal 5", call("alice", "Apply", "ts", 5, changed))
+            machine.succeed("rm -r /var/lib/ely-configd/ended/5")
+
+        with subtest("A rejected proposal has ended though its branch is left, which the next start deletes"):
+            machine.succeed(f"touch {lock(5)}")
+            machine.succeed(call("alice", "Reject", "t", 5))
+            wait_for_signal("Rejected (uint64 5,)")
+            ended(5)
+            assert proposals() == (0, ["proposal/5"])
+            machine.succeed(f"rm {lock(5)} && systemctl restart ely-configd.service")
+            assert proposals() == (0, [])
+
+        with subtest("An applied proposal stays applied though its branch is left"):
+            assert propose(seconds(900)) == 7
+            build(7)
+            machine.succeed(f"touch {lock(7)}")
+            machine.succeed(apply(7, changed))
+            wait_for_signal("Applied (uint64 7,)")
+            wait_for_status(7, "applied")
+            ended(7)
+            assert proposals() == (0, ["proposal/7"])
+            wait_for_status(7, "applied")
+            machine.succeed(f"rm {lock(7)}")
+
+        with subtest("A proposal that failed to build stays failed though its branch is left"):
+            assert propose(seconds(13)) == 8
+            machine.succeed(f"touch {lock(8)}")
+            machine.succeed(call("alice", "Build", "t", 8))
+            wait_for_signal("Failed (uint64 8, ")
+            wait_for_status(8, "failed")
+            ended(8)
+            assert proposals() == (0, ["proposal/8"])
+            wait_for_status(8, "failed")
+            machine.succeed(f"rm {lock(8)}")
+
+        with subtest("Over a restart an open proposal stays open, and one that is in main is cleared"):
+            assert propose(seconds(600)) == 9
+            build(9)
+            machine.succeed("git -C /etc/nixos worktree add -b proposal/99 /var/lib/ely-configd/proposals/99 main")
+            ended(99)
+            machine.succeed("systemctl restart ely-configd.service")
+            assert proposals() == (1, ["proposal/9"])
+            machine.succeed(apply(9, changed))
+            wait_for_signal("Applied (uint64 9,)")
+            assert proposals() == (0, [])
+
+        with subtest("Without the AI layer elyd's user may propose nothing, and without an owner no one may"):
+            upgrades.succeed(f"mkdir -p /etc/nixos && cd /etc/nixos && git init -b main && {GIT} commit --allow-empty -m install && systemctl restart ely-configd.service")
+            for user in ["alice", "elyd"]:
+                assert "may not change the configuration" in upgrades.fail(f"{call(user, 'Propose', 'ss', '[]', "")} 2>&1")
+            upgrades.succeed("/run/current-system/specialisation/owned/bin/switch-to-configuration test && systemctl restart ely-configd.service")
+            assert "may not change the configuration" in upgrades.fail(f"{call('elyd', 'Propose', 'ss', '[]', "")} 2>&1")
+            assert "reading the settings" in upgrades.fail(f"{call('alice', 'Propose', 'ss', '[]', "")} 2>&1")
+
+        with subtest("Another user got none of the signals"):
+            assert len(signals("alice")) == 24, signals("alice")
+            assert machine.succeed("systemctl is-active listen-bob").strip() == "active"
+            assert signals("bob") == [], signals("bob")
+      '';
+  }
+else
+  null
