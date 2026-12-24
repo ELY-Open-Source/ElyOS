@@ -18,6 +18,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
     nodes = {
       machine = {
         imports = [ desktop.node ];
+        # Stands in for Hyprland's own, which comes after it in Hyprland's PATH, and leaves a file whenever it is started.
+        environment.systemPackages = [
+          (lib.hiPrio (pkgs.writeShellScriptBin "hyprland-update-screen" "echo \"$*\" >> ~/news-started"))
+        ];
         systemd.tmpfiles.rules = [
           "d /home/alice/.config 0755 alice users -"
           "d /home/alice/.config/hypr 0755 alice users -"
@@ -82,6 +86,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("The password typed on the login screen starts the session for that user"):
           greeter_login(machine, PASSWORD)
           wait_for_shell(machine)
+
+      with subtest("Hyprland shows no window with its own news at the login it would"):
+          # It wrote 0.0.0 at the user's first login, and at the second its version, right before it starts that program; the shell, up by now, starts later.
+          assert machine.succeed("cat /home/alice/.local/share/hyprland/lastVersion").strip() == "${pkgs.hyprland.version}"
+          machine.fail("test -e /home/alice/news-started")
 
       assert_shell_kept(machine, since=since)
       machine.shutdown()

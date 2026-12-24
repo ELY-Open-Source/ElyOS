@@ -26,6 +26,8 @@ let
   };
   hyprlandConfig = pkgs.writeText "hyprland.lua" ''
     ${design.hyprlandLua}
+    -- Hyprland's own news window opens at a user's second login and after an update to a new major or minor version.
+    hl.config({ ecosystem = { no_update_news = true } })
     hl.plugin.load(${lua "${plugin}/lib/ely-hyprland.so"})
     ${bind "SUPER + Space" (ipc "launcher" "toggle") ""}${
       bind "SUPER + Super_L" (ipc "launcher" "toggle") "{ release = true }"
