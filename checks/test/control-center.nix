@@ -200,6 +200,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           machine.succeed("printf '#!/bin/sh\\necho \"%s\" >&2\\nexit 1\\n' \"$(printf 'NetworkManager refused the request. %.0s' $(seq 30))\" > /run/ely-test-nmcli && chmod 755 /run/ely-test-nmcli")
           nmcli = replace_command("nmcli", "/run/ely-test-nmcli")
           found = open_settled()
+          content = found["scroll"]["content"]
           click(on_screen(found["rects"]["wifi"]))
           found = wait_state(lambda found: found["error"] != "" and found["settled"] and found["scroll"]["content"] > found["scroll"]["height"])
           assert found["scroll"]["y"] == 0, found["scroll"]
@@ -211,8 +212,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
           for _ in range(10):
               machine.send_monitor_command("mouse_move 0 0 1")
           wait_state(lambda found: found["scroll"]["y"] == 0)
-          # The second error, for the focus test, once the first has gone and the tile stays where the click goes.
-          found = wait_state(lambda found: found["error"] == "" and found["settled"])
+          # The second error, for the focus test, once the first has gone and the page has shrunk with it, a frame later: the tile stays where the click goes.
+          found = wait_state(lambda found: found["error"] == "" and found["settled"] and found["scroll"]["content"] == content)
           click(on_screen(found["rects"]["wifi"]))
           wait_state(lambda found: found["error"] != "" and found["scroll"]["content"] > found["scroll"]["height"])
           found = tab_to("volume")
