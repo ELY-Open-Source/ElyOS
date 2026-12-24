@@ -78,7 +78,7 @@ if office != null then
           (x, y), (width, height) = client["at"], client["size"]
           opening = wait_for_drawn(baseline, (x, y, width, height))
           # ElyOffice's crates/ely-office/src/open.rs logs this once the engine has loaded the file into a tab.
-          log = wait_for_output(machine, "cat /tmp/ely-office.log", lambda output: "ely-doc: opened plan.odt as tab" in output, whole=True)
+          log = wait_for_output(machine, "cat /tmp/ely-office.log", lambda output: "ely-doc: opened plan.odt as tab" in output)
           machine.log(log)
           picture = wait_for_drawn(opening, (x, y, width, height))
           picture.save(os.path.join(machine.out_dir, "office.png"))

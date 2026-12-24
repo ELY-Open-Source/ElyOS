@@ -79,7 +79,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def played():
           """The shell's log lines about sounds, oldest first."""
-          _, lines = whole_execute(machine, "journalctl --no-pager -b -o cat -t ely-shell | grep -oE '(notifications|osd): (played|canberra-gtk-play|a sound is playing|cannot start canberra).*'")
+          _, lines = machine.execute("journalctl --no-pager -b -o cat -t ely-shell | grep -oE '(notifications|osd): (played|canberra-gtk-play|a sound is playing|cannot start canberra).*'")
           return lines.splitlines()
 
       def record(name, act):

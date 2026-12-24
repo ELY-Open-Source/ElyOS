@@ -86,7 +86,14 @@
           dir = ./checks;
           inherit stages;
           args = {
-            pkgs = nixpkgs.legacyPackages.${system};
+            # The VM tests' driver, without the loss of long command output (TASKS.md T79d).
+            pkgs = nixpkgs.legacyPackages.${system}.extend (
+              _: prev: {
+                nixos-test-driver = prev.nixos-test-driver.overrideAttrs (old: {
+                  patches = (old.patches or [ ]) ++ [ ./checks/lib/test-driver-output.patch ];
+                });
+              }
+            );
             inherit lib self;
           };
         }

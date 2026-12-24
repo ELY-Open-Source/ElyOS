@@ -56,7 +56,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
     testScript = ''
       import json
       import shlex
-      ${builtins.readFile ./lib/whole-output.py}
 
       HOME = "/home/alice"
       PLAN = f"{HOME}/Documents/plan.md"
@@ -174,7 +173,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert not any("before-wipe" in path for path in paths), paths
 
       with subtest("No log holds a file's path or text"):
-          logged = whole_output(on, "journalctl -b --no-pager -o cat")
+          logged = on.succeed("journalctl -b --no-pager -o cat")
           for secret in ("ely-text-marker", "ely-mail-marker", "ely-tag-marker", "plan.md", "1:2,S"):
               assert secret not in logged, [line for line in logged.splitlines() if secret in line]
 

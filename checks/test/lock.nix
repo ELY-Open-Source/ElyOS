@@ -314,7 +314,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert lock_units(node) == [], lock_units(node)
 
       def check_no_secrets(node):
-          journal = whole_output(node, "journalctl --no-pager -o cat")
+          journal = node.succeed("journalctl --no-pager -o cat")
           # The lock units ran with PAM debugging switched on.
           assert "QT_LOGGING_RULES=quickshell.service.pam.debug=true" in node.succeed(user_shell("systemctl --user show-environment"))
           # The journal is read for real: it has the lock unit's own lines.
@@ -323,7 +323,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           node.log(f"shell logs: {logs}")
           assert logs, "no shell log found"
           # QS_CONFIG_PATH selects a config, which `qs log` refuses together with a log file.
-          texts = [whole_output(node, user_shell("env -u QS_CONFIG_PATH " + qs_line("log", "--no-color", path))) for path in logs]
+          texts = [node.succeed(user_shell("env -u QS_CONFIG_PATH " + qs_line("log", "--no-color", path))) for path in logs]
           # The logs are read for real: some lock process logged an unlock.
           assert any("lock: authentication succeeded" in text for text in texts), logs
           # PAM's own diagnostic is for the card only.
@@ -336,7 +336,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       # Run one VM at a time so 4-vCPU hosts do not contend across three simultaneous desktops.
       machine.start()
       wait_for_shell(machine)
-      wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: [line.split("qml: ", 1)[1] for line in log.splitlines() if "qml: idle: " in line] == ["idle: setting logind's idle hint to false"], whole=True)
+      wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda log: [line.split("qml: ", 1)[1] for line in log.splitlines() if "qml: idle: " in line] == ["idle: setting logind's idle hint to false"])
 
       with subtest("Hyprland keeps misc:allow_session_lock_restore off"):
           restore_option(False)
@@ -556,7 +556,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           shell_state(machine, lambda state: state["instance"] != instance and state["running"])
           lock_state(machine, shown)
           machine.succeed("pkill -f 'while :; do hyprctl'")
-          samples = whole_output(machine, f"cat {LOCKED_LOG}").splitlines()
+          samples = machine.succeed(f"cat {LOCKED_LOG}").splitlines()
           machine.log(f"{len(samples)} lock samples")
           assert len(samples) > 10 and set(samples) == {"true"}, sorted(set(samples))
           assert lock_pids(machine) == pids, (lock_pids(machine), pids)
@@ -621,7 +621,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_locked(machine, False)
           machine.wait_until_fails(LOCK, timeout=60)
           assert lock_units(machine) == [], lock_units(machine)
-          assert "lock: cannot confirm the unlock" in whole_output(machine, "journalctl --no-pager -o cat")
+          assert "lock: cannot confirm the unlock" in machine.succeed("journalctl --no-pager -o cat")
           ipc_void("lock", "lock")
           wait_locked(machine, True)
           lock_state(machine, shown)
@@ -637,7 +637,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           wait_locked(machine, False)
           machine.wait_until_fails(LOCK, timeout=60)
           assert lock_units(machine) == [], lock_units(machine)
-          assert "lock: cannot confirm the unlock: cannot start hyprctl locked" in whole_output(machine, "journalctl --no-pager -o cat")
+          assert "lock: cannot confirm the unlock: cannot start hyprctl locked" in machine.succeed("journalctl --no-pager -o cat")
           ipc_void("lock", "lock")
           wait_locked(machine, True)
           lock_state(machine, shown)
@@ -715,11 +715,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
               except Exception:
                   machine.log("removeScreen log: " + machine.execute("cat /tmp/ely-remove-screen.log 2>&1")[1])
                   raise
-              helper_log = whole_output(machine, "cat /tmp/ely-remove-screen.log")
+              helper_log = machine.succeed("cat /tmp/ely-remove-screen.log")
               machine.log(helper_log)
               assert "ERROR:" not in helper_log and "Traceback" not in helper_log and "ok" in helper_log.splitlines(), helper_log
               # Journal lines carry the level and colour codes before `lock:`; surfaces left when the process exits log their end after the release.
-              order = re.findall(r"lock: (the surface on \S+ (?:faded|is gone)|unlocking the session)", whole_output(machine, "cat /tmp/ely-lock-journal"))
+              order = re.findall(r"lock: (the surface on \S+ (?:faded|is gone)|unlocking the session)", machine.succeed("cat /tmp/ely-lock-journal"))
               machine.succeed("rm -f /tmp/ely-remove-screen.log /tmp/ely-lock-journal")
               assert "unlocking the session" in order, order
               order = order[:order.index("unlocking the session") + 1]
@@ -836,7 +836,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               raise
           lock_state(idle, shown)
           wait_for_output(idle, "busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager IdleHint", lambda output: output == "b true\n")
-          assert (hints := [line.split("qml: ", 1)[1] for line in whole_output(idle, user_shell(qs_line("log", "--no-color"))).splitlines() if "qml: idle: " in line])[:4] == [f"idle: setting logind's idle hint to {value}" for value in ["false", "true", "false", "true"]] and all(hint.startswith("idle: setting logind's idle hint to ") for hint in hints), hints
+          assert (hints := [line.split("qml: ", 1)[1] for line in idle.succeed(user_shell(qs_line("log", "--no-color"))).splitlines() if "qml: idle: " in line])[:4] == [f"idle: setting logind's idle hint to {value}" for value in ["false", "true", "false", "true"]] and all(hint.startswith("idle: setting logind's idle hint to ") for hint in hints), hints
 
       with subtest("An unlock that outlasts idleSeconds with no input after the password locks the session again once it completes, also while something keeps the ended lock unit loaded, and the password unlocks it"):
           idle.succeed(f"mkfifo -m 666 {PAM_GATE}")
@@ -876,7 +876,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           shell_state(idle, lambda state: state["running"])
           assert lock_units(idle) == [unit] and lock_pids(idle) == pids, (lock_units(idle), lock_pids(idle))
           # The new shell's idle monitor times out under the lock it took, and asks for none.
-          wait_for_output(idle, user_shell(qs_line("log", "--no-color")), lambda log: lock_lines(log)[-1:] == ["lock: the lock screen is already starting or running"], whole=True)
+          wait_for_output(idle, user_shell(qs_line("log", "--no-color")), lambda log: lock_lines(log)[-1:] == ["lock: the lock screen is already starting or running"])
           idle.succeed(f"mkfifo -m 666 {PAM_GATE}")
           idle.succeed(f"mv {PAM_FILE} {PAM_FILE}.ely-test && cat > {PAM_FILE} <<'EOF'\n{GATED}EOF")
           seen = len(shell_lines(idle))

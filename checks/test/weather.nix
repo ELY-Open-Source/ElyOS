@@ -122,7 +122,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       UPDATED = re.compile(re.escape(STRINGS["weather.updated"]).replace(re.escape("{time}"), r"(\d{2}:\d{2})"))
 
       def requests():
-          return whole_output(machine, f"cat {REQUESTS} 2>/dev/null || true").splitlines()
+          return machine.succeed(f"cat {REQUESTS} 2>/dev/null || true").splitlines()
 
       def popout_lines():
           return [line["text"] for line in bar_state()["popout"]["lines"]]

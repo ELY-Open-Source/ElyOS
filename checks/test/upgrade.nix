@@ -57,7 +57,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ''
         import json
         import shlex
-        ${builtins.readFile ./lib/whole-output.py}
 
         original = "${nodes.machine.system.build.toplevel}"
         upgraded = "${upgraded.configuration.system.build.toplevel}"
@@ -81,7 +80,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
         def signals():
             found = []
-            for line in whole_output(machine, "journalctl -u config-signals -o cat").splitlines():
+            for line in machine.succeed("journalctl -u config-signals -o cat").splitlines():
                 if line.startswith("signal ") and "interface=org.elyos.Config;" in line:
                     found.append([line.split("member=")[1]])
                 elif line.startswith("signal "):
@@ -154,7 +153,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert failed[:2] == ["Failed", "uint64 3"], failed
             assert failed[2].startswith(f'string "test {broken}: '), failed
             # The signal's log spans lines; ely-configd's error log has all of it.
-            logged = whole_output(machine, "journalctl -u ely-configd -o cat")
+            logged = machine.succeed("journalctl -u ely-configd -o cat")
             assert f"running {upgraded}, built {broken}" in logged, logged
             assert running() == upgraded
             assert machine.succeed("readlink -f /nix/var/nix/profiles/system").strip() == upgraded

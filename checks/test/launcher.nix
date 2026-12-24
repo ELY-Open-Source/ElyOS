@@ -307,7 +307,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           return wait_state(lambda state: state["shown"] and state["focused"] and state["query"] == "")
 
       def launcher_log():
-          return [line for line in whole_output(machine, user_shell(qs_line("log", "--no-color"))).splitlines() if "launcher: " in line]
+          return [line for line in machine.succeed(user_shell(qs_line("log", "--no-color"))).splitlines() if "launcher: " in line]
 
       # The drawer's motions in the shell's log since `start` launcher lines: kind, how it ended and its frames as [ms, reach].
       def drawer_motions(start):
@@ -364,7 +364,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       # The shell's own log: the launcher's QML must not warn. IpcHandler reports its read-only `shown` property this way, as for other modules.
       def check_log():
-          log = whole_output(machine, user_shell(qs_line("log")))
+          log = machine.succeed(user_shell(qs_line("log")))
           machine.log(log)
           warnings = [line for line in log.splitlines() if "@modules/launcher/" in line and 'Signal detected: "shownChanged"' not in line]
           assert warnings == [], warnings
@@ -461,7 +461,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
                   open_with_keys()
                   wait_state(lambda state: state["settled"])
                   close_with_esc()
-                  wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda _: len(drawer_motions(start)) == 2, whole=True)
+                  wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda _: len(drawer_motions(start)) == 2)
                   motions = drawer_motions(start)
                   assert [motion[:2] for motion in motions] == [("open", "ended"), ("close", "ended")], motions
                   opens.append(motions[0][2])

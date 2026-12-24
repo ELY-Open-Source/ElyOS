@@ -201,7 +201,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       ''
         import json
         import shlex
-        ${builtins.readFile ./lib/whole-output.py}
 
         machine.wait_for_unit("elyd.service")
         for user in ("ely", "guest"):
@@ -344,7 +343,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert status != 0 and error in output, (method, args, status, output)
 
         def requests():
-            return [json.loads(line) for line in whole_output(machine, "cat /var/lib/ely-test-cloud/requests.jsonl").splitlines()]
+            return [json.loads(line) for line in machine.succeed("cat /var/lib/ely-test-cloud/requests.jsonl").splitlines()]
 
         def local_only(enabled):
             machine.succeed(as_unit("ely", SETTINGS, f"busctl --system call org.elyos.Ely /org/elyos/Ely org.elyos.Ely.Chat SetLocalOnly b {str(enabled).lower()}"))
@@ -385,7 +384,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.succeed(f"grep -rqF {CREDENTIAL} /var/lib/ely-test-cloud")
             status, output = machine.execute(f"grep -rlF {CREDENTIAL} /ely")
             assert status == 1, (status, output)
-            assert CREDENTIAL not in whole_output(machine, "journalctl --no-pager")
+            assert CREDENTIAL not in machine.succeed("journalctl --no-pager")
 
         with subtest("A provider's HTTP error ends the turn with its status, a reply that is no event stream or holds an event that is no chat completion chunk ends it as stream without reaching the log, and a leading byte order mark is read past"):
             status, lines = turn("s-errors", "unauthorized", {"provider": "stub", "credential": CREDENTIAL})
@@ -401,7 +400,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             status, lines = turn("s-errors", "leak", {"provider": "stub", "credential": CREDENTIAL})
             assert status == 0 and lines[-1] == {"signal": "Failed", "args": ["stream"]}, lines
             assert {"sent": "sk-echoed-7c2e"} in requests()
-            assert "sk-echoed-7c2e" not in whole_output(machine, "journalctl --no-pager")
+            assert "sk-echoed-7c2e" not in machine.succeed("journalctl --no-pager")
 
         with subtest("With local only on, a cloud turn is denied and audited and nothing reaches the provider, through a restart; a local provider's redirect is not followed; local turns go on"):
             assert read_local_only() == "b false"

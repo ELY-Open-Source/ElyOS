@@ -1,0 +1,99 @@
+--- a/test_driver/machine/__init__.py
++++ b/test_driver/machine/__init__.py
+@@ -248,6 +248,12 @@ def retry(
+         )
+ 
+ 
++# Where a QEMU machine keeps the output of the last command, in base64.
++OUTPUT_FILE = "/run/nixos-test-driver-output"
++# The bytes of it read at a time; a socket the driver does not read holds 100352.
++OUTPUT_CHUNK = 32768
++
++
+ class QemuStartCommand:
+     """This class knows how to append the necessary
+     runtime qemu options as determined by a particular test driver
+@@ -1255,12 +1261,14 @@ class QemuMachine(BaseMachine):
+         """Build the line that runs `command` over the shell of the machine.
+ 
+         The command runs with strict shell options, and its output gets
+-        base64-encoded so that it can be read back as a single line:
++        base64-encoded into a file. The line it prints has the exit status of
++        the command, that of base64, the size of the file and its first bytes;
++        `_execute` reads the rest:
+ 
+         >>> print(QemuMachine._shell_command("echo 'hi'", dt.timedelta(seconds=10)))
+-        timeout 10.0 bash -c 'set -euo pipefail; echo '"'"'hi'"'"'' | (base64 -w 0; echo)
++        timeout 10.0 bash -c 'set -euo pipefail; echo '"'"'hi'"'"'' | base64 -w 0 > /run/nixos-test-driver-output; echo "${PIPESTATUS[*]} $(stat -c %s /run/nixos-test-driver-output) $(head -c 32768 /run/nixos-test-driver-output)"
+         >>> print(QemuMachine._shell_command("true", None).strip())
+-        bash -c 'set -euo pipefail; true' | (base64 -w 0; echo)
++        bash -c 'set -euo pipefail; true' | base64 -w 0 > /run/nixos-test-driver-output; echo "${PIPESTATUS[*]} $(stat -c %s /run/nixos-test-driver-output) $(head -c 32768 /run/nixos-test-driver-output)"
+         """
+         # Always run command with shell opts
+         command = f"set -euo pipefail; {command}"
+@@ -1271,7 +1279,10 @@ class QemuMachine(BaseMachine):
+ 
+         # While sh is bash on NixOS, this is not the case for every distro.
+         # We explicitly call bash here to allow for the driver to boot other distros as well.
+-        return f"{timeout_str} bash -c {shlex.quote(command)} | (base64 -w 0; echo)"
++        return (
++            f"{timeout_str} bash -c {shlex.quote(command)} | base64 -w 0 > {OUTPUT_FILE}; "
++            f'echo "${{PIPESTATUS[*]}} $(stat -c %s {OUTPUT_FILE}) $(head -c {OUTPUT_CHUNK} {OUTPUT_FILE})"'
++        )
+ 
+     def _execute(
+         self,
+@@ -1283,22 +1294,42 @@ class QemuMachine(BaseMachine):
+         self.connect()
+ 
+         assert self.shell
+-        self.shell.send(f"{self._shell_command(command, timeout)}\n".encode())
+-
++        line = self._shell_command(command, timeout)
+         if not check_output:
++            # Nobody would read a reply, and the next command would take it for its own.
++            self.shell.send(f"{{ {line}; }} > /dev/null\n".encode())
+             return (-2, "")
++        self.shell.send(f"{line}\n".encode())
++
++        reply = self._next_newline_closed_block_from_shell().rstrip("\n")
++        if not check_return and not reply:
++            # The machine is gone.
++            return (-1, "")
++        rc, encoded, size, output = reply.split(" ", 3)
++        if encoded != "0":
++            raise MachineError(
++                f"base64 exited with {encoded} on the output of {command!r}"
++            )
+ 
+-        # Get the output
+-        output = base64.b64decode(self._next_newline_closed_block_from_shell())
++        # QEMU drops what the guest writes to a virtconsole while the socket to
++        # the driver is full (flush_buf in hw/char/virtio-console.c), so no more
++        # than fits is asked for before the last of it has arrived.
++        expected = min(int(size), OUTPUT_CHUNK)
++        while len(output) == expected and expected < int(size):
++            self.shell.send(
++                f"tail -c +{expected + 1} {OUTPUT_FILE} | head -c {OUTPUT_CHUNK}; echo\n".encode()
++            )
++            output += self._next_newline_closed_block_from_shell().rstrip("\n")
++            expected = min(int(size), expected + OUTPUT_CHUNK)
++        if len(output) != expected:
++            raise MachineError(
++                f"{len(output)} of {expected} bytes arrived of the output of {command!r}"
++            )
+ 
++        text = base64.b64decode(output)
+         if not check_return:
+-            return (-1, output.decode())
+-
+-        # Get the return code
+-        self.shell.send(b"echo ${PIPESTATUS[0]}\n")
+-        rc = int(self._next_newline_closed_block_from_shell().strip())
+-
+-        return (rc, output.decode(errors="replace"))
++            return (-1, text.decode())
++        return (int(rc), text.decode(errors="replace"))
+ 
+     @warnings.deprecated("Use the SSH backdoor instead")
+     def shell_interact(self, address: str | None = None) -> None:

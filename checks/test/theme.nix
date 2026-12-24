@@ -273,7 +273,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
               md5 = record(f"{box[0]},{box[1]} {box[2]}x{box[3]}", start_shell, 0.5)["md5"] if with_recording else None
               if not with_recording:
                   start_shell()
-              journal = wait_for_output(machine, f"journalctl --no-pager -o short-monotonic -t ely-shell --after-cursor={shlex.quote(cursor)} | grep -v WARN | grep -A1000 -m1 'Launching config'", lambda output: re.search(r"bar: bar on \S+ showing", output) is not None, whole=True)
+              journal = wait_for_output(machine, f"journalctl --no-pager -o short-monotonic -t ely-shell --after-cursor={shlex.quote(cursor)} | grep -v WARN | grep -A1000 -m1 'Launching config'", lambda output: re.search(r"bar: bar on \S+ showing", output) is not None)
               machine.log(journal)
               logged = re.search(r"first appearance ended; frames (\[.*\])$", journal, re.M)
               assert logged is not None, journal

@@ -43,7 +43,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
 
       def notes():
           """What ely-shell itself wrote to the journal; the shell's own output shares the identifier."""
-          return [line for line in whole_output(machine, "journalctl -b --no-pager -o cat -t ely-shell").splitlines() if line.startswith("ely-shell: ")]
+          return [line for line in machine.succeed("journalctl -b --no-pager -o cat -t ely-shell").splitlines() if line.startswith("ely-shell: ")]
 
       def notes_until(seen, last):
           """The notes after the first seen ones, once the last of them satisfies last; journald gets them after the supervisor wrote them."""
@@ -60,7 +60,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def journal_entries(command, text):
           """The entries of the journalctl -o json command whose message contains text, once there is one."""
           found = lambda output: [entry for entry in map(json.loads, output.splitlines()) if text in message(entry)]
-          return found(wait_for_output(machine, command, lambda output: found(output) != [], whole=True))
+          return found(wait_for_output(machine, command, lambda output: found(output) != []))
 
       def start_shell():
           dispatch('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")')

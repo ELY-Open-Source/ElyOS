@@ -215,9 +215,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
           [bubble] = wait_bubbles(lambda found: len(found) == 1 and found[0]["settled"])
           assert bubble["icon"] == "", bubble
           # The refusal is logged without the URL, which may carry credentials.
-          log = wait_for_output(machine, user_shell(f"{QS} log --no-color 2>&1"), lambda output: "is neither a file nor an icon name" in output, whole=True)
+          log = wait_for_output(machine, user_shell(f"{QS} log --no-color 2>&1"), lambda output: "is neither a file nor an icon name" in output)
           assert secret not in log
-          assert secret not in whole_output(machine, "journalctl --no-pager")
+          assert secret not in machine.succeed("journalctl --no-pager")
           local = bus_notify("本地图标", icon=IMAGE, timeout=0)
           uri = bus_notify("文件 URI 图标", icon=f"file://{IMAGE}", timeout=0)
           shown = wait_bubbles(lambda found: len(found) == 3)
@@ -255,7 +255,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           watch_actions()
           notification_id = click_resident_action("常驻通知")
           wait_notif("0", "popupCount")
-          wait_for_output(machine, "cat /tmp/actions", lambda output: f"uint32 {notification_id}" in output and 'string "act"' in output, whole=True)
+          wait_for_output(machine, "cat /tmp/actions", lambda output: f"uint32 {notification_id}" in output and 'string "act"' in output)
           assert latest()["summary"] == "常驻通知", latest()
           count = prop("historyCount")
           assert bus_notify("常驻已更新", replaces=notification_id, actions=[("act", "执行")], hints=[("resident", "b", "true")], timeout=0) == notification_id

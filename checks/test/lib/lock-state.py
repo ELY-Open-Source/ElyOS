@@ -26,7 +26,7 @@ def lock_lines(log):
 
 def shell_lines(node, seen=0, count=0, shell=user_shell):
     """The main shell's lock: lines after its first seen ones, waiting for count of them; its idle monitor logs each change of isIdle."""
-    log = wait_for_output(node, shell(qs_line("log", "--no-color")), lambda log: len(lock_lines(log)) >= seen + count, whole=True)
+    log = wait_for_output(node, shell(qs_line("log", "--no-color")), lambda log: len(lock_lines(log)) >= seen + count)
     return lock_lines(log)[seen : seen + count] if count else lock_lines(log)[seen:]
 
 def idle_unlock(node, password, shell=user_shell):
@@ -61,7 +61,7 @@ def settled(state):
 
 def card_motions():
     """The lock card's motions every lock process logged so far, oldest first: (kind, frames); the square's are [ms, rotation, width, height], the card's [ms, right edge, bottom edge]."""
-    journal = whole_output(machine, "journalctl --no-pager -o cat")
+    journal = machine.succeed("journalctl --no-pager -o cat")
     return [(kind, json.loads(frames)) for kind, frames in re.findall(r"lock: card (square|expand|shrink) ended; frames (\[.*\])", journal)]
 
 def journal_mark():

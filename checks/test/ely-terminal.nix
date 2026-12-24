@@ -48,7 +48,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           assert machine.succeed(f"cat /proc/{shell}/comm").strip() in ("bash", "zsh", "fish"), shell
           (x, y), (width, height) = client["at"], client["size"]
           picture = wait_for_drawn(baseline, (x, y, width, height))
-          output = whole_output(machine, "cat /tmp/ely-terminal.log")
+          output = machine.succeed("cat /tmp/ely-terminal.log")
           machine.log(output)
           # Its Git panel runs git, which the package puts on its PATH.
           assert "did not start" not in output, output

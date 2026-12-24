@@ -53,7 +53,7 @@
 
     # The shell's log lines that contain text.
     def log_lines(text):
-        return [line for line in whole_output(machine, user_shell(qs_line("log", "--no-color"))).splitlines() if text in line]
+        return [line for line in machine.succeed(user_shell(qs_line("log", "--no-color"))).splitlines() if text in line]
 
     # Mounts replacement over the executable the session finds as name, until restore_command.
     def replace_command(name, replacement):

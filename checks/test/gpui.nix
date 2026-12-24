@@ -47,11 +47,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
           try:
               clients = wait_json("hyprctl -i 0 -j clients", lambda clients: any(c["class"] == "ely-gpui-probe" and c["mapped"] for c in clients))
               mapped = time.monotonic()
-              logged = re.search(r"ely-gpui-probe: background #([0-9a-f]{6})", wait_for_output(machine, f"cat {LOG}", lambda output: "background #" in output, whole=True))
+              logged = re.search(r"ely-gpui-probe: background #([0-9a-f]{6})", wait_for_output(machine, f"cat {LOG}", lambda output: "background #" in output))
           finally:
               machine.log(machine.succeed(f"cat {LOG}"))
           assert logged is not None, "the probe logged no background colour"
-          assert "omarchy: wearing elyos, Dark" in whole_output(machine, f"cat {LOG}"), "the probe does not wear ElyOS's theme"
+          assert "omarchy: wearing elyos, Dark" in machine.succeed(f"cat {LOG}"), "the probe does not wear ElyOS's theme"
           background = logged.group(1)
           client = next(c for c in clients if c["class"] == "ely-gpui-probe")
           (x, y), (width, height) = client["at"], client["size"]

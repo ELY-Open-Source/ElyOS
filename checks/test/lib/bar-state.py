@@ -22,11 +22,11 @@ def log_since_cmd(cursor):
     return f"journalctl --no-pager -q -t ely-shell -o cat --after-cursor={shlex.quote(cursor)}"
 
 def log_since(cursor):
-    return whole_output(machine, log_since_cmd(cursor))
+    return machine.succeed(log_since_cmd(cursor))
 
 # Full ely-shell log of this boot.
 def shell_log():
-    return whole_output(machine, "journalctl --no-pager -b -t ely-shell -o cat")
+    return machine.succeed("journalctl --no-pager -b -t ely-shell -o cat")
 
 # A popout is no wider than a preview and its lines end inside its padding; a line longer than its room elides, and a line starting with each text in `long` is among those.
 def check_lines(popout, long):

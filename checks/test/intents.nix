@@ -69,7 +69,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       import json
       import re
       import shlex
-      ${builtins.readFile ./lib/whole-output.py}
 
       HOME = "/home/alice"
       CALENDAR = f"{HOME}/.calendars/work/review.ics"
@@ -106,7 +105,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def shows(title):
           stored = [None] if title is None else rows(f"SELECT id, created_at AS created, title FROM intents WHERE title = '{title}'")
           def last(last_try):
-              shown = [json.loads(line)["intent"] for line in whole_output(machine, f"cat {BRIDGE}").splitlines() if "intent" in json.loads(line)]
+              shown = [json.loads(line)["intent"] for line in machine.succeed(f"cat {BRIDGE}").splitlines() if "intent" in json.loads(line)]
               return shown[-1:] == stored
           retry(last, timeout=datetime.timedelta(seconds=60))
 
@@ -216,7 +215,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Neither elyd, ely-agent nor the bridge logs an intent's title, a conversation's text, a model's answer or an event file"):
           # The bridge logs reach the journal; the model's bad answer and the unparsed event were awaited above.
           machine.succeed("journalctl -b --no-pager -o cat _SYSTEMD_USER_UNIT=ely-shell.service --grep 'the current intent is set'")
-          logged = whole_output(machine, "journalctl -b --no-pager -o cat -u elyd.service -u llama-cpp.service") + whole_output(machine, "journalctl -b --no-pager -o cat _SYSTEMD_USER_UNIT=ely-shell.service _SYSTEMD_USER_UNIT=ely-agent.service")
+          logged = machine.succeed("journalctl -b --no-pager -o cat -u elyd.service -u llama-cpp.service") + machine.succeed("journalctl -b --no-pager -o cat _SYSTEMD_USER_UNIT=ely-shell.service _SYSTEMD_USER_UNIT=ely-agent.service")
           for secret in ("Plan the trip", "book the trains", "Ship the release", "Budget review", "Draft the summary", "ely-secret-due", "ely-secret-ics"):
               assert secret not in logged, [line for line in logged.splitlines() if secret in line]
     '';
