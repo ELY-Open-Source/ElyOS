@@ -1,6 +1,6 @@
 # `/ely` 数据格式规范
 
-规范版本 20。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58、D62、D64。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
+规范版本 21。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58、D62、D64。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
 
 ## 1. 布局
 
@@ -95,7 +95,7 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 
 `signer` 是验签所用公钥的 minisign 密钥 ID（16 位大写十六进制，与 `minisign` 显示的一致）；用户层 `Skills.Install` 写入时 `state` 为 `active`，重装时清单 sha256 不变才保留 `first_run_confirmed`，`generation` 为当时的当前代（D62）；`trial` 状态未签名，`signer` 为 NULL，`first_run_confirmed` 起草时为 0，`generation` 为起草时的当前代，加载时比对 `nar_sha256` 与 `permissions_sha256`（T63，D67 (4)）；转正后 `state` 为 `active`，`signer` 为本机密钥 ID，`generation` 为转正的代，回滚那一代时改回 `trial`、`signer` 为 NULL、`generation` 为回到的代（T63a，D67 (6)）。系统 Skills 在 Nix 存储，不进此表，`Skills.List` 对它们报 `first_run_confirmed` 为真（随系统声明启用，不另确认）。
 
-`models/`：文件名 `<sha256>.gguf` 或 `<sha256>.safetensors`，sha256 是文件内容的十六进制摘要。`models.sqlite`：
+`models/`：文件名 `<sha256>.gguf` 或 `<sha256>.safetensors`，sha256 是文件内容的十六进制摘要；`ely.ai.models.link` 开着时声明的模型是符号链接（`docs/elyd.md` 第 1 节）。`models.sqlite`：
 
 建表语句：`pkgs/elyd/schema/models/1.sql`。
 
@@ -152,3 +152,4 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 | 18 | 第 7 节：启用的 LoRA 适配器与 elyd 写的 `models.ini`；第 8 节：`model:` 改动、L4 提议的评测、成代与回滚（T64，D68）。各库结构版本不变。 |
 | 19 | 第 7 节：训练出的适配器的记录，`models.ini` 的重读；第 8 节：L4 的训练（T64a，D68 (4)(5)）。各库结构版本不变。 |
 | 20 | 第 8 节：回滚给记忆的新 ID 避开 `changes` 里出现过的（T79a）。各库结构版本不变。 |
+| 21 | 第 7 节：模型文件可以是符号链接（T82）。各库结构版本不变。 |

@@ -169,6 +169,11 @@
             { nixpkgs.hostPlatform = lib.mkForce "aarch64-linux"; }
           ];
         };
+        # The installation medium (PRD 4.2).
+        iso = lib.nixosSystem {
+          specialArgs = { inherit self; };
+          modules = [ ./hosts/iso ];
+        };
         preview = lib.nixosSystem {
           specialArgs = { inherit self; };
           modules = [

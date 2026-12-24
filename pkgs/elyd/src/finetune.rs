@@ -145,7 +145,7 @@ pub fn record(
         );
         return Ok(None);
     }
-    let installed = models::install(&root.join("models"), &adapter)?;
+    let installed = models::install(&root.join("models"), &adapter, false)?;
     let generation = store::current_generation(root, now)?;
     models::record_adapter(
         &conn,

@@ -38,6 +38,7 @@ fn models(dir: &Path, base: Option<PathBuf>, min_cases: usize) -> Models {
             dim: 3,
         },
         finetune: Finetune { min_cases },
+        link: false,
     }
 }
 

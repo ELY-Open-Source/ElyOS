@@ -43,13 +43,13 @@ proptest! {
         let source = tempfile::tempdir().unwrap();
         let models = tempfile::tempdir().unwrap();
         let model = declared(source.path(), &content, "gguf");
-        let (name, bytes) = install(models.path(), &model).unwrap();
+        let (name, bytes) = install(models.path(), &model, false).unwrap();
         let installed = fs::read(models.path().join(&name)).unwrap();
         prop_assert_eq!(&name, &format!("{:x}.gguf", Sha256::digest(&installed)));
         prop_assert_eq!(&installed, &content);
         prop_assert_eq!(bytes, content.len() as u64);
         prop_assert_eq!(fs::metadata(models.path().join(&name)).unwrap().mode() & 0o777, 0o640);
-        prop_assert_eq!(install(models.path(), &model).unwrap(), (name.clone(), bytes));
+        prop_assert_eq!(install(models.path(), &model, false).unwrap(), (name.clone(), bytes));
         prop_assert_eq!(names(models.path()), vec![name]);
     }
 
@@ -58,12 +58,12 @@ proptest! {
         let source = tempfile::tempdir().unwrap();
         let models = tempfile::tempdir().unwrap();
         let model = declared(source.path(), &content, "gguf");
-        let (name, _) = install(models.path(), &model).unwrap();
+        let (name, _) = install(models.path(), &model, false).unwrap();
         let mut changed = content.clone();
         let at = at.index(changed.len());
         changed[at] ^= 1;
         fs::write(models.path().join(&name), &changed).unwrap();
-        let error = install(models.path(), &model).unwrap_err();
+        let error = install(models.path(), &model, false).unwrap_err();
         prop_assert!(error.contains(&name) && error.contains(&model.sha256), "{}", error);
         prop_assert_eq!(fs::read(models.path().join(&name)).unwrap(), changed);
     }
@@ -77,9 +77,141 @@ proptest! {
         let at = flip % digest.len();
         digest[at] = if digest[at] == b'0' { b'1' } else { b'0' };
         model.sha256 = String::from_utf8(digest).unwrap();
-        let error = install(models.path(), &model).unwrap_err();
+        let error = install(models.path(), &model, false).unwrap_err();
         prop_assert!(error.contains(&model.sha256), "{}", error);
         prop_assert!(names(models.path()).is_empty());
+    }
+}
+
+/// What a path holds, without following a link.
+#[derive(Clone, Debug, PartialEq)]
+enum Entry {
+    Absent,
+    File(Vec<u8>),
+    Link(PathBuf),
+}
+
+fn entry(path: &Path) -> Entry {
+    match fs::symlink_metadata(path) {
+        Err(e) => {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+            Entry::Absent
+        }
+        Ok(meta) if meta.is_symlink() => Entry::Link(fs::read_link(path).unwrap()),
+        Ok(_) => Entry::File(fs::read(path).unwrap()),
+    }
+}
+
+fn put(path: &Path, entry: &Entry) {
+    match entry {
+        Entry::Absent => {}
+        Entry::File(content) => fs::write(path, content).unwrap(),
+        Entry::Link(to) => symlink(to, path).unwrap(),
+    }
+}
+
+/// Installs over one entry and one leftover of an interrupted install, from a source that is the declared one or not.
+fn install_over(before: usize, leftover: usize, link: bool, good: bool) {
+    let source = tempfile::tempdir().unwrap();
+    let models = tempfile::tempdir().unwrap();
+    let model = declared(source.path(), b"model", "gguf");
+    let [twin, other, gone] =
+        ["twin.gguf", "other.gguf", "gone.gguf"].map(|n| source.path().join(n));
+    fs::write(&twin, b"model").unwrap();
+    fs::write(&other, b"other").unwrap();
+    if !good {
+        fs::write(&model.file, b"wrong").unwrap();
+    }
+    let sources = || [&model.file, &twin, &other, &gone].map(|path| entry(path));
+    let untouched = sources();
+    let before = [
+        Entry::Absent,
+        Entry::File(b"model".into()),
+        Entry::File(b"broken".into()),
+        Entry::Link(model.file.clone()),
+        Entry::Link(twin.clone()),
+        Entry::Link(other.clone()),
+        Entry::Link(gone.clone()),
+    ][before]
+        .clone();
+    let leftover = [
+        Entry::Absent,
+        Entry::File(b"mod".into()),
+        Entry::Link(model.file.clone()),
+        Entry::Link(gone.clone()),
+    ][leftover]
+        .clone();
+    let name = format!("{}.gguf", model.sha256);
+    let target = models.path().join(&name);
+    put(&target, &before);
+    put(&models.path().join(format!(".{name}.partial")), &leftover);
+
+    let case = format!("{before:?}, {leftover:?}, link {link}, good source {good}");
+    let result = install(models.path(), &model, link);
+    let after = entry(&target);
+    let succeeds = match &before {
+        Entry::File(content) if !link => content == b"model",
+        _ => good,
+    };
+    if succeeds {
+        assert_eq!(result, Ok((name, 5)), "{case}");
+        let form = if link {
+            Entry::Link(model.file.clone())
+        } else {
+            Entry::File(b"model".into())
+        };
+        assert_eq!(after, form, "{case}");
+    } else {
+        assert!(result.unwrap_err().contains(&model.sha256), "{case}");
+        assert_eq!(after, before, "{case}");
+    }
+    let left = usize::from(after != Entry::Absent);
+    assert_eq!(names(models.path()).len(), left, "{case}");
+    assert_eq!(sources(), untouched, "{case}");
+}
+
+#[test]
+fn an_install_leaves_the_declared_form_or_what_was_there() {
+    for before in 0..7 {
+        for leftover in 0..4 {
+            for (link, good) in [(true, true), (true, false), (false, true), (false, false)] {
+                install_over(before, leftover, link, good);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dangling_link_gives_way_to_the_declared_file() {
+    install_over(6, 0, true, true);
+}
+
+#[test]
+fn a_link_to_the_same_content_elsewhere_gives_way_to_the_declared_file() {
+    install_over(4, 0, true, true);
+}
+
+#[test]
+fn a_file_that_is_not_the_declared_one_is_not_linked() {
+    install_over(0, 0, true, false);
+}
+
+#[test]
+fn a_leftover_link_does_not_let_a_copy_write_to_its_target() {
+    install_over(0, 2, false, true);
+}
+
+#[test]
+fn a_directory_in_a_models_place_is_an_error() {
+    let source = tempfile::tempdir().unwrap();
+    let models = tempfile::tempdir().unwrap();
+    let model = declared(source.path(), b"model", "gguf");
+    let target = models.path().join(format!("{}.gguf", model.sha256));
+    fs::create_dir(&target).unwrap();
+    for link in [true, false] {
+        let error = install(models.path(), &model, link).unwrap_err();
+        assert!(error.ends_with("neither a file nor a link"), "{error}");
+        assert!(fs::symlink_metadata(&target).unwrap().is_dir());
     }
 }
 
@@ -87,7 +219,7 @@ proptest! {
 fn only_gguf_and_safetensors_files_install() {
     let source = tempfile::tempdir().unwrap();
     let models = tempfile::tempdir().unwrap();
-    let error = install(models.path(), &declared(source.path(), b"x", "bin")).unwrap_err();
+    let error = install(models.path(), &declared(source.path(), b"x", "bin"), false).unwrap_err();
     assert!(
         error.ends_with("not a .gguf or .safetensors file"),
         "{error}"
@@ -175,6 +307,7 @@ fn setup_installs_records_and_sizes_for_the_declared_models() {
             dim: 3,
         },
         finetune: Finetune { min_cases: 1 },
+        link: false,
     };
     setup(root.path(), &models, 7).unwrap();
     let conn = store::MODELS
@@ -216,6 +349,46 @@ fn setup_installs_records_and_sizes_for_the_declared_models() {
 }
 
 #[test]
+fn setup_gives_the_models_the_declared_form_after_a_wipe_and_when_it_changes() {
+    let root = ely();
+    let source = tempfile::tempdir().unwrap();
+    let mut models = Models {
+        chat: Chat {
+            model: declared(source.path(), b"chat", "gguf"),
+            base: None,
+        },
+        embedding: Embedding {
+            model: declared(source.path(), b"embedding", "gguf"),
+            dim: 3,
+        },
+        finetune: Finetune { min_cases: 1 },
+        link: true,
+    };
+    let chat = root
+        .path()
+        .join("models")
+        .join(format!("{}.gguf", models.chat.model.sha256));
+    symlink(source.path().join("gone"), &chat).unwrap();
+    for (now, link) in [(1, true), (2, false), (3, true)] {
+        models.link = link;
+        for wiped in [false, true] {
+            if wiped {
+                store::wipe(root.path()).unwrap();
+                store::open_all(root.path(), now).unwrap();
+            }
+            setup(root.path(), &models, now).unwrap();
+            let form = if link {
+                Entry::Link(models.chat.model.file.clone())
+            } else {
+                Entry::File(b"chat".into())
+            };
+            assert_eq!(entry(&chat), form, "link {link}, wiped {wiped}");
+        }
+    }
+    assert_eq!(fs::read(&models.chat.model.file).unwrap(), b"chat");
+}
+
+#[test]
 fn the_presets_hold_both_models_and_the_chat_models_adapters_and_a_turn_names_the_active_one() {
     let root = ely();
     let source = tempfile::tempdir().unwrap();
@@ -229,6 +402,7 @@ fn the_presets_hold_both_models_and_the_chat_models_adapters_and_a_turn_names_th
             dim: 3,
         },
         finetune: Finetune { min_cases: 1 },
+        link: false,
     };
     setup(root.path(), &models, 7).unwrap();
     let (chat, embedding) = (&models.chat.model.sha256, &models.embedding.model.sha256);

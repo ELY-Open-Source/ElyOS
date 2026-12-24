@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 28。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64、D85。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 29。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64、D85。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -14,7 +14,7 @@
 
 - Rust，D-Bus 用 zbus。总线策略只允许 `elyd` 用户占用 `org.elyos.Ely`，只允许 root 占用 `org.elyos.Config`；授权由两个服务自己做。
 - 推理服务对外只有 Unix 套接字 `/run/ely-inference/llama.sock`（`ely.ai.socket`），目录 0750、属组 `ely-inference`；这个组是 `ely-inference` 的主组，附加成员只有 `elyd`。服务在自己的网络命名空间里（`PrivateNetwork`），路由进程与各模型子进程之间的本机回环 TCP 只在其中，外面连不到。它只读模型目录、读不到 `/ely` 的其余部分（权限见 `docs/ely-data.md` 第 1 节）。请求的 `model` 是模型的 sha256。
-- elyd 启动时按 `/etc/ely/models.json`（`ely.ai.models`）把对话与嵌入模型复制进 `/ely/models`，以内容摘要命名并核对声明的摘要，写进 `models.sqlite` 并设为 `active`，再写推理服务的模型预设 `/ely/models/models.ini`（`docs/ely-data.md` 第 7 节；清除后同样重写；记下训练出的 LoRA 适配器后重写并让推理服务重读）；`models.json` 的 `chat.base` 为 `ely.ai.models.chat.base`（对话模型的 Hugging Face 目录或 null），`finetune.minCases` 为 `ely.ai.finetune.minCases`（T64a，TASKS.md D68 (4)）；声明了 `chat.base` 时 `ely-finetune` 在 elyd 的 `PATH` 上；嵌入模型的摘要或维度变了，就重建 `memories_vec` 与 `chunks_vec`（`docs/ely-data.md` 第 5 节）。
+- elyd 启动时按 `/etc/ely/models.json`（`ely.ai.models`）把对话与嵌入模型复制进 `/ely/models`（`link` 为真，即 `ely.ai.models.link` 开着时，建指向声明的文件的符号链接，不复制；用于 `/ely` 在内存里的安装 ISO，T82；都是先核对声明的文件，再原子换入，开关或声明的路径变了，下次就位时按新的换掉），以内容摘要命名并核对声明的摘要，写进 `models.sqlite` 并设为 `active`，再写推理服务的模型预设 `/ely/models/models.ini`（`docs/ely-data.md` 第 7 节；清除后同样重写；记下训练出的 LoRA 适配器后重写并让推理服务重读）；`models.json` 的 `chat.base` 为 `ely.ai.models.chat.base`（对话模型的 Hugging Face 目录或 null），`finetune.minCases` 为 `ely.ai.finetune.minCases`（T64a，TASKS.md D68 (4)）；声明了 `chat.base` 时 `ely-finetune` 在 elyd 的 `PATH` 上；嵌入模型的摘要或维度变了，就重建 `memories_vec` 与 `chunks_vec`（`docs/ely-data.md` 第 5 节）。
 - 采集（D57）：`ely-collect` 在 `/`、`/nix/store` 与主人家目录所在的文件系统上加 fanotify 文件系统标记（`FAN_OPEN`、`FAN_OPEN_EXEC`），只转发主人 UID 的进程打开普通文件的事件，每个事件一行 JSON `{"event": "exec" | "open", "cgroup", "path", "group"}`：带 `FAN_OPEN_EXEC` 的是 `exec`；`group` 是它建 fanotify 组之前取的 `CLOCK_MONOTONIC` 纳秒数（`pkgs/elyd/src/collect_wire.rs`），组里的事件都不早于它；`cgroup` 是该进程的 `/proc/<PID>/cgroup`，进程已退出为空；路径不是 UTF-8 的不发。它连 elyd 的 `/run/elyd/collect.sock`（目录 0700、属 `elyd`；root 没有 `CAP_DAC_OVERRIDE`，靠 `CAP_DAC_READ_SEARCH` 进目录，socket 文件因此是 0666），elyd 只接受 root 的连接（`SO_PEERCRED`）；连接断了 `ely-collect` 退出，由 systemd 重启。`Evolution.Wipe` 拿到写锁时用同一时钟记下清除时刻；elyd 取到 `group` 不晚于最近一次清除时刻的行（过滤之前判断，追加前在读锁下再判断一次），关掉这条连接、不记它和其后未读的行，`ely-collect` 写失败退出，systemd 重启后是新组。清除前的事件因此不进新 journal；清除后到新组建立之间的事件不记。`ely.ai.collect.enable` 关闭时 elyd 不带 `--collect` 启动，不开这个 socket，`Agent` 的 `Index*`、`Calendar*` 一律 `Denied`（信息为 `collection is off`），`ely-agent` 不带 `--index`、只运行 Skill。elyd 过滤：丢掉 `ely-agent` 单元里的进程的事件（它读文件建索引）；`open` 只留主人家目录下、往下没有一段以 `.` 开头的路径；同一事件同一路径 60 秒内只记一次（elyd 进程内一份，跨连接共用，清除后清空）。留下的写成 journal 的 `activity` 条目（`docs/ely-data.md` 第 4 节）。两者的日志都不写路径。
 - 给单个调用方的信号（回复片段、确认请求、运行请求）都是单播（指定 destination），不广播；只带开关值的 `LocalOnlyChanged` 广播。
 
@@ -251,3 +251,4 @@
 | 26 | 第 6 节：主机 flake 的 `elyos` input；`main` 的 note 记下每个提交构建出的系统，取代 `system.configurationRevision`；Build 用 `nix build`；Apply 的切换步骤与失败时的恢复；`Upgrade() → t id` 的提议、信号与错误；启动时 `main` 按 note 跟随运行中的系统（T69，D73，T45 未解决 (3)）。 |
 | 27 | 第 4、6 节：elyd 订阅配置通道的结果信号，`config.*` 审计的 `detail`（T69a）。 |
 | 28 | 第 3 节：开机菜单的 AI 代——引导项启动不作选择时会启动的那一项，支持 lanzaboote；所选的代由 `LoaderEntrySelected` 得知，取代内核参数 `ely.generation`，一次开机只执行一次；`generations.changed` 触发写引导项（T77a，D85）。 |
+| 29 | 第 1 节：`models.json` 的 `link`，模型以符号链接就位（T82，D91）。 |

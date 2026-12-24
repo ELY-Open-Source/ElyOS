@@ -68,6 +68,11 @@ in
       description = "Application IDs and their scopes, handed to elyd as /etc/ely/apps.json.";
     };
     models = {
+      link = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Link the models' files into /ely/models instead of copying them, for a system whose /ely is in memory.";
+      };
       chat = lib.mkOption {
         type = lib.types.submodule {
           options = modelOptions // {
@@ -182,6 +187,7 @@ in
           inherit (cfg.models.embedding) dim;
         };
         finetune = { inherit (cfg.finetune) minCases; };
+        inherit (cfg.models) link;
       };
       "ely/providers.json".text = builtins.toJSON {
         inherit (cfg) socket providers;
