@@ -88,6 +88,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
       '';
     };
     testScript = ''
+      from contextlib import ExitStack, contextmanager
+
       ${desktop.pythonHelpers}
       ${desktop.ipcHelpers}
       ${desktop.pointerHelpers}
@@ -227,13 +229,28 @@ if pkgs.stdenv.hostPlatform.isLinux then
       def wait_motion_ended(start, kind):
           wait_for_output(machine, user_shell(qs_line("log", "--no-color")), lambda output: f"bar: popout {kind} motion ended" in "\n".join([line for line in output.splitlines() if "bar: popout " in line][start:]))
 
+      # Hyprland stands still inside, and the wallpaper does not drift. A timer lets Hyprland go on should the shell not answer; it is gone afterwards, so that it cannot end the next standstill.
+      @contextmanager
+      def standstill():
+          with ExitStack() as undo:
+              ipc_void("background", "toggle")
+              undo.callback(ipc_void, "background", "toggle")
+              machine.succeed(f"systemd-run --quiet --unit=ely-test-go-on --on-active=20 --timer-property=RemainAfterElapse=yes kill -CONT {compositor}")
+              undo.callback(machine.succeed, "systemctl stop ely-test-go-on.timer")
+              undo.callback(machine.succeed, f"kill -CONT {compositor}")
+              machine.succeed(f"kill -STOP {compositor}")
+              yield
+              status, fired = machine.execute("systemctl show -P LastTriggerUSec ely-test-go-on.timer")
+              machine.log(f"the timer ended the standstill at: {fired.strip() or 'never'} (exit {status})")
+
       with subtest("Opened while Hyprland gives the popout's surface no frame for 5 s, the control center opens once it does (TASKS.md T77f)"):
           compositor = json.loads(machine.succeed(user_shell("hyprctl -j instances")))[0]["pid"]
           # The shell does not always run its animations while Hyprland stands still; an opening whose wait was logged as late shows they did.
           for _ in range(5):
               start = len(log_lines("bar: popout "))
-              machine.succeed(f"kill -STOP {compositor} && setsid -f sh -c 'sleep 5; kill -CONT {compositor}' >/dev/null 2>&1 </dev/null")
-              ipc_void("control-center", "open")
+              with standstill():
+                  ipc_void("control-center", "open")
+                  elapse(5)
               wait_motion_ended(start, "open")
               text = "\n".join(line for line in log_lines("bar: popout ")[start:] if "motion waits" not in line)
               # The motion asked for is the one that opens it, however late; one given up and asked for again starts at once.
@@ -251,13 +268,12 @@ if pkgs.stdenv.hostPlatform.isLinux then
           # An opening Hyprland still drew, or a shell that ran again only with Hyprland, does not show the case.
           for _ in range(5):
               start = len(log_lines("bar: popout "))
-              machine.succeed(f"kill -STOP {compositor} && setsid -f sh -c 'sleep 20; kill -CONT {compositor}' >/dev/null 2>&1 </dev/null")
-              ipc_void("control-center", "open")
-              ipc_void("control-center", "close")
-              popout = bar_state()["popout"]
-              # Read after the popout: still stopped now, Hyprland was so all along.
-              stopped = machine.succeed(f"sed 's/.*) //' /proc/{compositor}/stat").startswith("T")
-              machine.succeed(f"kill -CONT {compositor}")
+              with standstill():
+                  ipc_void("control-center", "open")
+                  ipc_void("control-center", "close")
+                  popout = bar_state()["popout"]
+                  # Read after the popout: still stopped now, Hyprland was so all along.
+                  stopped = machine.succeed(f"sed 's/.*) //' /proc/{compositor}/stat").startswith("T")
               undrawn = stopped and any("closed before it was drawn" in line for line in log_lines("bar: popout ")[start:])
               if undrawn:
                   assert popout["engaged"] is False and popout["item"] == "", popout
@@ -272,10 +288,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       with subtest("Taken from the AI panel before anything of it was drawn, the opening popout stays under the control center's place (TASKS.md T77i)"):
           for _ in range(5):
               start = len(log_lines("bar: popout "))
-              machine.succeed(f"kill -STOP {compositor} && setsid -f sh -c 'sleep 20; kill -CONT {compositor}' >/dev/null 2>&1 </dev/null")
-              ipc_void("ai-panel", "open")
-              ipc_void("control-center", "open")
-              machine.succeed(f"kill -CONT {compositor}")
+              with standstill():
+                  ipc_void("ai-panel", "open")
+                  ipc_void("control-center", "open")
               check_placed(wait_state(lambda found: found["open"] and found["settled"]))
               motions = motions_since(start)
               undrawn = motions[0] == ("open", "interrupted", [])
