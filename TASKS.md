@@ -131,6 +131,7 @@
 - D90 用户要求（2026-12-23，原话）：“默认要用英伟达官方驱动啊，不要用nouveau啊”。它改掉 D88 (1) 的“默认 nouveau”、(4) 的判断方法和混装得 `null`，也优先于 PRD 4.6 的“一键启用”“作为可选项”。lead 的决定（取推荐选项）：(1) NixOS 求值时看不到硬件，所以“默认”由检测落实：安装器（T91）对每台有 NVIDIA 显卡的机器直接写入检测程序给出的官方驱动，不再问；ISO（T82a）也要让这些机器从 U 盘启动就用官方驱动，先查分发许可。手写配置和已装好的系统没有这一步，由 (2) 兜住。(2) ElyOS 系统（`ely.kernel.enable`）一律禁用 nouveau；`ely-nvidia-check.service` 每次开机核对显卡与 `ely.nvidia.driver`，不符就失败，日志写出该设的值。设错的机器这时没有显卡驱动，靠固件给的帧缓冲显示。(3) 按设备编号区间判断，不按 `pci.ids` 的名字：缺名的新卡（如 `2bbd`）按名字会判错。四个边界和各自的出处只写在 `ely-nvidia-driver.rs` 的 `BRANCHES` 处，都取自 620.73.04 README 的支持清单：上限是清单的最大值，其余三个在两代之间的空档里。区间内清单没列的编号落在已知芯片的编号段里，也得到这一代的分支，能不能用没有证明；上限以外的编号是哪一代没有依据，当作不支持。`test-nvidia` 固定两个驱动的完整版本号，换版本就失败，要拿新清单重新核对。(4) 混装优先选能管全部卡的分支：580 的专有模块支持 Maxwell 到 Ada 和 Hopper，不含 Blackwell（两份 README 讲开放模块的一章）；620 清单里 Blackwell 之前的 243 个编号，580.196.07 自己的清单也都有。所以 GTX 10 与 RTX 40 混装用 580；没有共同分支时（如 GTX 10 与 RTX 50）按新卡选 620，旧卡列为不支持。GH200 与 Maxwell～Volta 的混装不单独处理：前者自带 ARM 处理器，查不到这种机器。(5) Kepler 及更早的卡：官方只有 470 及更早的分支，它们没有 GBM（README 从 495.44 才有 GBM 一章），Hyprland 用不了；390 及更早在 7.3 内核上已标为不可用。检测程序把这些卡列在 `unsupported`，安装器在安装前说明不支持，由用户决定，不悄悄换成 nouveau。
 - D91 决定（2026-12-24，T82，假设，取推荐选项）：PRD 只写“产出 ISO”“开机进 Hyprland、内置本地模型”。(1) ISO 取 nixpkgs 的 `installation-cd-base.nix`，不自写镜像；用它的用户 `nixos`，开机直接登录进桌面。(2) 模型按 D47 与 `docs/elyd.md` 第 5 节，由 `elyd` 链接到 `/ely/models`（`ely.ai.models.link`），不复制进内存，清除后同样；照样核对哈希。(3) `nixos` 的密码是空的，锁屏和登录界面都不提交空输入，所以这两处允许空密码，输入任意文字就能进；闲置不锁屏。界面没有提示这一点，文案要等 writer。(4) 不带 zfs：它的模块不支持 7.3 内核，这张盘读不了 zfs 分区。(5) 大小实测 4,769,114,112 字节，在 D47 的估计之内，保留 1.5B 模型。
 - D92 决定（2026-12-24，T83，假设，取推荐选项）：(1) 缓存的地址与公钥是一个选项 `ely.cache`（两项一起给），默认不启用：账号还没有，编一个地址会让每次下载都先失败一次；有了之后由安装器写进系统配置。(2) `.github/workflows/cache.yml` 在每次推送到 main 时，于 x86_64 与 ARM 各构建全部一方包和桌面系统（`vm`、`vm-aarch64`），构建完再用 `cachix push` 推送这些产物和它们的运行时闭包，任一步失败工作流就失败（action 自带的后台上传失败时仍算成功，不用）；一次在跑时，后来的提交只留最新一个排队，所以不是每个提交都会推；缓存名是仓库变量 `CACHIX_CACHE`，令牌是 secret `CACHIX_AUTH_TOKEN`，缺一个就在第一步失败并写明缺什么。`verify` 不用缓存，也不依赖它。(3) 不推 ISO（内含模型，单个就有 4.77 GB）、NVIDIA 驱动（许可不许分发改过的文件，见 T82a）和 Asahi 内核（CI 编不动，D89）。(4) 仓库变量和 secret 一设好，下一次推送就开始公开发布，不等公钥，也不等别的安排。`docs/design.md`“对外发布二进制时”一条的源码义务随之生效；`ely-office` 的 AppImage 里还有 MPL-2.0、AGPL-3.0 的组件，同样要提供源码。所以先由你定怎么提供，再设这两项。
+- D93 决定（2026-12-24，T82a，假设，取推荐选项；D90 (1) 里 ISO 的部分）：(1) ISO 带 `stable`（620）一个分支：内核模块由 NVIDIA 的开源代码编译；其余文件原样来自官方安装包，附许可全文。许可第 2.5 条另要求改过的文件带显著声明，所以这个包里不放改过的文件：nixpkgs 用 `patchelf` 改库路径的一步换成只读；它改写过的 ICD 与 JSON 换回原件；它改写过的休眠与报错脚本不带。构建时取 `out`、`bin`、`firmware` 三个输出里每个普通文件（Nix 自己的 `nix-support` 除外）的 sha256，有一个不在刚解包时记下的名单里就失败；不按路径对照，符号链接不查。库由会话的 `LD_LIBRARY_PATH` 找到。(2) 查得（`modinfo`，620.73.04）：`nvidia` 与 `nvidia-drm` 都带 NVIDIA 厂商号加显示类别的 PCI 别名，不分代；系统的 modprobe 配置给 `nvidia-drm` 设了 `modeset=1 fbdev=1`。推断：插着卡时由 udev 按别名加载；没有验证。没有卡的虚拟机里两者都没有加载，照旧用 Mesa。`nvidia_uvm` 只为 CUDA，不在 `modules-load.d` 里强制加载；nixpkgs 的 `softdep nvidia post: nvidia-uvm` 仍在，插着卡时是否随 `nvidia` 加载没有验证。(3) 只有 `legacy_580` 能用的卡（Maxwell 到 Volta）在 ISO 上没有官方驱动：它的内核模块要链接闭源目标文件，算不算修改不知道，所以不带，D90 对这些卡在 ISO 上没有做到。推断：620 的模块也会尝试加载，不认这些卡，画面仍是固件给的帧缓冲；没有验证。装好后照 D90 用官方驱动。(4) ISO 因此从 4.77 GB 增大到 5.18 GB，超出 D47 估的 3–5 GB，以用户的要求（D90）为准。
 
 ## 需要你本人提供
 
@@ -1559,6 +1560,7 @@
     - 1/3 分片在 Xeon 8573C 上：`test-bar` 录 30 次只有 1～2 次可用（同 T77j）；`test-control-center` 见 T79c。
   - CI（5efc963，运行 51397363027，1/3 分片未完）：2/3 分片通过；3/3 只有 `test-nvidia` 失败（T80 的测试有错，T80a 已改）。ARM 上 `test-elyd` 通过，所以上次的 oomd 超时是偶发。`test-session` 前五项通过，第六项里另一台虚拟机的 Hyprland 又在启动约 40 秒后中止，也是偶发，根因仍未定位；它停在等外壳那一步，诊断日志因此扩到 `wait_for_shell` 的三步等待。
   - CI（d798fb2，运行 51501948156）：ARM 只有 `test-session` 失败，第一项，仍是启动约 40 秒后中止。这次带回了崩溃报告：中止在 `CHyprOpenGLImpl::initEGL`，之前 aquamarine 的 `eglInitialize` 在两块虚拟显卡上都失败（Mesa 报 `DRI2: failed to create screen`、`failed to load driver`），Hyprland 没有渲染器就断言退出。为什么 Mesa 偶尔起不来还不知道；x86_64 的小虚拟机里见过两次 `failed to create screen` 之后仍用上 `llvmpipe`（surfaceless），没有见过 `failed to load driver` 之后还成功的。
+  - CI（38b995b，运行 51541487003）：1/3 分片通过；2/3 只有 `test-office` 失败（T79h）；3/3 只有 `test-bar` 失败（T79j）。ARM 上 `test-session` 又在第一项失败，崩溃报告与上一次相同（T79i）；`test-elyd` 一台虚拟机没有在测试驱动的时限内启动完（`Shell did not start in time`），第一次出现，记为观察。
 - [ ] T79a 回滚后，已撤销的 AI 记忆仍留着（T79 的 CI 由属性测试抽到，缺陷在 T61 起的回滚里，与 ARM 无关）。
   - 根因：原 ID 被用户的新记忆占用时，写回的记忆取“现有最大 ID + 1”作新 ID，`changes` 随之改指。同一批写入的记忆 `created_at` 相同，这个新 ID 若是同批另一条已删记忆用过的，两条记忆的（ID、`created_at`）就一样；再回滚到更早的代时认错，少删一条。
   - 修法：新 ID 大于现有记忆和 `changes` 里出现过的全部 ID（`docs/ely-data.md` 第 8 节）。
@@ -1600,6 +1602,12 @@
   - 测试：`test-session` 用一个启动过就留下文件的替身换掉这个程序（它在 `PATH` 里排在前面），同一用户第二次登录后，`lastVersion` 已写成当前版本而文件不存在。改前失败，改后整项通过。
   - 审查：第 1 轮 FAIL（2 待修），已修：升级时弹出的条件写宽了；只查一次进程和崩溃日志，漏得掉启动后正常退出的情形。第 2 轮 PASS。
   - 没有动：Hyprland 的募捐提示（`no_donation_nag`）仍开着，要不要关由人定。
+- [ ] T79h `test-office` 在文档加载得快时必然失败（38b995b 的 2/3 分片）。
+  - 根因：先等 ElyDoc 的窗口画定，拿它当“加载前”的对照，再等日志说文档已打开，然后要求画面相对这张对照有变化。首次读日志就有“已打开”，之后 60 秒画面没有变化；推断对照里已经是文档，改时验证。
+- [ ] T79i ARM 的软件模拟里 Hyprland 启动时常得不到渲染器而中止（T79 的 `test-session`，5 次 CI 里 4 次）。
+  - 查得：后两次带回了崩溃报告：Mesa 的 `eglInitialize` 在虚拟显卡上失败，报 `DRI2: failed to load driver`；同一台机器的登录界面能退到 `kms_swrast`。前两次没有报告，是否同一原因不知道。为什么失败也不知道。
+- [ ] T79j `test-bar` 的子菜单用例在慢机器上走不到要测的情形（38b995b 的 3/3 分片）。
+  - 根因：用例要子菜单在指针离开之后伸长、再缩回。`ely-tray-test` 收到信号后 100 ms 伸长、250 ms 缩回，时刻从信号算起；测试等 `pkill` 返回（这次 0.27 秒）才移指针，到位时菜单已经缩回，日志里就没有“指针回到菜单上”。外壳在指针离开 311 ms 后关闭菜单，符合 `menuCloseDelay`。
 - [ ] T80 NVIDIA 专有驱动检测（PRD 4.6）：检测程序与一键启用选项，供安装器用。VM 测试用模拟 PCI 信息。
   - 实现：D88。`pkgs/elyd/src/bin/ely-nvidia-driver.rs`、`modules/nixos/ely-nvidia`。提交的 `test-nvidia` 没有跑过，在 CI 上失败：函数名 `driver` 与测试框架的重名；T80a 已改。
   - 核对：程序的分类与两份驱动 README 附录的完整清单对照。620.73.04 当前支持的 299 种里 298 种判为 `stable`，剩下的 `2bbd` 在 `pci.ids` 里没有名字，得 `null`；它列给 580 分支的 162 种全判为 `legacy_580`；列给更早分支的没有一种判到这两个分支。反过来不成立：判到分支的型号有些不在清单里（D88 (4)）。
@@ -1627,7 +1635,16 @@
   - 测试（第 3 轮前）：`models_tests.rs` 把原有条目 7 种、残留 4 种、开关、源文件好坏的 112 种组合全部跑一遍，另有 6 条固定用例；新增的 7 条在旧代码上全部失败，改后 160 项通过。形态转换只有单元测试，没有在虚拟机或真机里走过。最终代码上 `test-iso`、`test-elyd`、`test-finetune` 整项通过。
   - 审查：第 3 轮 PASS；同一提交的 CI 四个任务全过后勾选。
 - [ ] T82a ISO 在有 NVIDIA 显卡的机器上用官方驱动（D90），从 T82 拆出。
-  - 查得：NVIDIA 的 Linux 驱动许可第 1 节 d 允许随开源内核的系统分发，条件是 (i) 二进制文件除解压外不作任何修改，(ii) 随附许可全文。`stable` 的内核模块由 NVIDIA 的开源代码（GPL/MIT）编译，不受 (i) 限制；用户态的库被 nixpkgs 用 `patchelf` 改过，要改成不修改的做法；`legacy_580` 的内核模块编译时链接它的闭源目标文件，算不算修改不知道。两份原版安装包共 904 MB。
+  - 查得：NVIDIA 的 Linux 驱动许可第 1 节 d 允许随开源内核的系统分发，条件是 (i) 二进制文件除解压外不作任何修改，(ii) 随附许可全文。
+  - 实现：D93。`hosts/iso/nvidia.nix`。
+  - 核对：除 Nix 自己生成的 `nix-support` 外，`out`、`bin`、`firmware` 里每个普通文件的 sha256 都在官方安装包里，由构建的最后一步检查。`lib32` 与 `modsrc` 两个输出不查：系统没有开 32 位库，`modsrc` 只用来编译内核模块。用户态文件与固件解压后共 1.1 GB，单独压缩约 365 MB。成品 ISO 实测 5,176,442,880 字节，之前是 4,769,114,112；量的是第 1 轮审查时的一份，之后只去掉三个脚本、换回四个配置文件，没有重压，也没有启动过成品。
+  - 测试：`test-iso` 整项在本机通过，加一段：没有显卡时 `nvidia` 模块没有加载，手动加载 `nvidia_uvm` 得 “No such device”，以会话用户的环境跑 `ldd`，`out` 输出的 `lib` 下 37 个库都不缺链接时的依赖，桌面和登录界面的 Hyprland 都拿到了搜索路径。`bin` 输出的 `lib/xorg/modules` 下的两个没有查，运行时才 `dlopen` 的也没有查。许可全文与其他文件一样由构建时的核对保证。这项核对试过：换回 nixpkgs 的 `patchelf`、放进一个它改写过的配置、留下它改写过的 `nvidia-bug-report.sh`，构建都失败并指出是哪个。
+  - 未验证：有 NVIDIA 显卡的真机上加载模块和出图；`bin` 输出里的程序（`nvidia-smi` 等）能否运行，它们的解释器与库路径保持原样，推断在 NixOS 上跑不起来；只有 `legacy_580` 能用的卡从 U 盘启动时的显示；NVIDIA 与别家显卡并存的笔记本；`LD_LIBRARY_PATH` 对会话里别的程序的影响只有 `test-iso` 走到的那些。
+  - 审查：第 1 轮 FAIL（1 阻断、2 待修），已修：nixpkgs 改写过的 7 个脚本与配置没有许可第 2.5 条要的声明；`nvidia_uvm` 靠 softdep 加载的说法与上游相反；测试覆盖写宽了。
+  - 审查：第 2 轮 FAIL（2 待修、1 登记），已修：“ISO 上不加载 `nvidia_uvm`”与“每个 `.so`”都比核对过的多。根因（advisor 时刻 b，snahi06d8lqduluw56u2ky8c）：证据只有一台没有显卡的虚拟机和一次构建，D93 却把决定、查得的和推断写成同一种陈述句；按它的逐句对照另改了别名、核对范围、`ldd` 的环境、`nvidia-smi` 和两处代码注释。
+  - 登记的一处也修了：核对用的名单原来取自安装之后的源码树，里面混有 nixpkgs 原地改写过的 `nvidia-bug-report.sh`；改为解包后立刻记。只留下这个脚本时，旧核对仍能拦下，因为装好的那份又被 `patchShebangs` 改过；再设 `dontPatchShebangs`，旧核对放过它，构建通过，改后失败。
+  - 结果（2026-12-24，本机，第 3 轮前）：两个反例改后都失败并指出 `nvidia-bug-report.sh`，驱动包、`lint-format`、`lint-statix`、`rule-deadnix` 与 `test-iso` 整项通过。ISO 系统的闭包里 `nvidia-x11` 只有这一份（`out`、`bin`、`firmware`），没有未覆盖的那份。
+  - 审查：第 3 轮 PASS；同一提交的 CI 四个任务全过后勾选。
 - [ ] T82b CPU 忙时本地 AI 几乎停住（T82 里发现，影响所有机器）。
   - 现象：4 核虚拟机，Qwen2.5-1.5B：空闲且壁纸停着时每秒 10.09 个 token；另有 2 个占满 CPU 的程序时 0.23。
   - 根因：llama.cpp 默认的线程数是 `common/common.cpp` 的 `common_cpu_get_num_math`：一般等于物理核数，没有超线程的机器上占满所有核；x86 混合核的机器上只数性能核。每一步都要等最慢的线程；推理 slice 的 CPU 份额低（D50），任何程序一忙就有线程被换下，其余的在 `libgomp` 里空转等它（默认 300000 次，`libgomp/env.c`），又把这点份额耗光。排除：内存（8 GB 一样慢）、`scx_flash`（换回内核默认仍是 0.26）、`CPUWeight`（`scx_flash` 下 100 与 20 同为 0.24）。

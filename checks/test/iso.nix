@@ -77,6 +77,14 @@ if pkgs.stdenv.hostPlatform.isx86_64 then
           wait_ipc(lambda paused: paused != "", "background", "pausedScreens")
           assert json.loads(machine.succeed("cat /etc/ely/lock.json"))["idleSeconds"] is None
 
+      with subtest("NVIDIA's libraries find theirs in the session, though no card has loaded its modules"):
+          assert "nvidia" not in machine.succeed("lsmod")
+          assert "No such device" in machine.fail("modprobe nvidia_uvm 2>&1")
+          found = machine.succeed(user_shell("find $(dirname $(readlink -f /run/opengl-driver/lib/libEGL_nvidia.so.0)) -type f -name '*.so*' -exec ldd {} +"))
+          assert "libcuda.so" in found and "libnvidia-eglcore.so" in found and "not found" not in found, found
+          assert "/run/opengl-driver/lib" in machine.succeed(f"tr '\\0' '\\n' < /proc/$({HYPRLAND})/environ | sed -n s/^LD_LIBRARY_PATH=//p")
+          machine.succeed("test -s /run/opengl-driver/share/licenses/nvidia-x11/LICENSE")
+
       with subtest("What `background toggle` chose stands when the renderer is only known later"):
           assert_shell_kept(machine)
           machine.succeed("mkfifo -m 666 /run/ely-test-eglinfo")
@@ -146,6 +154,7 @@ if pkgs.stdenv.hostPlatform.isx86_64 then
           assert_shell_kept(machine, since=since)
           machine.succeed(user_shell("hyprctl -i 0 dispatch 'hl.dsp.exit()'"))
           since = shell_ended(machine)
+          wait_for_output(machine, "tr '\\0' '\\n' < /proc/$(pgrep -u greeter -f '^([^ ]*/)?Hyprland( |$)')/environ", lambda output: "LD_LIBRARY_PATH=/run/opengl-driver/lib:" in output)
           greeter_login(machine, "any")
           wait_for_shell(machine)
 
