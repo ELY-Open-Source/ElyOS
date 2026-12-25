@@ -27,7 +27,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         ely.desktop.boot.enable = true;
         # The test instrumentation's level 7 would print kernel messages on the screen this test looks at.
         boot.consoleLogLevel = lib.mkForce 3;
-        # Who owns the framebuffer the primary plane shows, whether the CRTC is active and whether that framebuffer's pixels are all black, a line per change: the uptime of the sample before it, of this one, the framebuffer and the state; "end" and the uptime when stopped, any read error fails the unit.
+        # Who owns the framebuffer the primary plane shows, whether the CRTC is active and whether that framebuffer's pixels are all black, a line per change: the uptime the sample before it began at, the uptime this one was read by, the framebuffer, the state and the uptime the plane was read by, before the pixels; "end" and the uptime when stopped, any read error fails the unit.
         systemd.services.drm-probe = {
           wantedBy = [ "sysinit.target" ];
           unitConfig.DefaultDependencies = false;
@@ -104,6 +104,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             while True:
                 now = time.clock_gettime(time.CLOCK_BOOTTIME)
                 fb, owner, active = plane()
+                planed = time.clock_gettime(time.CLOCK_BOOTTIME)
                 try:
                     content = None if not fb else "black" if black(card, fb) else "drawn"
                 except OSError as error:
@@ -111,9 +112,11 @@ if pkgs.stdenv.hostPlatform.isLinux then
                         raise
                     print(f"{now:.3f} fb {fb} removed before it was read", flush=True)
                     continue
+                # What was read holds by the end of the reading, not yet at its start.
+                read = time.clock_gettime(time.CLOCK_BOOTTIME)
                 if (owner, active, content) != previous:
                     with open("/run/drm-probe", "a") as out:
-                        out.write(f"{last:.3f} {now:.3f} {fb} {owner} {active} {content}\n")
+                        out.write(f"{last} {read} {fb} {owner} {active} {content} {planed}\n")
                     previous = (owner, active, content)
                 last = now
                 time.sleep(0.005)
@@ -267,7 +270,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
       runs = "".join("b" if kind == "black" else "p" for kind in after)
       black = [(began[path], at) for at, path in guest[drawn:] if kinds[path] == "black"]
       assert runs.count("pb") <= 1 and not runs.endswith("b"), f"black frames from the splash on: {black}"
-      # Each black frame, mapped to the guest's uptime, lies inside the probe's login Hyprland black stretch between its first and last black samples, or else meets it (its outer bounds) with a slack, the width of the bounds on the clocks' difference, the screendump and the wider of the probe's two sample gaps at the stretch's ends, of at most one capture interval.
+      # Each black frame, mapped to the guest's uptime, lies inside the probe's login Hyprland black stretch between its first and last black samples, or else meets it (its outer bounds) with a slack, the width of the bounds on the clocks' difference, the screendump and the wider of the stretch's two ends (each from the start of the sample before it to the end of the reading that saw it), of at most one capture interval.
       if black:
           assert ("Hyprland", "black") in handover, black
           lines = probe[splash_from:]
@@ -294,7 +297,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
           return began[path] + least, at + most
 
       handed = next(line for line in probe[splash_from:] if line[3] != "plymouthd")
-      takeover, taken = float(handed[0]), float(handed[1])
+      takeover, taken = float(handed[0]), float(handed[6])
       swapped, opens = monotonic("greeter: first frame swapped"), monotonic("greeter: the card opens")
       last = [path for at, path in guest if kinds[path] == "picture" and uptimes(at, path)[1] < takeover][-1]
       width, height, splash_pixels = read_ppm(last)
