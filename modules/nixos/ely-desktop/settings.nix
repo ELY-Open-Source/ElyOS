@@ -16,10 +16,13 @@ in
       # The owner is the one user the channel takes changes from.
       owner = if config.ely.config.enable && hasOwner then config.ely.ai.owner else null;
       bridge = lib.getExe' elyPackages.elyd "ely-settings-bridge";
+      places = cfg.weather.placesEndpoint;
       values = {
         idle_lock = cfg.lock.idleSeconds;
         auto_login = cfg.autoLogin.user;
         apps_theme = cfg.appsTheme.enable;
+        inherit (cfg) font;
+        weather_place = cfg.weather.location;
       };
     };
   };

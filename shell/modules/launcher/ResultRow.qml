@@ -122,8 +122,10 @@ Item {
 
                 Text {
                     visible: text !== ""
+                    width: Math.min(implicitWidth, row.width / 2)
                     textFormat: Text.PlainText
                     text: row.value
+                    elide: Text.ElideRight
                     color: Theme.color.fgMuted
                     font.family: Theme.font.family.sans
                     font.pixelSize: Theme.font.size.md

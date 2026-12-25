@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { choices, chosen, ended, next, OPTIONS, refusalKey, valueText } from "../../shell/modules/launcher/settings.mjs";
+import { choices, chosen, ended, next, OPTIONS, refusalKey, same, valueText } from "../../shell/modules/launcher/settings.mjs";
 
 const root = join(import.meta.dirname, "../..");
 const strings = JSON.parse(readFileSync(join(root, "shell/strings/zh_CN.json"), "utf8"));
@@ -12,6 +12,8 @@ const modules = readdirSync(desktop)
   .filter((name) => name.endsWith(".nix"))
   .map((name) => readFileSync(join(desktop, name), "utf8"))
   .join("\n");
+
+const PLACE = { latitude: 31.22, longitude: 121.46, name: "上海" };
 
 /** The variables of the text with this key. */
 function variables(key) {
@@ -22,16 +24,42 @@ function variables(key) {
 test("every option has its text, its value in /etc/ely/settings.json and choices with texts that take their values", () => {
   for (const option of OPTIONS) {
     assert.deepEqual(variables(option.label), []);
-    assert.match(modules, new RegExp(`\\b${option.id} = cfg\\.${option.path.slice(1).join("\\.")};`));
-    const offered = choices(option.id, "alice");
+    const path = option.path.slice(1).join("\\.");
+    assert.match(modules, new RegExp(path === option.id ? `inherit \\(cfg\\) ${path};` : `\\b${option.id} = cfg\\.${path};`));
+    const offered = option.id === "weather_place" ? [PLACE, null] : choices(option.id, "alice");
     assert.ok(offered.length > 1);
     const texts = offered.map((value) => {
-      const { key, values } = valueText(option.id, value);
+      const { key, values, text } = valueText(option.id, value);
+      if (text !== undefined) return text;
       assert.deepEqual(variables(key).sort(), Object.keys(values).sort());
       return key + JSON.stringify(values);
     });
     assert.equal(new Set(texts).size, offered.length);
   }
+});
+
+test("the fonts offered are the ones the option takes", () => {
+  const taken = /options\.ely\.desktop\.font = [\s\S]*?enum \[([^\]]*)\]/.exec(modules)[1];
+  assert.deepEqual(choices("font", "alice"), [null, ...[...taken.matchAll(/"([^"]+)"/g)].map((match) => match[1])]);
+});
+
+test("a place is the same as one of its name and coordinates only", () => {
+  assert.ok(same(PLACE, { name: "上海", longitude: 121.46, latitude: 31.22 }));
+  assert.ok(same(null, null) && same(600, 600) && same("LXGW WenKai", "LXGW WenKai"));
+  for (const other of [null, { ...PLACE, name: "浦东" }, { ...PLACE, latitude: 29.33 }, { ...PLACE, longitude: 121.06 }]) assert.ok(!same(PLACE, other) && !same(other, PLACE));
+});
+
+test("a place the system has already been given meanwhile leaves the change nothing to do", () => {
+  const change = next(chosen("weather_place", null, PLACE), { proposed: { id: 3, from: { ...PLACE } } });
+  assert.deepEqual([change.stage, change.error.key], ["refused", "settings.error.stale"]);
+});
+
+test("two places of one name are told apart by where they are, any others by their names", () => {
+  const other = { ...PLACE, latitude: 29.33, longitude: 121.06 };
+  assert.deepEqual(valueText("weather_place", PLACE, other), { text: `${PLACE.name} · ${PLACE.latitude}, ${PLACE.longitude}` });
+  assert.deepEqual(valueText("weather_place", other, PLACE), { text: `${PLACE.name} · 29.33, 121.06` });
+  assert.deepEqual(valueText("weather_place", PLACE, { ...other, name: "北京" }), { text: PLACE.name });
+  assert.deepEqual(valueText("weather_place", PLACE, null), { text: PLACE.name });
 });
 
 test("no layer but an option's has choices", () => {

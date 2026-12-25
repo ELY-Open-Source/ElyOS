@@ -74,7 +74,7 @@ async fn run() -> Result<(), Failure> {
                         // The signal tells it.
                         Ok(()) => info!("ely-settings-bridge: proposal {id} is rejected"),
                         Err(e) => {
-                            warn!("ely-settings-bridge: Reject({id}): {e}");
+                            warn!("ely-settings-bridge: Reject({id}): {}", kind(&e));
                             print(&json!({ "rejectRefused": refusal(Some(id), &e) }))?;
                         }
                     },
@@ -123,15 +123,20 @@ async fn change(channel: &zbus::Proxy<'_>, path: &[String], value: Value) -> Res
     let id: u64 = match channel.call("Propose", &(&patch, "settings")).await {
         Ok(id) => id,
         Err(e) => {
-            warn!("ely-settings-bridge: Propose({patch}): {e}");
+            warn!(
+                "ely-settings-bridge: Propose for {}: {}",
+                path.join("."),
+                kind(&e)
+            );
             print(&json!({ "refused": refusal(None, &e) }))?;
             return Ok(());
         }
     };
-    info!("ely-settings-bridge: proposal {id} is {patch}");
+    // Without the value: where the user is stays out of the log.
+    info!("ely-settings-bridge: proposal {id} sets {}", path.join("."));
     print(&json!({ "proposed": { "id": id } }))?;
     if let Err(e) = channel.call::<_, _, ()>("Build", &id).await {
-        warn!("ely-settings-bridge: Build({id}): {e}");
+        warn!("ely-settings-bridge: Build({id}): {}", kind(&e));
         print(&json!({ "refused": refusal(Some(id), &e) }))?;
     }
     Ok(())
@@ -144,7 +149,7 @@ async fn apply(channel: &zbus::Proxy<'_>, id: u64, closure: &str) -> Value {
             json!({ "applying": { "id": id } })
         }
         Err(e) => {
-            warn!("ely-settings-bridge: Apply({id}): {e}");
+            warn!("ely-settings-bridge: Apply({id}): {}", kind(&e));
             json!({ "applyRefused": refusal(Some(id), &e) })
         }
     }
@@ -173,6 +178,14 @@ async fn notify(app: &str, summary: &str) -> zbus::Result<()> {
         )
         .await?;
     Ok(())
+}
+
+/// A failed call for the log: the name of the channel's error without its message, which may quote the settings and is in the channel's own log.
+fn kind(e: &zbus::Error) -> String {
+    match e {
+        zbus::Error::MethodError(name, ..) => name.to_string(),
+        _ => e.to_string(),
+    }
 }
 
 /// What a refused call tells: the proposal it was for, the last part of its `org.elyos.Config.Error.*` name in lower case, `unreachable` for any other failure, and its message.
@@ -215,7 +228,7 @@ fn signal(message: &Message) -> Result<Option<Value>, Failure> {
         }
         Some("Failed") => {
             let (id, log): (u64, String) = body.deserialize()?;
-            warn!("ely-settings-bridge: proposal {id} failed: {log}");
+            warn!("ely-settings-bridge: proposal {id} failed");
             Some(json!({ "failed": { "id": id, "detail": last_line(&log) } }))
         }
         _ => None,

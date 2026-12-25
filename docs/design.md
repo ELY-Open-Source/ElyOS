@@ -80,7 +80,7 @@
 
 | 令牌 | 值 | 用途 |
 | --- | --- | --- |
-| `font.family.sans` | Inter | 拉丁字母与数字；时钟、百分比等数字一律用它（开 `tnum` 等宽数字） 〔Ely〕 |
+| `font.family.sans` | Inter | 拉丁字母与数字；时钟、百分比等数字一律用它（开 `tnum` 等宽数字） 〔Ely〕。用户可用 `ely.desktop.font` 换成 Noto Sans CJK SC 或 LXGW WenKai（第 8 节“设置”，T84c） |
 | `font.family.cjk` | Noto Sans CJK SC | 中文；fontconfig 把它设为 `sansSerif` 的第二项，QML 只写 `font.family.sans`，中文字形由 fontconfig 回退得到 〔ElyOS〕 |
 | `font.family.mono` | JetBrains Mono | AI 回复里的代码 〔Ely〕 |
 | `font.family.icon` | Material Symbols Rounded | 外壳里的所有图标；可变轴 `FILL` 0/1 区分未选中/选中，`wght` 固定 400 〔ElyOS〕 |
@@ -407,7 +407,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `PanelState.sessionOpen` | bool | `false` | session | bar | 会话菜单是否打开；栏小窗按它显示会话菜单的面（T30） |
 | `PanelState.confirmOpen` | bool | `false` | ai-panel | bar | 越权确认弹窗有请求或错误要显示；栏小窗按它显示确认的面（11 节“越权确认”，T60） |
 
-跨模块写与请求入口（同进程，不经 IPC）：`NotificationState.setDnd(on: bool)` 由 notifications 实现，控制中心的勿扰磁贴调用；`PanelState` 提供 `aiPanelToggleRequested`、`aiPanelCloseRequested`、`aiAskRequested(text: string)`、`controlCenterToggleRequested`、`controlCenterCloseRequested`、`sessionToggleRequested`、`sessionCloseRequested` 信号，由顶栏与启动器发出、对应拥有状态的模块接收（T21）；`confirmCloseRequested` 由栏小窗在离开确认的面时发出，ai-panel 接收后按拒绝处理（T60）。`PanelState.weatherRequested` 由启动器的设置发出，聚焦屏的栏打开天气小窗；`SettingsState.applied` 由启动器在系统应用了改动后发出，从 `/etc/ely` 读配置的模块（lock）重读（T84b）。
+跨模块写与请求入口（同进程，不经 IPC）：`NotificationState.setDnd(on: bool)` 由 notifications 实现，控制中心的勿扰磁贴调用；`PanelState` 提供 `aiPanelToggleRequested`、`aiPanelCloseRequested`、`aiAskRequested(text: string)`、`controlCenterToggleRequested`、`controlCenterCloseRequested`、`sessionToggleRequested`、`sessionCloseRequested` 信号，由顶栏与启动器发出、对应拥有状态的模块接收（T21）；`confirmCloseRequested` 由栏小窗在离开确认的面时发出，ai-panel 接收后按拒绝处理（T60）。`PanelState.weatherRequested` 由启动器的设置发出，聚焦屏的栏打开天气小窗；`SettingsState.applied` 由启动器在系统应用了改动后发出，从 `/etc/ely` 读配置的模块（lock、weather）重读（T84b、T84c）。
 
 **互斥**：control-center（上边框抽屉）和 ai-panel（右边框全高抽屉）在屏幕右上部分重叠，各自监听对方的 `PanelState.*Open`：对方变为 `true` 时自己以收回动画关闭（同时对方开始展开）。会话菜单也是栏小窗的一个面（第 13 节），与 AI、控制中心互斥由栏小窗完成（2.8）；launcher 打开时，其余面板保持原状但不接收键盘。
 
@@ -1086,10 +1086,10 @@ T16 必须以测试覆盖的场景：
 
 #### 天气（D22 (3)）
 
-- 数据：Open-Meteo 的预报接口（`https://api.open-meteo.com/v1/forecast`，免费档无需密钥），一次请求取当前温度与天气代码（`current=temperature_2m,weather_code`）和 5 天的天气代码、最高最低温（`daily=weather_code,temperature_2m_max,temperature_2m_min`，`timezone=auto`，`forecast_days=5`），摄氏度，取整到度。shell 启动时请求一次，之后每 30 分钟一次（`shell/modules/weather/Weather.qml`，一个进程一份，各屏共用）。每次请求、应答与失败写日志（`weather:` 开头，只写请求编号，不写地址和经纬度）。一个请求 30 秒内仍没有完整应答，按失败处理并中止；间隔短于 30 秒时（内部选项 `interval`，测试用 3 秒），到下一次请求时仍没有完整应答也按失败处理。应答缺字段、非数字、日期不在日历上或有文档外的天气代码都按失败处理并写明原因；失败保留上次的数据，下一次成功清除失败状态。代码 97（强雷暴）归入 `weather.condition.thunderstorm`。
-- 位置：只取 NixOS 选项 `ely.desktop.weather.location`（`latitude`、`longitude`、`name`），经 `/etc/ely/weather.json` 交给 shell；不做 IP 定位。默认空：不发任何请求，天气项和小窗只显示未设置状态。交付主机与预览不设位置（D22 (10)）。shell 读一次配置，改了位置后要重启 shell（或重新登录）。
-- 隐私：设置位置后，Open-Meteo 看得到请求里的经纬度（发出前取 2 位小数，约 1 km）和本机的 IP 地址；位置名不发出。除此之外不发送任何数据。
-- 条款与署名（2026-12-11 查 open-meteo.com/en/terms）：免费档只用于非商业用途，每天少于 10000 次、每小时 5000 次、每分钟 600 次；每 30 分钟一次远低于此。数据按 CC BY 4.0 提供，署名“Weather data by Open-Meteo.com”并链接 https://open-meteo.com/ ，写在这里与 README；界面不放说明文字（D17 (4)）。
+- 数据：Open-Meteo 的预报接口（`https://api.open-meteo.com/v1/forecast`，免费档无需密钥），一次请求取当前温度与天气代码（`current=temperature_2m,weather_code`）和 5 天的天气代码、最高最低温（`daily=weather_code,temperature_2m_max,temperature_2m_min`，`timezone=auto`，`forecast_days=5`），摄氏度，取整到度。shell 启动时请求一次，之后每 30 分钟一次（`shell/modules/weather/Weather.qml`，一个进程一份，各屏共用）。每次请求、应答与失败写日志（`weather:` 开头，写请求编号，不写地址和经纬度；来自应答的只写 HTTP 状态码，应答读不懂时写哪个字段不合什么要求，不引用应答的内容）。一个请求 30 秒内仍没有完整应答，按失败处理并中止；间隔短于 30 秒时（内部选项 `interval`，测试用 3 秒），到下一次请求时仍没有完整应答也按失败处理。应答缺字段、非数字、日期不在日历上或有文档外的天气代码都按失败处理并写明原因；失败保留上次的数据，下一次成功清除失败状态。代码 97（强雷暴）归入 `weather.condition.thunderstorm`。
+- 位置：只取 NixOS 选项 `ely.desktop.weather.location`（`latitude`、`longitude`、`name`），经 `/etc/ely/weather.json` 交给 shell；不做 IP 定位。默认空：不发任何请求，天气项和小窗只显示未设置状态。交付主机与预览不设位置（D22 (10)）。设置里应用了改动后外壳重读（T84c）：位置变了就丢掉旧预报与在等的请求，马上请求一次；别的途径改的要重启 shell（或重新登录）。
+- 隐私：设置位置后，Open-Meteo 看得到请求里的经纬度（发出前取 2 位小数，约 1 km）和本机的 IP 地址；位置名不发出。在设置里查地名时（第 8 节），输入的地名与本机 IP 发给它的地名接口，只在按 `Enter` 时发。除此之外不发送任何数据。
+- 条款与署名（2026-12-11 查 open-meteo.com/en/terms）：免费档只用于非商业用途，每天少于 10000 次、每小时 5000 次、每分钟 600 次；每 30 分钟一次远低于此。数据按 CC BY 4.0 提供，署名“Weather data by Open-Meteo.com”并链接 https://open-meteo.com/ ，写在这里与 README；界面不放说明文字（D17 (4)）。地名接口的数据来自 GeoNames（https://www.geonames.org ），同处署名。
 
 ## 8. 启动器（launcher）
 
@@ -1149,8 +1149,9 @@ T16 必须以测试覆盖的场景：
 
 | 层 | 行 |
 | --- | --- |
-| 设置 | 进行中的改动（有才显示）；可改的选项：自动锁屏、自动登录、应用跟随系统外观；打开已有面板：控制中心、AI 面板、天气、会话菜单 |
-| 选项 | 它的几个值，当前值带勾；选当前值即返回 |
+| 设置 | 进行中的改动（有才显示）；可改的选项：自动锁屏、自动登录、应用跟随系统外观、系统字体、天气位置；打开已有面板：控制中心、AI 面板、天气、会话菜单 |
+| 选项 | 它的几个值，当前值带勾；选当前值即返回。系统字体在值之后多一行 `settings.font.relogin` |
+| 天气位置 | 见“天气位置”表 |
 | 改动 | 见下表 |
 
 - `Esc` 退回上一层，在应用列表才关闭。打开面板的行关闭启动器。
@@ -1163,11 +1164,26 @@ T16 必须以测试覆盖的场景：
 | 准备好 | 应用、放弃；有软件变化时 `settings.change.packages`；“原值 → 新值”，原值是提出改动时系统的值 |
 | 等密码、放弃中 | “原值 → 新值”；通道答复之前没有别的行 |
 | 应用中 | `settings.change.applying`；“原值 → 新值” |
-| 已应用 | `settings.change.applied`；“原值 → 新值” |
+| 已应用 | `settings.change.applied`；系统字体另有 `settings.font.relogin`；“原值 → 新值” |
 | 被拒，或结果可能不来（提议可能还开着） | 放弃；“原值 → 新值”；错误行同“失败”，放弃成功才不再列出 |
 | 失败 | “原值 → 新值”；搜索胶囊上方是错误行（`color.danger`，最多 3 行），离开这一层才消失 |
 
-应用成功后外壳重读 `/etc/ely` 里由选项生成的文件，不重启。
+应用成功后外壳重读 `/etc/ely` 里由选项生成的文件，不重启。字体例外：外壳的令牌与 GTK、Qt 应用的字体都在启动时读，重新登录后才换（T84c，D96）。
+
+天气位置（T84c）：搜索胶囊在这一层用来查地名，占位 `settings.weather.search.placeholder`，输入不筛选列表。按 `Enter` 才向 Open-Meteo 的地名接口查一次（`https://geocoding-api.open-meteo.com/v1/search`，`name`、`count=6`、`language=zh`）；结果没变时再按 `Enter` 是选中行，查失败时是重查。10 秒没有完整应答算失败。应答不是查地名的结果、或经纬度越界也算失败。
+
+地名与经纬度留在哪里（T84c）：(1) 只查过、没选中的地名不留下：外壳的日志只写第几次查询、找到几处与 HTTP 状态码，应答读不懂时写哪个字段不合什么要求，不引用应答的内容。(2) 选中即提出改动，地名与经纬度随补丁留在本机：`/etc/nixos` 的提议分支（放弃后删除分支），开了 AI 层时还有 `config_proposals` 与审计的 `config.proposed`（`docs/elyd.md` 第 4、6 节），放弃了也在；应用后还在 `/etc/nixos` 的历史与 `/etc/ely` 的文件里。(3) 外壳与 `ely-settings-bridge` 的日志只写改了哪一项、到哪一步和错误的名字，不写值，也不转录通道的原文；`ely-configd` 的日志照写校验、构建与切换失败的原文，其中可能引用设置的值。
+
+| 搜索胶囊 | 从搜索胶囊往上 |
+| --- | --- |
+| 空 | 当前位置（有才显示，带勾）；`settings.weather.none`（没有位置时带勾）；`settings.weather.privacy` |
+| 有字，还没查 | `settings.weather.privacy` |
+| 查找中 | `settings.weather.searching` |
+| 查到 | 最多 6 处，标题是地名，右端是它所在的市、省、国家（去掉重复，用“ · ”连接，最宽占行宽一半）；选中即提出改动 |
+| 没有 | `settings.weather.empty` |
+| 失败 | `settings.weather.error` |
+
+选中的地名与取到 2 位小数的经纬度写进 `ely.desktop.weather.location`。原值与新值同名而不同处时，“原值 → 新值”在两边的地名后各加经纬度（“上海 · 31.22, 121.46”）。
 
 #### 输密码（T84b）
 
@@ -1724,6 +1740,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | --- | --- | --- | --- |
 | Inter | `inter` | OFL-1.1 | 界面拉丁字母与数字（`font.family.sans`）；Ely 组件库同款 |
 | Noto Sans CJK SC | `noto-fonts-cjk-sans` | OFL-1.1 | 界面中文（`font.family.cjk`） |
+| LXGW WenKai（霞鹜文楷） | `lxgw-wenkai` | OFL-1.1 | 用户在设置里选了才安装（`ely.desktop.font`，T84c），代替 `font.family.sans` |
 | JetBrains Mono | `jetbrains-mono` | OFL-1.1 | AI 回复中的代码（`font.family.mono`）；Ely 组件库同款 |
 | Material Symbols Rounded | `material-symbols` | Apache-2.0 | 外壳图标字形（`font.family.icon`），包内文件 `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf` |
 | phinger-cursors（`phinger-cursors-dark`，换色为 `ely-cursors`） | `phinger-cursors` | CC-BY-SA-4.0 | 光标主题（T75、D81）：`design/cursor.nix` 把它的 SVG 换成令牌颜色，生成 Hyprcursor 与 XCursor 两种格式；换色版仍以 CC-BY-SA-4.0 发布，许可证与署名装在 `share/licenses/ely-cursors/` |
@@ -1745,7 +1762,7 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 
 - **再分发条件**：OFL-1.1 允许字体与任何软件一同再分发，条件是每份副本带版权声明和许可证文本（第 2 条），字体不得单独出售（第 1 条）；Apache-2.0 要求再分发时附许可证副本（第 4(a) 条）；CC-BY-SA-3.0 / 4.0 要求署名并附许可证或其链接，修改版以相同许可证发布；GPL-2.0 发布二进制时须按第 3 节随附对应源码或书面要约，GNU 的 GPL FAQ 说明“源码在别处能下载”不等于履行了这一义务。
 - **包内是否带许可证文本**（在锁定版本上对各包输出执行 `find <输出> -iname '*licen*' -o -iname 'OFL*' -o -iname 'copying*'`）：只有 `adwaita-icon-theme` 带，路径 `share/licenses/adwaita-icon-theme/COPYING`、`COPYING_CCBYSA3`、`COPYING_LGPL`。`inter`、`noto-fonts-cjk-sans`、`jetbrains-mono`、`material-symbols`、`phinger-cursors` 的输出里没有许可证文件（字体包由 nixpkgs 的 `installFonts` 只安装字体文件）。
-- **许可证文本在哪里**：上游源码（`<包>.src`）里有：`inter` 的 `LICENSE.txt`、`noto-fonts-cjk-sans` 的 `LICENSE`、`jetbrains-mono` 的 `OFL.txt`、`material-symbols` 的 `LICENSE`。`phinger-cursors.src` 是发布压缩包，其中没有许可证文件；其上游主页（`meta.homepage`）为 https://github.com/phisch/phinger-cursors 。nixpkgs 的 `spdx-license-list-data`（CC0-1.0）的 `text` 输出含各 SPDX 许可证标准文本，如 `text/CC-BY-SA-4.0.txt`、`text/Apache-2.0.txt`、`text/OFL-1.1.txt`。
+- **许可证文本在哪里**：上游源码（`<包>.src`）里有：`inter` 的 `LICENSE.txt`、`noto-fonts-cjk-sans` 的 `LICENSE`、`jetbrains-mono` 的 `OFL.txt`、`material-symbols` 的 `LICENSE`、`lxgw-wenkai` 源码压缩包里的 `OFL.txt`。`phinger-cursors.src` 是发布压缩包，其中没有许可证文件；其上游主页（`meta.homepage`）为 https://github.com/phisch/phinger-cursors 。nixpkgs 的 `spdx-license-list-data`（CC0-1.0）的 `text` 输出含各 SPDX 许可证标准文本，如 `text/CC-BY-SA-4.0.txt`、`text/Apache-2.0.txt`、`text/OFL-1.1.txt`。
 - **ElyOS 与这些包的关系**：ElyOS 不修改上述字体和 Adwaita 图标主题，只按名字引用；phinger-cursors 只换颜色，署名文件写明改动；Plymouth 主题文件和 QML 是 ElyOS 自己的文件（MIT），由 Plymouth、Quickshell 读取；ElyOS 不修改、不链接 Plymouth、librsvg、qtshadertools。
 
 对实现任务的要求：
@@ -1861,6 +1878,9 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `settings.idle_lock.label`、`settings.auto_login.label`、`settings.apps_theme.label` | 三个可改的选项 |
 | `settings.idle_lock.minutes`、`settings.idle_lock.never`、`settings.idle_lock.other` | 闲置锁屏的值；变量 `{minutes}`；`other` 为不是整分钟的值 |
 | `settings.value.on`、`settings.value.off` | 开关类选项的值 |
+| `settings.font.label`、`settings.font.default`、`settings.font.relogin` | 系统字体的名称、不换字体的值、何时生效（T84c）；字体名原样显示 |
+| `settings.weather.label`、`settings.weather.none` | 天气位置的名称、不设位置的值（T84c） |
+| `settings.weather.search.placeholder`、`settings.weather.privacy`、`settings.weather.searching`、`settings.weather.empty`、`settings.weather.error` | 查地名：占位、发给谁、查找中、没有、失败（T84c） |
 | `settings.change.summary` | 一处改动；变量 `{setting}`、`{from}`、`{to}` |
 | `settings.change.preparing`、`settings.change.applying`、`settings.change.applied` | 改动的进度 |
 | `settings.change.packages` | 随之变化的软件项数；变量 `{count}` |

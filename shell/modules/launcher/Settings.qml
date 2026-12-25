@@ -16,6 +16,7 @@ Scope {
     required property bool watched
     // "settings" for the list, an option's id for its choices, "change" for the change under way.
     property string layer: "settings"
+    readonly property string placeholder: Strings.text(layer === "weather_place" ? "settings.weather.search.placeholder" : "settings.search.placeholder")
     // The option whose choices exist: it outlives the layer, as the launcher still lists them while the layer changes.
     property string option: Options.OPTIONS[0].id
     // The change under way or just ended (settings.mjs), null without one.
@@ -28,8 +29,8 @@ Scope {
     readonly property string error: layer === "change" && change?.error ? fill(change.error.key, change.error.values) : ""
     readonly property string summary: change === null ? "" : fill("settings.change.summary", {
         setting: labelOf(change.option),
-        from: textOf(change.option, change.from),
-        to: textOf(change.option, change.to)
+        from: textOf(change.option, change.from, change.to),
+        to: textOf(change.option, change.to, change.from)
     })
     readonly property list<Entry> changeRows: change === null ? [] : ({
             preparing: [preparing, summaryNotice],
@@ -39,7 +40,7 @@ Scope {
             severed: [summaryNotice],
             discarding: [summaryNotice],
             applying: [applying, summaryNotice],
-            applied: [applied, summaryNotice],
+            applied: [applied, ...(change.option === "font" ? [relogin] : []), summaryNotice],
             failed: [summaryNotice]
         })[change.stage]
 
@@ -54,15 +55,18 @@ Scope {
         return Strings.text(Options.OPTIONS.find(option => option.id === id).label);
     }
 
-    function textOf(id: string, value: var): string {
-        const text = Options.valueText(id, value);
-        return fill(text.key, text.values);
+    // beside is the value it is shown with, null for none (settings.mjs).
+    function textOf(id: string, value: var, beside: var): string {
+        const text = Options.valueText(id, value, beside);
+        return text.text ?? fill(text.key, text.values);
     }
 
     // The layer's rows from the capsule up, the ones whose title holds query.
     function rows(query: string): list<Entry> {
         if (layer === "change")
             return changeRows;
+        if (layer === "weather_place")
+            return placeRows(query.trim());
         const entries = [];
         if (layer === "settings") {
             for (let i = 0; i < optionRows.count && available; i++)
@@ -76,9 +80,34 @@ Scope {
         const found = entries.filter(entry => entry.title.toLowerCase().includes(needle));
         if (found.length === 0)
             return [empty];
+        if (layer === "font" && needle === "")
+            return [...found, relogin];
         if (layer !== "settings" || needle !== "")
             return found;
         return [...(change === null ? [] : [changeRow]), ...found, ...(available ? [] : [unavailable])];
+    }
+
+    // The weather place's rows: the place it has and none, or what a search for name found.
+    function placeRows(name: string): list<Entry> {
+        if (name === "")
+            return [...(config.values.weather_place === null ? [] : [placeRow]), noPlace, privacy];
+        if (name !== places.asked)
+            return [privacy];
+        if (places.stage !== "found")
+            return [places.stage === "failed" ? searchFailed : searching];
+        const entries = [];
+        for (let i = 0; i < foundRows.count; i++)
+            entries.push(foundRows.objectAt(i));
+        return entries.length === 0 ? [noneFound] : entries;
+    }
+
+    // Enter: whether it searches for the name typed instead of choosing a row.
+    function search(query: string): bool {
+        const name = query.trim();
+        if (layer !== "weather_place" || name === "" || name === places.asked && places.stage !== "failed")
+            return false;
+        places.search(name);
+        return true;
     }
 
     // Shown anew from the apps: its own list, without a change whose end the user has seen.
@@ -100,7 +129,7 @@ Scope {
 
     function choose(id: string, value: var): void {
         const from = config.values[id];
-        if (value === from) {
+        if (Options.same(value, from)) {
             layer = "settings";
             return;
         }
@@ -109,7 +138,8 @@ Scope {
             layer = "change";
             return;
         }
-        console.info(`launcher: changes ${id} from ${JSON.stringify(from)} to ${JSON.stringify(value)}`);
+        // Without its values: where the user is stays out of the log.
+        console.info(`launcher: changes ${id}`);
         change = Options.chosen(id, from, value);
         layer = "change";
         send({
@@ -155,8 +185,9 @@ Scope {
                 layer = "settings";
             return;
         }
+        // Without the error's values: the channel's words may quote the settings, and it logs them itself.
         if (after.error !== null)
-            console.error(`launcher: the change of ${after.option} is ${after.stage}: ${fill(after.error.key, after.error.values)}`);
+            console.error(`launcher: the change of ${after.option} is ${after.stage}: ${after.error.key}`);
         else
             console.info(`launcher: the change of ${after.option} is ${after.stage}`);
         if (after.stage === before.stage)
@@ -301,9 +332,12 @@ Scope {
             kind: "option"
             title: Strings.text(modelData.label)
             glyph: modelData.glyph
-            value: root.textOf(modelData.id, root.config.values[modelData.id])
+            value: root.textOf(modelData.id, root.config.values[modelData.id], null)
             onActivated: {
-                root.option = modelData.id;
+                if (modelData.id === "weather_place")
+                    places.reset();
+                else
+                    root.option = modelData.id;
                 root.layer = modelData.id;
             }
         }
@@ -318,10 +352,85 @@ Scope {
             required property var modelData
 
             kind: "choice"
-            title: root.textOf(root.option, modelData)
+            title: root.textOf(root.option, modelData, null)
             checked: modelData === root.config.values[root.option]
             onActivated: root.choose(root.option, modelData)
         }
+    }
+
+    Entry {
+        id: relogin
+
+        kind: "notice"
+        title: Strings.text("settings.font.relogin")
+    }
+
+    Places {
+        id: places
+
+        endpoint: root.config.places
+    }
+
+    Instantiator {
+        id: foundRows
+
+        model: places.found
+
+        delegate: Entry {
+            required property var modelData
+
+            kind: "choice"
+            title: modelData.value.name
+            value: modelData.region
+            checked: Options.same(modelData.value, root.config.values.weather_place)
+            onActivated: root.choose("weather_place", modelData.value)
+        }
+    }
+
+    Entry {
+        id: placeRow
+
+        kind: "choice"
+        title: root.textOf("weather_place", root.config.values.weather_place, null)
+        checked: true
+        onActivated: root.choose("weather_place", root.config.values.weather_place)
+    }
+
+    Entry {
+        id: noPlace
+
+        kind: "choice"
+        title: root.textOf("weather_place", null, null)
+        checked: root.config.values.weather_place === null
+        onActivated: root.choose("weather_place", null)
+    }
+
+    Entry {
+        id: privacy
+
+        kind: "notice"
+        title: Strings.text("settings.weather.privacy")
+    }
+
+    Entry {
+        id: searching
+
+        kind: "notice"
+        title: Strings.text("settings.weather.searching")
+    }
+
+    Entry {
+        id: noneFound
+
+        kind: "notice"
+        title: Strings.text("settings.weather.empty")
+    }
+
+    Entry {
+        id: searchFailed
+
+        kind: "notice"
+        title: Strings.text("settings.weather.error")
     }
 
     Entry {

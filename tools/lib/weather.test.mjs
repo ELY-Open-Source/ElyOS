@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { brokenReplies } from "./broken-replies.mjs";
 import { condition, DAYS, day, parse, url } from "../../shell/modules/weather/weather.mjs";
 
 const strings = JSON.parse(readFileSync(new URL("../../shell/strings/zh_CN.json", import.meta.url), "utf8"));
@@ -35,7 +36,7 @@ test("every documented WMO code has a condition with text and an icon; others th
     assert.equal(typeof strings[found.key], "string", `code ${code}: ${found.key}`);
     assert.match(found.icon, /^[a-z_]+$/);
   }
-  for (const code of [-1, 4, 50, 98, 100, null, "0", undefined]) assert.throws(() => condition(code), /unknown WMO weather code/);
+  for (const code of [-1, 4, 50, 98, 100, null, "0", undefined]) assert.throws(() => condition(code, "weather_code"), { message: "weather_code is not a documented WMO code" });
 });
 
 test("a reply reads into whole degrees, conditions and the location's calendar days", () => {
@@ -77,6 +78,25 @@ test("a day is the calendar date written, not shifted by the time zone", () => {
 });
 
 test("a date that is not on the calendar throws", () => {
-  for (const text of ["2026-02-30", "2026-13-01", "2026-00-10", "2026-04-31", "2026-01-00"]) assert.throws(() => day(text), /not a calendar date/, text);
+  for (const text of ["2026-02-30", "2026-13-01", "2026-00-10", "2026-04-31", "2026-01-00"]) assert.throws(() => day(text, "time"), { message: "time is not a calendar date" }, text);
   assert.equal(day("2028-02-29").getDate(), 29);
+});
+
+test("a date is a string: what only turns into one throws", () => {
+  for (const value of [["2026-12-11"], 20261211, null]) assert.throws(() => day(value, "time"), { message: "time is not a calendar date" });
+});
+
+test("whatever is wrong with a reply, the error is one of the module's own and quotes none of it", () => {
+  const field = "(current\\.temperature_2m|daily\\.temperature_2m_(max|min)\\[[0-4]\\])";
+  const messages = [
+    /^it is not JSON$/,
+    /^it has no current or daily data$/,
+    /^daily\.(time|weather_code|temperature_2m_max|temperature_2m_min) is not a list of 5$/,
+    new RegExp(`^${field} is not a number$`),
+    /^(current\.weather_code|daily\.weather_code\[[0-4]\]) is not a documented WMO code$/,
+    /^daily\.time\[[0-4]\] is not a calendar date$/,
+  ];
+  for (const body of brokenReplies(reply(), ["current.time"])) {
+    assert.throws(() => parse(body), (error) => messages.some((message) => message.test(error.message)), body);
+  }
 });

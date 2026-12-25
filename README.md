@@ -81,7 +81,7 @@ node tools/preview.mjs
 
 ## 天气
 
-顶栏的天气项默认不联网，只显示未设置状态。要显示天气，在主机配置里写明位置：
+顶栏的天气项默认不联网，只显示未设置状态。启用了系统设置修改功能时，可在启动器的“设置 → 天气位置”里按地名选择；也可在主机配置里写明位置（未启用时用此方式）：
 
 ```nix
 ely.desktop.weather.location = {
@@ -93,7 +93,8 @@ ely.desktop.weather.location = {
 
 - 设置后，shell 启动时和之后每 30 分钟向 Open-Meteo（https://open-meteo.com/ ，免费档，无需密钥）请求一次当前天气和 5 天预报。
 - Open-Meteo 看得到经纬度（取 2 位小数）和本机 IP 地址；位置名不发出。
-- 改了位置后重新登录，或重启 shell，才会生效。
+- 按 Enter 查找时，地名和本机 IP 地址会发给 Open-Meteo 地名接口；不按 Enter 不发送。
+- 在设置里应用更改后天气立即更新，无需重新登录；直接改主机配置的，仍需重新登录或重启 shell 才会生效。
 - 免费档只用于非商业用途。
 
-Weather data by Open-Meteo.com（https://open-meteo.com/ ），按 CC BY 4.0 许可（https://creativecommons.org/licenses/by/4.0/ ）。
+Weather data by Open-Meteo.com（https://open-meteo.com/ ），按 CC BY 4.0 许可（https://creativecommons.org/licenses/by/4.0/ ）。地名数据来自 GeoNames（https://www.geonames.org ）。

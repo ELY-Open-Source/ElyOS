@@ -4,12 +4,14 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.state
 import "weather.mjs" as Forecast
 
 Singleton {
     id: root
 
-    readonly property var config: JSON.parse(configFile.text())
+    // Set anew by reread(): FileView tells no change that a blocking read finds.
+    property var config: JSON.parse(configFile.text())
     readonly property var location: config.location
     // The last forecast read (weather.mjs parse), null before the first; it stays when a later request fails.
     property var forecast: null
@@ -28,13 +30,33 @@ Singleton {
         failed = true;
     }
 
-    // Drops the waiting request as failed: a request with no answer by the deadline or by the next request.
-    function abandon(reason: string): void {
+    function drop(): void {
         const xhr = pending;
         pending = null;
         deadline.stop();
+        xhr?.abort();
+    }
+
+    // Drops the waiting request as failed: a request with no answer by the deadline or by the next request.
+    function abandon(reason: string): void {
         fail(reason);
-        xhr.abort();
+        drop();
+    }
+
+    // The system may have switched to another location: what is known of the old one goes, and the new one is asked for at once.
+    function reread(): void {
+        const before = JSON.stringify(config);
+        configFile.reload();
+        const now = JSON.parse(configFile.text());
+        if (JSON.stringify(now) === before)
+            return;
+        console.info("weather: the settings have changed");
+        updates.stop();
+        drop();
+        forecast = null;
+        failed = false;
+        config = now;
+        updates.running = location !== null;
     }
 
     function request(): void {
@@ -53,7 +75,7 @@ Singleton {
             root.pending = null;
             deadline.stop();
             if (xhr.status !== 200) {
-                root.fail(`failed with HTTP status ${xhr.status} ${xhr.statusText}`);
+                root.fail(`failed with HTTP status ${xhr.status}`);
                 return;
             }
             let read;
@@ -66,7 +88,7 @@ Singleton {
             root.forecast = read;
             root.updated = new Date();
             root.failed = false;
-            console.info(`weather: request ${id} answered: ${read.temperature} °C, ${read.condition.key}`);
+            console.info(`weather: request ${id} answered`);
         };
         pending = xhr;
         xhr.open("GET", Forecast.url(config.endpoint, location));
@@ -77,13 +99,24 @@ Singleton {
     Component.onCompleted: {
         if (location === null)
             console.info("weather: no location is set, nothing is asked");
+        else
+            updates.start();
+    }
+
+    Connections {
+        target: SettingsState
+
+        function onApplied(): void {
+            root.reread();
+        }
     }
 
     Timer {
+        id: updates
+
         interval: root.config.interval * 1000
         repeat: true
         triggeredOnStart: true
-        running: root.location !== null
         onTriggered: root.request()
     }
 
@@ -98,6 +131,7 @@ Singleton {
         id: configFile
 
         path: "/etc/ely/weather.json"
-        blockLoading: true
+        // text() after reload() reads the file then and there; with blockLoading it would still be the old one.
+        blockAllReads: true
     }
 }

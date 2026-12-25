@@ -34,35 +34,44 @@ export function url(endpoint, location) {
   return `${endpoint}?${query.join("&")}`;
 }
 
+// Whatever is malformed throws an error that names the field and quotes nothing: the shell logs it, and a reply may hold the place's coordinates.
+
 // A WMO code's condition: the key of its name and its icon; an undocumented code throws.
-export function condition(code) {
+export function condition(code, name) {
   const found = CONDITIONS.find(([codes]) => codes.includes(code));
-  if (found === undefined) throw new Error(`unknown WMO weather code ${JSON.stringify(code)}`);
+  if (found === undefined) throw new Error(`${name} is not a documented WMO code`);
   return { key: found[1], icon: found[2] };
 }
 
 // Whole degrees; + 0 turns the -0 of rounding -0.4 into 0.
 function degrees(value, name) {
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${name} is ${JSON.stringify(value)}, not a number`);
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${name} is not a number`);
   return Math.round(value) + 0;
 }
 
 // A local calendar date from Open-Meteo's "YYYY-MM-DD" (the location's days, timezone=auto).
-export function day(text) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (match === null) throw new Error(`daily.time has ${JSON.stringify(text)}, not a date`);
-  const [year, month, date] = match.slice(1).map(Number);
+export function day(text, name) {
+  const [year, month, date] = typeof text === "string" && /^\d{4}-\d{2}-\d{2}$/.test(text) ? text.split("-").map(Number) : [];
   const local = new Date(year, month - 1, date);
-  if (local.getFullYear() !== year || local.getMonth() !== month - 1 || local.getDate() !== date) throw new Error(`daily.time has ${JSON.stringify(text)}, not a calendar date`);
+  if (local.getFullYear() !== year || local.getMonth() !== month - 1 || local.getDate() !== date) throw new Error(`${name} is not a calendar date`);
   return local;
+}
+
+// The body as JSON; the engine's own message may quote the body, so it is not in this one's.
+function json(body) {
+  try {
+    return JSON.parse(body);
+  } catch (error) {
+    throw new Error("it is not JSON", { cause: error });
+  }
 }
 
 // The reply's body read into {temperature, condition, days: [{date, condition, high, low}]}, temperatures in whole °C; anything missing or malformed throws.
 export function parse(body) {
-  const reply = JSON.parse(body);
+  const reply = json(body);
   const current = reply?.current;
   const daily = reply?.daily;
-  if (current === undefined || current === null || daily === undefined || daily === null) throw new Error("the reply has no current or daily data");
+  if (current === undefined || current === null || daily === undefined || daily === null) throw new Error("it has no current or daily data");
   const lists = ["time", "weather_code", "temperature_2m_max", "temperature_2m_min"].map((name) => {
     const list = daily[name];
     if (!Array.isArray(list) || list.length !== DAYS) throw new Error(`daily.${name} is not a list of ${DAYS}`);
@@ -71,10 +80,10 @@ export function parse(body) {
   const [times, codes, highs, lows] = lists;
   return {
     temperature: degrees(current.temperature_2m, "current.temperature_2m"),
-    condition: condition(current.weather_code),
+    condition: condition(current.weather_code, "current.weather_code"),
     days: times.map((time, i) => ({
-      date: day(time),
-      condition: condition(codes[i]),
+      date: day(time, `daily.time[${i}]`),
+      condition: condition(codes[i], `daily.weather_code[${i}]`),
       high: degrees(highs[i], `daily.temperature_2m_max[${i}]`),
       low: degrees(lows[i], `daily.temperature_2m_min[${i}]`),
     })),

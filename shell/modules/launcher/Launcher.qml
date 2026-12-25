@@ -799,7 +799,7 @@ Scope {
                                 } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                     if (control && root.layer === "apps")
                                         root.ask(root.askText);
-                                    else
+                                    else if (root.layer !== "settings" || !settings.search(root.query))
                                         root.activate(root.selected);
                                 } else if (event.key === Qt.Key_Up || (control && event.key === Qt.Key_P)) {
                                     root.move(1);
@@ -846,7 +846,7 @@ Scope {
                             verticalAlignment: Text.AlignVCenter
                             textFormat: Text.PlainText
                             visible: (root.layer === "auth" ? password : input).text === ""
-                            text: root.layer === "auth" ? auth.placeholder : Strings.text(root.layer === "settings" ? "settings.search.placeholder" : "launcher.search.placeholder")
+                            text: root.layer === "auth" ? auth.placeholder : root.layer === "settings" ? settings.placeholder : Strings.text("launcher.search.placeholder")
                             elide: Text.ElideRight
                             color: Theme.color.fgSubtle
                             font: input.font

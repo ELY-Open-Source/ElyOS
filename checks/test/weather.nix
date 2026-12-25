@@ -12,64 +12,21 @@ let
     longitude = 121.4737;
     name = "上海";
   };
-  port = 8411;
-  stubDir = "/run/ely-weather-stub";
-  # Answers every GET with the forecast below, with HTTP 500 while the file fail exists in its directory, or with half the forecast and no more while the file hang exists; appends each request's path to its file requests.
-  stub = pkgs.writers.writePython3 "ely-weather-stub" { flakeIgnore = [ "E501" ]; } ''
-    import json
-    import os
-    import sys
-    import time
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-    PORT, DIR = int(sys.argv[1]), sys.argv[2]
-    REPLY = json.dumps({
-        "current": {"time": "2026-12-11T14:30", "temperature_2m": 7.6, "weather_code": 3},
-        "daily": {
-            "time": ["2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"],
-            "weather_code": [3, 61, 0, 71, 95],
-            "temperature_2m_max": [9.4, 8.5, 11, 2.2, 6],
-            "temperature_2m_min": [3.5, -0.4, -2.5, -6.6, 1],
-        },
-    }).encode()
-
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            with open(os.path.join(DIR, "requests"), "a") as log:
-                log.write(self.path + "\n")
-            hang = os.path.join(DIR, "hang")
-            if os.path.exists(hang):
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(REPLY)))
-                self.end_headers()
-                self.wfile.write(REPLY[: len(REPLY) // 2])
-                self.wfile.flush()
-                while os.path.exists(hang):
-                    time.sleep(0.2)
-                return
-            failing = os.path.exists(os.path.join(DIR, "fail"))
-            body = b'{"error": true, "reason": "stub failure"}' if failing else REPLY
-            self.send_response(500 if failing else 200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
-  '';
+  stub = import ./lib/weather-stub.nix { inherit pkgs; };
   # The delivered host keeps the defaults: Open-Meteo's address, and no location, so nothing is sent (TASKS.md D22 (10)).
   shipped = self.nixosConfigurations.vm.config.ely.desktop.weather;
 in
 assert shipped.endpoint == "https://api.open-meteo.com/v1/forecast";
+assert shipped.placesEndpoint == "https://geocoding-api.open-meteo.com/v1/search";
 assert shipped.location == null;
 if pkgs.stdenv.hostPlatform.isLinux then
   pkgs.testers.runNixOSTest {
     name = "weather";
     nodes.machine = {
-      imports = [ desktop.node ];
-      ely.desktop.weather.endpoint = "http://127.0.0.1:${toString port}/v1/forecast";
+      imports = [
+        desktop.node
+        stub.node
+      ];
       specialisation.located.configuration.ely.desktop.weather = {
         location = shanghai;
         interval = 3;
@@ -78,13 +35,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
       specialisation.slow.configuration.ely.desktop.weather = {
         location = shanghai;
         interval = 90;
-      };
-      systemd.services.ely-weather-stub = {
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          ExecStart = "${stub} ${toString port} ${stubDir}";
-          RuntimeDirectory = baseNameOf stubDir;
-        };
       };
     };
     testScript = ''
@@ -103,9 +53,9 @@ if pkgs.stdenv.hostPlatform.isLinux then
       TRAY_TEST = "${trayTest}"
       # The bar's least width with a battery, DND on, a folded tray, no AI and the weather icon alone (docs/design.md section 7).
       LEAST = 664
-      REQUESTS = "${stubDir}/requests"
-      FAIL = "${stubDir}/fail"
-      HANG = "${stubDir}/hang"
+      REQUESTS = "${stub.dir}/requests"
+      FAIL = "${stub.dir}/fail"
+      HANG = "${stub.dir}/hang"
       QUERY = "/v1/forecast?latitude=31.23&longitude=121.47&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5"
       WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 

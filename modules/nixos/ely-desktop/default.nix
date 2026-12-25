@@ -36,6 +36,9 @@ in
     tokens = lib.mkOption {
       type = lib.types.attrs;
       default = lib.importJSON ../../../design/tokens.json;
+      apply =
+        tokens:
+        if cfg.font == null then tokens else lib.recursiveUpdate tokens { font.family.sans = cfg.font; };
       internal = true;
       description = "Design tokens the desktop is generated from; tests override single tokens to check that a system switch applies them.";
     };

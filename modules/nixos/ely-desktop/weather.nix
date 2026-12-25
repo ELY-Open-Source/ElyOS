@@ -39,6 +39,12 @@ in
       internal = true;
       description = "Open-Meteo's forecast API; tests replace it with a local stub.";
     };
+    placesEndpoint = lib.mkOption {
+      type = lib.types.strMatching "https?://.+";
+      default = "https://geocoding-api.open-meteo.com/v1/search";
+      internal = true;
+      description = "Open-Meteo's place search, which the launcher's settings ask when the user searches for a place; tests replace it with a local stub.";
+    };
     interval = lib.mkOption {
       type = lib.types.ints.positive;
       default = 30 * 60;

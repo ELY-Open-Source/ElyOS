@@ -5,15 +5,28 @@ export const OPTIONS = [
   { id: "idle_lock", label: "settings.idle_lock.label", glyph: "lock_clock", path: ["desktop", "lock", "idleSeconds"] },
   { id: "auto_login", label: "settings.auto_login.label", glyph: "login", path: ["desktop", "autoLogin", "user"] },
   { id: "apps_theme", label: "settings.apps_theme.label", glyph: "palette", path: ["desktop", "appsTheme", "enable"] },
+  { id: "font", label: "settings.font.label", glyph: "text_fields", path: ["desktop", "font"] },
+  { id: "weather_place", label: "settings.weather.label", glyph: "location_on", path: ["desktop", "weather", "location"] },
 ];
 
-/** The values the option with this id can be given, for owner, the user the system belongs to. */
+/** The values the option with this id can be given, for owner, the user the system belongs to; weather_place takes any place found (Places.qml). */
 export function choices(id, owner) {
-  return { idle_lock: [300, 600, 1800, null], auto_login: [owner, null], apps_theme: [true, false] }[id];
+  return { idle_lock: [300, 600, 1800, null], auto_login: [owner, null], apps_theme: [true, false], font: [null, "Noto Sans CJK SC", "LXGW WenKai"] }[id];
 }
 
-/** The text key of the option's value and the values of its variables. */
-export function valueText(id, value) {
+/** Whether two values of an option are the same; a place's are objects. */
+export function same(a, b) {
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return a === b;
+  return ["latitude", "longitude", "name"].every((key) => a[key] === b[key]);
+}
+
+/** The text key of the option's value and the values of its variables, or its text when it is a name; a place's says where it is when beside, the value it is shown with, is another of its name. */
+export function valueText(id, value, beside = null) {
+  if (id === "font") return value === null ? { key: "settings.font.default", values: {} } : { text: value };
+  if (id === "weather_place") {
+    if (value === null) return { key: "settings.weather.none", values: {} };
+    return { text: beside !== null && beside.name === value.name && !same(value, beside) ? `${value.name} · ${value.latitude}, ${value.longitude}` : value.name };
+  }
   if (id === "idle_lock") {
     if (value === null) return { key: "settings.idle_lock.never", values: {} };
     if (value % 60 !== 0) return { key: "settings.idle_lock.other", values: {} };
@@ -70,7 +83,7 @@ export function next(change, message) {
       return asking ? Object.assign({}, change, { withdrawn: true }) : change;
     case "proposed":
       if (stage !== "preparing" || change.id !== 0) return change;
-      if (told.from === change.to) return step(change, "refused", { key: "settings.error.stale", values: {} }, { id: told.id, from: told.from });
+      if (same(told.from, change.to)) return step(change, "refused", { key: "settings.error.stale", values: {} }, { id: told.id, from: told.from });
       return Object.assign({}, change, { id: told.id, from: told.from });
     case "exited":
     case "lost":
