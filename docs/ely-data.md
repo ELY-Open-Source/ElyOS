@@ -1,6 +1,6 @@
 # `/ely` 数据格式规范
 
-规范版本 21。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58、D62、D64。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
+规范版本 22。依据 PRD 2.1、2.4、3，TASKS.md D30、D49、D51、D58、D62、D64。`elyd` 是 `/ely` 的唯一写入方（PRD 2.2）；本规范约束 elyd 写出的文件。别的程序只经 `docs/elyd.md` 的接口访问，唯一例外是推理服务只读 `models`（第 1 节）。
 
 ## 1. 布局
 
@@ -122,7 +122,7 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 - L3 的转正（T63a，TASKS.md D67 (6)，`docs/skills.md` 第 5 节）：不经评测，直接成为新代：`parent` 是当前代，`summary` 为 `skill <名>`，`score` 为 NULL，没有 `eval_results`；一条改动 `layer` 为 `L3`、`target` 为 `skill:<名>`，`before`、`after` 为 `{"state", "nar_sha256"}`（`trial` 与 `active`）。`generations`、`changes` 在 `evolution.sqlite` 的一个事务里写，`skills` 的那行在 `skills.sqlite` 的一个事务里改，都写完才依次提交，先 `skills.sqlite`；`evolution.sqlite` 提交失败时把那行改回 `trial`、`signer` 为 NULL、`generation` 为起草时的代，再把目录移回试用区、删去签名。回滚这一代时把目录移回 `evolved/trial/<名>/`、删去签名，`skills` 那行同第 7 节。
 - L4 的训练（T64a，TASKS.md D68 (4)(5)）：依次要 L4 开、声明了 `ely.ai.models.chat.base`、插电（`/sys/class/power_supply` 下有 `type` 为 `Mains` 且 `online` 为 1 的，或一个 `Mains` 都没有）、logind 的 `Manager.IdleHint` 为真、评测例不少于 `ely.ai.finetune.minCases`、没有 `pending` 的 L4 提议；第一条不满足的写进日志，不训练。训练不持清除的锁：elyd 在自己的临时目录里把每个评测例写成一行 `{"prompt": <输入>, "reply": <期望的回复>}`，运行 `ely-finetune <Hugging Face 目录> <数据> <输出>`，产出 f16 GGUF 适配器；结束后持锁查清除，再复制进 `models/`、记进 `models.sqlite`（第 7 节）、重写 `models.ini`，写一个 `pending` 的 L4 提议 `{"summary": "lora <sha256>", "changes": [{"target": "model:<sha256>", "after": {"active": true}}]}`，随后让推理服务重读预设；这一提议在同一次进化里评测。临时目录不论成败都删去；训练失败时 `Evolve` 返回 `Failed`。
 - `profile` 是 L2 的画像与路由偏好。`layers` 是四层各自的开关（PRD 3），没有行时 L1、L2、L3 开，L4 关。`meta` 的 `local_only` 是“只用本地”（`true` 或 `false`，没有这一行即 `false`），由 `Chat.SetLocalOnly` 写（`docs/elyd.md` 第 3 节）。
-- `config_proposals` 是“配置变更提议”（PRD 3 边界）：`id` 是 `ely-configd` 的提议 ID，`patch` 的格式见 `docs/elyd.md` 第 6 节；elyd 新建时写 `pending`，此后按配置通道的结果信号改状态（`Applied` → `applied`，`Rejected` → `rejected`，`Failed`、`RolledBack` → `failed`）；主人直接提的提议由 `Proposed` 信号建行。
+- `config_proposals` 是“配置变更提议”（PRD 3 边界）：`id` 是 `ely-configd` 的提议 ID，`patch` 的格式见 `docs/elyd.md` 第 6 节；elyd 新建时写 `pending`，此后按配置通道的结果信号改状态（`Applied` → `applied`，`Rejected` → `rejected`，`Failed`、`RolledBack` → `failed`）；主人直接提的提议由 `Proposed` 信号建行。漏收了信号的，elyd 启动时与通道重启时补上（`docs/elyd.md` 第 6 节）。
 
 ## 9. 一键清除
 
@@ -153,3 +153,4 @@ Skill 目录的格式见 `docs/skills.md`。`skills.sqlite`：
 | 19 | 第 7 节：训练出的适配器的记录，`models.ini` 的重读；第 8 节：L4 的训练（T64a，D68 (4)(5)）。各库结构版本不变。 |
 | 20 | 第 8 节：回滚给记忆的新 ID 避开 `changes` 里出现过的（T79a）。各库结构版本不变。 |
 | 21 | 第 7 节：`models.ini` 的 `[*]` 一节，推理用一半的 CPU（T82b）；模型文件可以是符号链接（T82）。各库结构版本不变。 |
+| 22 | 第 8 节：`config_proposals` 漏收信号后的补同步（T85a）。各库结构版本不变。 |

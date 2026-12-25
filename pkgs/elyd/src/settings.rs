@@ -80,6 +80,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_patch_with_a_key_twice_is_refused_or_read_as_it_is_told() {
+        let settings = json!({ "seconds": 5 });
+        for patch in [
+            r#"[{"op": "test", "op": "add", "path": "/seconds", "value": 6}]"#,
+            r#"[{"op": "add", "path": "/names", "path": "/seconds", "value": 6}]"#,
+            r#"[{"op": "add", "path": "/seconds", "value": 7, "value": 6}]"#,
+            r#"[{"op": "add", "path": "", "value": {"seconds": 7, "seconds": 6}}]"#,
+        ] {
+            // As the channel commits it, tells it and lists it.
+            let told = serde_json::from_str::<Value>(patch).unwrap().to_string();
+            let changed = patched(&settings, patch, &schema());
+            assert!(
+                changed.is_err() || changed == patched(&settings, &told, &schema()),
+                "{patch}: {changed:?}"
+            );
+        }
+    }
+
     proptest! {
         #[test]
         fn the_patch_between_two_allowed_settings_gives_the_second(

@@ -1,4 +1,4 @@
-# The launcher's settings (docs/design.md section 8, T84b, TASKS.md D95): opened, searched and left by real keys, they open the panels and change an option through the system configuration channel (its host flake's systems are this machine's own, no build inside the VM), prepared while the launcher is closed, thrown away, confirmed with an administrator's password typed into the launcher, and read by the shell without a restart; a place for the weather is searched for by name and the bar shows it at once, another font comes with the next login; a build that fails, a change the system has overtaken and a channel or a bridge that goes away say so and leave no proposal the user cannot throw away; another program's request for a password is answered there too, and one that breaks down says so.
+# The launcher's settings (docs/design.md section 8, T84b, TASKS.md D95): opened, searched and left by real keys, they open the panels and change an option through the system configuration channel (its host flake's systems are this machine's own, no build inside the VM), prepared while the launcher is closed, thrown away, confirmed with an administrator's password typed into the launcher, and read by the shell without a restart; a place for the weather is searched for by name and the bar shows it at once, another font comes with the next login; a build that fails, a change the system has overtaken and a channel or a bridge that goes away say so and leave no proposal the user cannot throw away, nor does a shell that starts anew; another program's request for a password is answered there too, and one that breaks down says so.
 {
   pkgs,
   lib,
@@ -72,8 +72,8 @@ if pkgs.stdenv.hostPlatform.isLinux then
         located = "${nodes.machine.specialisation.located.configuration.system.build.toplevel}"
         lettered = "${nodes.machine.specialisation.lettered.configuration.system.build.toplevel}"
         GIT = "git -c user.name=test -c user.email=test@localhost -C /etc/nixos"
-        # Its system by the settings' idleSeconds: 5 minutes are refused, 10 and 30 wait for /srv/hold, 10 are `changed`; a place is `located`, a font `lettered`; exit 0 keeps sh from exec'ing ln (TASKS.md D73 (6)).
-        HOST = '{ outputs = _: let settings = builtins.fromJSON (builtins.readFile ./ely-settings.json); seconds = settings.ely.desktop.lock.idleSeconds or null; in { nixosConfigurations.machine.config.system.build.toplevel = derivation { name = "system"; system = "${pkgs.stdenv.hostPlatform.system}"; builder = "/bin/sh"; args = [ "-c" "''${if seconds == 600 || seconds == 1800 then "read go < /srv/hold; " else ""}/run/current-system/sw/bin/ln -s ''${if seconds == 300 then throw "five is refused" else if seconds == 600 then "' + changed + '" else if settings.ely.desktop.weather.location or null != null then "' + located + '" else if settings.ely.desktop.font or null != null then "' + lettered + '" else "' + original + '"} $out; exit 0" ]; }; }; }'
+        # Its system by the settings' idleSeconds: 5 minutes are refused, 10 and 30 wait for /srv/hold, 10 are `changed`; a login that is set waits too, in words of its own as Nix reuses what the minutes alone built; a place is `located`, a font `lettered`; exit 0 keeps sh from exec'ing ln (TASKS.md D73 (6)).
+        HOST = '{ outputs = _: let settings = builtins.fromJSON (builtins.readFile ./ely-settings.json); seconds = settings.ely.desktop.lock.idleSeconds or null; in { nixosConfigurations.machine.config.system.build.toplevel = derivation { name = "system"; system = "${pkgs.stdenv.hostPlatform.system}"; builder = "/bin/sh"; args = [ "-c" "''${if settings.ely.desktop.autoLogin or null != null then "read login < /srv/hold; " else if seconds == 600 || seconds == 1800 then "read go < /srv/hold; " else ""}/run/current-system/sw/bin/ln -s ''${if seconds == 300 then throw "five is refused" else if seconds == 600 then "' + changed + '" else if settings.ely.desktop.weather.location or null != null then "' + located + '" else if settings.ely.desktop.font or null != null then "' + lettered + '" else "' + original + '"} $out; exit 0" ]; }; }; }'
         IDLE, LOGIN, THEME, FONT, PLACE = (STRINGS[f"settings.{name}.label"] for name in ["idle_lock", "auto_login", "apps_theme", "font", "weather"])
         PANELS = [STRINGS[f"settings.panel.{name}"] for name in ["control_center", "ai", "weather", "session"]]
         ROWS = [IDLE, LOGIN, THEME, FONT, PLACE, *PANELS]
@@ -535,10 +535,48 @@ if pkgs.stdenv.hostPlatform.isLinux then
             closed()
             machine.succeed("mv /etc/pam.d/polkit-1.kept /etc/pam.d/polkit-1")
 
-        with subtest("The launcher's QML gave no warning"):
+        # The launcher's QML of the shell that runs gave no warning.
+        def check_warnings():
             journal = machine.succeed(user_shell(qs_line("log", "--no-color")))
             warnings = [line for line in journal.splitlines() if "modules/launcher/" in line and 'Signal detected: "shownChanged"' not in line]
             assert warnings == [], warnings
+
+        def restart_shell():
+            check_warnings()
+            agents = "journalctl -b -o cat -t ely-shell | grep -c \"launcher: is the session's polkit agent\""
+            before = int(machine.succeed(agents))
+            machine.succeed(user_shell("pkill -f '^[^ ]*/bin/quickshell( |$)'"))
+            machine.wait_until_fails(QUICKSHELL, timeout=60)
+            dispatch('hl.dsp.exec_cmd("/run/current-system/sw/bin/ely-shell")')
+            wait_for_shell(machine)
+            wait_for_output(machine, agents, lambda output: int(output) > before)
+
+        with subtest("A shell that starts anew finds the change left open: it goes on once built, and can be thrown away"):
+            machine.succeed("systemctl start ely-configd.service")
+            left = summary(ON, STRINGS["settings.value.off"], LOGIN)
+            open_settings()
+            choose(LOGIN)
+            choose(STRINGS["settings.value.off"])
+            wait_change([STRINGS["settings.change.preparing"], left])
+            machine.wait_until_succeeds("pgrep -f '[r]ead login < /srv/hold'", timeout=60)
+            restart_shell()
+            open_settings()
+            choose(left)
+            state = wait_change([STRINGS["settings.change.discard"], left])
+            assert state["error"] == "", state
+            machine.succeed("echo go > /srv/hold")
+            wait_ready(ON, STRINGS["settings.value.off"], LOGIN)
+            restart_shell()
+            open_settings()
+            wait_rows([left, *ROWS])
+            choose(left)
+            wait_change([STRINGS["settings.change.discard"], left])
+            assert len(proposals()) == 1, proposals()
+            choose(STRINGS["settings.change.discard"])
+            wait_rows(ROWS)
+            assert proposals() == [], proposals()
+            close()
+            check_warnings()
 
         assert_shell_kept(machine)
       '';

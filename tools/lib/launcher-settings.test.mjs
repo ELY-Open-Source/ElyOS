@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { choices, chosen, ended, next, OPTIONS, refusalKey, same, valueText } from "../../shell/modules/launcher/settings.mjs";
+import { adopted, choices, chosen, ended, news, next, OPTIONS, refusalKey, same, valueText } from "../../shell/modules/launcher/settings.mjs";
 
 const root = join(import.meta.dirname, "../..");
 const strings = JSON.parse(readFileSync(join(root, "shell/strings/zh_CN.json"), "utf8"));
@@ -104,6 +104,7 @@ const STAGES = {
   discarding: go(ready, { discard: true }),
   refused: go(preparing, line("refused", { error: "busy" })),
   unheard: go(preparing, { lost: true }),
+  "discarding unheard": go(preparing, { lost: true }, { discard: true }),
   applied: go(asking, line("applied")),
   failed: go(preparing, line("failed")),
 };
@@ -127,7 +128,8 @@ for (const kind of ["refused", "applyRefused", "rejectRefused"]) {
 function nameOf(change) {
   if (change === null) return "gone";
   if (change.stage === "preparing" && change.id === 0) return "chosen";
-  return change.unheard ? "unheard" : change.stage;
+  if (change.unheard) return change.stage === "discarding" ? "discarding unheard" : "unheard";
+  return change.stage;
 }
 
 // Every stage with every message about its proposal; what is not listed changes nothing.
@@ -142,7 +144,8 @@ const TABLE = {
   applying: { ...PROPOSAL, lost: "refused", exited: "refused" },
   discarding: { ...PROPOSAL, exited: "ready", "rejectRefused busy": "ready", "rejectRefused denied": "ready", "rejectRefused failed": "ready", "rejectRefused invalid": "gone", "rejectRefused unreachable": "ready" },
   refused: { ...PROPOSAL, discard: "discarding" },
-  unheard: { ...PROPOSAL, built: "ready", discard: "discarding" },
+  unheard: { ...PROPOSAL, built: "ready", discard: "discarding unheard" },
+  "discarding unheard": { ...PROPOSAL, built: "discarding", exited: "unheard", "rejectRefused busy": "unheard", "rejectRefused denied": "unheard", "rejectRefused failed": "unheard", "rejectRefused invalid": "gone", "rejectRefused unreachable": "unheard" },
   applied: {},
   failed: {},
 };
@@ -226,7 +229,150 @@ test("a change that could not be thrown away is as it was, with the reason", () 
   }
 });
 
+test("a build that ends while its change cannot be thrown away yet can be applied, whichever is told first", () => {
+  const busy = line("rejectRefused", { error: "busy" });
+  for (const last of [[busy, BUILT], [BUILT, busy]]) {
+    const after = go(STAGES.unheard, { discard: true }, ...last);
+    assert.deepEqual([after.stage, after.closure, after.packages], ["ready", "/nix/store/system", 2]);
+  }
+});
+
+const VALUES = { idle_lock: 1800, auto_login: "bob", apps_theme: null, font: "x", weather_place: { ...PLACE, latitude: 1 } };
+
+/** Every patch ely-settings-bridge can write for alice, with the option and its value: whole below the object that is there already, the ones missing with it. */
+function* bridged() {
+  for (const option of OPTIONS) {
+    for (const to of option.id === "weather_place" ? [PLACE, null] : choices(option.id, "alice")) {
+      const names = ["ely", ...option.path];
+      for (let there = 0; there < names.length; there++) {
+        const value = names.slice(there + 1).reduceRight((held, name) => ({ [name]: held }), to);
+        const pointer = (count) => names.slice(0, count).map((name) => `/${name}`).join("");
+        const patch = [{ op: "add", path: pointer(there + 1), value }];
+        if (there < names.length - 1) patch.unshift({ op: "test", path: pointer(there), value: { other: [1, { a: null }] } });
+        yield { option, to, patch };
+      }
+    }
+  }
+}
+
+/** Copies of a JSON value that each differ from it in one place: a value replaced, a key or an element gone or added. */
+function* altered(value) {
+  for (const other of [null, "", "/", 601, 0.123, true, [], {}, "bob"]) yield other;
+  if (value === null || typeof value !== "object") return;
+  if (Array.isArray(value)) yield [...value].reverse();
+  for (const key of Object.keys(value)) {
+    const without = structuredClone(value);
+    if (Array.isArray(value)) without.splice(Number(key), 1);
+    else delete without[key];
+    yield without;
+    for (const inner of altered(value[key])) yield Object.assign(structuredClone(value), { [key]: inner });
+  }
+  yield Array.isArray(value) ? [...value, { op: "remove", path: "/ely/packages" }] : { ...value, lock: 1 };
+}
+
+test("a proposal found open is the change its patch makes, which can be thrown away or built after all", () => {
+  for (const { option, to, patch } of bridged()) {
+    const values = { ...VALUES, [option.id]: same(VALUES[option.id], to) ? 300 : VALUES[option.id] };
+    const change = adopted({ id: 7, patch }, values, "alice");
+    assert.deepEqual([change.option, change.from, change.to, change.id, change.stage, change.error], [option.id, values[option.id], to, 7, "refused", null]);
+    assert.equal(go(change, { discard: true }).stage, "discarding");
+    assert.equal(go(change, line("built", { id: 7, closure: "/nix/store/x", packages: 1 })).stage, "ready");
+    // As the channel gives it back, its keys in another order.
+    const sorted = patch.map((operation) => Object.fromEntries(Object.entries(operation).reverse()));
+    assert.deepEqual(adopted({ id: 7, patch: sorted }, values, "alice"), change);
+  }
+});
+
+test("a proposal found open is only taken for a change when it is a patch the bridge writes", () => {
+  const known = [...bridged()];
+  const canonical = (value) => {
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) return value.map(canonical);
+    // Any place can be found, its coordinates to 2 decimals.
+    if (Object.keys(value).sort().join() === "latitude,longitude,name" && [value.latitude, value.longitude].every((degrees) => Number.isFinite(degrees) && Number(degrees.toFixed(2)) === degrees) && typeof value.name === "string" && value.name.trim() !== "") return "a place";
+    return Object.entries(value).sort().map(([key, held]) => [key, canonical(held)]);
+  };
+  // What the tested object holds is free, as long as it lacks what is added to it.
+  const shape = (patch) => JSON.stringify(canonical(patch.length === 2 ? [{ ...patch[0], value: 0 }, patch[1]] : patch));
+  const shapes = new Set(known.map(({ patch }) => shape(patch)));
+  let taken = 0;
+  let refused = 0;
+  for (const { patch } of known) {
+    for (const other of altered(patch)) {
+      if (!Array.isArray(other) || !other.every((operation) => operation !== null && typeof operation === "object" && !Array.isArray(operation))) continue;
+      const change = adopted({ id: 7, patch: other }, VALUES, "alice");
+      if (change === null) {
+        refused++;
+        continue;
+      }
+      taken++;
+      assert.ok(shapes.has(shape(other)), JSON.stringify(other));
+      if (other.length === 2) assert.ok(!(other[1].path.split("/").pop() in other[0].value) && !Array.isArray(other[0].value), JSON.stringify(other));
+    }
+  }
+  assert.ok(taken > 50 && refused > 1000, `${taken} ${refused}`);
+});
+
+test("a proposal found open that changes nothing any more is as one that is proposed so", () => {
+  const change = adopted({ id: 3, patch: [{ op: "add", path: "/ely/desktop/lock/idleSeconds", value: 600 }] }, { ...VALUES, idle_lock: 600 }, "alice");
+  assert.deepEqual(change, go(chosen("idle_lock", 600, 600), line("proposed", { from: 600 })));
+});
+
+test("a proposal that changes more than its summary would say is not taken for a change", () => {
+  const values = { idle_lock: 300, auto_login: "alice", apps_theme: true, font: null, weather_place: null };
+  const idle = (value) => ({ op: "add", path: "/ely/desktop/lock/idleSeconds", value });
+  const lock = (value) => ({ op: "add", path: "/ely/desktop/lock", value });
+  const desktop = (value) => ({ op: "test", path: "/ely/desktop", value });
+  assert.equal(adopted({ id: 7, patch: [desktop({ font: null }), lock({ idleSeconds: 600 })] }, values, "alice").to, 600);
+  for (const patch of [
+    [idle(600), idle(1800)],
+    [idle(600), { op: "add", path: "/ely/packages", value: ["blender"] }],
+    [{ op: "add", path: "/ely/packages", value: ["blender"] }, idle(600)],
+    [desktop({}), idle(600), { op: "remove", path: "/ely/packages" }],
+    [desktop({}), lock({ idleSeconds: 600, enable: false })],
+    [desktop({}), lock({ enable: false, idleSeconds: 600 })],
+    // Without the test of what is there, or with what it replaces there.
+    [lock({ idleSeconds: 600 })],
+    [desktop({ lock: { enable: false } }), lock({ idleSeconds: 600 })],
+    [{ op: "test", path: "/ely", value: {} }, lock({ idleSeconds: 600 })],
+    [{ op: "replace", path: "/ely/desktop/lock/idleSeconds", value: 600 }],
+    // The settings replaced as a whole.
+    [{ op: "test", path: "", value: { ely: { packages: ["blender"] } } }, { op: "add", path: "", value: { ely: { desktop: { lock: { idleSeconds: 600 } } } } }],
+    [{ op: "add", path: "", value: { ely: { desktop: { lock: { idleSeconds: 600 } } } } }],
+    // Values the settings do not offer.
+    [idle(601)],
+    [{ op: "add", path: "/ely/desktop/autoLogin/user", value: "bob" }],
+    [{ op: "add", path: "/ely/desktop/font", value: "Comic Sans" }],
+    [{ op: "add", path: "/ely/desktop/appsTheme/enable", value: 1 }],
+    ...[{ ...PLACE, zone: "x" }, { latitude: 1, longitude: 2 }, { ...PLACE, longitude: "2" }, { ...PLACE, latitude: 31.23456 }, { ...PLACE, longitude: 121.476 }, { ...PLACE, name: " " }, [], "上海"].map((value) => [{ op: "add", path: "/ely/desktop/weather/location", value }]),
+    // A test of what is no object, or has what is added already.
+    ...[null, [], "lock", { lock: null }].map((value) => [desktop(value), lock({ idleSeconds: 600 })]),
+    [],
+    [{ op: "add", path: "/ely/packages", value: ["blender"] }],
+    [{ op: "add", path: "/ely/desktop/font2", value: 1 }],
+    [{ op: "add", path: "/ely/desktop", value: {} }],
+  ]) assert.equal(adopted({ id: 7, patch }, values, "alice"), null, JSON.stringify(patch));
+});
+
+test("a build is told of once, whether the change could not be thrown away before or after", () => {
+  const told = (change, ...messages) => {
+    const all = [];
+    for (const message of messages) {
+      const after = next(change, message);
+      const key = news(change, after);
+      if (key !== null) all.push(key);
+      change = after;
+    }
+    return all;
+  };
+  const busy = line("rejectRefused", { error: "busy" });
+  for (const last of [[BUILT, busy], [busy, BUILT], [BUILT, { exited: true }]]) assert.deepEqual(told(STAGES.unheard, { discard: true }, ...last), ["settings.notify.ready"]);
+  assert.deepEqual(told(ready, { discard: true }, busy, { apply: true }, line("applyRefused", { error: "denied" }), { apply: true }, line("applying"), line("applied")), ["settings.notify.applied"]);
+  assert.deepEqual(told(preparing, line("failed")), ["settings.notify.failed"]);
+});
+
 test("a failure tells whether the change was being prepared or applied", () => {
+  assert.equal(go(STAGES["discarding unheard"], BUILT, line("failed")).error.key, "settings.error.apply_failed");
   assert.equal(STAGES.failed.error.key, "settings.error.prepare_failed");
   assert.equal(go(STAGES.applying, line("failed")).error.key, "settings.error.apply_failed");
 });

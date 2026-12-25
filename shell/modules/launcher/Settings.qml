@@ -190,14 +190,9 @@ Scope {
             console.error(`launcher: the change of ${after.option} is ${after.stage}: ${after.error.key}`);
         else
             console.info(`launcher: the change of ${after.option} is ${after.stage}`);
-        if (after.stage === before.stage)
-            return;
-        if (after.stage === "applied")
-            tell(Strings.text("settings.notify.applied"));
-        else if (after.stage === "failed" || after.stage === "refused" && before.stage !== "discarding")
-            tell(Strings.text("settings.notify.failed"));
-        else if (after.stage === "ready" && after.closure !== before.closure)
-            tell(Strings.text("settings.notify.ready"));
+        const news = Options.news(before, after);
+        if (news !== null)
+            tell(Strings.text(news));
     }
 
     // The options' values as the system has them now.
@@ -234,8 +229,25 @@ Scope {
         bridge.write(`${JSON.stringify(command)}\n`);
     }
 
+    // The first of the settings' proposals the channel has open, left by a shell before this one, unless there is a change already.
+    function adopt(proposals: var): void {
+        for (const proposal of proposals) {
+            if (change !== null)
+                return;
+            change = Options.adopted(proposal, config.values, owner);
+            if (change === null)
+                console.warn(`launcher: proposal ${proposal.id} is open and is no change the settings make`);
+            else
+                console.info(`launcher: proposal ${proposal.id} is open and changes ${change.option}`);
+        }
+    }
+
     function read(line: string): void {
         const message = JSON.parse(line);
+        if (message.open) {
+            adopt(message.open);
+            return;
+        }
         // The background upgrade's and other programs' changes too. A failed one may have left the system switched, or switched it back.
         if (message.applied || message.failed)
             reload();

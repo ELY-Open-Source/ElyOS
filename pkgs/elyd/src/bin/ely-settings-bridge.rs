@@ -1,10 +1,13 @@
 //! The desktop shell's connection to the system configuration channel (docs/elyd.md section 6): the launcher's settings run it, write one JSON command per line to its stdin and read its answers and the channel's results as JSON lines on its stdout.
+#[path = "../answer.rs"]
+mod answer;
 #[path = "../lines.rs"]
 mod lines;
 
 use std::collections::HashMap;
 use std::process::ExitCode;
 
+use answer::with_signals;
 use futures::StreamExt;
 use lines::print;
 use log::{error, info, warn};
@@ -15,6 +18,8 @@ use zbus::zvariant;
 
 const NAME: &str = "org.elyos.Config";
 const SETTINGS: &str = "/etc/nixos/ely-settings.json";
+/// The reason of the settings' proposals, which tells them from others when they are found open.
+const REASON: &str = "settings";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -52,8 +57,11 @@ fn main() -> ExitCode {
 async fn run() -> Result<(), Failure> {
     let connection = zbus::Connection::system().await?;
     let channel = zbus::Proxy::new(&connection, NAME, "/org/elyos/Config", NAME).await?;
-    let mut signals = channel.receive_all_signals().await?;
+    // The signals last: until tell_open reads them, answers would wait behind their full queue.
     let mut owners = channel.receive_owner_changed().await?;
+    let mut signals = channel.receive_all_signals().await?;
+    // Before the first command: what a command ends is not told as open after it.
+    tell_open(&channel, &mut signals).await?;
     let mut lines = lines::read();
     // Apply is answered only once the password is typed; other commands and signals go on meanwhile.
     let (answers, mut answered) = tokio::sync::mpsc::unbounded_channel();
@@ -61,7 +69,7 @@ async fn run() -> Result<(), Failure> {
         tokio::select! {
             line = lines.recv() => match line {
                 Some(line) => match serde_json::from_str(&line)? {
-                    Command::Change { path, value } => change(&channel, &path, value).await?,
+                    Command::Change { path, value } => change(&channel, &mut signals, &path, value).await?,
                     Command::Apply { id, closure } => {
                         let (channel, answers) = (channel.clone(), answers.clone());
                         tokio::spawn(async move {
@@ -70,14 +78,7 @@ async fn run() -> Result<(), Failure> {
                             }
                         });
                     }
-                    Command::Reject { id } => match channel.call::<_, _, ()>("Reject", &id).await {
-                        // The signal tells it.
-                        Ok(()) => info!("ely-settings-bridge: proposal {id} is rejected"),
-                        Err(e) => {
-                            warn!("ely-settings-bridge: Reject({id}): {}", kind(&e));
-                            print(&json!({ "rejectRefused": refusal(Some(id), &e) }))?;
-                        }
-                    },
+                    Command::Reject { id } => reject(&channel, &mut signals, id).await?,
                     Command::Notify { app, summary } => {
                         if let Err(e) = notify(&app, &summary).await {
                             error!("ely-settings-bridge: a notification: {e}");
@@ -99,13 +100,73 @@ async fn run() -> Result<(), Failure> {
                 if owner.is_none() {
                     warn!("ely-settings-bridge: {NAME} left the bus");
                     print(&json!({ "lost": true }))?;
+                } else {
+                    tell_open(&channel, &mut signals).await?;
                 }
             },
         }
     }
 }
 
-async fn change(channel: &zbus::Proxy<'_>, path: &[String], value: Value) -> Result<(), Failure> {
+/// The channel's answer to `method`, and what `signals` told until then. The channel tells the results of what it answers about first, and an answer behind a full stream never comes (answer.rs).
+async fn ask<B, R>(
+    channel: &zbus::Proxy<'_>,
+    signals: &mut zbus::proxy::SignalStream<'_>,
+    method: &str,
+    body: &B,
+) -> (zbus::Result<R>, Vec<Message>)
+where
+    B: serde::Serialize + zvariant::DynamicType,
+    R: for<'d> zvariant::DynamicDeserialize<'d>,
+{
+    with_signals(channel.call(method, body), signals).await
+}
+
+/// Prints the lines for the signals that came with an answer, after it.
+fn tell(come: &[Message]) -> Result<(), Failure> {
+    for message in come {
+        if let Some(line) = signal(message)? {
+            print(&line)?;
+        }
+    }
+    Ok(())
+}
+
+/// Tells the settings' open proposals with their patches as `open`, for a shell that has started anew, none without any; then what `signals` told until the channel answered.
+async fn tell_open(
+    channel: &zbus::Proxy<'_>,
+    signals: &mut zbus::proxy::SignalStream<'_>,
+) -> Result<(), Failure> {
+    type Open = (u64, String, String, String, i64);
+    type Listed = (Vec<Open>, Vec<u64>);
+    let (listed, come) = ask::<_, Listed>(channel, signals, "Proposals", &()).await;
+    let (open, _applied) = match listed {
+        Ok(proposals) => proposals,
+        Err(e) => {
+            warn!("ely-settings-bridge: Proposals: {}", kind(&e));
+            Listed::default()
+        }
+    };
+    let mut own = Vec::new();
+    for (id, _app, reason, patch, _created) in open {
+        if reason == REASON {
+            let patch: Value = serde_json::from_str(&patch)?;
+            own.push(json!({ "id": id, "patch": patch }));
+        }
+    }
+    if !own.is_empty() {
+        info!("ely-settings-bridge: {} proposals are open", own.len());
+        print(&json!({ "open": own }))?;
+    }
+    tell(&come)
+}
+
+async fn change(
+    channel: &zbus::Proxy<'_>,
+    signals: &mut zbus::proxy::SignalStream<'_>,
+    path: &[String],
+    value: Value,
+) -> Result<(), Failure> {
     let settings: Value = match std::fs::read(SETTINGS)
         .map_err(|e| e.to_string())
         .and_then(|text| serde_json::from_slice(&text).map_err(|e| e.to_string()))
@@ -120,26 +181,52 @@ async fn change(channel: &zbus::Proxy<'_>, path: &[String], value: Value) -> Res
         }
     };
     let patch = patch(&settings, path, value).to_string();
-    let id: u64 = match channel.call("Propose", &(&patch, "settings")).await {
+    propose(channel, signals, &path.join("."), &patch).await
+}
+
+/// Proposes `patch`, which sets `option`, and builds it.
+async fn propose(
+    channel: &zbus::Proxy<'_>,
+    signals: &mut zbus::proxy::SignalStream<'_>,
+    option: &str,
+    patch: &str,
+) -> Result<(), Failure> {
+    let (proposed, come) = ask::<_, u64>(channel, signals, "Propose", &(patch, REASON)).await;
+    let id = match proposed {
         Ok(id) => id,
         Err(e) => {
-            warn!(
-                "ely-settings-bridge: Propose for {}: {}",
-                path.join("."),
-                kind(&e)
-            );
+            warn!("ely-settings-bridge: Propose for {option}: {}", kind(&e));
             print(&json!({ "refused": refusal(None, &e) }))?;
-            return Ok(());
+            return tell(&come);
         }
     };
     // Without the value: where the user is stays out of the log.
-    info!("ely-settings-bridge: proposal {id} sets {}", path.join("."));
+    info!("ely-settings-bridge: proposal {id} sets {option}");
     print(&json!({ "proposed": { "id": id } }))?;
-    if let Err(e) = channel.call::<_, _, ()>("Build", &id).await {
+    tell(&come)?;
+    let (built, come) = ask::<_, ()>(channel, signals, "Build", &id).await;
+    if let Err(e) = built {
         warn!("ely-settings-bridge: Build({id}): {}", kind(&e));
         print(&json!({ "refused": refusal(Some(id), &e) }))?;
     }
-    Ok(())
+    tell(&come)
+}
+
+async fn reject(
+    channel: &zbus::Proxy<'_>,
+    signals: &mut zbus::proxy::SignalStream<'_>,
+    id: u64,
+) -> Result<(), Failure> {
+    let (rejected, come) = ask::<_, ()>(channel, signals, "Reject", &id).await;
+    match rejected {
+        // The signal tells it.
+        Ok(()) => info!("ely-settings-bridge: proposal {id} is rejected"),
+        Err(e) => {
+            warn!("ely-settings-bridge: Reject({id}): {}", kind(&e));
+            print(&json!({ "rejectRefused": refusal(Some(id), &e) }))?;
+        }
+    }
+    tell(&come)
 }
 
 async fn apply(channel: &zbus::Proxy<'_>, id: u64, closure: &str) -> Value {
@@ -268,9 +355,76 @@ fn patch(settings: &Value, path: &[String], mut value: Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{last_line, patch};
+    use super::{NAME, last_line, patch, propose, reject};
+    use futures::StreamExt;
     use proptest::prelude::*;
     use serde_json::{Value, json};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+    use zbus::connection::Builder;
+    use zbus::message::Type;
+
+    const PATH: &str = "/org/elyos/Config";
+
+    /// Answers the calls to `peer` as the channel would, each after 65 results, one more than a queue holds.
+    async fn flood(peer: zbus::Connection) {
+        let mut calls = zbus::MessageStream::from(&peer);
+        while let Some(Ok(call)) = calls.next().await {
+            if call.message_type() != Type::MethodCall {
+                continue;
+            }
+            for id in 0..65_u64 {
+                peer.emit_signal(None::<&str>, PATH, NAME, "RolledBack", &(id, ""))
+                    .await
+                    .unwrap();
+            }
+            let header = call.header();
+            match header.member().unwrap().as_str() {
+                "GetNameOwner" => peer.reply(&header, &":1.0").await.unwrap(),
+                "Propose" => peer.reply(&header, &7_u64).await.unwrap(),
+                "Build" | "Reject" => peer.reply(&header, &()).await.unwrap(),
+                other => panic!("{other} is called"),
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_behind_more_signals_than_a_queue_holds_comes() {
+        let (done, answered) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            zbus::block_on(async {
+                let (one, other) = UnixStream::pair().unwrap();
+                let (connection, peer) = futures::try_join!(
+                    Builder::async_io_unix_stream(one).p2p().build(),
+                    Builder::async_io_unix_stream(other)
+                        .server(zbus::Guid::generate())
+                        .unwrap()
+                        .p2p()
+                        .build(),
+                )
+                .unwrap();
+                let asking = async {
+                    let channel = zbus::Proxy::new(&connection, NAME, PATH, NAME)
+                        .await
+                        .unwrap();
+                    let mut signals = channel.receive_all_signals().await.unwrap();
+                    propose(&channel, &mut signals, "desktop.font", "[]")
+                        .await
+                        .unwrap();
+                    done.send("Propose and Build").unwrap();
+                    reject(&channel, &mut signals, 7).await.unwrap();
+                    done.send("Reject").unwrap();
+                };
+                tokio::select! {
+                    () = flood(peer) => panic!("the peer left"),
+                    () = asking => (),
+                }
+            });
+        });
+        for call in ["Propose and Build", "Reject"] {
+            assert_eq!(answered.recv_timeout(Duration::from_secs(20)), Ok(call));
+        }
+    }
 
     fn settings() -> impl Strategy<Value = Value> {
         let leaf = prop_oneof![Just(json!(1)), Just(json!(null)), Just(json!("text"))];

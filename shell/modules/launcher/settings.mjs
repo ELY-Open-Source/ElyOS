@@ -46,14 +46,73 @@ export function refusalKey(error, asked) {
 /**
  * A change just chosen: its option, from and to, its proposal's id (0 before it has one), its closure and count of changed packages once built, and its stage:
  * "preparing"; "ready" to be applied; "asking" for the password, "severed" when the channel was gone meanwhile; "applying"; "discarding", from the stage kept; "refused", which can only be thrown away; "applied" and "failed", its ends.
- * error is null or the text key and values of what went wrong; withdrawn is whether the user took a request for a password back while it was asking; unheard is whether it is refused only because its build's result may not come.
+ * error is null or the text key and values of what went wrong; withdrawn is whether the user took a request for a password back while it was asking; unheard is whether it is refused, or being thrown away from there, only because its build's result may not come; late is the closure and packages of a build told while it was being thrown away, null without one.
  */
 export function chosen(option, from, to) {
-  return { option, from, to, id: 0, closure: "", packages: 0, stage: "preparing", kept: "", error: null, withdrawn: false, unheard: false };
+  return { option, from, to, id: 0, closure: "", packages: 0, stage: "preparing", kept: "", error: null, withdrawn: false, unheard: false, late: null };
 }
 
 function step(change, stage, error = null, more = {}) {
   return Object.assign({}, change, { stage, error, withdrawn: false, unheard: false }, more);
+}
+
+/** The change back at the stage it was to be thrown away from, built should that have been told meanwhile. */
+function back(change, error) {
+  return step(change, change.kept, error, Object.assign({ unheard: change.unheard, late: null }, change.late));
+}
+
+/** Whether value is a JSON object. */
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Whether two JSON values are the same, whatever the order of their objects' keys. */
+function equal(a, b) {
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return a === b;
+  const keys = Object.keys(a);
+  const others = Object.keys(b);
+  return Array.isArray(a) === Array.isArray(b) && keys.length === others.length && keys.every((key) => others.includes(key) && equal(a[key], b[key]));
+}
+
+/** Whether value is a place as places.mjs reads one: a name and coordinates to 2 decimals. */
+function isPlace(value) {
+  if (!isObject(value) || Object.keys(value).sort().join() !== "latitude,longitude,name") return false;
+  return [value.latitude, value.longitude].every((degrees) => typeof degrees === "number" && Math.round(degrees * 100) / 100 === degrees) && typeof value.name === "string" && value.name.trim() !== "";
+}
+
+/** Whether the settings can give the option with this id the value, for owner. */
+function offered(id, value, owner) {
+  return id === "weather_place" ? value === null || isPlace(value) : choices(id, owner).includes(value);
+}
+
+/** The JSON pointer to the first count of names. */
+function pointer(names, count) {
+  return names.slice(0, count).map((name) => `/${name}`).join("");
+}
+
+/** The patch ely-settings-bridge writes to set the option at names to value where only the first depth of them are there, the last of these holding held. */
+function written(names, value, depth, held) {
+  const add = { op: "add", path: pointer(names, depth + 1), value: names.slice(depth + 1).reduceRight((inner, name) => ({ [name]: inner }), value) };
+  return depth === names.length - 1 ? [add] : [{ op: "test", path: pointer(names, depth), value: held }, add];
+}
+
+/** The change of a proposal found open, by its patch: it can be thrown away, and applied should it still be built. null when the patch is not just what ely-settings-bridge writes to give an option a value the settings offer owner, as the change would not tell all it does; values are the options' now. */
+export function adopted(proposal, values, owner) {
+  const patch = proposal.patch;
+  if (patch.length === 0) return null;
+  const add = patch[patch.length - 1];
+  const held = patch[0].value;
+  for (const option of OPTIONS) {
+    const names = ["ely", ...option.path];
+    const depth = names.findIndex((_name, index) => add.path === pointer(names, index + 1));
+    if (depth === -1) continue;
+    const to = names.slice(depth + 1).reduce((inner, name) => inner?.[name], add.value);
+    if (!offered(option.id, to, owner) || !equal(patch, written(names, to, depth, held))) continue;
+    if (depth < names.length - 1 && (!isObject(held) || names[depth] in held)) continue;
+    const change = next(chosen(option.id, values[option.id], to), { proposed: { id: proposal.id, from: values[option.id] } });
+    return change.stage === "refused" ? change : step(change, "refused", null, { unheard: true });
+  }
+  return null;
 }
 
 /** Whether the change has ended: its proposal is not open and another change can be chosen. */
@@ -78,7 +137,7 @@ export function next(change, message) {
     case "apply":
       return stage === "ready" ? step(change, "asking") : change;
     case "discard":
-      return stage === "ready" || stage === "refused" ? step(change, "discarding", null, { kept: stage }) : change;
+      return stage === "ready" || stage === "refused" ? step(change, "discarding", null, { kept: stage, unheard: change.unheard }) : change;
     case "withdraw":
       return asking ? Object.assign({}, change, { withdrawn: true }) : change;
     case "proposed":
@@ -88,7 +147,7 @@ export function next(change, message) {
     case "exited":
     case "lost":
       if (kind === "exited" && asking) return step(change, "ready", unreachable);
-      if (kind === "exited" && stage === "discarding") return step(change, change.kept, unreachable);
+      if (kind === "exited" && stage === "discarding") return back(change, unreachable);
       if (kind === "exited" && stage === "preparing" && change.id === 0) return step(change, "failed", unreachable);
       if (stage === "asking") return step(change, "severed", null, { withdrawn: change.withdrawn });
       if (stage === "applying") return step(change, "refused", unreachable);
@@ -101,6 +160,8 @@ export function next(change, message) {
     case "refused":
       return stage === "preparing" ? step(change, change.id === 0 ? "failed" : "refused", refusal) : change;
     case "built":
+      // Told while it cannot be thrown away yet: it is ready should it stay.
+      if (stage === "discarding" && change.unheard) return Object.assign({}, change, { kept: "ready", unheard: false, late: { closure: told.closure, packages: told.packages } });
       return stage === "preparing" || change.unheard ? step(change, "ready", null, { closure: told.closure, packages: told.packages }) : change;
     case "applying":
       if (stage === "severed") return step(change, "refused", unreachable);
@@ -111,14 +172,22 @@ export function next(change, message) {
       return step(change, "ready", told.error === "denied" && change.withdrawn ? null : refusal);
     case "rejectRefused":
       if (stage !== "discarding") return change;
-      return told.error === "invalid" ? null : step(change, change.kept, refusal);
+      return told.error === "invalid" ? null : back(change, refusal);
     case "rejected":
       return null;
     case "applied":
       return step(change, "applied");
     case "failed":
-      return step(change, "failed", { key: change.closure === "" ? "settings.error.prepare_failed" : "settings.error.apply_failed", values: told });
+      return step(change, "failed", { key: change.closure === "" && change.late === null ? "settings.error.prepare_failed" : "settings.error.apply_failed", values: told });
     default:
       throw new Error(`ely-settings-bridge told ${kind}`);
   }
+}
+
+/** The text key of the desktop notification for what the change before has become, null when that is no news. */
+export function news(before, after) {
+  if (after.stage === before.stage) return null;
+  if (after.stage === "applied") return "settings.notify.applied";
+  if (after.stage === "failed" || (after.stage === "refused" && before.stage !== "discarding")) return "settings.notify.failed";
+  return after.stage === "ready" && after.closure !== before.closure ? "settings.notify.ready" : null;
 }

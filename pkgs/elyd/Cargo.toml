@@ -47,6 +47,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 proptest = "1"
 rusqlite = { version = "0.44", features = ["hooks"] }
 tempfile = "3"
+zbus = { version = "5", features = ["p2p"] }
 
 [lints]
 workspace = true

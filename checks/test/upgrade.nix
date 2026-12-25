@@ -132,7 +132,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert running() == upgraded
             assert machine.succeed("readlink -f /nix/var/nix/profiles/system").strip() == upgraded
             assert machine.succeed("cat /etc/ely-release") == "2"
-            assert machine.succeed("git -C /etc/nixos log -1 --format=%B main").strip() == "proposal 2\n\nupgrade"
+            assert machine.succeed("git -C /etc/nixos log -1 --format=%B main").strip() == 'proposal 2\n\n\n\n{"app":"ely-upgrade","patch":[]}'
             assert machine.succeed("git -C /etc/nixos rev-parse main~1").strip() == installed
             assert noted() == upgraded
             members = signals()
@@ -171,7 +171,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert main() == installed and noted() == original
             assert machine.succeed("git -C /etc/nixos status --porcelain").strip() == ""
             machine.wait_until_succeeds("runuser -u elyd -- sqlite3 -cmd '.timeout 5000' /ely/evolution/evolution.sqlite \"SELECT status FROM config_proposals WHERE id = 2\" | grep -qx failed")
-            assert audited(2)[-1][1] == "config.rolled_back" and f"running {original}" in audited(2)[-1][3], audited(2)
+            # elyd has asked the channel once more by now: it had the signal by the answer and recorded nothing twice.
+            machine.wait_until_succeeds("test $(journalctl -u elyd -o cat | grep -c 'caught up with org.elyos.Config: ') -ge 2")
+            assert [action for _, action, _, _ in audited(2)] == ["config.proposed", "config.built", "config.applied", "config.rolled_back"], audited(2)
+            assert f"running {original}" in audited(2)[-1][3], audited(2)
       '';
   }
 else

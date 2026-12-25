@@ -1,16 +1,22 @@
 //! ely-configd: the system configuration channel (docs/elyd.md section 6). Run as root, it alone changes `/etc/nixos`, builds and switches the system; it serves `org.elyos.Config` on the system bus.
 #[path = "../identity.rs"]
 mod identity;
+#[path = "../proposals.rs"]
+mod proposals;
 #[path = "../settings.rs"]
 mod settings;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitCode};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use log::{error, info, warn};
+use proposals::{
+    ENDED, MAIN, OPEN, Open, REPO, applied_proposals, branch, commit, committed_id, discard, end,
+    end_applied, git, in_main, new_tree, next_id, open_proposals, run, sweep, tree,
+};
 use serde_json::Value;
 use zbus::interface;
 use zbus::message::Header;
@@ -19,19 +25,12 @@ use zbus::object_server::SignalEmitter;
 
 const NAME: &str = "org.elyos.Config";
 const PATH: &str = "/org/elyos/Config";
-const REPO: &str = "/etc/nixos";
 /// The host flake's settings, which a proposal's patch changes.
 const SETTINGS: &str = "ely-settings.json";
 /// The JSON Schema of `SETTINGS`, generated from the `ely.*` options.
 const SCHEMA: &str = "/etc/ely/settings-schema.json";
 /// The polkit action of `Apply`.
 const APPLY: &str = "org.elyos.config.apply";
-const STATE: &str = "/var/lib/ely-configd";
-/// The worktrees of the open proposals, by ID.
-const OPEN: &str = "/var/lib/ely-configd/proposals";
-/// Where a proposal's worktree is moved to end the proposal, until it is deleted.
-const ENDED: &str = "/var/lib/ely-configd/ended";
-const MAIN: &str = "main";
 /// The note on each applied commit of `main` naming the system it built.
 const NOTES: &str = "ely-system";
 /// The host flake's input for ElyOS, which `Upgrade` updates.
@@ -50,6 +49,13 @@ enum Error {
     Busy(String),
     Failed(String),
     Invalid(String),
+}
+
+/// Held from what opens a proposal, ends it or moves `main` until the signal that tells of it is sent: whoever `Proposals` answers has been sent the signals of all it lists.
+static NEWS: Mutex<()> = Mutex::new(());
+
+fn news() -> MutexGuard<'static, ()> {
+    NEWS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The turn at the repository and the system, which one call at a time has; given back when dropped.
@@ -199,6 +205,7 @@ impl Config {
         let turn = self.turn()?;
         let emitter = SignalEmitter::new(connection, PATH)?.into_owned();
         apart(move || {
+            let _news = news();
             let id = propose_settings(&app, &reason, &patch)?;
             drop(turn);
             emit(
@@ -251,8 +258,8 @@ impl Config {
         let turn = self.turn_to_apply(id, &closure).await?;
         let emitter = SignalEmitter::new(connection, PATH)?.into_owned();
         std::thread::spawn(move || {
-            let result = apply_system(id, &closure);
-            finish(&emitter, id, turn, result);
+            let switched = switch_system(&closure);
+            finish(&emitter, id, turn, switched.map(|()| closure));
         });
         Ok(())
     }
@@ -269,12 +276,30 @@ impl Config {
         known(id)?;
         let emitter = SignalEmitter::new(connection, PATH)?.into_owned();
         apart(move || {
+            let _news = news();
             end(id).map_err(Error::Failed)?;
             sweep();
             drop(turn);
             info!("ely-configd: proposal {id} rejected");
             emit(Config::rejected(&emitter, id), "Rejected");
             Ok(())
+        })
+        .await
+    }
+
+    /// The open proposals and the IDs of the ones in `main`, for callers who may have missed signals.
+    #[zbus(out_args("open", "applied"))]
+    async fn proposals(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
+    ) -> Result<(Vec<Open>, Vec<u64>), Error> {
+        self.proposer("Proposals", &header, connection).await?;
+        apart(|| {
+            let _news = news();
+            open_proposals()
+                .and_then(|open| Ok((open, applied_proposals()?)))
+                .map_err(Error::Failed)
         })
         .await
     }
@@ -310,14 +335,14 @@ impl Config {
                 warn!("ely-configd: the Upgrade caller left before its reply");
             }
             if let Some((id, turn)) = next {
-                let result = build_system(id).and_then(|built| {
+                let switched = build_system(id).and_then(|built| {
                     emit(
                         Config::built(&emitter, id, "[]", &built.closure_diff, &built.closure),
                         "Built",
                     );
-                    apply_system(id, &built.closure)
+                    switch_system(&built.closure).map(|()| built.closure)
                 });
-                finish(&emitter, id, turn, result);
+                finish(&emitter, id, turn, switched);
             }
         });
         id.await
@@ -395,6 +420,7 @@ fn serve() -> Result<(), String> {
     end_applied();
     let rolled_back = follow_running_system()?;
     sweep();
+    let told = news();
     connection
         .request_name(NAME)
         .map_err(|e| format!("taking {NAME}: {e}"))?;
@@ -402,6 +428,7 @@ fn serve() -> Result<(), String> {
     for (id, log) in rolled_back {
         emit(Config::rolled_back(&emitter, id, &log), "RolledBack");
     }
+    drop(told);
     loop {
         std::thread::park();
     }
@@ -410,79 +437,6 @@ fn serve() -> Result<(), String> {
 fn emit(signal: impl std::future::Future<Output = zbus::Result<()>>, name: &str) {
     if let Err(e) = zbus::block_on(signal) {
         error!("ely-configd: emitting {name}: {e}");
-    }
-}
-
-/// Runs `command` for `step`, returning its standard output; a failure names the step, the status and the standard error.
-fn run(step: &str, command: &mut Command) -> Result<String, String> {
-    let output = command
-        .output()
-        .map_err(|e| format!("{step}: {command:?}: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "{step}: {command:?}: {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    String::from_utf8(output.stdout).map_err(|e| format!("{step}: {command:?}: {e}"))
-}
-
-fn git(repo: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .args([
-            "-c",
-            "user.name=ely-configd",
-            "-c",
-            "user.email=ely-configd@localhost",
-            "-C",
-        ])
-        .arg(repo);
-    command
-}
-
-fn tree(id: u64) -> PathBuf {
-    Path::new(OPEN).join(id.to_string())
-}
-
-fn branch(id: u64) -> String {
-    format!("proposal/{id}")
-}
-
-/// The next proposal ID, counted in `last-id` from 1.
-fn next_id() -> Result<u64, String> {
-    let path = Path::new(STATE).join("last-id");
-    let last = match std::fs::read_to_string(&path) {
-        Ok(text) => text
-            .trim()
-            .parse::<u64>()
-            .map_err(|e| format!("{}: {e}", path.display()))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
-    let id = last + 1;
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, id.to_string())
-        .and_then(|()| std::fs::rename(&temporary, &path))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(id)
-}
-
-/// Whether `main` has the newest commit of proposal `id`: it was applied, or nothing was ever committed to it.
-fn in_main(id: u64) -> Result<bool, String> {
-    let output = git(Path::new(REPO))
-        .args(["merge-base", "--is-ancestor", &branch(id), MAIN])
-        .output()
-        .map_err(|e| format!("comparing proposal {id} with main: {e}"))?;
-    match output.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => Err(format!(
-            "comparing proposal {id} with main: {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        )),
     }
 }
 
@@ -497,112 +451,6 @@ fn known(id: u64) -> Result<(), Error> {
     } else {
         Err(Error::Invalid(format!("no proposal {id}")))
     }
-}
-
-/// Ends proposal `id` in one step, by moving its worktree out of `OPEN`; `sweep` deletes what is left of it.
-fn end(id: u64) -> Result<(), String> {
-    std::fs::rename(tree(id), Path::new(ENDED).join(id.to_string()))
-        .map_err(|e| format!("ending the proposal: {}: {e}", tree(id).display()))
-}
-
-/// `end` where nothing waits for the proposal: a failure is logged.
-fn discard(id: u64) {
-    if let Err(e) = end(id) {
-        error!("ely-configd: proposal {id}: {e}");
-    }
-    sweep();
-}
-
-/// Ends the proposals of `OPEN` that are in `main`, which a stop between applying and ending leaves.
-fn end_applied() {
-    let entries = match std::fs::read_dir(OPEN) {
-        Ok(entries) => entries,
-        Err(e) => return error!("ely-configd: {OPEN}: {e}"),
-    };
-    for entry in entries {
-        let ended = entry.map_err(|e| e.to_string()).and_then(|entry| {
-            let name = entry.file_name();
-            let id = name
-                .to_str()
-                .and_then(|name| name.parse::<u64>().ok())
-                .ok_or_else(|| format!("{name:?} is no proposal ID"))?;
-            if in_main(id)? { end(id) } else { Ok(()) }
-        });
-        if let Err(e) = ended {
-            error!("ely-configd: {OPEN}: {e}");
-        }
-    }
-}
-
-/// Deletes what is left of ended proposals: their directories, git's records of their worktrees and their branches. A failure is logged and left to the next sweep, as the proposals' results stand.
-fn sweep() {
-    let repo = Path::new(REPO);
-    let check = |swept: Result<(), String>| {
-        if let Err(e) = swept {
-            error!("ely-configd: clearing ended proposals: {e}");
-        }
-    };
-    match std::fs::read_dir(ENDED) {
-        Ok(entries) => {
-            for entry in entries {
-                check(
-                    entry
-                        .and_then(|entry| std::fs::remove_dir_all(entry.path()))
-                        .map_err(|e| format!("{ENDED}: {e}")),
-                );
-            }
-        }
-        Err(e) => check(Err(format!("{ENDED}: {e}"))),
-    }
-    check(
-        run(
-            "forgetting the worktrees",
-            git(repo).args(["worktree", "prune"]),
-        )
-        .map(drop),
-    );
-    let branches = run(
-        "listing the branches",
-        git(repo).args([
-            "for-each-ref",
-            "--format=%(refname:lstrip=3)",
-            "refs/heads/proposal",
-        ]),
-    )
-    .unwrap_or_else(|e| {
-        check(Err(e));
-        String::new()
-    });
-    for id in branches.lines().filter_map(|id| id.parse::<u64>().ok()) {
-        check(
-            tree(id)
-                .try_exists()
-                .map_err(|e| format!("{}: {e}", tree(id).display()))
-                .and_then(|open| {
-                    if open {
-                        return Ok(());
-                    }
-                    run(
-                        "deleting the branch",
-                        git(repo).args(["branch", "-D", &branch(id)]),
-                    )
-                    .map(drop)
-                }),
-        );
-    }
-}
-
-/// The worktree of a new proposal `id`, on its branch from `main`.
-fn new_tree(id: u64) -> Result<PathBuf, String> {
-    let tree = tree(id);
-    run(
-        "creating the worktree",
-        git(Path::new(REPO))
-            .args(["worktree", "add", "-b", &branch(id)])
-            .arg(&tree)
-            .arg(MAIN),
-    )?;
-    Ok(tree)
 }
 
 /// `ely-settings.json` as `commit` has it.
@@ -631,12 +479,7 @@ fn propose_settings(app: &str, reason: &str, patch: &str) -> Result<u64, Error> 
     let file = tree.join(SETTINGS);
     let committed = std::fs::write(&file, format!("{after:#}\n"))
         .map_err(|e| format!("{}: {e}", file.display()))
-        .and_then(|()| {
-            run(
-                "committing the settings",
-                git(&tree).args(["commit", "-a", "-m", &format!("proposal {id}\n\n{reason}")]),
-            )
-        });
+        .and_then(|()| commit(&tree, id, app, reason, patch));
     if let Err(e) = committed {
         error!("ely-configd: proposal {id}: {e}");
         discard(id);
@@ -658,7 +501,10 @@ fn settings_diff(id: u64) -> Result<String, String> {
 /// A new proposal updating the ElyOS input of `main`, committed and announced; 0 when the input has not changed.
 fn propose_upgrade(emitter: &SignalEmitter<'static>) -> Result<u64, String> {
     let id = next_id()?;
-    let tree = new_tree(id)?;
+    let tree = {
+        let _news = news();
+        new_tree(id)?
+    };
     let changed = run(
         "updating the input",
         Command::new("nix")
@@ -671,17 +517,14 @@ fn propose_upgrade(emitter: &SignalEmitter<'static>) -> Result<u64, String> {
             git(&tree).args(["status", "--porcelain"]),
         )
     })
-    .and_then(|status| {
-        if status.is_empty() {
-            return Ok(false);
+    .map(|status| !status.is_empty());
+    let _news = news();
+    match changed.and_then(|changed| {
+        if changed {
+            commit(&tree, id, UPGRADER, "", "[]")?;
         }
-        run(
-            "committing the lock",
-            git(&tree).args(["commit", "-a", "-m", &format!("proposal {id}\n\nupgrade")]),
-        )
-        .map(|_| true)
-    });
-    match changed {
+        Ok(changed)
+    }) {
         Ok(true) => {
             info!("ely-configd: proposal {id} upgrades {INPUT}");
             emit(
@@ -781,10 +624,14 @@ fn applicable(id: u64, closure: &str) -> Result<(), Error> {
     }
 }
 
-/// Switches the system to `closure`, which proposal `id` was built as, then moves `main` to the proposal; a failure names the systems and the step.
-fn apply_system(id: u64, closure: &str) -> Result<(), String> {
+/// Switches the system to `closure`; a failure names the systems and the step.
+fn switch_system(closure: &str) -> Result<(), String> {
     let previous = canonical(CURRENT)?;
-    switch(&previous, closure).map_err(|e| format!("{e}; running {previous}, built {closure}"))?;
+    switch(&previous, closure).map_err(|e| format!("{e}; running {previous}, built {closure}"))
+}
+
+/// Moves `main` to proposal `id`, as which the system now runs `closure`.
+fn move_main(id: u64, closure: &str) -> Result<(), String> {
     let repo = Path::new(REPO);
     run(
         "moving main",
@@ -800,8 +647,10 @@ fn apply_system(id: u64, closure: &str) -> Result<(), String> {
     .map_err(|e| format!("{e}; the system runs {closure}"))
 }
 
-/// Ends proposal `id`, gives the turn back and announces `Applied` or `Failed`.
-fn finish(emitter: &SignalEmitter<'static>, id: u64, turn: Turn, result: Result<(), String>) {
+/// Moves `main` to proposal `id` once the system is `switched` to its closure, ends it, gives the turn back and announces `Applied` or `Failed`.
+fn finish(emitter: &SignalEmitter<'static>, id: u64, turn: Turn, switched: Result<String, String>) {
+    let _news = news();
+    let result = switched.and_then(|closure| move_main(id, &closure));
     let ended = end(id);
     sweep();
     drop(turn);
@@ -904,13 +753,7 @@ fn follow_running_system() -> Result<Vec<(u64, String)>, String> {
             "reading a commit",
             git(repo).args(["log", "-1", "--format=%s", commit]),
         )?;
-        if let Some(id) = subject
-            .trim()
-            .strip_prefix("proposal ")
-            .and_then(|id| id.parse::<u64>().ok())
-        {
-            gone.push(id);
-        }
+        gone.extend(committed_id(&subject));
     }
     error!(
         "ely-configd: running {running}, which no commit of main is noted with; main stays at {noted}"

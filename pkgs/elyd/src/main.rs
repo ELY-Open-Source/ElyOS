@@ -1,5 +1,6 @@
 //! elyd: the ElyOS AI service. It alone writes `/ely` and serves `org.elyos.Ely` on the system bus (docs/elyd.md).
 
+mod answer;
 mod boot;
 mod boot_entry;
 mod bus;
@@ -145,20 +146,26 @@ fn run() -> Result<Infallible, String> {
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", terminal))
         .and_then(|builder| builder.build())
         .map_err(|e| format!("serving org.elyos.Ely: {e}"))?;
-    // Watched before the name is taken, so no ely-agent can register and leave unseen.
-    let owners = zbus::blocking::fdo::DBusProxy::new(&connection)
-        .and_then(|bus| bus.receive_name_owner_changed())
-        .map_err(|e| format!("watching the bus's names: {e}"))?;
     config::follow(Arc::clone(&watching), &connection)?;
-    connection
-        .request_name("org.elyos.Ely")
-        .map_err(|e| format!("taking org.elyos.Ely: {e}"))?;
+    // Watched before the name is taken, so no ely-agent can register and leave unseen, and read while it is, as answers wait behind a full queue.
+    let (come, mut owners) = zbus::block_on(async {
+        let bus = zbus::fdo::DBusProxy::new(connection.inner()).await?;
+        let mut owners = bus.receive_name_owner_changed().await?;
+        let taking = connection.inner().request_name("org.elyos.Ely");
+        let (taken, come) = answer::with_signals(taking, &mut owners).await;
+        taken.map(|()| (come, owners))
+    })
+    .map_err(|e: zbus::Error| format!("taking org.elyos.Ely: {e}"))?;
     info!(
         "elyd: serving org.elyos.Ely for {owner_name} (UID {owner}), collection {}",
         if collect { "on" } else { "off" }
     );
     // A run's ely-agent that leaves the bus never sends its RunDone, and a shell that leaves never answers (docs/elyd.md section 3).
-    for change in owners {
+    let mut come = come.into_iter();
+    while let Some(change) = come
+        .next()
+        .or_else(|| zbus::block_on(futures::StreamExt::next(&mut owners)))
+    {
         let args = change
             .args()
             .map_err(|e| format!("reading NameOwnerChanged: {e}"))?;
