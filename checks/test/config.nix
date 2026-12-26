@@ -42,6 +42,10 @@ if pkgs.stdenv.hostPlatform.isLinux then
             enable = true;
             owner = "alice";
             models = import ./lib/models.nix { inherit pkgs; };
+            apps = {
+              "org.example.Chat".scopes = [ "chat" ];
+              "org.example.Settings".scopes = [ "evolution.manage" ];
+            };
           };
         };
         systemd.services.llama-cpp.serviceConfig.ExecStart =
@@ -64,6 +68,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
         users.users = {
           alice = {
             isNormalUser = true;
+            linger = true;
             extraGroups = [ "wheel" ];
             password = "alice's";
           };
@@ -377,6 +382,60 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert "987654" not in machine.succeed("journalctl -u ely-configd -o cat")
             assert proposals() == (0, [])
 
+        # A command of alice as the application org.example.<app>.
+        def as_app(app, *command):
+            return f"runuser -u alice -- env XDG_RUNTIME_DIR=/run/user/1000 systemd-run --user --wait --pipe --quiet --collect --unit=app-ely-org.example.{app}-00000001 {shlex.join(command)} 2>&1"
+
+        def draft(text, app="Chat"):
+            return as_app(app, "busctl", "--system", "--json=short", "call", "org.elyos.Ely", "/org/elyos/Ely", "org.elyos.Ely.Settings", "Draft", "s", text)
+
+        # The error's name and message, of which busctl tells only the message.
+        def draft_error(text, app="Chat"):
+            output = machine.fail(as_app(app, "gdbus", "call", "--system", "--dest", "org.elyos.Ely", "--object-path", "/org/elyos/Ely", "--method", "org.elyos.Ely.Settings.Draft", json.dumps(text)))
+            return output.strip().removeprefix("Error: GDBus.Error:")
+
+        def drafts():
+            shards = sorted(machine.succeed("ls /ely/journal/*.sqlite").split())
+            return [(row["app"], row["target"], row["decision"], row["detail"]) for shard in shards for row in rows(shard, "SELECT app, target, decision, detail FROM audit WHERE action = 'Settings.Draft' ORDER BY id")]
+
+        with subtest("elyd turns a sentence into a patch the channel takes, by the local model, and proposes nothing itself"):
+            machine.wait_for_unit("user@1000.service")
+            told = len(signals("alice"))
+            patches = [json.loads(machine.succeed(draft(text)))["data"][0] for text in ["ely-draft-lock please", "ely-draft-install please"]]
+            assert json.loads(patches[0]) == [{"op": "add", "path": "/ely/desktop/lock/idleSeconds", "value": 600}], patches
+            assert json.loads(patches[1]) == [{"op": "test", "path": "/ely", "value": SETTINGS["ely"]}, {"op": "add", "path": "/ely/packages", "value": ["blender"]}], patches
+            assert proposals() == (0, []) and main() == installed and len(signals("alice")) == told
+            for patch in patches:
+                machine.succeed(call("alice", "Reject", "t", propose(patch)))
+            assert drafts() == [("org.example.Chat", "", "allowed", patch) for patch in patches], drafts()
+
+        with subtest("A sentence without a change the model may make is refused, and nothing it said is logged"):
+            before = len(drafts())
+            why = {
+                "ely-draft-none please": "NotFound: the request names no setting to change and no program",
+                "ely-draft-same please": "Invalid: the settings are so already",
+                "  ": "Invalid: the request is empty",
+                "ely-draft-other please": "Failed: the model's answer is no change it may make",
+            }
+            errors = [f"org.elyos.Ely.Error.{error}" for error in why.values()]
+            told = [draft_error(text) for text in why]
+            assert told == errors, told
+            denied = draft_error("ely-draft-lock please", "Settings")
+            assert denied == "org.elyos.Ely.Error.Denied: org.example.Settings does not have the scope chat", denied
+            refusals = [row[2:] for row in drafts()[before:]]
+            assert refusals == [("allowed", error) for error in errors] + [("denied", "")], refusals
+            logged = machine.succeed("journalctl -u elyd -o cat")
+            assert "ely-draft-" not in logged and "ely-secret-device" not in logged
+
+        with subtest("A wipe does not wait for the model, and what it drafts then is dropped"):
+            machine.succeed("touch /run/ely-inference/hold")
+            machine.succeed(f"systemd-run --unit=drafting -E PATH sh -c {shlex.quote(draft('ely-draft-lock please'))}")
+            machine.wait_until_succeeds("journalctl -u llama-cpp -o cat | grep -q 'holding a settings request'")
+            machine.succeed(as_app("Settings", "busctl", "--system", "call", "org.elyos.Ely", "/org/elyos/Ely", "org.elyos.Ely.Evolution", "Wipe"))
+            machine.succeed("rm /run/ely-inference/hold")
+            machine.wait_until_succeeds("journalctl -u drafting -o cat | grep -q cancelled")
+            assert [(row[2], "cancelled" in row[3]) for row in drafts()] == [("allowed", True)], drafts()
+
         with subtest("Without the AI layer elyd's user may propose nothing, and without an owner no one may"):
             upgrades.succeed(f"mkdir -p /etc/nixos && cd /etc/nixos && git init -b main && {GIT} commit --allow-empty -m install && systemctl restart ely-configd.service")
             for user in ["alice", "elyd"]:
@@ -386,7 +445,7 @@ if pkgs.stdenv.hostPlatform.isLinux then
             assert "reading the settings" in upgrades.fail(f"{call('alice', 'Propose', 'ss', '[]', "")} 2>&1")
 
         with subtest("Another user got none of the signals"):
-            assert len(signals("alice")) == 40, signals("alice")
+            assert len(signals("alice")) == 44, signals("alice")
             assert machine.succeed("systemctl is-active listen-bob").strip() == "active"
             assert signals("bob") == [], signals("bob")
       '';

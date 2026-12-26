@@ -1,6 +1,21 @@
 //! Changes to `ely-settings.json`, proposed as JSON Patches (docs/elyd.md section 6).
 use serde_json::Value;
 
+/// The JSON Schema of the settings, generated from the `ely.*` options.
+const SCHEMA: &str = "/etc/ely/settings-schema.json";
+
+/// The schema of this system's settings, and what checks them by it.
+pub fn schema() -> Result<(Value, jsonschema::Validator), String> {
+    std::fs::read(SCHEMA)
+        .map_err(|e| e.to_string())
+        .and_then(|text| serde_json::from_slice::<Value>(&text).map_err(|e| e.to_string()))
+        .and_then(|schema| match jsonschema::validator_for(&schema) {
+            Ok(validator) => Ok((schema, validator)),
+            Err(e) => Err(e.to_string()),
+        })
+        .map_err(|e| format!("{SCHEMA}: {e}"))
+}
+
 /// `settings` with the JSON Patch `patch` applied; refused when the patch is none, does not apply, changes nothing or gives settings `schema` does not allow.
 pub fn patched(
     settings: &Value,

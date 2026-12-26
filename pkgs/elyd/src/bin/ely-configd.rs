@@ -27,8 +27,6 @@ const NAME: &str = "org.elyos.Config";
 const PATH: &str = "/org/elyos/Config";
 /// The host flake's settings, which a proposal's patch changes.
 const SETTINGS: &str = "ely-settings.json";
-/// The JSON Schema of `SETTINGS`, generated from the `ely.*` options.
-const SCHEMA: &str = "/etc/ely/settings-schema.json";
 /// The polkit action of `Apply`.
 const APPLY: &str = "org.elyos.config.apply";
 /// The note on each applied commit of `main` naming the system it built.
@@ -464,11 +462,7 @@ fn settings_of(commit: &str) -> Result<Value, String> {
 
 /// A new proposal of `app` changing the settings of `main` by `patch`, committed.
 fn propose_settings(app: &str, reason: &str, patch: &str) -> Result<u64, Error> {
-    let schema = std::fs::read_to_string(SCHEMA)
-        .map_err(|e| e.to_string())
-        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()))
-        .and_then(|schema| jsonschema::validator_for(&schema).map_err(|e| e.to_string()))
-        .map_err(|e| Error::Failed(format!("{SCHEMA}: {e}")))?;
+    let (_, schema) = settings::schema().map_err(Error::Failed)?;
     let before = settings_of(MAIN).map_err(Error::Failed)?;
     let after = settings::patched(&before, patch, &schema).map_err(|e| {
         info!("ely-configd: a proposal of {app} refused: {e}");

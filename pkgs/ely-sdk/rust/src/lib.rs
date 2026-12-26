@@ -10,5 +10,6 @@ pub mod chat;
 pub mod evolution;
 pub mod intents;
 pub mod memory;
+pub mod settings;
 pub mod skills;
 pub mod terminal;

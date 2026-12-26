@@ -1,4 +1,4 @@
-"""A stub of the inference service on its Unix socket (argv[1]). A streamed chat completion answers one chunk; a memories request (one with response_format whose system message asks for "memories") answers the memories whose marker its last message holds and prints that message's sha256; an intents request (another with response_format) answers the intents whose marker its last message holds (ely-intent-bad: an intent whose due is a string), waiting while the file argv[2] exists; a whole chat completion (an evaluation, docs/ely-data.md section 8) answers as the streamed one does unless its messages hold ely-evolve-bad or both ely-pair-a and ely-pair-b or its model is a line of the file bad-models beside argv[2], waiting while argv[2] exists too; both kinds print the model they name; an embedding is a fixed vector of the test models' dimension, or with argv[3] "hashed" one counting the text's character trigrams, so like texts score near 1."""
+"""A stub of the inference service on its Unix socket (argv[1]). A streamed chat completion answers one chunk; a settings request (one whose response_format is a json_schema) answers the change whose marker its last message holds, or none, waiting while the file argv[2] exists; a memories request (another with response_format whose system message asks for "memories") answers the memories whose marker its last message holds and prints that message's sha256; an intents request (another with response_format) answers the intents whose marker its last message holds (ely-intent-bad: an intent whose due is a string), waiting while the file argv[2] exists; a whole chat completion (an evaluation, docs/ely-data.md section 8) answers as the streamed one does unless its messages hold ely-evolve-bad or both ely-pair-a and ely-pair-b or its model is a line of the file bad-models beside argv[2], waiting while argv[2] exists too; both kinds print the model they name; an embedding is a fixed vector of the test models' dimension, or with argv[3] "hashed" one counting the text's character trigrams, so like texts score near 1."""
 import hashlib
 import json
 import os
@@ -15,6 +15,12 @@ DIM = 384
 INTENTS = {
     "ely-intent-chat": {"title": "Plan the trip", "detail": "Book the trains", "due": 0},
     "make release": {"title": "Ship the release", "detail": "", "due": 0},
+}
+SETTINGS = {
+    "ely-draft-lock": {"option": "desktop.lock.idleSeconds", "value": 600},
+    "ely-draft-same": {"option": "desktop.lock.idleSeconds", "value": 300},
+    "ely-draft-install": {"install": ["blender"]},
+    "ely-draft-other": {"option": "storage.device", "value": "ely-secret-device"},
 }
 MEMORIES = {
     "ely-remember-tea": [{"kind": "preference", "text": "The user drinks tea"}, {"kind": "preference", "text": " the user DRINKS tea"}],
@@ -62,6 +68,12 @@ class Handler(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/v1/embeddings":
             self.reply("application/json", json.dumps({"data": [{"embedding": embedding(request["input"])}]}))
+        elif self.path == "/v1/chat/completions" and request.get("response_format", {}).get("type") == "json_schema":
+            text = request["messages"][-1]["content"]
+            hold("a settings request")
+            print("answered a settings request", flush=True)
+            found = [answer for marker, answer in SETTINGS.items() if marker in text] or [{"none": True}]
+            self.reply("application/json", json.dumps({"choices": [{"message": {"content": json.dumps(found[0])}}]}))
         elif self.path == "/v1/chat/completions" and "response_format" in request and '"memories"' in request["messages"][0]["content"]:
             text = request["messages"][-1]["content"]
             found = [memory for marker, memories in MEMORIES.items() if marker in text for memory in memories]

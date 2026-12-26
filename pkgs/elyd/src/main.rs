@@ -21,11 +21,14 @@ mod intents;
 mod memory;
 mod models;
 mod nar;
+mod patch;
 mod permissions;
 mod profile;
 mod promote;
 mod remember;
 mod runs;
+mod settings;
+mod settings_draft;
 mod skills;
 mod store;
 mod stream;
@@ -108,10 +111,11 @@ fn run() -> Result<Infallible, String> {
         error!("elyd: going back to the generation the boot chose: {e}");
     }
     boot::announce(&elyd.root);
+    let chat_model = models.chat.model.sha256.clone();
     let chat = chat::Chat::new(
         Arc::clone(&elyd),
         providers,
-        models.chat.model.sha256.clone(),
+        chat_model.clone(),
         models.embedding.model.sha256.clone(),
     )?;
     let memory = memory::Memory(chat.recall());
@@ -130,6 +134,11 @@ fn run() -> Result<Infallible, String> {
     };
     let terminal = terminal::Terminal(Arc::clone(&elyd), chat.drawing());
     let intents = intents::Intents(chat.recall());
+    let settings = settings_draft::Settings {
+        recall: chat.recall(),
+        chat_model,
+        owner: owner_name.clone(),
+    };
     let skills = skills::Skills(Arc::clone(&elyd));
     if collect {
         collect::serve(Arc::clone(&elyd), user.dir)?;
@@ -140,6 +149,7 @@ fn run() -> Result<Infallible, String> {
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", chat))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", memory))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", intents))
+        .and_then(|builder| builder.serve_at("/org/elyos/Ely", settings))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", skills))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", agent))
         .and_then(|builder| builder.serve_at("/org/elyos/Ely", evolution))

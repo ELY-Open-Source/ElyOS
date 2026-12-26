@@ -1,6 +1,6 @@
 # elyd 接口规范
 
-规范版本 32。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64、D85、D94、D97。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
+规范版本 33。依据 PRD 1、2.2、2.3、2.4、3、4.2、4.3、4.4、4.6，TASKS.md D31、D32、D40、D47、D48、D50、D51、D52、D54、D56、D57、D58、D59、D60、D61、D62、D63、D64、D85、D94、D97、D98。数据格式见 `docs/ely-data.md`，Skill 格式见 `docs/skills.md`。
 
 ## 1. 进程与总线
 
@@ -32,7 +32,7 @@
 
 | scope | 允许 |
 | --- | --- |
-| `chat` | `Chat` 接口 |
+| `chat` | `Chat` 与 `Settings` 接口 |
 | `memory.read:<分类>`、`memory.write:<分类>` | 读、写该分类的记忆（`docs/ely-data.md` 第 5 节的 `scope` 列） |
 | `intents.read`、`intents.write` | 读、写意图 |
 | `skills.run`、`skills.manage` | 运行 Skill；安装、转正、删除 Skill |
@@ -73,6 +73,12 @@
 - 属性 `Current`（t，0 表示无），变化时发 `PropertiesChanged`；只带 ID，标题由有 `intents.read` 的调用方再查。当前意图的标题、详情或 `due` 被 `Update`、`CalendarPut` 改了，也发一次；`Evolution.Wipe` 之后发 0。每次发出的值是发出时库里的当前意图，各次依次发出，所以最后一次是最后提交的值。`Update`、`SetStatus`、`CalendarPut`、`CalendarRemove` 的改动提交后通知失败时，调用返回 `Failed`，另写一行 `allowed`，`detail` 为错误，以 `the change is made, but` 开头：改动仍然有效。抽取没有调用方，通知失败记警告，监听方停在旧值，直到下一次变化。读 `Current` 要 `intents.read`，审计 `Intents.Current`。`SetStatus` 设为 `doing` 的意图成为当前意图；当前意图改成别的状态后没有当前意图。当前意图总是 `doing`。
 - 抽取（D58）：一轮对话的回答写进 journal 后（随后发 `Done`），elyd 把这一问与回答；每次 `Terminal.Event` 写进 journal 后，把 `<cwd>$ <command>` 与退出码，排进一个后台队列（至多 64 个，满了丢弃并记警告）。一个任务依次处理：只问本地推理服务的对话模型（非流式 `/chat/completions`，`response_format` 为 `json_object`），回答必须是 `{"intents": [{"title", "detail", "due"}]}`（`detail`、`due` 可省，`due` 为毫秒，0 表示无），每条意图是 JSON 对象；不是这个形式或其中一条无效，记警告（只写错误种类与位置，不写回答的文字），什么都不存。每条意图：有标题相同的 `open` 或 `doing` 意图就取它，否则新建，来源 `conversation`（`source_ref` 为请求 ID）或 `terminal`（`<应用 ID>@<ts>`）；都设为 `doing`，最后一条成为当前意图，变化时发 `PropertiesChanged`。排队时记下最近一次清除的时刻，写入前在读锁下再比较，不同就丢弃：清除之前的对话与命令不进清除之后的库。日志只写意图 ID 与来源种类，不写标题与文字。
 - 记忆抽取（T62，TASKS.md D66）：同一个任务在抽取一轮对话的意图之前，L1 开着时只把用户这一轮自己的话（不含回答、回忆的记忆、索引片段）发给本地对话模型，回答必须是 `{"memories": [{"kind", "text"}]}`，`kind` 取 `docs/ely-data.md` 第 5 节的四种，`text` 不为空；不是这个形式整份丢弃，记警告（同意图，不写回答的文字）。每条记忆写成一个待评的 L1 提议（`docs/ely-data.md` 第 8 节），夜间进化评测后才成代；清除的比较同意图。终端事件不抽记忆。日志只写提议 ID 与条数。
+
+### `org.elyos.Ely.Settings`（`chat`）
+
+- `Draft(s text) → s patch`（T85b，TASKS.md D97、D98）：把用户的一句话变成对 `ely-settings.json` 的 JSON Patch 还给调用方；elyd 不向配置通道提议，由调用方让用户看过再提议（第 6 节）。只问本地推理服务的对话模型，不发往云端，与“只用本地”无关。能改的只有 `pkgs/elyd/src/settings_draft.rs` 的 `OPTIONS` 列出的选项与 `ely.packages` 里的软件：装的并入现有的列表，卸的只能是列表里有的，没提到的都留着；软件的补丁前面带一条 `test`，要求列表（还没有列表时为 `ely`）与起草时读到的相同，其间别处装卸过就套用不上，不会把那次改动冲掉；自动登录只能是主人或关闭。一句话只变成一处改动。
+- 过程：读 `/etc/ely/settings-schema.json` 与 `/etc/nixos/ely-settings.json`，由前者里这些选项的部分生成回答的 JSON Schema，作为 `response_format` 的 `json_schema` 随请求发出，回答再按它核对一遍，补丁套用后的整份设置按 `/etc/ely/settings-schema.json` 核对，一处不合就出错，不改写、不重问。发给模型的有这句话、主人的用户名和已装的软件名，没有其余设置的当前值。软件名只核对写法，nixpkgs 里有没有要到 `Build` 才知道。
+- 错误：`text` 全是空白，或设置已经是这样，`Invalid`；模型说这句话不是要改这些，`NotFound`；读不了校验表或设置（没有配置通道的系统没有这两个文件）、推理服务出错、回答不合，`Failed`，信息里不引用回答。等模型时不持清除的锁；其间做过一键清除的，结果丢弃，`Failed("cancelled")`。日志不记这句话、模型的回答与补丁（补丁里的值可能就是这句话说的），只记失败的原因、有没有起草出来与是哪个应用。
 
 ### `org.elyos.Ely.Skills`
 
@@ -141,6 +147,7 @@
 | `Chat.Start` | `session` | 空 |
 | `Chat.SetLocalOnly` | `true` 或 `false` | 空 |
 | `Chat.Suggest` | `session` | 建议（`local` 或 `cloud`）；通过授权后失败的为错误 |
+| `Settings.Draft` | 空 | 补丁；通过授权后失败的为错误；不记这句话 |
 | `Evolution.Evolve` | 新代 ID，没有成代为空 | `{"cases", "accepted", "discarded"}`：评测例数，通过与丢弃的提议 ID 列表；失败为 `{"error"}` |
 | `evolution.commit`、`Evolution.Rollback`、`evolution.rollback` | 代 ID | 摘要；回滚失败为 `{"error"}` |
 | `skills.draft` | 起草的 Skill 名 | `{"commands", "permissions"}`：流程的命令与清单 |
@@ -265,3 +272,4 @@
 | 30 | 第 6 节：`Propose`、`Build`、`Apply`、`Reject` 的调用方、`Busy`、返回与信号的先后、失败后删去提议；过期的提议不能应用；设置校验表的范围；第 1 节：结果信号只送给 root、主人与 `elyd`（T84a，D94）。 |
 | 31 | 第 6 节：外壳的设置经 `ely-settings-bridge` 用这条通道，读 `ely-settings.json` 生成补丁（T84b）。 |
 | 32 | 第 6 节：`Proposals`，提议的提交信息带应用 ID 与补丁，elyd 与外壳漏收信号后的补同步，恢复上一代的步骤定稿；第 4 节：补同步的审计（T85a，D97，T45 未解决 (4)）。提交信息的旧写法未发布，无需迁移。 |
+| 33 | 第 3 节：`Settings.Draft`，第 2 节：它用 `chat` 权限，第 4 节：它的审计（T85b，D97、D98）。 |

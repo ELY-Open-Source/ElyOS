@@ -173,6 +173,12 @@
       <arg type="a(tssssx)" direction="out"/>
     </method>
   </interface>
+  <interface name="org.elyos.Ely.Settings">
+    <method name="Draft">
+      <arg name="text" type="s" direction="in"/>
+      <arg type="s" direction="out"/>
+    </method>
+  </interface>
   <interface name="org.elyos.Ely.Skills">
     <method name="List">
       <arg type="a(sssbb)" direction="out"/>
