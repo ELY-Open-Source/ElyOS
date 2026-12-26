@@ -15,6 +15,7 @@ use zbus::zvariant;
 use ely_sdk::agent::AgentProxy;
 use ely_sdk::chat::ChatProxy;
 use ely_sdk::intents::IntentsProxy;
+use ely_sdk::settings::SettingsProxy;
 use ely_sdk::skills::SkillsProxy;
 
 #[derive(Deserialize)]
@@ -38,9 +39,13 @@ enum Command {
     Answer { request: String, allow: bool },
     /// The user's reaction to a finished turn of this connection: `feedback` once elyd wrote it, `feedbackRefused` with the error's name when elyd did not.
     Feedback { request: String, signal: String },
+    /// What the user asks of the system's settings: `drafted` with the patch that does it, or `draftRefused` with the error's name.
+    Draft { tag: u64, text: String },
 }
 
 type Failure = Box<dyn std::error::Error>;
+/// Where the answers to `Draft` go to be printed.
+type Answers = tokio::sync::mpsc::UnboundedSender<Value>;
 
 fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -85,16 +90,20 @@ async fn run() -> Result<(), Failure> {
         .await?;
     print(&json!({ "localOnly": local_only(&chat).await }))?;
     print(&json!({ "intent": intent(&intents, None).await }))?;
+    let settings = SettingsProxy::new(&connection).await?;
     let mut lines = lines::read();
+    // elyd answers Draft once the model has; other commands and signals go on meanwhile.
+    let (answers, mut answered) = tokio::sync::mpsc::unbounded_channel();
     loop {
         tokio::select! {
             line = lines.recv() => match line {
-                Some(line) => command(&chat, &skills, &line).await?,
+                Some(line) => command(&chat, &skills, (&settings, &answers), &line).await?,
                 None => {
                     info!("ely-shell-bridge: stdin closed");
                     return Ok(());
                 }
             },
+            Some(answer) = answered.recv() => print(&answer)?,
             Some(message) = signals.next() => signal(&message)?,
             Some(message) = confirms.next() => {
                 let (request, skill, kind, permissions, seconds): (String, String, String, Vec<String>, u32) = message.body().deserialize()?;
@@ -171,9 +180,25 @@ async fn register(agent: &AgentProxy<'_>) {
     }
 }
 
+/// The line for elyd's answer to a sentence about the settings; the log has neither the sentence nor the patch.
+async fn draft(settings: &SettingsProxy<'_>, tag: u64, text: &str) -> Value {
+    match settings.draft(text).await {
+        Ok(patch) => {
+            info!("ely-shell-bridge: draft {tag} is a change");
+            json!({ "drafted": { "tag": tag, "patch": patch } })
+        }
+        Err(e) => {
+            let error = error_name(&e);
+            warn!("ely-shell-bridge: draft {tag}: {error}");
+            json!({ "draftRefused": { "tag": tag, "error": error } })
+        }
+    }
+}
+
 async fn command(
     chat: &ChatProxy<'_>,
     skills: &SkillsProxy<'_>,
+    (settings, answers): (&SettingsProxy<'static>, &Answers),
     line: &str,
 ) -> Result<(), Failure> {
     let command: Command = serde_json::from_str(line).map_err(|e| {
@@ -185,6 +210,15 @@ async fn command(
         )
     })?;
     match command {
+        Command::Draft { tag, text } => {
+            let (settings, answers) = (settings.clone(), answers.clone());
+            tokio::spawn(async move {
+                if answers.send(draft(&settings, tag, &text).await).is_err() {
+                    warn!("ely-shell-bridge: draft {tag} was answered after the end");
+                }
+            });
+            Ok(())
+        }
         Command::Start {
             tag,
             session,

@@ -9,6 +9,8 @@ QtObject {
     // What the row's right end shows: an option's value.
     property string value: ""
     property bool checked: false
+    // Where the AI of an "ask" row computes (docs/design.md section 2.4).
+    property string aiMode: "none"
 
     signal activated
 }

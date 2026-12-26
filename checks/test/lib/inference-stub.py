@@ -21,6 +21,13 @@ SETTINGS = {
     "ely-draft-same": {"option": "desktop.lock.idleSeconds", "value": 300},
     "ely-draft-install": {"install": ["blender"]},
     "ely-draft-other": {"option": "storage.device", "value": "ely-secret-device"},
+    "ely-draft-nosuch": {"install": ["nosuch"]},
+    "ely-draft-long": {"install": ["W" * 93]},
+    "ely-draft-over": {"install": ["W" * 94]},
+    "ely-draft-remove": {"remove": ["blender"]},
+    "十分钟不动就锁屏": {"option": "desktop.lock.idleSeconds", "value": 600},
+    "九十秒不动就锁屏": {"option": "desktop.lock.idleSeconds", "value": 90},
+    "帮我装 Blender": {"install": ["blender"]},
 }
 MEMORIES = {
     "ely-remember-tea": [{"kind": "preference", "text": "The user drinks tea"}, {"kind": "preference", "text": " the user DRINKS tea"}],

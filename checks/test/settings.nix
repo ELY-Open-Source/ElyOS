@@ -67,72 +67,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
         ${desktop.imageHelpers}
 
         STRINGS = json.load(open("${../../shell/strings/zh_CN.json}"))
+        ${builtins.readFile ./lib/settings.py}
         original = "${nodes.machine.system.build.toplevel}"
         changed = "${nodes.machine.specialisation.changed.configuration.system.build.toplevel}"
         located = "${nodes.machine.specialisation.located.configuration.system.build.toplevel}"
         lettered = "${nodes.machine.specialisation.lettered.configuration.system.build.toplevel}"
-        GIT = "git -c user.name=test -c user.email=test@localhost -C /etc/nixos"
         # Its system by the settings' idleSeconds: 5 minutes are refused, 10 and 30 wait for /srv/hold, 10 are `changed`; a login that is set waits too, in words of its own as Nix reuses what the minutes alone built; a place is `located`, a font `lettered`; exit 0 keeps sh from exec'ing ln (TASKS.md D73 (6)).
         HOST = '{ outputs = _: let settings = builtins.fromJSON (builtins.readFile ./ely-settings.json); seconds = settings.ely.desktop.lock.idleSeconds or null; in { nixosConfigurations.machine.config.system.build.toplevel = derivation { name = "system"; system = "${pkgs.stdenv.hostPlatform.system}"; builder = "/bin/sh"; args = [ "-c" "''${if settings.ely.desktop.autoLogin or null != null then "read login < /srv/hold; " else if seconds == 600 || seconds == 1800 then "read go < /srv/hold; " else ""}/run/current-system/sw/bin/ln -s ''${if seconds == 300 then throw "five is refused" else if seconds == 600 then "' + changed + '" else if settings.ely.desktop.weather.location or null != null then "' + located + '" else if settings.ely.desktop.font or null != null then "' + lettered + '" else "' + original + '"} $out; exit 0" ]; }; }; }'
-        IDLE, LOGIN, THEME, FONT, PLACE = (STRINGS[f"settings.{name}.label"] for name in ["idle_lock", "auto_login", "apps_theme", "font", "weather"])
-        PANELS = [STRINGS[f"settings.panel.{name}"] for name in ["control_center", "ai", "weather", "session"]]
-        ROWS = [IDLE, LOGIN, THEME, FONT, PLACE, *PANELS]
-        DEFAULT, NOWHERE = STRINGS["settings.font.default"], STRINGS["settings.weather.none"]
-        ON, NEVER = STRINGS["settings.value.on"], STRINGS["settings.idle_lock.never"]
-
-        def fill(key, **values):
-            text = STRINGS[key]
-            for name, value in values.items():
-                text = text.replace("{" + name + "}", str(value))
-            return text
-
-        def minutes(count):
-            return fill("settings.idle_lock.minutes", minutes=count)
-
-        def summary(before, after, setting=IDLE):
-            return fill("settings.change.summary", setting=setting, **{"from": before, "to": after})
-
-        def wait_state(predicate, timeout=60):
-            state = json.loads(wait_for_output(machine, ipc_command("launcher", "state"), lambda output: predicate(json.loads(output)), timeout))
-            machine.log(f"launcher state: {json.dumps(state, ensure_ascii=False)}")
-            return state
-
-        def titles(state):
-            return [row["title"] for row in state["rows"]]
-
-        # Waits until the settings show exactly these titles from the capsule up, at rest and with the keyboard.
-        def wait_rows(expected, timeout=60):
-            return wait_state(lambda state: state["layer"] == "settings" and titles(state) == expected and state["focused"] and state["settled"], timeout)
-
-        # The end of a system switch: 10 to 30 s here, over 60 s on a loaded host.
-        def wait_switched(expected):
-            return wait_rows(expected, timeout=300)
-
-        # Moves the selection to the row with this title and presses Enter.
-        def choose(title):
-            state = wait_state(lambda state: title in titles(state) and state["focused"])
-            for _ in range(titles(state).index(title) - state["selected"]):
-                machine.send_key("up")
-            wait_state(lambda state: title in titles(state) and state["selected"] == titles(state).index(title))
-            machine.send_key("ret")
-
-        def open_settings():
-            machine.send_key("meta_l-spc")
-            wait_state(lambda state: state["shown"] and state["focused"])
-            machine.send_chars("settings")
-            wait_state(lambda state: state["query"] == "settings" and STRINGS["settings.title"] in titles(state))
-            choose(STRINGS["settings.title"])
-            wait_state(lambda state: state["layer"] == "settings" and state["query"] == "" and state["focused"] and state["settled"])
-
-        def closed():
-            wait_state(lambda state: not state["shown"] and not state["visible"])
-
-        def close():
-            ipc_void("launcher", "close")
-            closed()
-
-        def proposals():
-            return machine.succeed(f"{GIT} for-each-ref --format='%(refname:short)' refs/heads/proposal").split()
 
         # What ely-configd answers stays out while body runs.
         @contextmanager
@@ -140,14 +81,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.succeed("systemctl kill --signal STOP ely-configd.service")
             yield
             machine.succeed("systemctl kill --signal CONT ely-configd.service")
-
-        # Waits until the change's layer shows exactly these titles from the capsule up.
-        def wait_change(expected):
-            return wait_state(lambda state: state["layer"] == "settings" and titles(state) == expected)
-
-        # Waits until the change from before to after can be applied.
-        def wait_ready(before, after, setting=IDLE):
-            return wait_state(lambda state: state["layer"] == "settings" and titles(state)[:2] == [STRINGS["settings.change.apply"], STRINGS["settings.change.discard"]] and titles(state)[-1] == summary(before, after, setting))
 
         # What the channel answers another client of the user's.
         def channel(method, arguments):
@@ -161,26 +94,13 @@ if pkgs.stdenv.hostPlatform.isLinux then
         def ask_password():
             dispatch('hl.dsp.exec_cmd("systemctl start touches.service")')
 
-        def running():
-            return machine.succeed("readlink -f /run/current-system").strip()
-
-        def wait_news(key):
-            expected = {"app": STRINGS["settings.title"], "summary": fill(key, setting=IDLE), "body": ""}
-            wait_ipc(lambda output: json.loads(output) == expected, "notifications", "latest")
-
-        def type_password(password):
-            wait_state(lambda state: state["layer"] == "auth" and state["answerable"] and state["focused"] and state["placeholder"] == STRINGS["auth.password.placeholder"])
-            machine.send_chars(f"{password}\n")
-
         start_all()
         wait_for_shell(machine)
         machine.succeed(user_shell(NO_KEY_REPEAT))
 
         with subtest("The installer's host flake with its settings"):
             machine.succeed("mkfifo -m 666 /srv/hold")
-            machine.succeed(f"mkdir -p /etc/nixos && git -C /etc/nixos init -b main && printf '%s' {shlex.quote(HOST)} > /etc/nixos/flake.nix && echo '{{}}' > /etc/nixos/ely-settings.json && {GIT} add . && {GIT} commit -m install && {GIT} notes --ref ely-system add -m {original} main")
-            machine.succeed("systemctl restart ely-configd.service")
-            wait_for_output(machine, "journalctl -b -o cat -t ely-shell", lambda output: "launcher: is the session's polkit agent" in output)
+            install(HOST, original)
 
         with subtest("The settings show the options with their values and the panels; Esc leaves layer by layer"):
             open_settings()
@@ -534,12 +454,6 @@ if pkgs.stdenv.hostPlatform.isLinux then
             machine.send_key("esc")
             closed()
             machine.succeed("mv /etc/pam.d/polkit-1.kept /etc/pam.d/polkit-1")
-
-        # The launcher's QML of the shell that runs gave no warning.
-        def check_warnings():
-            journal = machine.succeed(user_shell(qs_line("log", "--no-color")))
-            warnings = [line for line in journal.splitlines() if "modules/launcher/" in line and 'Signal detected: "shownChanged"' not in line]
-            assert warnings == [], warnings
 
         def restart_shell():
             check_warnings()

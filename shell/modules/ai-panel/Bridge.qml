@@ -12,6 +12,8 @@ Scope {
     // elyd's current intent as {id, created, title}, or null when there is none or elyd cannot say.
     property var intent: null
     property int nextTag: 0
+    // The tag of the last draft elyd has not answered, -1 without one.
+    property int drafting: -1
 
     signal started(int tag, string request)
     signal refused(int tag, string error)
@@ -32,6 +34,8 @@ Scope {
     // elyd wrote the user's reaction to a finished turn (docs/elyd.md section 3, Chat.Feedback), or did not: error is its name.
     signal feedbackTaken(string request, string kind)
     signal feedbackRefused(string request, string kind, string error)
+    // What elyd made of a sentence about the settings: the patch as JSON, or the error's name with patch "".
+    signal drafted(int tag, string patch, string error)
 
     // Starts a turn; started or refused follows with the returned tag. provider null is elyd's own chat model; credential null for a local provider; retry replaces the session's last turn.
     function start(session: string, text: string, provider: var, credential: var, retry: bool): int {
@@ -108,6 +112,28 @@ Scope {
         });
     }
 
+    // tag is the caller's; drafted follows with it.
+    function draft(tag: int, text: string): void {
+        if (!process.running) {
+            console.warn(`ai-panel: draft ${tag} not sent, the bridge is not running`);
+            Qt.callLater(() => bridge.drafted(tag, "", "unavailable"));
+            return;
+        }
+        drafting = tag;
+        send({
+            draft: {
+                tag,
+                text
+            }
+        });
+    }
+
+    function endDraft(tag: int, patch: string, error: string): void {
+        if (drafting === tag)
+            drafting = -1;
+        drafted(tag, patch, error);
+    }
+
     function send(command: var): void {
         if (process.running)
             process.write(`${JSON.stringify(command)}\n`);
@@ -149,6 +175,10 @@ Scope {
             feedbackTaken(message.feedback.request, message.feedback.signal);
         else if (message.feedbackRefused)
             feedbackRefused(message.feedbackRefused.request, message.feedbackRefused.signal, message.feedbackRefused.error);
+        else if (message.drafted)
+            endDraft(message.drafted.tag, message.drafted.patch, "");
+        else if (message.draftRefused)
+            endDraft(message.draftRefused.tag, "", message.draftRefused.error);
         else
             console.error(`ai-panel: the bridge wrote a line of none of its kinds: ${Object.keys(message).join(",")}`);
     }
@@ -176,6 +206,8 @@ Scope {
             bridge.intent = null;
             bridge.intentTold();
             bridge.lost();
+            if (bridge.drafting !== -1)
+                bridge.endDraft(bridge.drafting, "", "unavailable");
         }
     }
 }

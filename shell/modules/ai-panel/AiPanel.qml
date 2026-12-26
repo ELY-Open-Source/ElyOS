@@ -135,6 +135,18 @@ Scope {
         function onAiAskRequested(text: string): void {
             ipc.ask(text);
         }
+
+        function onSettingsDraftRequested(tag: int, text: string): void {
+            conversation.line.draft(tag, text);
+        }
+    }
+
+    Connections {
+        target: conversation.line
+
+        function onDrafted(tag: int, patch: string, error: string): void {
+            AiState.settingsDrafted(tag, patch, error);
+        }
     }
 
     IpcHandler {

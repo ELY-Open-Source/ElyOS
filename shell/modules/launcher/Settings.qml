@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 
-// The launcher's settings (docs/design.md section 8, TASKS.md D95): rows that open panels, the options a user can change with their choices, and the one change under way through the system configuration channel (docs/elyd.md section 6), reached by ely-settings-bridge.
+// The launcher's settings (docs/design.md section 8, TASKS.md D95): rows that open panels, the options a user can change with their choices, the change elyd makes of a sentence (TASKS.md D98), and the one change under way through the system configuration channel (docs/elyd.md section 6), reached by ely-settings-bridge.
 import QtQml
 import Quickshell
 import Quickshell.Io
@@ -12,36 +12,45 @@ import "settings.mjs" as Options
 Scope {
     id: root
 
+    // What is typed.
+    required property string query
     // Whether the user sees the change's rows; its end is a notification otherwise.
     required property bool watched
-    // "settings" for the list, an option's id for its choices, "change" for the change under way.
+    // "settings" for the list, an option's id for its choices, "draft" for what elyd makes of a sentence, "change" for the change under way.
     property string layer: "settings"
     readonly property string placeholder: Strings.text(layer === "weather_place" ? "settings.weather.search.placeholder" : "settings.search.placeholder")
     // The option whose choices exist: it outlives the layer, as the launcher still lists them while the layer changes.
     property string option: Options.OPTIONS[0].id
     // The change under way or just ended (settings.mjs), null without one.
     property var change: null
+    // The sentence given to elyd by its tag: {tag} until it answers, then settings.mjs's drafted; null without one.
+    property var draft: null
+    property int nextTag: 0
     // Set anew by reread(): FileView tells no change that a blocking read finds.
     property var config: JSON.parse(configFile.text())
     // The channel takes changes from the system's owner only.
     readonly property string owner: config.owner ?? ""
     readonly property bool available: owner !== "" && owner === Quickshell.env("USER")
-    readonly property string error: layer === "change" && change?.error ? fill(change.error.key, change.error.values) : ""
-    readonly property string summary: change === null ? "" : fill("settings.change.summary", {
-        setting: labelOf(change.option),
-        from: textOf(change.option, change.from, change.to),
-        to: textOf(change.option, change.to, change.from)
-    })
+    readonly property string error: {
+        if (layer === "draft" && draft?.error)
+            return Strings.text(draft.error);
+        return layer === "change" && change?.error ? fill(change.error.key, change.error.values) : "";
+    }
+    // The change told in full, once it is known: the drafted one or the one under way.
+    readonly property var told: layer !== "draft" ? change : draft?.option ? draft : null
+    readonly property list<string> tellings: told === null ? [] : Options.tellings(told, fill)
+    // Made by their number, so that a change's steps leave them in place.
+    property list<Entry> toldRows: []
     readonly property list<Entry> changeRows: change === null ? [] : ({
-            preparing: [preparing, summaryNotice],
-            ready: [applyRow, discardRow, ...(change.packages > 0 ? [packages] : []), summaryNotice],
-            refused: [discardRow, summaryNotice],
-            asking: [summaryNotice],
-            severed: [summaryNotice],
-            discarding: [summaryNotice],
-            applying: [applying, summaryNotice],
-            applied: [applied, ...(change.option === "font" ? [relogin] : []), summaryNotice],
-            failed: [summaryNotice]
+            preparing: [preparing, ...toldRows],
+            ready: [applyRow, discardRow, ...(change.packages > 0 ? [packages] : []), ...toldRows],
+            refused: [discardRow, ...toldRows],
+            asking: toldRows,
+            severed: toldRows,
+            discarding: toldRows,
+            applying: [applying, ...toldRows],
+            applied: [applied, ...(change.option === "font" ? [relogin] : []), ...toldRows],
+            failed: toldRows
         })[change.stage]
 
     // A panel opened: the launcher closes.
@@ -52,19 +61,20 @@ Scope {
     }
 
     function labelOf(id: string): string {
-        return Strings.text(Options.OPTIONS.find(option => option.id === id).label);
+        return Strings.text(Options.labelKey(id));
     }
 
     // beside is the value it is shown with, null for none (settings.mjs).
     function textOf(id: string, value: var, beside: var): string {
-        const text = Options.valueText(id, value, beside);
-        return text.text ?? fill(text.key, text.values);
+        return Options.textOf(id, value, beside, fill);
     }
 
     // The layer's rows from the capsule up, the ones whose title holds query.
-    function rows(query: string): list<Entry> {
+    function rows(): list<Entry> {
         if (layer === "change")
             return changeRows;
+        if (layer === "draft")
+            return draft?.option ? [prepareRow, dropRow, ...toldRows] : draft === null || draft.error ? [] : [drafting];
         if (layer === "weather_place")
             return placeRows(query.trim());
         const entries = [];
@@ -79,7 +89,7 @@ Scope {
         const needle = query.trim().toLowerCase();
         const found = entries.filter(entry => entry.title.toLowerCase().includes(needle));
         if (found.length === 0)
-            return [empty];
+            return [...(layer === "settings" && available && AiState.mode !== "none" ? [askAi] : []), empty];
         if (layer === "font" && needle === "")
             return [...found, relogin];
         if (layer !== "settings" || needle !== "")
@@ -102,7 +112,7 @@ Scope {
     }
 
     // Enter: whether it searches for the name typed instead of choosing a row.
-    function search(query: string): bool {
+    function search(): bool {
         const name = query.trim();
         if (layer !== "weather_place" || name === "" || name === places.asked && places.stage !== "failed")
             return false;
@@ -114,6 +124,7 @@ Scope {
     function enter(): void {
         if (change?.seen)
             change = null;
+        draft = null;
         layer = "settings";
     }
 
@@ -123,8 +134,43 @@ Scope {
             return false;
         if (layer === "change" && Options.ended(change))
             change = null;
+        draft = null;
         layer = "settings";
         return true;
+    }
+
+    // The launcher closes: what elyd makes of the sentence is not wanted any more.
+    function drop(): void {
+        draft = null;
+    }
+
+    // Gives what is typed to elyd, whose answer is only shown.
+    function ask(): void {
+        const text = query.trim();
+        draft = {
+            tag: nextTag++
+        };
+        // Without the sentence, which is the user's own words.
+        console.info(`launcher: draft ${draft.tag} asks elyd for a change of the settings`);
+        layer = "draft";
+        PanelState.settingsDraftRequested(draft.tag, text);
+    }
+
+    // The user has seen what the draft changes: it goes on as a change of their own.
+    function prepare(): void {
+        const {
+            option,
+            from,
+            to,
+            patch
+        } = draft;
+        begin(option, from, to, {
+            patch: {
+                option,
+                patch
+            }
+        });
+        draft = null;
     }
 
     function choose(id: string, value: var): void {
@@ -133,6 +179,16 @@ Scope {
             layer = "settings";
             return;
         }
+        begin(id, from, value, {
+            change: {
+                path: Options.OPTIONS.find(option => option.id === id).path,
+                value
+            }
+        });
+    }
+
+    // Begins a change of the option with this id, which command asks the channel for; shows the one under way instead when there is one.
+    function begin(id: string, from: var, to: var, command: var): void {
         if (change !== null && !Options.ended(change)) {
             console.info(`launcher: ${id} not changed, another change is under way`);
             layer = "change";
@@ -140,14 +196,9 @@ Scope {
         }
         // Without its values: where the user is stays out of the log.
         console.info(`launcher: changes ${id}`);
-        change = Options.chosen(id, from, value);
+        change = Options.chosen(id, from, to);
         layer = "change";
-        send({
-            change: {
-                path: Options.OPTIONS.find(option => option.id === id).path,
-                value
-            }
-        });
+        send(command);
     }
 
     // The user took back a request for a password: it explains that the channel denies the change.
@@ -234,7 +285,7 @@ Scope {
         for (const proposal of proposals) {
             if (change !== null)
                 return;
-            change = Options.adopted(proposal, config.values, owner);
+            change = Options.adopted(proposal, config.values, owner, fill);
             if (change === null)
                 console.warn(`launcher: proposal ${proposal.id} is open and is no change the settings make`);
             else
@@ -256,7 +307,8 @@ Scope {
         if (message.proposed) {
             // The proposal is based on what the system has now, which may not be what the user saw. Only read: another change may be on trial.
             reread();
-            message.proposed.from = config.values[change.option];
+            // The patch tests the programs it was read from.
+            message.proposed.from = change.option === "packages" ? change.from : config.values[change.option];
         }
         follow(Options.next(change, message));
     }
@@ -266,6 +318,21 @@ Scope {
             change = Object.assign({}, change, {
                 seen: true
             });
+    }
+
+    Connections {
+        target: AiState
+
+        function onSettingsDrafted(tag: int, patch: string, error: string): void {
+            // The user has left it, or asked anew.
+            if (root.draft?.tag !== tag)
+                return;
+            root.reread();
+            root.draft = Object.assign({
+                tag
+            }, Options.drafted(patch, error, root.config.values, root.owner, root.fill));
+            console.info(`launcher: draft ${tag} is ${root.draft.error ?? `a change of ${root.draft.option}`}`);
+        }
     }
 
     Entry {
@@ -386,7 +453,12 @@ Scope {
     Instantiator {
         id: foundRows
 
-        model: places.found
+        // Only the ones whose change is told whole, as it is by them that a shell starting anew knows the change (settings.mjs described).
+        model: places.found.filter(place => Options.tellable({
+                option: "weather_place",
+                from: root.config.values.weather_place,
+                to: place.value
+            }, root.fill))
 
         delegate: Entry {
             required property var modelData
@@ -446,19 +518,61 @@ Scope {
     }
 
     Entry {
+        id: askAi
+
+        kind: "ask"
+        title: Strings.text("settings.ai.ask")
+        // elyd asks its own model only (docs/elyd.md section 3, Settings.Draft).
+        aiMode: "local"
+        onActivated: root.ask()
+    }
+
+    Entry {
+        id: drafting
+
+        kind: "notice"
+        title: Strings.text("settings.ai.drafting")
+    }
+
+    Entry {
+        id: prepareRow
+
+        kind: "action"
+        title: Strings.text("settings.ai.prepare")
+        glyph: "check"
+        onActivated: root.prepare()
+    }
+
+    Entry {
+        id: dropRow
+
+        kind: "action"
+        title: Strings.text("settings.change.discard")
+        glyph: "close"
+        onActivated: root.back()
+    }
+
+    Entry {
         id: changeRow
 
         kind: "option"
-        title: root.summary
+        title: root.change === null ? "" : Options.summary(root.change, root.fill)
         glyph: "pending_actions"
         onActivated: root.layer = "change"
     }
 
-    Entry {
-        id: summaryNotice
+    Instantiator {
+        model: root.tellings.length
 
-        kind: "notice"
-        title: root.summary
+        delegate: Entry {
+            required property int index
+
+            kind: "notice"
+            title: root.tellings[index] ?? ""
+        }
+
+        onObjectAdded: (_index, object) => root.toldRows = [...root.toldRows, object as Entry]
+        onObjectRemoved: (_index, object) => root.toldRows = root.toldRows.filter(row => row !== object)
     }
 
     Entry {

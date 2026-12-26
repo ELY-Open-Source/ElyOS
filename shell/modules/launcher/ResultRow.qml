@@ -20,6 +20,8 @@ Item {
     // Test reader: whether the title is laid out as plain text, and whether the theme icon is drawn (hiding the first-character fallback).
     readonly property bool titlePlain: titleLabel.textFormat === Text.PlainText
     readonly property bool iconReady: icon.status === Image.Ready
+    // Test reader: whether a notice's text is shown whole.
+    readonly property bool whole: !notice.truncated && notice.contentWidth <= notice.width && notice.contentHeight <= height
 
     signal clicked
 
@@ -30,10 +32,17 @@ Item {
         height: row.height
 
         Text {
+            id: notice
 
             textFormat: Text.PlainText
             visible: row.kind === "notice"
             anchors.centerIn: parent
+            width: parent.width - 2 * Theme.space.md
+            horizontalAlignment: Text.AlignHCenter
+            // Full lines, so that settings.mjs can tell by the characters what fits.
+            wrapMode: Text.WrapAnywhere
+            maximumLineCount: 3
+            elide: Text.ElideRight
             text: row.title
             color: Theme.color.fgSubtle
             font.family: Theme.font.family.sans

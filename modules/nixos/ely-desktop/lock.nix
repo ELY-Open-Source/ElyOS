@@ -86,7 +86,13 @@ in
       default = true;
     };
     idleSeconds = lib.mkOption {
-      type = lib.types.nullOr lib.types.ints.positive;
+      # The shell counts it in milliseconds of 32 bits (Quickshell's IdleMonitor).
+      type = lib.types.nullOr (
+        lib.types.addCheck lib.types.ints.positive (seconds: seconds <= 2147483)
+        // {
+          description = "positive integer up to 2147483";
+        }
+      );
       default = 300;
       example = 600;
       description = "Seconds without input after which the session locks itself; null never locks on idle.";

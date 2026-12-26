@@ -52,7 +52,7 @@ Scope {
         if (layer === "auth")
             return [];
         if (layer === "settings")
-            return settings.rows(query);
+            return settings.rows();
         if (parsed.prefixed)
             return [askRow];
         const found = Search.matches([...apps, settingsRow], query);
@@ -163,6 +163,7 @@ Scope {
         console.info("launcher: closed");
         run("close");
         auth.cancel();
+        settings.drop();
     }
 
     // Esc: a layer gives way to the one above it, the outermost closes.
@@ -230,6 +231,14 @@ Scope {
             row.activated();
         else
             launch(row as DesktopEntry);
+    }
+
+    // Enter, or CTRL + Enter.
+    function confirm(control: bool): void {
+        if (control && layer === "apps")
+            ask(askText);
+        else if (layer !== "settings" || !settings.search())
+            activate(selected);
     }
 
     function ask(text: string): void {
@@ -316,6 +325,7 @@ Scope {
         id: askRow
 
         kind: "ask"
+        aiMode: AiState.mode
         title: root.aiAvailable ? Strings.text("launcher.ask_ai").replace("{query}", () => root.askText) : Strings.text("launcher.ai_unavailable")
         onActivated: root.ask(root.askText)
     }
@@ -355,6 +365,7 @@ Scope {
     Settings {
         id: settings
 
+        query: root.query
         watched: root.shown && root.layer === "settings" && layer === "change"
         onLayerChanged: {
             if (root.layer === "settings")
@@ -493,6 +504,7 @@ Scope {
                     const item = list.itemAtIndex(index);
                     return item ? root.texts(item) : null;
                 }),
+                rowsWhole: root.rows.map((_, index) => (list.itemAtIndex(index) as ResultRow)?.whole ?? null),
                 rowIcons: root.rows.map((_, index) => (list.itemAtIndex(index) as ResultRow)?.iconReady ?? false),
                 plainText: {
                     titles: root.rows.map((_, index) => (list.itemAtIndex(index) as ResultRow)?.titlePlain ?? null),
@@ -683,7 +695,7 @@ Scope {
                             value: (modelData as Entry)?.value ?? ""
                             checked: (modelData as Entry)?.checked ?? false
                             available: kind !== "ask" || root.askEnabled
-                            aiMode: AiState.mode
+                            aiMode: (modelData as Entry)?.aiMode ?? "none"
                             onClicked: root.activate(index)
                         }
 
@@ -797,10 +809,9 @@ Scope {
                                 if (event.key === Qt.Key_Escape) {
                                     root.back();
                                 } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                    if (control && root.layer === "apps")
-                                        root.ask(root.askText);
-                                    else if (root.layer !== "settings" || !settings.search(root.query))
-                                        root.activate(root.selected);
+                                    // Held down it would go on to rows the user has not seen.
+                                    if (!event.isAutoRepeat)
+                                        root.confirm(control);
                                 } else if (event.key === Qt.Key_Up || (control && event.key === Qt.Key_P)) {
                                     root.move(1);
                                 } else if (event.key === Qt.Key_Down || (control && event.key === Qt.Key_N)) {

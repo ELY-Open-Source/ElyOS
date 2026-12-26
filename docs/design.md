@@ -407,7 +407,7 @@ T17 在 `boot/plymouth/` 里放标志的 SVG 源文件（本仓库原创，MIT�
 | `PanelState.sessionOpen` | bool | `false` | session | bar | 会话菜单是否打开；栏小窗按它显示会话菜单的面（T30） |
 | `PanelState.confirmOpen` | bool | `false` | ai-panel | bar | 越权确认弹窗有请求或错误要显示；栏小窗按它显示确认的面（11 节“越权确认”，T60） |
 
-跨模块写与请求入口（同进程，不经 IPC）：`NotificationState.setDnd(on: bool)` 由 notifications 实现，控制中心的勿扰磁贴调用；`PanelState` 提供 `aiPanelToggleRequested`、`aiPanelCloseRequested`、`aiAskRequested(text: string)`、`controlCenterToggleRequested`、`controlCenterCloseRequested`、`sessionToggleRequested`、`sessionCloseRequested` 信号，由顶栏与启动器发出、对应拥有状态的模块接收（T21）；`confirmCloseRequested` 由栏小窗在离开确认的面时发出，ai-panel 接收后按拒绝处理（T60）。`PanelState.weatherRequested` 由启动器的设置发出，聚焦屏的栏打开天气小窗；`SettingsState.applied` 由启动器在系统应用了改动后发出，从 `/etc/ely` 读配置的模块（lock、weather）重读（T84b、T84c）。
+跨模块写与请求入口（同进程，不经 IPC）：`NotificationState.setDnd(on: bool)` 由 notifications 实现，控制中心的勿扰磁贴调用；`PanelState` 提供 `aiPanelToggleRequested`、`aiPanelCloseRequested`、`aiAskRequested(text: string)`、`controlCenterToggleRequested`、`controlCenterCloseRequested`、`sessionToggleRequested`、`sessionCloseRequested` 信号，由顶栏与启动器发出、对应拥有状态的模块接收（T21）；`confirmCloseRequested` 由栏小窗在离开确认的面时发出，ai-panel 接收后按拒绝处理（T60）。`PanelState.weatherRequested` 由启动器的设置发出，聚焦屏的栏打开天气小窗；`PanelState.settingsDraftRequested(tag: int, text: string)` 由启动器的设置发出，ai-panel 交给 elyd，答复为 `AiState.settingsDrafted(tag: int, patch: string, error: string)`，`patch` 是 JSON 原文，没有时为空、`error` 是错误名（T85c）；`SettingsState.applied` 由启动器在系统应用了改动后发出，从 `/etc/ely` 读配置的模块（lock、weather）重读（T84b、T84c）。
 
 **互斥**：control-center（上边框抽屉）和 ai-panel（右边框全高抽屉）在屏幕右上部分重叠，各自监听对方的 `PanelState.*Open`：对方变为 `true` 时自己以收回动画关闭（同时对方开始展开）。会话菜单也是栏小窗的一个面（第 13 节），与 AI、控制中心互斥由栏小窗完成（2.8）；launcher 打开时，其余面板保持原状但不接收键盘。
 
@@ -1143,7 +1143,7 @@ T16 必须以测试覆盖的场景：
 
 #### 设置（T84b，TASKS.md D95）
 
-“设置”是列表里的一行（图标 `settings`），与应用一起匹配、排序，匹配名称与关键字 `settings`。选中后抽屉不关，列表换成设置的列表，搜索胶囊清空、占位换成 `settings.search.placeholder`；抽屉高度按“结果数变化”改向。设置里没有“问 AI”行和 `?` 前缀，`CTRL + Enter` 等同 `Enter`。
+“设置”是列表里的一行（图标 `settings`），与应用一起匹配、排序，匹配名称与关键字 `settings`。选中后抽屉不关，列表换成设置的列表，搜索胶囊清空、占位换成 `settings.search.placeholder`；抽屉高度按“结果数变化”改向。设置里没有“问 AI”行和 `?` 前缀，`CTRL + Enter` 等同 `Enter`；交给 AI 改设置的一行见下面“对 AI 说一句话”。
 
 每行左边是图标（`size.icon.lg`），中间标题，右端是当前值（`color.fgMuted`）或选中的勾（`check`，`color.focus`）。从搜索胶囊往上：
 
@@ -1152,6 +1152,7 @@ T16 必须以测试覆盖的场景：
 | 设置 | 进行中的改动（有才显示）；可改的选项：自动锁屏、自动登录、应用跟随系统外观、系统字体、天气位置；打开已有面板：控制中心、AI 面板、天气、会话菜单 |
 | 选项 | 它的几个值，当前值带勾；选当前值即返回。系统字体在值之后多一行 `settings.font.relogin` |
 | 天气位置 | 见“天气位置”表 |
+| 对 AI 说一句话 | 见“对 AI 说一句话”表 |
 | 改动 | 见下表 |
 
 - `Esc` 退回上一层，在应用列表才关闭。打开面板的行关闭启动器。
@@ -1169,6 +1170,21 @@ T16 必须以测试覆盖的场景：
 | 外壳重启后认回的（T85a） | 放弃；“原值 → 新值”，原值是系统当前值；没有错误行，原值已等于新值时例外（`settings.error.stale`，只能放弃）；之后才构建好的转为“准备好” |
 | 失败 | “原值 → 新值”；搜索胶囊上方是错误行（`color.danger`，最多 3 行），离开这一层才消失 |
 
+装卸软件的改动没有原值与新值：表里“原值 → 新值”处每个软件一行 `settings.packages.install` 或 `settings.packages.remove`；设置的列表里“进行中的改动”只有一行，软件名用“、”连接，放不下时截断。通知里的 `{setting}` 是 `settings.packages.label`。
+
+对 AI 说一句话（T85c，TASKS.md D97、D98）：在设置的列表里打的字没有匹配的行时，`settings.empty` 之上多一行 `settings.ai.ask`（ElyOS 标志、`local` 的 `ModeBadge`：elyd 只问本机的模型，与当前选中的提供方无关）。没有启用 `ely.ai`、没有配置通道或当前用户不是主人时没有这一行；启用了而 elyd 不在时有，答复按 `settings.ai.error.failed`。选中它才把打的字交给 elyd（`docs/elyd.md` 第 3 节 `Settings.Draft`）；答复只用来显示，用户选了“开始准备更改”才成为一处改动，从“准备中”走上表。
+
+| 状态 | 从搜索胶囊往上 |
+| --- | --- |
+| 等答复 | `settings.ai.drafting` |
+| 有改动 | `settings.ai.prepare`、`settings.change.discard`；“原值 → 新值”，或装、卸的软件各一行 |
+| 没有改动 | 没有行；错误行：没看出要改什么 `settings.ai.error.not_found`，已经是这样 `settings.ai.error.same`，其余 `settings.ai.error.failed` |
+
+- 补丁要是设置能完整说明的一处改动（同外壳重启后认回时的规则，`docs/elyd.md` 第 6 节），否则按 `settings.ai.error.failed`：自动锁屏超过选项的上限的不认；说明里有一行超过 96 个字、含换行或看不见的控制字符的，也不认，认回开着的提议时同样。96 是最小支持屏（640 × 400）上一行 464 px 放得下的 32 个字乘 3 行：提示行在任意字之间折行，最多 3 行；每个字按 14.5 px 算，默认字体与系统字体的另两种里，软件名能用的字符与这些文案的字连排时都不超过它（最宽的是 Inter 的连写 W，14.125 px，用 Qt 6 逐对量得）。只对要显示的文字要求，列表里不变的软件不算。做不到完整的：比 640 更窄的屏；地名或用户名里比 14.5 px 还宽的字。自动登录换成另一个用户时，原值与新值写两边的用户名。系统现在的值已是新值时按“已经是这样”。
+- 说明是列表里的行，排在操作行之后，列表放不下时要滚动才看得到：640 × 400 上放得下 3 行，“有改动”时一个软件看得到；“准备好”且有 `settings.change.packages` 时说明在第 4 行，看不到。说明行不能用键盘选中，滚动要用指针。
+- 离开这一层（`Esc`、放弃、关闭启动器）就丢掉这句话的答复，之后才到的也不显示、不通知。已有一处改动在进行时，选“开始准备更改”转到那处改动，这句话的不做。启动器里按住 `Enter` 只算按一次，不会接着选中刚出现的行。
+- 外壳与两个桥的日志不写这句话，也不写改成什么，只写第几次、结果是哪一项或哪一种错误。
+
 应用成功后外壳重读 `/etc/ely` 里由选项生成的文件，不重启。字体例外：外壳的令牌与 GTK、Qt 应用的字体都在启动时读，重新登录后才换（T84c，D96）。
 
 天气位置（T84c）：搜索胶囊在这一层用来查地名，占位 `settings.weather.search.placeholder`，输入不筛选列表。按 `Enter` 才向 Open-Meteo 的地名接口查一次（`https://geocoding-api.open-meteo.com/v1/search`，`name`、`count=6`、`language=zh`）；结果没变时再按 `Enter` 是选中行，查失败时是重查。10 秒没有完整应答算失败。应答不是查地名的结果、或经纬度越界也算失败。
@@ -1180,7 +1196,7 @@ T16 必须以测试覆盖的场景：
 | 空 | 当前位置（有才显示，带勾）；`settings.weather.none`（没有位置时带勾）；`settings.weather.privacy` |
 | 有字，还没查 | `settings.weather.privacy` |
 | 查找中 | `settings.weather.searching` |
-| 查到 | 最多 6 处，标题是地名，右端是它所在的市、省、国家（去掉重复，用“ · ”连接，最宽占行宽一半）；选中即提出改动 |
+| 查到 | 最多 6 处，换成它时说明说不全的不列出（见“对 AI 说一句话”的 96 个字，T85c），标题是地名，右端是它所在的市、省、国家（去掉重复，用“ · ”连接，最宽占行宽一半）；选中即提出改动 |
 | 没有 | `settings.weather.empty` |
 | 失败 | `settings.weather.error` |
 
@@ -1875,9 +1891,12 @@ OSD 不接收鼠标和键盘（输入区域为空，点击穿透到下面的窗�
 | `settings.search.placeholder` | 设置里搜索胶囊的占位 |
 | `settings.empty` | 没有匹配的设置 |
 | `settings.unavailable` | 本机没有配置通道，或当前用户不是主人 |
+| `settings.ai.ask`、`settings.ai.drafting`、`settings.ai.prepare` | 对 AI 说一句话：交给 AI 的一行、等答复、看过后开始准备（T85c） |
+| `settings.ai.error.not_found`、`settings.ai.error.same`、`settings.ai.error.failed` | 这句话没有改动的原因（T85c） |
+| `settings.packages.label`、`settings.packages.install`、`settings.packages.remove` | 软件：通知里的名称、装、卸；变量 `{names}`（T85c） |
 | `settings.panel.control_center`、`settings.panel.ai`、`settings.panel.weather`、`settings.panel.session` | 打开已有面板的四行 |
 | `settings.idle_lock.label`、`settings.auto_login.label`、`settings.apps_theme.label` | 三个可改的选项 |
-| `settings.idle_lock.minutes`、`settings.idle_lock.never`、`settings.idle_lock.other` | 闲置锁屏的值；变量 `{minutes}`；`other` 为不是整分钟的值 |
+| `settings.idle_lock.minutes`、`settings.idle_lock.never`、`settings.idle_lock.seconds` | 闲置锁屏的值；变量 `{minutes}`、`{seconds}`；`seconds` 用于不是整分钟的值（T85c） |
 | `settings.value.on`、`settings.value.off` | 开关类选项的值 |
 | `settings.font.label`、`settings.font.default`、`settings.font.relogin` | 系统字体的名称、不换字体的值、何时生效（T84c）；字体名原样显示 |
 | `settings.weather.label`、`settings.weather.none` | 天气位置的名称、不设位置的值（T84c） |

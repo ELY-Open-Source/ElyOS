@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { adopted, choices, chosen, ended, news, next, OPTIONS, refusalKey, same, valueText } from "../../shell/modules/launcher/settings.mjs";
+import { adopted, choices, chosen, drafted, ended, labelKey, news, next, OPTIONS, refusalKey, same, summary, tellable, tellings, valueText } from "../../shell/modules/launcher/settings.mjs";
+import { fill as filled } from "../../shell/modules/bar/format.mjs";
 
 const root = join(import.meta.dirname, "../..");
 const strings = JSON.parse(readFileSync(join(root, "shell/strings/zh_CN.json"), "utf8"));
@@ -14,6 +15,9 @@ const modules = readdirSync(desktop)
   .join("\n");
 
 const PLACE = { latitude: 31.22, longitude: 121.46, name: "上海" };
+
+/** The text with this key and values, as the launcher makes it. */
+const fill = (key, values) => filled(strings[key], values);
 
 /** The variables of the text with this key. */
 function variables(key) {
@@ -67,14 +71,38 @@ test("no layer but an option's has choices", () => {
   assert.equal(choices("change", "alice"), undefined);
 });
 
-test("the idle time is told in minutes, and as another when it is none", () => {
+test("the idle time is told in minutes, and in seconds when they are no whole minutes", () => {
   assert.deepEqual(valueText("idle_lock", 120), { key: "settings.idle_lock.minutes", values: { minutes: 2 } });
-  assert.equal(valueText("idle_lock", 90).key, "settings.idle_lock.other");
+  assert.deepEqual(valueText("idle_lock", 90), { key: "settings.idle_lock.seconds", values: { seconds: 90 } });
+  assert.deepEqual(variables("settings.idle_lock.seconds"), ["seconds"]);
 });
 
-test("a login of any user is on", () => {
+test("a login of any user is on, and told by the users' names when another replaces it", () => {
   assert.equal(valueText("auto_login", "bob").key, "settings.value.on");
   assert.equal(valueText("auto_login", null).key, "settings.value.off");
+  assert.deepEqual([valueText("auto_login", "bob", "alice"), valueText("auto_login", "alice", "bob")], [{ text: "bob" }, { text: "alice" }]);
+  assert.equal(valueText("auto_login", "bob", null).key, "settings.value.on");
+});
+
+test("a drafted change is told by two texts that differ", () => {
+  const texts = { idle_lock: [null, 1, 59, 60, 61, 90, 120, 600], auto_login: [null, "alice", "bob"], apps_theme: [true, false], font: choices("font", "alice") };
+  for (const [id, held] of Object.entries(texts)) {
+    const names = ["ely", ...OPTIONS.find((option) => option.id === id).path];
+    for (const from of held) {
+      for (const to of held) {
+        const draft = drafted(JSON.stringify([{ op: "add", path: `/${names.join("/")}`, value: to }]), "", { ...VALUES, [id]: from }, "alice", fill);
+        if (draft.error !== undefined) assert.ok(same(from, to) || to === "bob", `${id}: ${from} to ${to}`);
+        else assert.notDeepEqual(valueText(id, from, to), valueText(id, to, from), `${id}: ${from} to ${to}`);
+      }
+    }
+  }
+});
+
+test("the longest idle time told is the longest the option takes", () => {
+  const most = Number(/idleSeconds = lib[\s\S]*?seconds <= (\d+)/.exec(modules)[1]);
+  const draft = (value) => drafted(`[{"op":"add","path":"/ely/desktop/lock/idleSeconds","value":${value}}]`, "", VALUES, "alice", fill);
+  assert.equal(draft(most).to, most);
+  for (const value of [most + 1, 2592000, "9007199254740993", "1e300"]) assert.deepEqual(draft(value), { error: "settings.ai.error.failed" }, String(value));
 });
 
 test("an invalid proposal is out of date only when it is applied", () => {
@@ -273,19 +301,21 @@ function* altered(value) {
 test("a proposal found open is the change its patch makes, which can be thrown away or built after all", () => {
   for (const { option, to, patch } of bridged()) {
     const values = { ...VALUES, [option.id]: same(VALUES[option.id], to) ? 300 : VALUES[option.id] };
-    const change = adopted({ id: 7, patch }, values, "alice");
+    const change = adopted({ id: 7, patch }, values, "alice", fill);
     assert.deepEqual([change.option, change.from, change.to, change.id, change.stage, change.error], [option.id, values[option.id], to, 7, "refused", null]);
     assert.equal(go(change, { discard: true }).stage, "discarding");
     assert.equal(go(change, line("built", { id: 7, closure: "/nix/store/x", packages: 1 })).stage, "ready");
     // As the channel gives it back, its keys in another order.
     const sorted = patch.map((operation) => Object.fromEntries(Object.entries(operation).reverse()));
-    assert.deepEqual(adopted({ id: 7, patch: sorted }, values, "alice"), change);
+    assert.deepEqual(adopted({ id: 7, patch: sorted }, values, "alice", fill), change);
   }
 });
 
 test("a proposal found open is only taken for a change when it is a patch the bridge writes", () => {
   const known = [...bridged()];
   const canonical = (value) => {
+    // A sentence may name any whole number of seconds.
+    if (Number.isInteger(value) && value > 0) return "seconds";
     if (value === null || typeof value !== "object") return value;
     if (Array.isArray(value)) return value.map(canonical);
     // Any place can be found, its coordinates to 2 decimals.
@@ -300,7 +330,7 @@ test("a proposal found open is only taken for a change when it is a patch the br
   for (const { patch } of known) {
     for (const other of altered(patch)) {
       if (!Array.isArray(other) || !other.every((operation) => operation !== null && typeof operation === "object" && !Array.isArray(operation))) continue;
-      const change = adopted({ id: 7, patch: other }, VALUES, "alice");
+      const change = adopted({ id: 7, patch: other }, VALUES, "alice", fill);
       if (change === null) {
         refused++;
         continue;
@@ -314,7 +344,7 @@ test("a proposal found open is only taken for a change when it is a patch the br
 });
 
 test("a proposal found open that changes nothing any more is as one that is proposed so", () => {
-  const change = adopted({ id: 3, patch: [{ op: "add", path: "/ely/desktop/lock/idleSeconds", value: 600 }] }, { ...VALUES, idle_lock: 600 }, "alice");
+  const change = adopted({ id: 3, patch: [{ op: "add", path: "/ely/desktop/lock/idleSeconds", value: 600 }] }, { ...VALUES, idle_lock: 600 }, "alice", fill);
   assert.deepEqual(change, go(chosen("idle_lock", 600, 600), line("proposed", { from: 600 })));
 });
 
@@ -323,7 +353,7 @@ test("a proposal that changes more than its summary would say is not taken for a
   const idle = (value) => ({ op: "add", path: "/ely/desktop/lock/idleSeconds", value });
   const lock = (value) => ({ op: "add", path: "/ely/desktop/lock", value });
   const desktop = (value) => ({ op: "test", path: "/ely/desktop", value });
-  assert.equal(adopted({ id: 7, patch: [desktop({ font: null }), lock({ idleSeconds: 600 })] }, values, "alice").to, 600);
+  assert.equal(adopted({ id: 7, patch: [desktop({ font: null }), lock({ idleSeconds: 600 })] }, values, "alice", fill).to, 600);
   for (const patch of [
     [idle(600), idle(1800)],
     [idle(600), { op: "add", path: "/ely/packages", value: ["blender"] }],
@@ -340,7 +370,7 @@ test("a proposal that changes more than its summary would say is not taken for a
     [{ op: "test", path: "", value: { ely: { packages: ["blender"] } } }, { op: "add", path: "", value: { ely: { desktop: { lock: { idleSeconds: 600 } } } } }],
     [{ op: "add", path: "", value: { ely: { desktop: { lock: { idleSeconds: 600 } } } } }],
     // Values the settings do not offer.
-    [idle(601)],
+    ...[0, -60, 1.5, "600", true].map((value) => [idle(value)]),
     [{ op: "add", path: "/ely/desktop/autoLogin/user", value: "bob" }],
     [{ op: "add", path: "/ely/desktop/font", value: "Comic Sans" }],
     [{ op: "add", path: "/ely/desktop/appsTheme/enable", value: 1 }],
@@ -351,7 +381,7 @@ test("a proposal that changes more than its summary would say is not taken for a
     [{ op: "add", path: "/ely/packages", value: ["blender"] }],
     [{ op: "add", path: "/ely/desktop/font2", value: 1 }],
     [{ op: "add", path: "/ely/desktop", value: {} }],
-  ]) assert.equal(adopted({ id: 7, patch }, values, "alice"), null, JSON.stringify(patch));
+  ]) assert.equal(adopted({ id: 7, patch }, values, "alice", fill), null, JSON.stringify(patch));
 });
 
 test("a build is told of once, whether the change could not be thrown away before or after", () => {
@@ -384,4 +414,146 @@ test("every error has a text that takes its values", () => {
       if (error) for (const name of variables(error.key)) assert.ok(name in error.values, `${error.key} lacks ${name}`);
     }
   }
+});
+
+/** The patch elyd writes to make the programs `to` when it has read `settings` (pkgs/elyd/src/settings_draft.rs, guard). */
+function drawn(settings, to) {
+  if (settings.ely === undefined) return [{ op: "test", path: "", value: settings }, { op: "add", path: "/ely", value: { packages: to } }];
+  const path = settings.ely.packages === undefined ? "/ely" : "/ely/packages";
+  return [{ op: "test", path, value: path === "/ely" ? settings.ely : settings.ely.packages }, { op: "add", path: "/ely/packages", value: to }];
+}
+
+test("a sentence's change of the programs tells what it installs or removes, drafted or found open", () => {
+  for (const [settings, to, key, names] of [
+    [{}, ["blender"], "settings.packages.install", ["blender"]],
+    [{ ely: { desktop: { font: null } } }, ["blender", "gimp"], "settings.packages.install", ["blender", "gimp"]],
+    [{ ely: { packages: ["vlc"] } }, ["vlc", "blender"], "settings.packages.install", ["blender"]],
+    [{ ely: { packages: ["vlc", "gimp", "krita"] } }, ["gimp"], "settings.packages.remove", ["vlc", "krita"]],
+  ]) {
+    const patch = drawn(settings, to);
+    const draft = drafted(JSON.stringify(patch), "", VALUES, "alice", fill);
+    assert.deepEqual(draft, { patch: JSON.stringify(patch), option: "packages", from: settings.ely?.packages ?? [], to });
+    assert.deepEqual(tellings(draft, fill), names.map((name) => fill(key, { names: name })));
+    assert.deepEqual(variables(key), ["names"]);
+    const change = adopted({ id: 7, patch }, VALUES, "alice", fill);
+    assert.deepEqual([change.option, change.from, change.to, change.stage], ["packages", draft.from, to, "refused"]);
+  }
+  assert.deepEqual(variables(labelKey("packages")), []);
+});
+
+test("a patch of the programs that does more than is told is no change", () => {
+  const add = (value) => ({ op: "add", path: "/ely/packages", value });
+  const read = (value) => ({ op: "test", path: "/ely/packages", value });
+  for (const patch of [
+    // Installs and removes, reorders, changes nothing, or names no programs.
+    [read(["vlc"]), add(["gimp"])],
+    [read(["vlc", "gimp"]), add(["gimp", "vlc"])],
+    [read(["vlc"]), add(["blender", "vlc"])],
+    [read(["vlc"]), add(["vlc"])],
+    [read([]), add([])],
+    [read(["vlc"]), add(["vlc", 1])],
+    [read(["vlc"]), add(["vlc", ""])],
+    [read("vlc"), add(["vlc", "gimp"])],
+    // No names nixpkgs has, or longer than a row shows whole.
+    [read([]), add(["blender now"])],
+    [read([]), add(["a\nb"])],
+    [read(["vlc", "软件"]), add(["vlc"])],
+    [read([]), add(["blender", "W".repeat(94)])],
+    [read(["W".repeat(94), "vlc"]), add(["vlc"])],
+    [read(["vlc"]), add("gimp")],
+    // Without the test of the list as it was read, or with another.
+    [add(["blender"])],
+    [{ op: "test", path: "/ely", value: { packages: ["vlc"] } }, add(["blender"])],
+    [{ op: "test", path: "", value: {} }, add(["blender"])],
+    [{ op: "test", path: "/ely/desktop", value: {} }, add(["blender"])],
+    [{ op: "test", path: "/ely", value: [] }, add(["blender"])],
+    // With something else.
+    [read(["vlc"]), { op: "add", path: "/ely/desktop/font", value: null }, add(["vlc", "gimp"])],
+    [read(["vlc"]), add(["vlc", "gimp"]), { op: "remove", path: "/ely/desktop" }],
+    [{ op: "test", path: "", value: {} }, { op: "add", path: "/ely", value: { packages: ["blender"], storage: {} } }],
+    [{ op: "test", path: "", value: { ely: {} } }, { op: "add", path: "/ely", value: { packages: ["blender"] } }],
+  ]) {
+    assert.equal(adopted({ id: 7, patch }, VALUES, "alice", fill), null, JSON.stringify(patch));
+    assert.deepEqual(drafted(JSON.stringify(patch), "", VALUES, "alice", fill), { error: "settings.ai.error.failed" }, JSON.stringify(patch));
+  }
+});
+
+test("a sentence comes to the change its patch makes, or to why there is none", () => {
+  const patch = JSON.stringify([{ op: "add", path: "/ely/desktop/lock/idleSeconds", value: 90 }]);
+  assert.deepEqual(drafted(patch, "", { ...VALUES, idle_lock: 300 }, "alice", fill), { patch, option: "idle_lock", from: 300, to: 90 });
+  // The system has it so by the option's default, which the settings elyd reads do not say.
+  assert.deepEqual(drafted(patch, "", { ...VALUES, idle_lock: 90 }, "alice", fill), { error: "settings.ai.error.same" });
+  for (const [error, key] of Object.entries({ NotFound: "not_found", Invalid: "same", Failed: "failed", Denied: "failed", unavailable: "failed" })) {
+    assert.deepEqual(drafted("", error, VALUES, "alice", fill), { error: `settings.ai.error.${key}` });
+    assert.deepEqual(variables(`settings.ai.error.${key}`), []);
+  }
+});
+
+test("the settings can tell every option elyd may change by a sentence", () => {
+  const source = readFileSync(join(root, "pkgs/elyd/src/settings_draft.rs"), "utf8");
+  const paths = [...source.matchAll(/^const [A-Z_]+: &str = "([a-zA-Z.]+)";$/gm)].map((match) => match[1]);
+  assert.equal(paths.length, 4);
+  for (const path of paths) assert.ok(OPTIONS.some((option) => option.path.join(".") === path), path);
+});
+
+test("what a change does is told whole on the narrowest screen, or it is no change", () => {
+  const tokens = JSON.parse(readFileSync(join(root, "design/tokens.json"), "utf8"));
+  // Launcher.qml's span on a screen 640 px wide, without its margins and ResultRow.qml's, with what settings.mjs allows each character.
+  const corner = tokens.size.frame.thickness + 2 * tokens.radius.frame;
+  const width = Math.min(tokens.size.launcher.width, 640 - 2 * corner) - 2 * tokens.space.lg - 2 * tokens.space.md;
+  const most = 3 * Math.floor(width / 14.5);
+  assert.equal(tokens.font.size.md, 14);
+  const name = (length) => "W".repeat(length - fill("settings.packages.install", { names: "" }).length);
+  const place = (length) => ({ ...PLACE, name: "地".repeat(length) });
+  const weather = (value) => [{ op: "add", path: "/ely/desktop/weather/location", value }];
+  const none = { ...VALUES, weather_place: null };
+  const around = tellings({ option: "weather_place", from: null, to: place(0) }, fill)[0].length;
+  for (const [patch, longer] of [
+    [drawn({}, [name(most)]), drawn({}, [name(most + 1)])],
+    [weather(place(most - around)), weather(place(most - around + 1))],
+  ]) {
+    const draft = drafted(JSON.stringify(patch), "", none, "alice", fill);
+    assert.deepEqual(tellings(draft, fill).map((text) => text.length), [most]);
+    assert.notEqual(adopted({ id: 7, patch }, none, "alice", fill), null);
+    assert.deepEqual(drafted(JSON.stringify(longer), "", none, "alice", fill), { error: "settings.ai.error.failed" });
+    assert.equal(adopted({ id: 7, patch: longer }, none, "alice", fill), null);
+  }
+  for (const hidden of ["\n", "\u0007", "\u202e", "\u2028"]) assert.equal(adopted({ id: 7, patch: weather({ ...PLACE, name: `上${hidden}海` }) }, none, "alice", fill), null);
+});
+
+test("every character that breaks a line or is not seen makes a text no telling, and the ones in use do not", () => {
+  const told = (name) => tellable({ option: "weather_place", from: null, to: { ...PLACE, name } }, fill);
+  for (let point = 0; point < 0x110000; point++) {
+    if (point >= 0xd800 && point < 0xe000) continue;
+    const character = String.fromCodePoint(point);
+    if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(character)) assert.ok(!told(character), point.toString(16));
+    else if (/[\p{L}\p{M}\p{P}\p{Zs}]/u.test(character)) assert.ok(told(character), point.toString(16));
+  }
+});
+
+test("a place the settings offer is one a shell that starts anew finds again", () => {
+  for (const [from, to] of [[null, PLACE], [PLACE, { ...PLACE, latitude: 29.33 }], [{ ...PLACE, name: "地".repeat(60) }, { ...PLACE, name: "地".repeat(40) }], [null, { ...PLACE, name: "地".repeat(110) }]]) {
+    const patch = [{ op: "add", path: "/ely/desktop/weather/location", value: to }];
+    assert.equal(adopted({ id: 7, patch }, { ...VALUES, weather_place: from }, "alice", fill) !== null, tellable({ option: "weather_place", from, to }, fill));
+  }
+});
+
+test("a long name among the programs that stay keeps no other from being installed", () => {
+  const long = "W".repeat(300);
+  const draft = drafted(JSON.stringify(drawn({ ely: { packages: [long, "vlc"] } }, [long, "vlc", "blender"])), "", VALUES, "alice", fill);
+  assert.deepEqual(tellings(draft, fill), [fill("settings.packages.install", { names: "blender" })]);
+});
+
+test("the names of programs are the ones ely.packages takes", () => {
+  const module = readFileSync(join(root, "modules/nixos/ely-config/default.nix"), "utf8");
+  const source = readFileSync(join(root, "shell/modules/launcher/settings.mjs"), "utf8");
+  const [, taken] = /strMatching "((?:[^"\\]|\\.)*)"/.exec(module);
+  assert.equal(/const NAME = \/\^(.*)\$\/;/.exec(source)[1], JSON.parse(`"${taken}"`));
+});
+
+test("a change of several programs is one text in the settings' list and one for each where it is confirmed", () => {
+  const change = { option: "packages", from: ["vlc"], to: ["vlc", "blender", "gimp"] };
+  const installs = (names) => fill("settings.packages.install", { names });
+  assert.equal(summary(change, fill), installs("blender、gimp"));
+  assert.deepEqual(tellings(change, fill), [installs("blender"), installs("gimp")]);
 });

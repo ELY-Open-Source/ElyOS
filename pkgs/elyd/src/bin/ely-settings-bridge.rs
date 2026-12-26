@@ -28,6 +28,8 @@ const REASON: &str = "settings";
 enum Command {
     /// Proposes `value` for the option at `path` below `ely` and builds it: `proposed` with the proposal's ID, then `built` or `failed`; `refused` when either call is, which leaves a proposal that has its ID open.
     Change { path: Vec<String>, value: Value },
+    /// Proposes `patch`, which elyd drafted to change `option`, and builds it; answered as `Change` is.
+    Patch { option: String, patch: String },
     /// `applying` once an administrator has confirmed it, then `applied` or `failed`; `applyRefused` when none has or the channel refuses.
     Apply { id: u64, closure: String },
     /// `rejected`, as when another caller rejects it, or `rejectRefused`.
@@ -72,6 +74,7 @@ async fn run() -> Result<(), Failure> {
             line = lines.recv() => match line {
                 Some(line) => match serde_json::from_str(&line)? {
                     Command::Change { path, value } => change(&channel, &mut signals, &path, value).await?,
+                    Command::Patch { option, patch } => propose(&channel, &mut signals, &option, &patch).await?,
                     Command::Apply { id, closure } => {
                         let (channel, answers) = (channel.clone(), answers.clone());
                         tokio::spawn(async move {

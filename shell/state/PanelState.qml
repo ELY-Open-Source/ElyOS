@@ -18,6 +18,8 @@ Singleton {
     signal aiPanelToggleRequested
     signal aiPanelCloseRequested
     signal aiAskRequested(string text)
+    // Asks elyd for the change of the settings text asks for; AiState.settingsDrafted answers with the tag.
+    signal settingsDraftRequested(int tag, string text)
     signal controlCenterToggleRequested
     signal controlCenterCloseRequested
     signal sessionToggleRequested
